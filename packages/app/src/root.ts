@@ -23,6 +23,7 @@ import { watchUpdates } from './updateOffer';
 
 import type { NotificationTarget } from './bridge/bridge';
 import type { RemoteBridge } from './bridge/remote';
+import type { SshKeysBridge } from './bridge/sshKeys';
 import type { WebAuthBridge } from './bridge/webAuth';
 import type { KeyValueStorage } from './stores/storage';
 
@@ -240,6 +241,7 @@ export function createWebRoot({
     canContinueLocally,
     createEnrolledTransport = enrolledTransport,
     onNotificationClick,
+    sshKeysBridge,
 }: {
     backendsBridge: BackendsBridge;
     webAuth?: WebAuthBridge;
@@ -253,6 +255,8 @@ export function createWebRoot({
     createEnrolledTransport?: RootStoreOptions['createEnrolledTransport'];
     /** Follows clicks on the notifications of a native shell. Returns what stops it. */
     onNotificationClick?: (listener: (target: NotificationTarget) => void) => () => void;
+    /** Lends the SSH keys of a phone to the user's devices. Absent in a browser. */
+    sshKeysBridge?: SshKeysBridge;
 }): { root: RootStore; dispose: () => void } {
     const root = new RootStore(undefined, {
         storage,
@@ -288,6 +292,7 @@ export function createWebRoot({
     const stopOutboxFailures = showOutboxFailures();
     const stopPreferences = accountPreferences.start(backends);
     const stopDevicePreferences = devicePreferences.start(root);
+    const stopSshKeys = sshKeySharing.start(sshKeysBridge);
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
     const stopBrowserWake = attachRootWakeListeners(
@@ -314,6 +319,7 @@ export function createWebRoot({
         stopNotificationClicks?.();
         stopPendingNotification?.();
         stopTokenWatch?.();
+        stopSshKeys();
         backendsStarted.stop();
         stopWatchingLinks();
         stopSharedRefresh();

@@ -10,8 +10,12 @@ export interface TransportCapabilities {
     hostedBrowserTargets?: boolean;
     /** Explicit hosted-browser-stream operation advertisement; absent means HTTP polling */
     hostedBrowserStream?: boolean;
+    /** Owner-only download of files in allowed folders outside the project (`GET /v1/projects/:id/path/file`). */
+    pathFile?: boolean;
     /** The relay on the way takes `chat.retrySetup`. */
     setupRetry?: boolean;
+    /** The relay on the way takes `settings.setRunConcurrency`. */
+    runConcurrencySettings?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

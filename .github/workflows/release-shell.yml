@@ -1,4 +1,4 @@
-name: Release shell
+name: Release Stable shell
 # Publish the approved native installers, then reuse their signed bootstrap for Stable OTA.
 
 on:

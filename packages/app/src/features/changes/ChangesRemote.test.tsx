@@ -242,11 +242,13 @@ function setComparisonBranch(target: ComparisonBranch, ahead = 1) {
     );
 }
 
-/** The states of the checks that a pull request's row draws. */
-const barsOf = (row: Element | null | undefined) =>
-    [...(row?.querySelectorAll<HTMLElement>('button[aria-haspopup="dialog"] [data-state]') ?? [])].map(
+/** The states of the checks that a pull request's card draws. */
+const barsOf = (row: Element | null | undefined) => {
+    const scope = row?.closest('[data-pull-request-card]') ?? row;
+    return [...(scope?.querySelectorAll<HTMLElement>('button[aria-expanded] [data-state]') ?? [])].map(
         bar => bar.dataset.state
     );
+};
 
 const historyBranch = 'clowdy/ab12cd34';
 const historyPr = (number: number, state: GitPullRequestSummary['state'], title: string): GitPullRequestSummary => ({

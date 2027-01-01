@@ -11,15 +11,7 @@ import {
     releaseAssetDetails,
     uploadAssets,
 } from '../../desktop/scripts/github';
-import {
-    androidManifest,
-    createMobilePrerelease,
-    mobileReleaseTags,
-    publishedBuildCode,
-    releaseChannel,
-} from './release-channel';
-
-import type { MobileReleaseChannel } from './release-channel';
+import { androidManifest, createMobilePrerelease, mobileReleaseTag, publishedBuildCode } from './release-channel';
 
 const apkNamePattern = /^Clowdy-\d+\.\d+\.([1-9]\d*)-android\.apk$/;
 
@@ -32,7 +24,8 @@ async function writeMetadata(
     output: string,
     version: string,
     versionCode: number,
-    revision?: string
+    revision: string,
+    shellVersion: string
 ): Promise<void> {
     const info = await stat(apk);
     const { size } = info;
@@ -42,7 +35,7 @@ async function writeMetadata(
     for await (const chunk of createReadStream(apk)) hash.update(chunk as Buffer);
     await writeFile(
         output,
-        `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size, revision })}\n`
+        `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size, revision, shellVersion })}\n`
     );
 }
 
@@ -52,9 +45,10 @@ export async function publishAndroidRelease(
     version: string,
     versionCode: number,
     target: string,
-    channel: MobileReleaseChannel = 'stable'
+    shellVersion = process.env.CLOWDY_SHELL_VERSION
 ) {
-    const tag = mobileReleaseTags[channel];
+    if (!shellVersion || !/^\d+\.\d+\.\d+$/.test(shellVersion)) throw new Error('Set CLOWDY_SHELL_VERSION');
+    const tag = mobileReleaseTag;
     const name = `Clowdy-${version}-android.apk`;
     if (
         !Number.isInteger(versionCode) ||
@@ -82,11 +76,9 @@ export async function publishAndroidRelease(
         if (existingApk) await downloadAssetTo(tag, name, staging);
         const apk = path.join(existingApk ? staging : dir, name);
         const metadata = path.join(staging, androidManifest);
-        // A versioned APK from an older run may have the same build number on a different branch.
-        const revision = channel === 'nightly' && !existingApk ? target : undefined;
-        await writeMetadata(apk, metadata, version, versionCode, revision);
+        await writeMetadata(apk, metadata, version, versionCode, target, shellVersion);
 
-        if (!details) await createMobilePrerelease(channel, target);
+        if (!details) await createMobilePrerelease('stable', target);
         for (const asset of details ?? []) {
             if ((asset.name === name || asset.name === androidManifest) && asset.state === 'starter') {
                 await deleteAsset(tag, asset.name);
@@ -121,11 +113,5 @@ if (import.meta.main) {
             'Set GITHUB_SHA and run bun apps/mobile/scripts/release-android.ts <apk-directory> <version> <version-code>'
         );
     }
-    await publishAndroidRelease(
-        dir,
-        version,
-        Number(versionCode),
-        target,
-        releaseChannel(process.env.CLOWDY_MOBILE_CHANNEL)
-    );
+    await publishAndroidRelease(dir, version, Number(versionCode), target);
 }

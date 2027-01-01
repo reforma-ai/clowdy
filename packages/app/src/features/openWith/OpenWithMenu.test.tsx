@@ -114,7 +114,12 @@ it('has no Open in Browser for a file the browser would only save, for a remote 
     const remote = await menuOf('lab/page.html', false);
 
     expect(remote.labels()).not.toContain('Open in Browser');
+    expect(remote.labels()).toContain('Download');
     remote.unmount();
+
+    const local = await menuOf('src/index.ts', true);
+    expect(local.labels()).not.toContain('Download');
+    local.unmount();
 
     delete (window as { desktop?: unknown }).desktop;
     const page = await menuOf('lab/page.html');

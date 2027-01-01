@@ -228,7 +228,7 @@ describe('a daemon that crashed', () => {
 });
 
 describe('the process guard', () => {
-    test('refuses to start an engine session beyond the cap on live processes', async () => {
+    test('keeps runs queued when the device process cap is lower than the configured run limit', async () => {
         const engine = new ScriptEngine(async function* ({ signal }) {
             yield { type: 'session', sessionId: 's1' };
             await untilAborted(signal);
@@ -242,12 +242,12 @@ describe('the process guard', () => {
             title => h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title }).task.id }).runId as string
         );
 
-        await waitFor(() => h.run(runs[2]).status === 'failed', 'the third run to be refused');
-        expect(h.run(runs[2]).error).toBe(
-            '2 engine processes are alive, the most this daemon allows (CLOWDY_MAX_PROCESSES); the run was not started'
-        );
+        await waitFor(() => engine.turns.length === 2, 'two runs to start');
         expect(runs.slice(0, 2).map(id => h.run(id).status)).toEqual(['running', 'running']);
-        expect(engine.turns).toHaveLength(2);
+        expect(h.run(runs[2]).status).toBe('queued');
+        h.ok('run.cancel', { runId: runs[0] });
+        await waitFor(() => engine.turns.length === 3, 'the third run to take the slot');
+        expect(h.run(runs[2]).status).toBe('running');
     });
 
     test('a run whose slot came free while the previous session still shuts down waits for it instead of being refused', async () => {

@@ -218,23 +218,29 @@ const DESKTOP_PROXY_TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
 
-/** What a relay of this contract revision takes; a direct connection has none and needs no such answer. */
-const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig =>
-    revision === undefined
-        ? channel
-        : {
-              ...channel,
-              capabilities: {
-                  ...channel.capabilities,
-                  setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
-              },
-          };
+/** Direct connections discover run concurrency in the snapshot. A relay must advertise that it accepts the command. */
+const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig => ({
+    ...channel,
+    capabilities: {
+        ...channel.capabilities,
+        ...(revision !== undefined && {
+            setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
+        }),
+        runConcurrencySettings:
+            revision === undefined && channel.kind !== 'cloud-web'
+                ? undefined
+                : (revision ?? 0) >= workspaceCommandRevision({ type: 'settings.setRunConcurrency' }),
+    },
+});
 
 /** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
 const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
     operations
         ? ['tools-get', 'tools-install', 'tools-ignore'].every(operation => operations.includes(operation))
         : channel.kind !== 'cloud-web';
+
+const takesPathFile = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations ? operations.includes('path-file') : channel.capabilities.localFilesystem;
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -539,6 +545,7 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                pathFile: takesPathFile(this.#channel, workspaceOperations),
             },
         };
         if (workspaceOperations)
@@ -964,6 +971,7 @@ export class HttpTransport implements Transport {
                 hostedBrowserTargets:
                     !!workspaceOperations?.includes('hosted-browser-target') &&
                     !!workspaceOperations?.includes('hosted-browser-stream'),
+                pathFile: takesPathFile(this.#channel, workspaceOperations),
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1713,13 +1721,27 @@ export class HttpTransport implements Transport {
         );
     }
 
-    async getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
-        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/image?${placeQuery(place, { path })}`;
+    async #getPathBlob(
+        projectId: ProjectId,
+        place: PlaceRef,
+        endpoint: 'image' | 'file',
+        path: string,
+        signal?: AbortSignal
+    ): Promise<Blob> {
+        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/${endpoint}?${placeQuery(place, { path })}`;
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
         if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
+    }
+
+    getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        return this.#getPathBlob(projectId, place, 'image', path, signal);
+    }
+
+    getFileAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        return this.#getPathBlob(projectId, place, 'file', path, signal);
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

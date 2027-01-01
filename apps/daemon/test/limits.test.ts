@@ -17,7 +17,7 @@ import {
     withAttribution,
 } from './helpers';
 
-import type { EngineId } from '@clowdy/protocol';
+import type { EngineId, RootSnapshot } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -122,6 +122,25 @@ describe('engine limits', () => {
         expect(limits.capOf('claude')).toBe(3);
         advance(MINUTE + 1);
         expect(limits.capOf('claude')).toBe(6);
+    });
+
+    test('a saved provider cap retains existing backoff and quota pauses', () => {
+        const { limits, advance, now } = clocked();
+        limits.transientFailure('codex');
+        limits.warn('claude');
+        const until = limits.pause('claude', now() + 12 * MINUTE);
+
+        limits.setProviderCap(8);
+        expect(limits.capOf('codex')).toBe(7);
+        expect(limits.capOf('claude')).toBe(4);
+        expect(limits.pausedUntil('claude')).toBe(until);
+
+        advance(5 * MINUTE);
+        expect(limits.capOf('codex')).toBe(8);
+        expect(limits.capOf('claude')).toBe(4);
+        advance(5 * MINUTE);
+        expect(limits.capOf('claude')).toBe(8);
+        expect(limits.pausedUntil('claude')).toBe(until);
     });
 
     test('a transient failure takes one off the cap, never below one, and each quiet five minutes gives one back', () => {
@@ -289,6 +308,59 @@ async function setup(script: Script, overrides: Parameters<typeof startHarness>[
 }
 
 describe('the scheduler and the engine caps', () => {
+    test('saved run concurrency promotes waiting turns, preserves active runs, and survives restart', async () => {
+        const gate = latch();
+        const { h, engine, start } = await setup(
+            async function* ({ signal, number }) {
+                yield { type: 'session', sessionId: `s${number}` };
+                await gate.wait(signal);
+                yield { type: 'done' };
+            },
+            { maxRuns: 2, engineCaps: { fake: 1 } }
+        );
+        const ids = [start('A'), start('B'), start('C'), start('D')];
+        const statuses = () => ids.map(id => h.run(id).status);
+        await waitFor(() => engine.turns.length === 1, 'the first session');
+        expect(statuses()).toEqual(['running', 'queued', 'queued', 'queued']);
+
+        expect(h.send('settings.setRunConcurrency', { key: 'maxRuns', value: 25 })).toMatchObject({
+            ok: false,
+            error: { code: 'invalid' },
+        });
+        expect(h.daemon.services.runs.runConcurrency.maxRuns).toBe(2);
+
+        h.ok('settings.setRunConcurrency', { key: 'maxRunsPerProvider', value: 3 });
+        await waitFor(() => engine.turns.length === 2, 'the provider edit to free a slot');
+        expect(statuses()).toEqual(['running', 'running', 'queued', 'queued']);
+
+        h.ok('settings.setRunConcurrency', { key: 'maxRuns', value: 3 });
+        await waitFor(() => engine.turns.length === 3, 'the device edit to free a slot');
+        expect(statuses()).toEqual(['running', 'running', 'running', 'queued']);
+
+        h.ok('settings.setRunConcurrency', { key: 'maxRuns', value: 1 });
+        expect(statuses()).toEqual(['running', 'running', 'running', 'queued']);
+        gate.release();
+        await waitFor(() => statuses().every(status => status === 'succeeded'), 'the queue to drain');
+
+        h.ok('settings.setRunConcurrency', { key: 'maxRuns', value: 3 });
+        await h.stop();
+        const capped = await restartHarness(h, {}, { maxProcesses: 2 });
+        harnesses.push(capped);
+        expect(capped.daemon.services.runs.runConcurrency).toEqual({
+            maxRuns: 2,
+            maxRunsPerProvider: 2,
+            maxProcesses: 2,
+        });
+        expect(capped.daemon.services.runs.limits.capOf('fake')).toBe(2);
+        await capped.stop();
+
+        const restarted = await restartHarness(h);
+        harnesses.push(restarted);
+        const snapshot = (await (await restarted.fetch('/v1/snapshot')).json()) as RootSnapshot;
+        expect(snapshot.runConcurrency).toEqual({ maxRuns: 3, maxRunsPerProvider: 3, maxProcesses: 24 });
+        expect(restarted.daemon.services.runs.limits.capOf('fake')).toBe(3);
+    });
+
     test('an engine cap holds runs back even when the global cap has room, and says why', async () => {
         const gate = latch();
         const { h, engine, start } = await setup(

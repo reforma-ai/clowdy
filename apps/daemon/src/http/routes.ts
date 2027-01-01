@@ -982,6 +982,7 @@ export function createRoutes(context: RouteContext): Route[] {
                     // Also when there are none: a snapshot without them is one of an older daemon.
                     spaceLinks: links,
                     threadLimits: readThreadLimits(store.db, services.config),
+                    runConcurrency: services.runs.runConcurrency,
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(
                         store.db,
                         services.config.workflowMaxConcurrentAgents

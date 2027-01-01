@@ -7,8 +7,10 @@ import { ChevronRight } from '@clowdy/icons/8';
 import { Archive, ArrowDown, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
+import { canDownloadRemoteFile, downloadPlaceFile } from '../files/downloadFile';
 import { openInFiles } from '../files/openInFiles';
 import { currentPlace, isPlaceReady, isSamePlace, panelPlace, placeOf } from '../sidePanel/currentPlace';
 import { openInTerminal } from '../terminal/openInTerminal';
@@ -61,6 +63,8 @@ export const actionIcon = (action: OpenAction): ReactNode => {
             return <Globe aria-hidden="true" />;
         case 'terminal':
             return <Terminal aria-hidden="true" />;
+        case 'download':
+            return <ArrowDown aria-hidden="true" />;
         case 'repository':
             return <Follow aria-hidden="true" />;
         case 'github':
@@ -167,6 +171,7 @@ export function OpenWithMenu({
     const ui = useProjectUi();
     const apps = useOpenApps();
     const openInBrowser = useOpenFileInBrowser();
+    const transport = usePlaceTransport({ projectId: target.projectId, workspaceId: target.workspace?.id });
     // The Files tab shows the place the window works in (the folder, or the open chat's worktree), so a path in another folder of the project cannot be shown there, nor
     // can one in another worktree of it, nor one in a worktree that is not made yet.
     const place = placeOf(target);
@@ -194,6 +199,10 @@ export function OpenWithMenu({
               ? () => onOpenPlace('terminal')
               : isHere
                 ? () => void openInTerminal(root, target.projectId, place, target.relative)
+                : undefined,
+        download:
+            target.kind === 'file' && target.relative !== '' && canDownloadRemoteFile(transport)
+                ? () => void downloadPlaceFile(transport, target.projectId, place, target.relative)
                 : undefined,
     });
     const here = actions.filter(action => action.group !== 'outside');

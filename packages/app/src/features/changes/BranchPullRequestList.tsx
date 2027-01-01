@@ -1,19 +1,19 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
-import { hasChecks } from '../ciRuns/ciRun';
-import { PullRequestCiPopover } from '../ciRuns/PullRequestCiPopover';
 import styles from './BranchPullRequestList.module.css';
 import { partitionPullRequests } from './branchPullRequests';
-import { forgeWords, pullRequestNumber } from './forgeWords';
+import { forgeWords } from './forgeWords';
 import { PullRequestChip } from './PullRequestChip';
+import { SourceControlCiCard } from './SourceControlCiCard';
 
-import type { GitChecks, GitPullRequest, GitPullRequestSummary, ProjectId } from '@clowdy/protocol';
+import type { ChatCiRun, ChatId, GitChecks, GitPullRequest, GitPullRequestSummary, ProjectId } from '@clowdy/protocol';
 
 export interface PullRequestRow extends GitPullRequestSummary {
     checks?: GitChecks;
+    ciRun?: ChatCiRun;
     stale: boolean;
     statusUnknown?: boolean;
     provider?: 'github' | 'gitlab';
@@ -52,13 +52,18 @@ export function pullRequestRows(
 
 export function BranchPullRequestList({
     projectId,
+    chatId,
     rows,
+    ciRuns = [],
     isFollowed,
     provider,
     onOpen,
 }: {
     projectId: ProjectId;
+    chatId?: ChatId;
     rows: readonly PullRequestRow[];
+    /** Standalone chat CI runs that are not attached to a PR row (push workflows, watched runs, or unlinked checks). */
+    ciRuns?: readonly ChatCiRun[];
     /** Whether the chat shows the CI of this one, which keeps it out of the archive. */
     isFollowed?: (row: PullRequestRow) => boolean;
     /** `gitlab` for merge requests. */
@@ -66,17 +71,9 @@ export function BranchPullRequestList({
     onOpen?: () => void;
 }) {
     const [expanded, setExpanded] = useState(false);
-    const [checksOf, setChecksOf] = useState<string>();
-    /** The row whose checks are open: the popover stands at its edge, whatever is in the row. */
-    const checksRow = useRef<Element | null>(null);
     const { visible, archived } = partitionPullRequests(rows, isFollowed);
-    const checked = rows.find(pr => pr.url === checksOf && hasChecks(pr.checks));
 
-    // A push takes the checks away, and an archived row itself: the popover has nothing to stand at, and is not to open again by itself.
-    useEffect(() => {
-        if (checksOf !== undefined && !(checked && checksRow.current?.isConnected)) setChecksOf(undefined);
-    });
-    if (!rows.length) return null;
+    if (!rows.length && !ciRuns.length) return null;
 
     const words = forgeWords(provider);
     const providerOf = (pr: PullRequestRow) =>
@@ -84,18 +81,15 @@ export function BranchPullRequestList({
     const row = (pr: PullRequestRow) => (
         <PullRequestChip
             key={pr.url}
+            projectId={projectId}
+            chatId={chatId}
             pr={pr}
             stale={pr.stale}
             statusUnknown={pr.statusUnknown}
             provider={providerOf(pr)}
             sourceLabel={pr.sourceLabel}
             triagePausedReason={pr.triagePausedReason}
-            checksOpen={pr === checked}
             onOpen={onOpen}
-            onShowChecks={button => {
-                checksRow.current = button.closest('[role="row"]') ?? button;
-                setChecksOf(pr.url);
-            }}
             onUnlink={pr.onUnlink}
         />
     );
@@ -107,9 +101,26 @@ export function BranchPullRequestList({
             aria-label={m.desktop_git_branch_requests({ request: words.request })}
         >
             {visible.length > 0 && (
-                <GridList size="sm" aria-label={m.desktop_git_requests_list({ request: words.Request })}>
+                <div
+                    className={styles.cards}
+                    role="list"
+                    aria-label={m.desktop_git_requests_list({ request: words.Request })}
+                >
                     {visible.map(row)}
-                </GridList>
+                </div>
+            )}
+            {ciRuns.length > 0 && (
+                <div className={styles.cards} role="list" aria-label={m.desktop_ci_runs_list()}>
+                    {ciRuns.map(run => (
+                        <SourceControlCiCard
+                            key={run.id}
+                            projectId={projectId}
+                            chatId={chatId}
+                            run={run}
+                            onOpen={onOpen}
+                        />
+                    ))}
+                </div>
             )}
             {archived.length > 0 && (
                 <>
@@ -125,27 +136,16 @@ export function BranchPullRequestList({
                         {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                     </Button>
                     {expanded && (
-                        <GridList
-                            size="sm"
+                        <div
+                            className={styles.cards}
+                            role="list"
                             aria-label={m.desktop_git_branch_archived_requests({ request: words.request })}
                         >
                             {archived.map(row)}
-                        </GridList>
+                        </div>
                     )}
                 </>
-            )}
-            {checked && (
-                <PullRequestCiPopover
-                    key={checked.url}
-                    projectId={projectId}
-                    url={checked.url}
-                    title={checked.title || pullRequestNumber(checked.number, providerOf(checked))}
-                    triggerRef={checksRow}
-                    onClose={() => setChecksOf(undefined)}
-                />
             )}
         </div>
     );
 }
-
-import * as m from '@clowdy/i18n/messages';

@@ -101,7 +101,6 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
             resourceId: server.id,
             initialMode: server.access.mode,
             initialUserIds: server.access.userIds,
-            hideOwnerMode: true,
             loadMembers,
             onSave: async input => {
                 await setResourceAccess(backends, connection, teamId, 'mcp', server.id, input);

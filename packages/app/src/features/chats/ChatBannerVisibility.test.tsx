@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -65,9 +66,11 @@ const BLOCKS: Record<SummaryBlock, string> = {
     agents: '[aria-label="Work in progress"]',
     tasks: '[aria-label="Chat tasks"]',
     workProgress: '[aria-label="Work progress"]',
+    ci: '[aria-label="CI, Deploy preview"]',
+    lastRun: '[data-testid="changes-banner"]',
 };
 /** What each block is in the popover: each block has its own group. */
-const IN_POPOVER: Record<SummaryBlock | 'lastRun', string> = {
+const IN_POPOVER: Record<Exclude<SummaryBlock, 'ci'>, string> = {
     agents: '[aria-label="Agents and background work"]',
     lastRun: '[role="group"][aria-label="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
@@ -97,14 +100,17 @@ const draw = async (chatId: string) => {
 };
 const show = (block: SummaryBlock, shown: boolean) =>
     act(() => composerBannerPreferences.setVisibility(block, shown ? 'always' : 'hidden'));
-const above = (block: SummaryBlock) => container.querySelector(`${BLOCKS[block]}[data-variant="composer"]`) !== null;
+const above = (block: SummaryBlock) =>
+    block === 'ci' || block === 'lastRun'
+        ? container.querySelector(`[data-swipe-root] ${BLOCKS[block]}`) !== null
+        : container.querySelector(`${BLOCKS[block]}[data-variant="composer"]`) !== null;
 const inStreamChanges = () => container.querySelector('[data-swipe-root] [data-testid="changes-banner"]') !== null;
 const button = () =>
     [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Panel tabs"] button')].find(
         item => item.lastElementChild?.textContent === 'Info'
     ) ?? null;
 const popover = () => container.querySelector<HTMLElement>('section[aria-label="Info"]');
-const inPopover = (block: SummaryBlock | 'lastRun') => popover()?.querySelector(IN_POPOVER[block]) != null;
+const inPopover = (block: Exclude<SummaryBlock, 'ci'>) => popover()?.querySelector(IN_POPOVER[block]) != null;
 const press = (target: Element) =>
     act(async () => {
         const options = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
@@ -116,7 +122,7 @@ const press = (target: Element) =>
         (target as HTMLElement).click();
     });
 /** Takes away what the given blocks of c-1 have to show; the page is drawn again by the caller. */
-const empty = (...blocks: (SummaryBlock | 'lastRun')[]) =>
+const empty = (...blocks: Exclude<SummaryBlock, 'ci'>[]) =>
     act(() =>
         runInAction(() => {
             const project = store.selectedProject!;
@@ -178,21 +184,23 @@ describe('the status blocks of a chat', () => {
             composerBannerPreferences.setVisibility('agents', 'when-info-closed');
             composerBannerPreferences.setVisibility('tasks', 'hidden');
             composerBannerPreferences.setVisibility('workProgress', 'when-info-closed');
+            composerBannerPreferences.setVisibility('ci', 'when-info-closed');
+            composerBannerPreferences.setVisibility('lastRun', 'when-info-closed');
         });
         await draw('c-1');
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true, true, true]);
         expect(inStreamChanges()).toBe(true);
 
         await press(button()!);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false, false]);
 
         await press(button()!);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true, true, true]);
     });
-    it('shows agents and tasks above the message box with the default selection', async () => {
+    it('shows agents, tasks, work progress, CI and last run changes with the default selection', async () => {
         await draw('c-1');
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, true, true, true]);
         expect(inStreamChanges()).toBe(true);
         expect(button()).not.toBeNull();
     });
@@ -201,31 +209,41 @@ describe('the status blocks of a chat', () => {
         await draw('c-1');
 
         show('tasks', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true, true, true]);
 
         show('agents', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, true, true, true]);
 
         show('workProgress', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, true, true]);
+
+        show('ci', false);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false, true]);
+
+        show('lastRun', false);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false, false]);
 
         show('tasks', true);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, true, false, false, false]);
     });
 
     it('stay in the popover when switched off above the box', async () => {
         await draw('c-1');
         for (const block of SUMMARY_BLOCKS) show(block, false);
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false, false]);
         expect(button()).not.toBeNull();
 
         await press(button()!);
 
-        expect(
-            ['agents', 'lastRun', 'tasks', 'workProgress'].map(block => inPopover(block as SummaryBlock | 'lastRun'))
-        ).toEqual([true, true, true, true]);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect((['agents', 'lastRun', 'tasks', 'workProgress'] as const).map(block => inPopover(block))).toEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
+        expect(popover()?.querySelector('[data-ci-run-card]')).not.toBeNull();
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false, false]);
     });
 
     it('are in both places while the popover is open and the block is switched on', async () => {
@@ -233,16 +251,81 @@ describe('the status blocks of a chat', () => {
         show('tasks', false);
         await press(button()!);
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
-        expect(
-            ['agents', 'lastRun', 'tasks', 'workProgress'].map(block => inPopover(block as SummaryBlock | 'lastRun'))
-        ).toEqual([true, true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true, true, true]);
+        expect((['agents', 'lastRun', 'tasks', 'workProgress'] as const).map(block => inPopover(block))).toEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
         expect(container.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
         expect(popover()!.querySelectorAll(IN_POPOVER.agents)).toHaveLength(1);
         // Shut, the popover holds nothing, so a block above the box is not drawn twice.
         await press(button()!);
 
         expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
+    });
+
+    it('hides a chat banner from its right-click menu and offers Settings in a toast', async () => {
+        const info = vi.spyOn(toast, 'info').mockImplementation(() => '');
+        const openSettings = vi.spyOn(store.ui, 'openSettings');
+        await draw('c-1');
+
+        const ciBanner = container.querySelector<HTMLElement>(`[data-swipe-root] ${BLOCKS.ci}`)!;
+        expect(ciBanner).not.toBeNull();
+        await act(async () => {
+            ciBanner.dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
+            );
+        });
+        const hideItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            item => item.textContent === 'Hide in chat'
+        );
+        expect(hideItem).toBeDefined();
+
+        await press(hideItem!);
+        expect(composerBannerPreferences.above.ci).toBe('hidden');
+        expect(above('ci')).toBe(false);
+        expect(info).toHaveBeenCalledTimes(1);
+        const toastArgs = info.mock.calls[0]![0];
+        expect(toastArgs.title).toBe('Hidden in chat');
+        expect(toastArgs.message).toBe('You can turn it back on in Settings');
+        expect(toastArgs.action?.label).toBe('Settings');
+        act(() => toastArgs.action?.onPress());
+        expect(openSettings).toHaveBeenCalledWith('chat', 'chat.above-composer');
+        info.mockRestore();
+    });
+
+    it('opens the Hide menu via Shift+F10 and skips native-menu regions such as failure logs', async () => {
+        const info = vi.spyOn(toast, 'info').mockImplementation(() => '');
+        await draw('c-1');
+
+        const tasksBanner = container.querySelector<HTMLElement>(`${BLOCKS.tasks}[data-variant="composer"]`)!;
+        const header = tasksBanner.querySelector<HTMLElement>('button')!;
+        await act(async () => {
+            header.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })
+            );
+        });
+        const hideItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            item => item.textContent === 'Hide in chat'
+        );
+        expect(hideItem).toBeDefined();
+        await press(hideItem!);
+        expect(composerBannerPreferences.above.tasks).toBe('hidden');
+        expect(above('tasks')).toBe(false);
+
+        const nativeRegion = document.createElement('div');
+        nativeRegion.setAttribute('data-native-context-menu', '');
+        const agentsBanner = container.querySelector<HTMLElement>(`${BLOCKS.agents}[data-variant="composer"]`)!;
+        agentsBanner.append(nativeRegion);
+        await act(async () => {
+            nativeRegion.dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
+            );
+        });
+        expect(document.body.querySelector('[role="menuitem"]')).toBeNull();
+        info.mockRestore();
     });
 
     it('puts work progress above agents and tasks, and the last run after them', async () => {
@@ -297,7 +380,7 @@ describe('the status blocks of a chat', () => {
             false,
             false,
         ]);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect((['agents', 'tasks', 'workProgress'] as const).map(above)).toEqual([false, false, false]);
     });
 
     it('reorders and hides Info panel sections and keeps when-info-closed banners visible above the box when hidden in Info', async () => {

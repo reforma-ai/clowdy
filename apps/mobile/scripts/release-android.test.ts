@@ -23,6 +23,8 @@ const revision = 'b4950a019f70ece53631e81ee1430c6d9c49529c';
 const uploaded = (name: string) => ({ name, size: 3, state: 'uploaded' });
 const metadata = {
     version: '0.1.47',
+    revision,
+    shellVersion: '0.2.0',
     versionCode: 47,
     size: 3,
     sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
@@ -33,6 +35,7 @@ let uploads: unknown[];
 
 beforeEach(async () => {
     vi.resetAllMocks();
+    vi.stubEnv('CLOWDY_SHELL_VERSION', '0.2.0');
     dir = await mkdtemp(path.join(tmpdir(), 'clowdy-android-release-test-'));
     uploads = [];
     github.deleteAsset.mockResolvedValue(undefined);
@@ -43,26 +46,18 @@ beforeEach(async () => {
     });
 });
 
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+});
 
 it('publishes the APK before advertising it on the mobile release', async () => {
     await writeFile(path.join(dir, apkName), 'abc');
-    await publishAndroidRelease(dir, '0.1.47', 47, 'commit-at-build');
+    await publishAndroidRelease(dir, '0.1.47', 47, revision);
 
     expect(uploads).toEqual([
         { tag: 'mobile', name: apkName, contents: 'abc', replace: false },
         { tag: 'mobile', name: manifest, contents: metadata, replace: true },
-    ]);
-});
-
-it('publishes the Nightly APK and its metadata to the separate Nightly release', async () => {
-    await writeFile(path.join(dir, apkName), 'abc');
-
-    await publishAndroidRelease(dir, '0.1.47', 47, revision, 'nightly');
-
-    expect(uploads).toEqual([
-        { tag: 'mobile-nightly', name: apkName, contents: 'abc', replace: false },
-        { tag: 'mobile-nightly', name: manifest, contents: { ...metadata, revision }, replace: true },
     ]);
 });
 
@@ -80,16 +75,16 @@ it('does not republish a version older than the Android update already announced
     expect({ removed: github.deleteAsset.mock.calls, uploads }).toEqual({ removed: [], uploads: [] });
 });
 
-it('announces an already uploaded Nightly APK without attributing it to the current source', async () => {
+it('records the approved source when completing an already uploaded APK', async () => {
     github.releaseAssetDetails.mockResolvedValue([uploaded(apkName)]);
     github.downloadAssetTo.mockImplementation(async (_tag: string, name: string, staging: string) => {
         await writeFile(path.join(staging, name), 'abc');
     });
     await writeFile(path.join(dir, apkName), 'rebuilt');
 
-    await publishAndroidRelease(dir, '0.1.47', 47, revision, 'nightly');
+    await publishAndroidRelease(dir, '0.1.47', 47, revision);
 
-    expect(uploads).toEqual([{ tag: 'mobile-nightly', name: manifest, contents: metadata, replace: true }]);
+    expect(uploads).toEqual([{ tag: 'mobile', name: manifest, contents: metadata, replace: true }]);
 });
 
 it('retries failed uploads that left empty GitHub starter assets', async () => {
@@ -99,7 +94,7 @@ it('retries failed uploads that left empty GitHub starter assets', async () => {
     ]);
     await writeFile(path.join(dir, apkName), 'abc');
 
-    await publishAndroidRelease(dir, '0.1.47', 47, 'commit-at-build');
+    await publishAndroidRelease(dir, '0.1.47', 47, revision);
 
     expect({ removed: github.deleteAsset.mock.calls, uploads }).toEqual({
         removed: [
@@ -113,10 +108,8 @@ it('retries failed uploads that left empty GitHub starter assets', async () => {
     });
 });
 
-it.each([
-    ['stable', 'mobile'],
-    ['nightly', 'mobile-nightly'],
-] as const)('keeps the two announced APKs in %s', async (channel, tag) => {
+it('keeps the two announced APKs in the unified mobile release', async () => {
+    const tag = 'mobile';
     github.releaseAssetDetails.mockResolvedValue([
         uploaded('Clowdy-0.1.40-android.apk'),
         uploaded('Clowdy-0.1.44-android.apk'),
@@ -132,7 +125,7 @@ it.each([
     github.downloadAsset.mockResolvedValue(JSON.stringify({ version: '0.1.44', versionCode: 44 }));
     await writeFile(path.join(dir, apkName), 'abc');
 
-    await publishAndroidRelease(dir, '0.1.47', 47, revision, channel);
+    await publishAndroidRelease(dir, '0.1.47', 47, revision);
 
     expect(github.deleteAsset.mock.calls).toEqual([
         [tag, 'Clowdy-0.1.46-android.apk'],

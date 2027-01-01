@@ -92,10 +92,19 @@ export const SourceControl = observer(function SourceControl({
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, prStale);
     const openRequest = latestBranchPullRequest(rows.filter(row => row.state === 'open' || row.state === 'draft'));
     const { items: linked, unlink } = useChatPullRequests({ projectId, chatId, refreshKey: generation });
-    const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url));
-    const followed = new Set(
-        useCiRuns(projectId, chatId).flatMap(({ kind, url }) => (kind === 'checks' ? pullRequestKey(url) : []))
+    const ciRuns = useCiRuns(projectId, chatId);
+    const ciByPrKey = new Map(
+        ciRuns.filter(run => run.kind === 'checks').map(run => [pullRequestKey(run.url), run] as const)
     );
+    const matchedCiIds = new Set<string>();
+    const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url)).map(row => {
+        const ciRun = ciByPrKey.get(pullRequestKey(row.url));
+        if (!ciRun) return row;
+        matchedCiIds.add(ciRun.id);
+        return { ...row, ciRun };
+    });
+    const standaloneCiRuns = ciRuns.filter(run => !matchedCiIds.has(run.id));
+    const followed = new Set(ciByPrKey.keys());
     const gitlab =
         facts?.provider === 'gitlab' || history?.value?.provider === 'gitlab' ? ('gitlab' as const) : undefined;
     const controls = useSourceControlRepository(projectId, place, facts, git, gitlab);
@@ -108,7 +117,7 @@ export const SourceControl = observer(function SourceControl({
         (!git?.gone &&
             (status?.isRepository === true || createRepositoryButton(status, workspaceId, false) !== undefined));
 
-    if (!showStatus && !hasAccessAction && !fallback && !displayRows.length) return null;
+    if (!showStatus && !hasAccessAction && !fallback && !displayRows.length && !standaloneCiRuns.length) return null;
 
     const words = forgeWords(gitlab);
     const reading = history && history.value === undefined && history.error === undefined;
@@ -150,7 +159,9 @@ export const SourceControl = observer(function SourceControl({
             <BranchPullRequestList
                 key={JSON.stringify([projectId, folder.id, workspaceId, historyBranch])}
                 projectId={projectId}
+                chatId={chatId}
                 rows={displayRows}
+                ciRuns={standaloneCiRuns}
                 isFollowed={row => followed.has(pullRequestKey(row.url))}
                 provider={gitlab}
                 onOpen={onPullRequestOpen}

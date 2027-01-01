@@ -77,12 +77,21 @@ CREATE TABLE IF NOT EXISTS "space_folder_addresses" (
 );
 `;
 
+const POSTGRES_ORGANIZATION_SERVICE_USERS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "organization_service_users" (
+    "teamId" TEXT COLLATE "C" NOT NULL REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "serviceKind" TEXT COLLATE "C" NOT NULL CHECK("serviceKind" IN ('automations')),
+    "userId" TEXT COLLATE "C" NOT NULL UNIQUE REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    PRIMARY KEY("teamId", "serviceKind")
+);
+`;
+
 const POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS "organization_resource_access" (
     "teamId" TEXT COLLATE "C" NOT NULL REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
     "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine','mcp')),
     "resourceId" TEXT COLLATE "C" NOT NULL,
-    "mode" TEXT COLLATE "C" NOT NULL CHECK("mode" IN ('owner','admins','all','selected')),
+    "mode" TEXT COLLATE "C" NOT NULL CHECK("mode" IN ('automations','all','members','selected')),
     "updatedAt" BIGINT NOT NULL,
     PRIMARY KEY("teamId", "resourceType", "resourceId")
 );
@@ -103,6 +112,41 @@ CREATE TABLE IF NOT EXISTS "organization_resource_epochs" (
     "epoch" BIGINT NOT NULL,
     PRIMARY KEY("teamId", "resourceType", "resourceId")
 );
+`;
+
+const POSTGRES_UPGRADE_RESOURCE_ACCESS_TO_V52 = `
+DO $$
+DECLARE
+    rec RECORD;
+BEGIN
+    FOR rec IN
+        SELECT conrelid::regclass AS tbl, conname
+        FROM pg_constraint
+        WHERE contype = 'c'
+          AND conrelid = 'public.organization_resource_access'::regclass
+          AND pg_get_constraintdef(oid) LIKE '%mode%'
+    LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', rec.tbl, rec.conname);
+    END LOOP;
+END $$;
+INSERT INTO "organization_resource_members" ("teamId", "resourceType", "resourceId", "userId")
+SELECT a."teamId", a."resourceType", a."resourceId", m."userId"
+FROM "organization_resource_access" a
+JOIN "memberships" m ON m."teamId" = a."teamId" AND m.role = 'admin'
+JOIN "users" u ON u.id = m."userId" AND u."disabledAt" IS NULL
+WHERE a."mode" = 'admins'
+  AND NOT EXISTS (SELECT 1 FROM "organization_service_users" osu WHERE osu."userId" = m."userId")
+ON CONFLICT ("teamId", "resourceType", "resourceId", "userId") DO NOTHING;
+UPDATE "organization_resource_access"
+SET "mode" = CASE
+    WHEN "mode" = 'owner' AND "resourceType" = 'machine' THEN 'automations'
+    WHEN "mode" IN ('owner', 'admins') THEN 'selected'
+    ELSE "mode"
+END
+WHERE "mode" IN ('owner', 'admins');
+ALTER TABLE "organization_resource_access"
+    ADD CONSTRAINT "organization_resource_access_mode_check"
+    CHECK("mode" IN ('automations','all','members','selected'));
 `;
 
 const POSTGRES_UPGRADE_RESOURCE_ACCESS_TO_V45 = `
@@ -1019,6 +1063,7 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_TASK_EVENTS_SCHEMA);
     await sql.unsafe(TASK_INDEX_SCHEMA);
     await sql.unsafe(POSTGRES_FOLDER_ADDRESSES_SCHEMA);
+    await sql.unsafe(POSTGRES_ORGANIZATION_SERVICE_USERS_SCHEMA);
     await sql.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
     await sql.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
     await sql.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
@@ -1030,9 +1075,9 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_WEB_PUSH_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (51)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (52)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1280,7 +1325,37 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=51;`);
                 current = '51';
             }
-            if (current !== '51') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '51') {
+                await tx.unsafe(POSTGRES_ORGANIZATION_SERVICE_USERS_SCHEMA);
+                const missingTeams = await tx<{ id: string }[]>`
+                    SELECT t.id
+                    FROM "teams" t
+                    WHERE NOT EXISTS (SELECT 1 FROM "personal_organizations" p WHERE p."teamId" = t.id)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM "organization_service_users" osu
+                          WHERE osu."teamId" = t.id AND osu."serviceKind" = 'automations'
+                      )
+                    ORDER BY t.id
+                `;
+                for (const { id: teamId } of missingTeams) {
+                    const userId = randomUUID();
+                    await tx`INSERT INTO "users" (id, name) VALUES (${userId}, 'Automations')`;
+                    await tx`
+                        INSERT INTO "organization_service_users" ("teamId", "serviceKind", "userId")
+                        VALUES (${teamId}, 'automations', ${userId})
+                    `;
+                    await tx`
+                        INSERT INTO "memberships" ("teamId", "userId", role, "spaceAccess")
+                        VALUES (${teamId}, ${userId}, 'member', 'all')
+                    `;
+                }
+                await tx.unsafe(POSTGRES_UPGRADE_RESOURCE_ACCESS_TO_V52);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52));
+                    UPDATE "clowdy_postgres_schema" SET "version"=52;`);
+                current = '52';
+            }
+            if (current !== '52') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

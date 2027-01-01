@@ -68,3 +68,46 @@ export const MCP_SCHEMA = `
     );
     CREATE INDEX IF NOT EXISTS user_mcp_preferences_server ON user_mcp_preferences(serverId);
 `;
+
+/**
+ * v52: per-organization non-human service users (such as `automations`), linked to real rows in `users` and `memberships`.
+ */
+export const ORGANIZATION_SERVICE_USERS_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS organization_service_users (
+        teamId TEXT NOT NULL REFERENCES teams(id),
+        serviceKind TEXT NOT NULL CHECK(serviceKind IN ('automations')),
+        userId TEXT NOT NULL UNIQUE REFERENCES users(id),
+        PRIMARY KEY(teamId, serviceKind)
+    );
+`;
+
+/**
+ * v52: generic organization-level resource access policies (`automations`, `all`, `members`, `selected`).
+ */
+export const ORGANIZATION_RESOURCE_ACCESS_V52_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS organization_resource_access (
+        teamId TEXT NOT NULL REFERENCES teams(id),
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+        resourceId TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK(mode IN ('automations','all','members','selected')),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_access_resource ON organization_resource_access(resourceType, resourceId);
+    CREATE TABLE IF NOT EXISTS organization_resource_members (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+        resourceId TEXT NOT NULL,
+        userId TEXT NOT NULL REFERENCES users(id),
+        PRIMARY KEY(teamId, resourceType, resourceId, userId),
+        FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_members_user ON organization_resource_members(teamId, userId);
+    CREATE TABLE IF NOT EXISTS organization_resource_epochs (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+        resourceId TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+`;

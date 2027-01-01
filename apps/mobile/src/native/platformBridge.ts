@@ -6,7 +6,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Network } from '@capacitor/network';
-import { Share } from '@capacitor/share';
+import { Share, type ShareOptions } from '@capacitor/share';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { parseEnrolledDaemonId } from '@clowdy/app/bridge/daemons';
@@ -15,6 +15,8 @@ import {
     getMobilePlatformHooks,
     registerMobilePlatformHooks,
 } from '@clowdy/app/platform/mobileHooks';
+import { accountPreferences } from '@clowdy/app/stores/accountPreferences';
+import { devicePreferences } from '@clowdy/app/stores/devicePreferences';
 import { onSystemBarThemeChange } from '@clowdy/app/theme';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
@@ -24,7 +26,9 @@ import { androidUpdates } from './androidUpdates';
 import { bytesToBase64 } from './base64';
 import { ClowdyNative, isNativeMobile } from './clowdyNative';
 import { mobileBackends } from './mobileBackends';
-import { MobilePushController } from './mobilePush';
+import { mobileOta } from './mobileOta';
+import { isSshApproval, MobilePushController } from './mobilePush';
+import { mobileSshKeys } from './mobileSshKeys';
 
 import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
 import type { RootStore } from '@clowdy/app/stores';
@@ -35,7 +39,18 @@ let activeRoot: RootStore | undefined;
 let pushController: MobilePushController | undefined;
 const appActiveState = observable.box(true);
 let notificationId = Math.floor(Date.now() % 2_000_000_000);
-let nextAndroidUpdateCheck = 0;
+const nextUpdateCheck = { app: 0, web: 0 };
+
+/** False when the user dismissed the sheet. */
+async function share(options: ShareOptions): Promise<boolean> {
+    try {
+        await Share.share(options);
+        return true;
+    } catch (error) {
+        if (/cancel(?:ed|led)?|dismiss/i.test(error instanceof Error ? error.message : String(error))) return false;
+        throw error;
+    }
+}
 
 function dispatchNotificationTarget(target: NotificationTarget): void {
     if (!notificationListeners.size) pendingNotification = target;
@@ -54,7 +69,8 @@ export function onNotificationClick(listener: (target: NotificationTarget) => vo
 
 export function attachMobileRoot(root: RootStore): () => void {
     activeRoot = root;
-    checkAndroidUpdate();
+    checkForUpdates();
+    const stopChannel = followAccountChannel();
     const stopChatWatch = pushController
         ? reaction(
               () => {
@@ -79,18 +95,44 @@ export function attachMobileRoot(root: RootStore): () => void {
         : undefined;
     return () => {
         stopChatWatch?.();
+        stopChannel?.();
         if (activeRoot === root) activeRoot = undefined;
     };
 }
 
-function checkAndroidUpdate() {
-    const updates = getMobilePlatformHooks().appUpdates;
-    if (!activeRoot || !updates || Date.now() < nextAndroidUpdateCheck) return;
+/** Follows the release channel that another device of the account chose. It only reads the account, so a choice made here does not come back. */
+function followAccountChannel(): (() => void) | undefined {
+    const { webOta } = getMobilePlatformHooks();
+    if (!webOta) return undefined;
 
-    nextAndroidUpdateCheck = Date.now() + 6 * 60 * 60 * 1000;
+    return reaction(
+        () =>
+            webOta.canSelectDev &&
+            devicePreferences.isShared &&
+            // A choice the account did not take stays on the device that made it.
+            !accountPreferences.isHeld('devices-release-channel')
+                ? devicePreferences.values.releaseChannel
+                : undefined,
+        channel => {
+            if (channel && channel !== webOta.channel) void webOta.setChannel(channel).catch(() => undefined);
+        },
+        { fireImmediately: true }
+    );
+}
+
+function checkForUpdates() {
+    const { appUpdates, webOta } = getMobilePlatformHooks();
+    checkQuietly('app', appUpdates);
+    checkQuietly('web', webOta);
+}
+
+function checkQuietly(kind: keyof typeof nextUpdateCheck, updates: { check(): Promise<unknown> } | undefined) {
+    if (!activeRoot || !updates || Date.now() < nextUpdateCheck[kind]) return;
+
+    nextUpdateCheck[kind] = Date.now() + 6 * 60 * 60 * 1000;
     void updates.check().catch(() => {
         // A foreground check is quiet offline. A later resume can retry sooner after a failed request.
-        nextAndroidUpdateCheck = Date.now() + 5 * 60 * 1000;
+        nextUpdateCheck[kind] = Date.now() + 5 * 60 * 1000;
     });
 }
 
@@ -139,6 +181,12 @@ export function installPlatformBridge(): () => void {
         ? new MobilePushController({
               platform: android ? 'android' : 'ios',
               onTap: dispatchNotificationTarget,
+              onSshApprovalTap: machineId => mobileSshKeys.wake(machineId),
+              // In the background the phone stays away: a channel nobody sees would hold the request back.
+              onSshApprovalReceived: machineId => {
+                  if (appActiveState.get()) mobileSshKeys.wake(machineId);
+              },
+              onActiveChange: () => mobileSshKeys.pushChanged(),
           })
         : undefined;
     pushController = push;
@@ -160,10 +208,12 @@ export function installPlatformBridge(): () => void {
         );
     }
     if (push) stops.push(push.start());
+    if (native) stops.push(mobileSshKeys.start({ isPushActive: daemonId => push?.pushStateForDaemon(daemonId) }));
     stops.push(
         registerMobilePlatformHooks({
             previewFramePath: '/preview-frame.html',
             ...(android && { appUpdates: androidUpdates }),
+            ...(native && { webOta: mobileOta }),
             ...(native && {
                 getAppVersion: async () => (await App.getInfo()).version,
                 openExternalUrl: async (url: string) => {
@@ -191,15 +241,10 @@ export function installPlatformBridge(): () => void {
                         data: bytesToBase64(file.bytes),
                         recursive: true,
                     });
-                    try {
-                        await Share.share({ title: file.name, url: result.uri });
-                        return true;
-                    } catch (error) {
-                        if (/cancel(?:ed|led)?|dismiss/i.test(error instanceof Error ? error.message : String(error)))
-                            return false;
-                        throw error;
-                    }
+                    return share({ title: file.name, url: result.uri });
                 },
+                shareText: ({ text, title }: { text: string; title?: string }) =>
+                    share({ text, ...(title && { title }) }),
                 notifications: {
                     getPermission: async () => (await LocalNotifications.checkPermissions()).display,
                     requestPermission: async () => {
@@ -269,10 +314,11 @@ export function installPlatformBridge(): () => void {
         listen(
             App.addListener('appStateChange', ({ isActive }) => {
                 runInAction(() => appActiveState.set(isActive));
+                mobileSshKeys.setActive(isActive);
                 if (isActive) {
                     activeRoot?.wake('resume');
                     mobileBackends.wakeSignInPoll();
-                    checkAndroidUpdate();
+                    checkForUpdates();
                     void push?.onResume();
                 }
             })
@@ -282,6 +328,7 @@ export function installPlatformBridge(): () => void {
             Network.addListener('networkStatusChange', ({ connected }) => {
                 if (connected) {
                     activeRoot?.wake('online');
+                    mobileSshKeys.wake();
                     mobileBackends.wakeSignInPoll();
                     void push?.onResume();
                 }
@@ -301,7 +348,14 @@ export function installPlatformBridge(): () => void {
                 if (actionId !== 'tap') return;
                 const extra: unknown = notification.extra;
                 if (!extra || typeof extra !== 'object') return;
-                const target = extra as Partial<NotificationTarget>;
+                const target = extra as Partial<NotificationTarget> & { machineId?: unknown };
+                if (isSshApproval({ ...target })) {
+                    const daemon = typeof target.daemonId === 'string' ? parseEnrolledDaemonId(target.daemonId) : null;
+                    mobileSshKeys.wake(
+                        typeof target.machineId === 'string' && target.machineId ? target.machineId : daemon?.machineId
+                    );
+                    return;
+                }
                 if (typeof target.projectId !== 'string' || typeof target.chatId !== 'string') return;
                 const valid = {
                     projectId: target.projectId,

@@ -7,6 +7,7 @@ import { BackendResourceAccess } from '../resourceAccess';
 import { recordAuditEvent } from './audit';
 import { assertTeamAdminPrincipal } from './credentials';
 import { revokeSpaceAccess } from './revocation';
+import { ensureOrganizationAutomationsUser, findServiceUserKind } from './serviceUsers';
 import { isActiveUser, requireUserRow } from './users';
 
 import type {
@@ -84,6 +85,7 @@ export async function createTeamOrganization(
     const team = { id: crypto.randomUUID(), name: nameOf(name) };
     await tx.execute('INSERT INTO teams VALUES ($1,$2)', [team.id, team.name]);
     await allocateOrganizationRoute(tx, team.id);
+    await ensureOrganizationAutomationsUser(tx, team.id);
     await recordAuditEvent(tx, actor, 'organization.created', team.id, null, { name: team.name });
     if (adminUserId !== undefined)
         await setTeamMembership(tx, access, backendId, actor, team.id, adminUserId, { role: 'admin' });
@@ -124,6 +126,7 @@ export async function createClientOrganization(
     const team = { id: crypto.randomUUID(), name: display };
     await tx.execute('INSERT INTO teams VALUES ($1,$2)', [team.id, team.name]);
     await allocateOrganizationRoute(tx, team.id);
+    await ensureOrganizationAutomationsUser(tx, team.id);
     await tx.execute('INSERT INTO organization_creators VALUES ($1,$2,$3)', [team.id, userId, Date.now()]);
     await recordAuditEvent(tx, { kind: 'client', backendId, userId }, 'organization.created', team.id, null, {
         name: team.name,
@@ -206,6 +209,8 @@ export async function setTeamMembership(
         });
     // Check the scoped target first: Organization administrators cannot probe unrelated account IDs.
     await requireUserRow(tx, userId);
+    if (await findServiceUserKind(tx, userId))
+        throw new BackendError('invalid', 'Service accounts cannot be changed or removed');
     if (!current && change === null) return;
     const before = await access.spaceIdsIn(tx, teamId, userId);
     const losesAdmin = current?.role === 'admin' && change?.role !== 'admin';
@@ -226,7 +231,6 @@ export async function setTeamMembership(
         await tx.execute('DELETE FROM memberships WHERE "teamId"=$1 AND "userId"=$2', [teamId, userId]);
         await recordAuditEvent(tx, actor, 'membership.removed', teamId, userId, { role: current!.role });
     } else {
-        if (losesAdmin) await resourceAccess.bumpTeamAdminModeEpochs(tx, teamId);
         const spaceAccess = change.role === 'admin' ? 'all' : (change.spaceAccess ?? current?.spaceAccess ?? 'all');
         await tx.execute(
             'INSERT INTO memberships ("teamId", "userId", role, "spaceAccess") VALUES ($1,$2,$3,$4) ON CONFLICT("teamId","userId") DO UPDATE SET role=excluded.role, "spaceAccess"=excluded."spaceAccess"',
@@ -305,7 +309,11 @@ export async function listMemberships(
     return (
         await queryAll<BackendMembership>(
             tx,
-            'SELECT "teamId", "userId", role, "spaceAccess" FROM memberships WHERE "teamId"=$1 ORDER BY "userId"',
+            `SELECT "teamId", "userId", role, "spaceAccess"
+             FROM memberships
+             WHERE "teamId"=$1
+               AND NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu."userId"=memberships."userId")
+             ORDER BY "userId"`,
             [teamId]
         )
     ).map(membership =>

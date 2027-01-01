@@ -53,6 +53,7 @@ function saveAutopilotProfiles(store: Store, profiles: Partial<AutopilotLevelPro
 const handlers: Handlers = {
     'settings.setWorkflowConcurrency': ({ store }, { value }) => ({ value: writeWorkflowConcurrency(store.db, value) }),
     'settings.setThreadLimit': ({ store }, { key, value }) => ({ value: writeThreadLimit(store.db, key, value) }),
+    'settings.setRunConcurrency': ({ runs }, { key, value }) => ({ value: runs.setRunConcurrency(key, value) }),
     'settings.setDelegation': ({ store }, { settings }) => ({ settings: writeDelegation(store.db, settings) }),
     'settings.setBranchPrefix': ({ store }, { prefix }) => ({ prefix: writeBranchPrefix(store.db, prefix) }),
     'settings.setMemory': ({ store }, { enabled, personalBackendId }) => ({

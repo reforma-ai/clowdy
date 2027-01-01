@@ -286,7 +286,7 @@ describe('workspace route boundary', () => {
         '/v1/projects/prj_1/fs/move?folderId=fld_1',
         '/v1/projects/prj_1/fs/search?folderId=fld_1',
         '/v1/projects/prj%201/fs/list?folderId=fld_1',
-        '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~',
+        '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx',
     ])('refuses a file target outside the finite policy %s', target => {
         expect(classifyBackendWorkspaceRoute('GET', target, 'http')).toBeNull();
         expect(classifyBackendWorkspaceRoute('GET', target, 'sse')).toBeNull();
@@ -337,6 +337,9 @@ describe('standard project operations', () => {
         ['POST', '/v1/projects/prj_1/fs/delete', 'fs-delete'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=src/a.ts', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=', 'path-resolve'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~', 'path-resolve'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2FClowdy%2Fkey.p12', 'path-resolve'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%2Ftmp%2Freport.pdf', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/path/image?folderId=fld_1&path=docs/a.png', 'path-image'],
         ['GET', '/v1/projects/prj_1/path/image?folderId=fld_1&path=%2Ftmp%2Fshot.png', 'path-image'],
         ['GET', '/v1/projects/prj_1/snapshot', 'project-snapshot'],
@@ -400,19 +403,38 @@ describe('standard project operations', () => {
     });
 
     test.each([
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=~%2FClowdy%2Fkey.p12', 'path-file'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=%2Ftmp%2Freport.pdf', 'path-file'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=docs%2Fa.txt', 'path-file'],
+    ])('classifies owner-only %s %s', (method, target, operation) => {
+        expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
+            operation,
+            transport: 'http',
+            method,
+            target,
+            ownerOnly: true,
+        });
+    });
+
+    test.each([
         ['GET', '/v1/projects/prj_1/fs/search'],
         ['POST', '/v1/projects/prj_1/fs/search?folderId=fld_1'],
         ['PUT', '/v1/projects/prj_1/fs/move'],
         ['POST', '/v1/projects/prj_1/fs/find?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/fs/find?query=a'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1'],
-        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%2Fetc%2Fpasswd'],
-        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F.ssh'],
-        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=C%3A%5CWindows'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%2Ftmp%2F..%2Fetc%2Fpasswd'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F..%2Fetc%2Fpasswd'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%5C..%5CUsers%5Cvictim%5C.ssh%5Cid_ed25519'],
-        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%5C.ssh'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%5C%5Cattacker.example%5Cshare%5Cfile'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%2F%2Fattacker.example%2Fshare%2Ffile'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=..%2Fsecret.txt'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=%2Ftmp%2F..%2Fetc%2Fpasswd'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=~%2F..%2Fsecret'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=%2F%2Fattacker%2Fshare%2Fx.txt'],
+        ['GET', '/v1/projects/prj_1/path/file?folderId=fld_1&path=%5C%5Cattacker%5Cshare%5Cx.txt'],
         ['GET', '/v1/projects/prj_1/path/image?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/path/image?folderId=fld_1&path=..%2Fsecret.png'],
         ['GET', '/v1/projects/prj_1/path/image?folderId=fld_1&path=%2Ftmp%2F..%2Fetc%2Fpasswd'],
@@ -604,6 +626,7 @@ describe('ordinary workspace command admission', () => {
             { requestId: 'set-delegation', type: 'settings.setDelegation', settings: { preferParentProvider: true } },
             { requestId: 'set-workflow-c', type: 'settings.setWorkflowConcurrency', value: 4 },
             { requestId: 'set-thread-lim', type: 'settings.setThreadLimit', key: 'maxThreadDepth', value: 4 },
+            { requestId: 'set-run-lim', type: 'settings.setRunConcurrency', key: 'maxRuns', value: 12 },
             { requestId: 'set-branch-pfx', type: 'settings.setBranchPrefix', prefix: 'dev' },
             { requestId: 'set-memory-val', type: 'settings.setMemory', enabled: true },
             { requestId: 'set-wt-start-1', type: 'settings.setWorktreeStart', value: 'base' },
@@ -668,7 +691,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(8);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(10);
+        expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true })).toBe(2);

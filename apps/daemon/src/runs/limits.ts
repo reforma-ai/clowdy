@@ -70,8 +70,8 @@ export function formatMoment(at: number, now: number): string {
 }
 
 interface EngineState {
-    /** The cap after transient failures: one lower for each, one back up for each quiet period. */
-    cap: number;
+    /** The reduction from the configured cap, so a settings change retains the backoff. */
+    reduction: number;
     /** From when quiet time counts towards the next step back up. */
     capSince: number;
     /** The cap is halved until this time. */
@@ -96,7 +96,7 @@ export interface LimitOptions {
 
 /**
  * How many runs each engine may have in `running` right now, and whether it may start any. Subscription signals
- * lower the base cap (`engineCaps` in the config) for a while, or stop the engine until its quota resets.
+ * lower the configured cap for a while, or stop the engine until its quota resets.
  */
 export class EngineLimits {
     readonly changes = new Set<(engine: EngineId) => void>();
@@ -154,6 +154,7 @@ export class EngineLimits {
     private random: () => number;
     private jitterMs: number;
     private defaultCap: number;
+    private providerCap?: number;
 
     constructor(
         private caps: Record<EngineId, number>,
@@ -170,9 +171,13 @@ export class EngineLimits {
         }
     }
 
+    setProviderCap(value: number | undefined): void {
+        this.providerCap = value;
+    }
+
     /** The cap an engine has when nothing lowers it. */
     private baseCap(engine: EngineId): number {
-        return this.caps[engine] ?? this.defaultCap;
+        return this.providerCap ?? this.caps[engine] ?? this.defaultCap;
     }
 
     now(): number {
@@ -185,7 +190,7 @@ export class EngineLimits {
         const base = this.baseCap(engine);
         const halved = state.halvedUntil > this.now() ? Math.floor(base / 2) : base;
 
-        return Math.max(1, Math.min(state.cap, halved));
+        return Math.max(1, Math.min(base - state.reduction, halved));
     }
 
     /** When the engine accepts work again, or `undefined` when it is not paused. */
@@ -230,7 +235,7 @@ export class EngineLimits {
     transientFailure(engine: EngineId): void {
         const state = this.current(engine);
 
-        state.cap = Math.max(1, state.cap - 1);
+        if (state.reduction < this.baseCap(engine) - 1) state.reduction++;
         state.capSince = this.now();
     }
 
@@ -244,7 +249,7 @@ export class EngineLimits {
             for (const at of [
                 state.halvedUntil,
                 state.pausedUntil,
-                state.cap < this.baseCap(engine) ? state.capSince + QUIET_MS : 0,
+                state.reduction > 0 ? state.capSince + QUIET_MS : 0,
             ]) {
                 if (at > this.now()) {
                     times.push(at);
@@ -282,7 +287,7 @@ export class EngineLimits {
         let state = this.states.get(engine);
 
         if (!state) {
-            state = { cap: this.baseCap(engine), capSince: this.now(), halvedUntil: 0, pausedUntil: 0 };
+            state = { reduction: 0, capSince: this.now(), halvedUntil: 0, pausedUntil: 0 };
             this.states.set(engine, state);
         }
 
@@ -295,7 +300,7 @@ export class EngineLimits {
         const steps = Math.floor((this.now() - state.capSince) / QUIET_MS);
 
         if (steps > 0) {
-            state.cap = Math.min(this.baseCap(engine), state.cap + steps);
+            state.reduction = Math.max(0, state.reduction - steps);
             state.capSince += steps * QUIET_MS;
         }
 

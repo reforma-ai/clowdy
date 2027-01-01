@@ -1,13 +1,26 @@
 @reference '@clowdy/styles/rulesets';
 
-.row {
-    /* A consistent height for the two-line rows. */
-    --clowdy-listbox-item-height: var(--spacing-48);
-    /* The title and the line under it. The logo and the button at the end stand on their middle, whatever follows. */
-    --pull-request-copy-height: calc(var(--leading-sm) + var(--spacing-xxs) + var(--leading-xs));
+.card {
     min-width: 0;
     border: 1px solid var(--color-surface-border);
-    padding-block: var(--spacing-md);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    overflow: hidden;
+}
+
+.headList {
+    --clowdy-listbox-gap: 0;
+    --clowdy-listbox-item-radius: 0;
+    --clowdy-listbox-item-height: var(--spacing-48);
+    --clowdy-listbox-item-padding-inline: var(--spacing-10);
+    --clowdy-listbox-item-end-inset: var(--spacing-6);
+}
+
+.row {
+    /* The title and the line under it. The logo and the button at the end stand on their middle. */
+    --pull-request-copy-height: calc(var(--leading-sm) + var(--spacing-xxs) + var(--leading-xs));
+    min-width: 0;
+    padding-block: var(--spacing-8);
 }
 
 .logo {
@@ -15,13 +28,15 @@
     margin-top: calc((var(--pull-request-copy-height) - var(--spacing-14)) / 2);
 }
 
+.workflowIcon {
+    color: var(--color-secondary-muted-text);
+}
+
 .copy {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xxs);
     min-width: 0;
-    /* The bars reach past it. */
-    overflow: visible;
 }
 
 .metadata {
@@ -63,40 +78,6 @@
     flex-shrink: 0;
 }
 
-/* Its plate shows on hover and reaches past the bars, which keep to the column of the words. */
-.checks {
-    align-self: stretch;
-    margin: 0 calc(-1 * var(--spacing-xs)) calc(-1 * var(--spacing-2));
-}
-
-/* The button at the end stands by the words above: the bars go on under it to the inset of the row. */
-.copy[data-beside-control] .checks {
-    margin-inline-end: calc(-1 * (var(--spacing-10) + var(--spacing-24) + var(--spacing-xs)));
-}
-
-.checksButton {
-    flex: 1;
-    height: var(--spacing-16);
-    min-width: 0;
-    /* The button has a border of 1px. */
-    padding-inline: calc(var(--spacing-xs) - 1px);
-    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-}
-
-/* The bars are thin, so a press counts from the words above to the edge of the row. */
-.checksButton::after {
-    content: '';
-    position: absolute;
-    inset: calc(-1 * var(--spacing-2)) 0 calc(-1 * var(--spacing-6));
-}
-
-.checksContent,
-.bars {
-    flex: 1;
-    min-width: 0;
-}
-
 .controls {
     height: var(--pull-request-copy-height);
 }
@@ -113,4 +94,81 @@
         opacity: 1;
         pointer-events: auto;
     }
+}
+
+/* Full-bleed CI footer strip inside the card, clipped by the card's squircle. */
+.checksFooter {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-8);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: var(--spacing-6) var(--spacing-10);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    outline: none;
+    transition: background-color var(--transition-duration-fast) ease-out;
+}
+
+.checksFooter:hover {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.checksFooter:focus-visible {
+    @ruleset focus-ring;
+
+    outline-offset: calc(-1 * var(--spacing-4));
+}
+
+.bars {
+    flex: 1;
+    min-width: 0;
+}
+
+.checksSummary {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.chevron {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+    transition: transform var(--transition-duration-fast) ease-out;
+}
+
+.chevron[data-expanded] {
+    transform: rotate(180deg);
+}
+
+.detailsPanel {
+    /* Align the job icons inside CiRunDetails (4px list padding + 6px item padding = 10px) with the card header and bars. */
+    --clowdy-listbox-item-padding-inline: var(--spacing-6);
+
+    border-top: 1px solid var(--color-surface-border);
+    padding-top: var(--spacing-xxs);
+}
+
+.cause {
+    display: block;
+    padding: var(--spacing-xs) var(--spacing-10) var(--spacing-xxs);
+}
+
+.note {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-sm) var(--spacing-10);
+}
+
+.spinner {
+    flex-shrink: 0;
+    width: var(--spacing-12);
+    height: var(--spacing-12);
+    color: var(--color-secondary-muted-text);
 }

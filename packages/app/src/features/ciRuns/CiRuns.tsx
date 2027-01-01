@@ -94,7 +94,7 @@ export const CiRuns = observer(function CiRuns({
     return (
         // Keep the CI card clear of the composer banners' adjacent-banner layout.
         <div>
-            <ComposerBanner className={styles.card}>
+            <ComposerBanner bannerBlock="ci" className={styles.card}>
                 {runs.map(ci => (
                     <CiRunRow
                         key={ci.id}

@@ -82,6 +82,9 @@ export interface BackendExecutionRef extends BackendScope {
     chatId: string;
     runId?: string;
 }
+/** Built-in non-human service account kinds provisioned per Organization. */
+export const BACKEND_SERVICE_USER_KINDS = ['automations'] as const;
+export type BackendServiceUserKind = (typeof BACKEND_SERVICE_USER_KINDS)[number];
 export interface BackendUser {
     id: BackendUserId;
     name: string;
@@ -90,6 +93,8 @@ export interface BackendUser {
     avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
     disabled?: boolean;
+    /** Present on built-in non-human organization service accounts. */
+    serviceKind?: BackendServiceUserKind;
 }
 /** An Organization (stored as a team; the ID is stable). */
 export interface BackendTeam {
@@ -230,8 +235,14 @@ export interface BackendMachineCapabilities {
 /** Organization-level resource kinds supported by generic resource access control. */
 export const BACKEND_ORGANIZATION_RESOURCE_TYPES = ['machine', 'mcp'] as const;
 export type BackendOrganizationResourceType = (typeof BACKEND_ORGANIZATION_RESOURCE_TYPES)[number];
-/** Usage access modes for a resource attached to an Organization (`owner`, `admins`, `all`, or `selected`). */
-export const BACKEND_RESOURCE_ACCESS_MODES = ['owner', 'admins', 'all', 'selected'] as const;
+/**
+ * Usage access modes for a resource attached to an Organization:
+ * - `automations`: only the organization's Automations service user (plus the owner for machines)
+ * - `all`: every active member of the organization, including the Automations service user
+ * - `members`: every active human member of the organization, excluding service users (machines only)
+ * - `selected`: only explicitly selected `userIds` (plus the owner for machines)
+ */
+export const BACKEND_RESOURCE_ACCESS_MODES = ['automations', 'all', 'members', 'selected'] as const;
 export type BackendResourceAccessMode = (typeof BACKEND_RESOURCE_ACCESS_MODES)[number];
 export interface BackendResourceAccess {
     teamId: BackendTeamId;
@@ -378,7 +389,7 @@ export type BackendWorkerMessage =
     | { type: 'result'; id: string; ok: false; error: string }
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
     | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] }
-    /** Only while `push-state` is active. Sent once and not kept: a push that is late is worth nothing. */
+    /** Only while `push-state` is active, except `ssh-approval`, which chat notification choices do not govern. Sent once and not kept: a push that is late is worth nothing. */
     | { type: 'push'; id: string; event: BackendPushEvent }
     /** Transient routing metadata only. Older backends ignore these envelopes. */
     | { type: 'push-remove'; id: string; event: BackendPushRemoval }
@@ -392,8 +403,8 @@ export type BackendServerMessage =
     /** Whether the machine's owner has a phone that takes pushes. Sent after `welcome` and on each change, only to a worker with the `push` capability. */
     | { type: 'push-state'; active: boolean };
 
-export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure'] as const;
-/** `reply` is an answer of a chat whose nested agents still work. */
+export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure', 'ssh-approval'] as const;
+/** `reply` is an answer of a chat whose nested agents still work. `ssh-approval` wakes a phone to sign with its SSH key and is about no chat. */
 export type BackendPushKind = (typeof BACKEND_PUSH_KINDS)[number];
 export const MAX_PUSH_TITLE_LENGTH = 200;
 /** What a phone is told about a chat. The backend passes its title and Space name on and never stores or logs them. */
@@ -1097,7 +1108,7 @@ export interface BackendRoutes {
     'POST /v1/invitations/:id/decline': { response: { ok: true } };
     'GET /v1/members': {
         query: { teamId: BackendTeamId };
-        response: { users: BackendUser[]; memberships: BackendMembership[] };
+        response: { users: BackendUser[]; memberships: BackendMembership[]; serviceUsers?: BackendUser[] };
     };
     'POST /v1/members': {
         body: { teamId: BackendTeamId; userId: BackendUserId; membership: BackendMembershipInput | null };

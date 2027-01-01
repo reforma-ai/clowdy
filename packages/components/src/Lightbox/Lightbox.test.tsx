@@ -635,4 +635,84 @@ describe('Lightbox', () => {
             expect(stage().textContent).toContain("Couldn't load image");
         });
     });
+
+    describe('download context menu', () => {
+        it('shows no visible download button and invokes onDownload from the image context menu', async () => {
+            const onDownload = vi.fn();
+
+            act(() => {
+                root.render(
+                    <Lightbox id="img-1" src="https://cdn.test/1.png" alt="First" isOpen onDownload={onDownload} />
+                );
+            });
+            await nextFrame();
+
+            expect(document.body.querySelector('[role="menuitem"]')).toBeNull();
+            expect(
+                [...document.body.querySelectorAll('button')].find(button => button.textContent?.includes('Download'))
+            ).toBeUndefined();
+
+            act(() => {
+                image().dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 24, clientY: 24 })
+                );
+            });
+            await nextFrame();
+
+            const menuItem = document.body.querySelector<HTMLElement>('[role="menuitem"]');
+            expect(menuItem?.textContent).toBe('Download');
+
+            act(() => {
+                menuItem!.click();
+            });
+            await nextFrame();
+
+            expect(onDownload).toHaveBeenCalledWith(
+                expect.objectContaining({ id: 'img-1', src: 'https://cdn.test/1.png', alt: 'First' })
+            );
+        });
+
+        it('does not step the gallery with arrow keys while the context menu is open', async () => {
+            const onDownload = vi.fn();
+
+            act(() => {
+                root.render(
+                    <Lightbox
+                        src={GALLERY[0]!.src}
+                        alt={GALLERY[0]!.alt}
+                        isOpen
+                        gallery={GALLERY}
+                        onDownload={onDownload}
+                    />
+                );
+            });
+            await nextFrame();
+
+            act(() => {
+                image().dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 24, clientY: 24 })
+                );
+            });
+            await nextFrame();
+
+            expect(document.body.querySelector('[role="menuitem"]')?.textContent).toBe('Download');
+            pressKey('ArrowDown');
+            pressKey('ArrowRight');
+            expect(image().src).toBe(GALLERY[0]!.src);
+            expect(document.body.querySelector('[role="menuitem"]')?.textContent).toBe('Download');
+        });
+
+        it('does not open a context menu when onDownload is omitted', async () => {
+            await render('https://cdn.test/1.png');
+
+            act(() => {
+                image().dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 24, clientY: 24 })
+                );
+            });
+            await nextFrame();
+
+            expect(document.body.querySelector('[role="menuitem"]')).toBeNull();
+        });
+    });
 });

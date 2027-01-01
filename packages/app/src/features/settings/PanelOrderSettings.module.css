@@ -1,0 +1,9 @@
+/* Keep the Info row the exact same height as the shortcut-only tab rows beside it. */
+.configureButton {
+    margin-block: calc(var(--spacing-xs) * -1);
+}
+
+.mutedHotkey {
+    display: inline-flex;
+    opacity: var(--opacity-disabled);
+}

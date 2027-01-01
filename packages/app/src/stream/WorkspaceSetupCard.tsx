@@ -14,7 +14,6 @@ import { formatDuration } from '../shared/time';
 import { titleWhenCut } from '../shared/titleWhenCut';
 import { useNow } from '../shared/useNow';
 import { WorkingIndicator } from '../shared/WorkingIndicator';
-import toolStyles from './ToolCard.module.css';
 import { firstString } from './toolView';
 import styles from './WorkspaceSetupCard.module.css';
 
@@ -137,40 +136,95 @@ function totalOf(steps: readonly WorkspaceSetupStep[]): number | undefined {
     return starts.length > 0 && ends.length > 0 ? Math.max(...ends) - Math.min(...starts) : undefined;
 }
 
-/** The worktree is ready: one quiet line of the turn, like a tool call, that opens to the steps and the log. */
-function ReadyLine({ call, branch, log }: { call: WorkspaceSetupCall; branch?: string; log: string }) {
+function LogToggle({ showsLog, onToggle }: { showsLog: boolean; onToggle: () => void }) {
+    return (
+        <Button variant="inline" size="sm" className={styles.logToggle} aria-expanded={showsLog} onPress={onToggle}>
+            {showsLog ? m.desktop_worktree_step_hide_log() : m.desktop_worktree_step_show_log()}
+            <ChevronDown className="chevron" aria-expanded={showsLog} aria-hidden />
+        </Button>
+    );
+}
+
+function SetupDetails({
+    call,
+    running,
+    loose,
+    actions,
+    log,
+    showsLog: controlledShowsLog,
+}: {
+    call: WorkspaceSetupCall;
+    running: boolean;
+    loose?: string;
+    actions?: ReactNode;
+    log: string;
+    showsLog?: boolean;
+}) {
+    const [localShowsLog, setLocalShowsLog] = useState(false);
+    const hasHeaderToggle = controlledShowsLog !== undefined;
+    const showsLog = hasHeaderToggle ? controlledShowsLog : localShowsLog;
+    const showFooterLog = !hasHeaderToggle && Boolean(log);
+
+    return (
+        <>
+            <div className={styles.body}>
+                <Steps call={call} active={running} />
+                {loose && (
+                    <Text variant="sm" className={cn(styles.reason, styles.loose)}>
+                        {i18nDaemon(loose, call.errorMessage)}
+                    </Text>
+                )}
+            </div>
+            {(actions || showFooterLog) && (
+                <div className={styles.foot}>
+                    {actions}
+                    {showFooterLog && <LogToggle showsLog={showsLog} onToggle={() => setLocalShowsLog(v => !v)} />}
+                </div>
+            )}
+            {log && showsLog && <pre className={styles.log}>{log}</pre>}
+        </>
+    );
+}
+
+/** The worktree is ready: the same card as while it ran, folded to its header until opened, with the log behind its own toggle. */
+function ReadyCard({ call, branch, log }: { call: WorkspaceSetupCall; branch?: string; log: string }) {
     const [open, setOpen] = useState(false);
     const { steps } = call.setup;
     const total = totalOf(steps);
     const unfinished = steps.some(({ kind, state }) => kind === 'command' && state === 'skipped');
+    const title = unfinished ? m.desktop_worktree_step_unfinished() : m.desktop_worktree_step_prepared();
 
     return (
-        <Collapsible className={toolStyles.root} data-state="done" open={open} onOpenChange={setOpen}>
-            <CollapsibleTrigger as="button" className={toolStyles.header}>
-                <span className={toolStyles.icon} aria-hidden>
-                    <WorktreeFolder />
-                </span>
-                <span className={toolStyles.headerText}>
-                    <Text className={styles.readyTitle}>
-                        {unfinished ? m.desktop_worktree_step_unfinished() : m.desktop_worktree_step_prepared()}
-                    </Text>
-                    {branch && (
-                        <code className={toolStyles.chip} onPointerEnter={titleWhenCut(branch)}>
-                            {branch}
-                        </code>
-                    )}
-                </span>
-                {total !== undefined && (
-                    <Text variant="sm" color="secondary" className={styles.time}>
-                        {took(total)}
-                    </Text>
+        <Collapsible
+            className={cn(styles.card, styles.collapsible)}
+            data-state="done"
+            open={open}
+            onOpenChange={setOpen}
+            role="group"
+            aria-label={title}
+        >
+            <CollapsibleTrigger as="button" className={cn(styles.head, styles.headTrigger)}>
+                <WorktreeFolder className={styles.headIcon} aria-hidden />
+                <Text weight="medium" className={styles.title}>
+                    {title}
+                </Text>
+                {branch && (
+                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                        {branch}
+                    </code>
                 )}
-                <ChevronDown className={cn('chevron', 'next', toolStyles.chevron)} aria-expanded={open} aria-hidden />
+                <span className={styles.headMeta}>
+                    {total !== undefined && (
+                        <Text variant="sm" color="secondary" className={styles.time}>
+                            {took(total)}
+                        </Text>
+                    )}
+                    <ChevronDown className={cn('chevron', styles.chevron)} aria-expanded={open} aria-hidden />
+                </span>
             </CollapsibleTrigger>
-            <CollapsibleMotionContent className={toolStyles.collapse}>
-                <div className={cn(toolStyles.content, styles.readyContent)}>
-                    <Steps call={call} active={false} />
-                    {log && <pre className={toolStyles.pre}>{log}</pre>}
+            <CollapsibleMotionContent>
+                <div className={styles.panel}>
+                    <SetupDetails call={call} running={false} log={log} />
                 </div>
             </CollapsibleMotionContent>
         </Collapsible>
@@ -187,14 +241,14 @@ export interface WorkspaceSetupCardProps {
 
 /**
  * How the chat's worktree is prepared: a card with a row for each step while it goes and when it failed, with the reason under the step that did, what to do about
- * it and the whole log. Once the worktree is ready nobody needs the card, and it is a line.
+ * it and the whole log. Once the worktree is ready it keeps the same card, folded to its header until opened, with the log behind its toggle.
  */
 export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCardProps) {
     const [showsLog, setShowsLog] = useState(false);
     const branch = firstString(call.input, ['branch']);
     const log = typeof call.output === 'string' ? call.output : '';
 
-    if (call.state === 'done') return <ReadyLine call={call} branch={branch} log={log} />;
+    if (call.state === 'done') return <ReadyCard call={call} branch={branch} log={log} />;
 
     const running = call.state === 'running' && active;
     const stopped = !running && (call.state === 'running' || call.error === STOPPED_TOOL);
@@ -225,33 +279,9 @@ export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCard
                         {branch}
                     </code>
                 )}
+                {log && <LogToggle showsLog={showsLog} onToggle={() => setShowsLog(value => !value)} />}
             </div>
-            <div className={styles.body}>
-                <Steps call={call} active={running} />
-                {loose && (
-                    <Text variant="sm" className={cn(styles.reason, styles.loose)}>
-                        {i18nDaemon(loose, call.errorMessage)}
-                    </Text>
-                )}
-            </div>
-            {(actions || log) && (
-                <div className={styles.foot}>
-                    {actions}
-                    {log && (
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            className={styles.logToggle}
-                            aria-expanded={showsLog}
-                            onPress={() => setShowsLog(value => !value)}
-                        >
-                            {showsLog ? m.desktop_worktree_step_hide_log() : m.desktop_worktree_step_show_log()}
-                            <ChevronDown className="chevron" aria-expanded={showsLog} aria-hidden />
-                        </Button>
-                    )}
-                </div>
-            )}
-            {log && showsLog && <pre className={styles.log}>{log}</pre>}
+            <SetupDetails call={call} running={running} loose={loose} actions={actions} log={log} showsLog={showsLog} />
         </div>
     );
 }

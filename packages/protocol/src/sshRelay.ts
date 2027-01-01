@@ -48,10 +48,29 @@ export const sshRelayDeviceMessageSchema = z.discriminatedUnion('type', [
 ]);
 export type SshRelayDeviceMessage = z.infer<typeof sshRelayDeviceMessageSchema>;
 
+/** A public key a client lends. `blob` is the SSH key blob in base64. */
+export const sshRelayAdvertisedKeySchema = z.strictObject({ blob: data, comment: z.string().max(200) });
+export type SshRelayAdvertisedKey = z.infer<typeof sshRelayAdvertisedKeySchema>;
+/** Keys one client can advertise. */
+export const MAX_SSH_RELAY_ADVERTISED_KEYS = 32;
+
 export const sshRelayDesktopMessageSchema = z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('hello'), version: z.number().int().positive() }),
+    z.strictObject({
+        type: z.literal('hello'),
+        version: z.number().int().positive(),
+        /** The same at each connection of this client. Only for a device of `SSH_RELAY_ADVERTISE_REVISION` or later, as is `advertise`. */
+        clientId: relayId.optional(),
+    }),
     /** The user is at this desktop now: of several, the last one is asked. */
     z.strictObject({ type: z.literal('active') }),
     z.strictObject({ type: z.literal('reply'), connection: relayId, seq, data }),
+    /** All keys this client lends now, in place of those it named before. With none, the device forgets the client. */
+    z.strictObject({
+        type: z.literal('advertise'),
+        clientId: relayId,
+        keys: z.array(sshRelayAdvertisedKeySchema).max(MAX_SSH_RELAY_ADVERTISED_KEYS),
+        /** A push can bring this client back, so its keys are offered while it is away too. */
+        wakeable: z.boolean().optional(),
+    }),
 ]);
 export type SshRelayDesktopMessage = z.infer<typeof sshRelayDesktopMessageSchema>;

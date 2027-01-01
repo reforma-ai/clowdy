@@ -5,7 +5,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_LAST_RUN_CHAT_ID,
+    FIXTURE_PROJECT_ID,
+    fixtureCiRuns,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { ProjectProvider, RootStore, RootStoreProvider } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
@@ -16,6 +22,8 @@ import { checkBars } from './ciRun';
 import { pullRequestCiOf } from './pullRequestCi';
 import { CI_POLL_MS } from './usePullRequestCi';
 
+import type { ChatCiRun } from '@clowdy/protocol';
+
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,7 +31,7 @@ vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: v
 const PLACE = { projectId: FIXTURE_PROJECT_ID, folderId: 'fld_car_rental', workspaceId: 'wks_ab12cd34' };
 const CLOSED = { closed: 'Try a three-step booking form' };
 
-describe('the checks of a pull request in its row', () => {
+describe('inline CI checks in Source Control cards', () => {
     let container: HTMLDivElement;
     let reactRoot: Root;
     let root: RootStore;
@@ -31,19 +39,21 @@ describe('the checks of a pull request in its row', () => {
     let stop: () => void;
     let release: (() => void) | undefined;
 
-    const Rows = observer(function Rows() {
+    const Rows = observer(function Rows({ ciRuns }: { ciRuns?: readonly ChatCiRun[] }) {
         const pr = gitFactsOf(transport).of(PLACE).pr;
 
         // Open, since the list folds away the closed ones, whose checks are the fixture's failed ones.
         return (
             <BranchPullRequestList
                 projectId={FIXTURE_PROJECT_ID}
+                chatId={FIXTURE_LAST_RUN_CHAT_ID}
                 rows={pr ? [{ ...pr, state: 'open', stale: false }] : []}
+                ciRuns={ciRuns}
             />
         );
     });
     const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 0)));
-    const draw = async (worktree: 'open' | 'draft' | 'closed' | 'merged') => {
+    const draw = async (worktree: 'open' | 'draft' | 'closed' | 'merged', ciRuns?: readonly ChatCiRun[]) => {
         const data = withFixtureWorkspace(createFixtureData());
         for (const path of Object.keys(data.git)) data.pullRequests[path] = { worktree };
         transport = new FixtureTransport({ data });
@@ -56,19 +66,20 @@ describe('the checks of a pull request in its row', () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
                     <ProjectProvider value={root.selectedProject!}>
-                        <Rows />
+                        <Rows ciRuns={ciRuns} />
                     </ProjectProvider>
                 </RootStoreProvider>
             )
         );
         await settle();
     };
-    const counter = () => container.querySelector<HTMLElement>('button[aria-haspopup="dialog"]')!;
-    const bars = () => [...counter().querySelectorAll<HTMLElement>('[data-state]')].map(bar => bar.dataset.state);
-    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    const prCard = () => container.querySelector<HTMLElement>('[data-pull-request-card]')!;
+    const footer = () => prCard().querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const bars = () => [...footer().querySelectorAll<HTMLElement>('[data-state]')].map(bar => bar.dataset.state);
+    const details = () => prCard().querySelector<HTMLElement>('[role="region"]');
     const prUrl = () => gitFactsOf(transport).of(PLACE).pr!.url;
     const button = (name: string) =>
-        [...(dialog()?.querySelectorAll('button') ?? [])].find(
+        [...(details()?.querySelectorAll('button') ?? [])].find(
             item => item.getAttribute('aria-label') === name || item.textContent === name
         );
     const press = async (item: HTMLElement | undefined) => {
@@ -94,25 +105,28 @@ describe('the checks of a pull request in its row', () => {
         vi.useRealTimers();
     });
 
-    it('reads the jobs only when the bars are pressed, and leaves the row to open the site', async () => {
+    it('reads the jobs only when the footer is pressed, expands inline, and leaves the header to open the site', async () => {
         const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
         await draw('open');
         const read = vi.spyOn(transport, 'getPullRequestCi');
 
         expect(bars()).toEqual(['passed', 'passed', 'passed', 'failed', 'running', 'running', 'skipped']);
+        expect(footer().textContent).toContain('1 of 7 failed');
         expect(read).not.toHaveBeenCalled();
 
-        await press(counter());
+        await press(footer());
         expect(open).not.toHaveBeenCalled();
         expect(read).toHaveBeenCalledTimes(1);
-        expect(dialog()?.textContent).toContain('5 of 7 done');
-        expect(dialog()?.querySelectorAll('[role="row"]')).toHaveLength(7);
+        expect(footer().getAttribute('aria-expanded')).toBe('true');
+        expect(footer().textContent).toContain('5 of 7 done');
+        expect(details()?.querySelectorAll('[role="row"]')).toHaveLength(7);
 
-        await press(button('Open Charge a weekend surcharge'));
+        const header = prCard().querySelector<HTMLElement>('[role="row"][aria-label^="Open PR"]')!;
+        await press(header);
         expect(open).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
     });
 
-    it('puts what failed into the message box of the chat and does not send it', async () => {
+    it('puts what failed into the message box of the chat, collapses the drawer, and does not send it', async () => {
         const appended: string[] = [];
         release = registerComposer(vi.fn(), undefined, text => {
             appended.push(text);
@@ -122,7 +136,7 @@ describe('the checks of a pull request in its row', () => {
         const command = vi.spyOn(root, 'command');
         const showChat = vi.spyOn(root.ui.forProject(FIXTURE_PROJECT_ID), 'showChat');
 
-        await press(counter());
+        await press(footer());
         await press(button('Fix with the agent'));
 
         expect(appended).toHaveLength(1);
@@ -130,28 +144,28 @@ describe('the checks of a pull request in its row', () => {
         expect(appended[0]).toContain('expected 120 to be 132');
         expect(command).not.toHaveBeenCalled();
         expect(showChat).toHaveBeenCalledTimes(1);
-        expect(dialog()).toBeNull();
+        expect(details()).toBeNull();
     });
 
     it('offers no fix where there is no message box', async () => {
         await draw('closed');
-        await press(counter());
+        await press(footer());
 
         expect(button('Re-run failed')).toBeDefined();
         expect(button('Fix with the agent')).toBeUndefined();
     });
 
-    it('changes the row and the popover together when the failed jobs start again', async () => {
+    it('updates the footer bars and summary together when the failed jobs start again', async () => {
         await draw('closed');
         const rows = vi.spyOn(transport, 'getGitPullRequest');
-        await press(counter());
+        await press(footer());
         expect(bars()).toContain('failed');
 
         await press(button('Re-run failed'));
 
-        expect(bars()).toEqual(['running']);
-        expect(dialog()?.textContent).toContain('0 of 1 done');
-        // The row heard it from the device and did not read on its own.
+        expect(bars()).toEqual(['waiting']);
+        expect(footer().textContent).toContain('0 of 1 done');
+        // The card heard it from the device and did not read on its own.
         expect(rows).not.toHaveBeenCalled();
         expect(toast.error).not.toHaveBeenCalled();
     });
@@ -159,36 +173,27 @@ describe('the checks of a pull request in its row', () => {
     it('says so when the jobs did not start', async () => {
         await draw('closed');
         vi.spyOn(transport, 'rerunPullRequestCi').mockRejectedValue(new Error('No rights'));
-        await press(counter());
+        await press(footer());
         await press(button('Re-run failed'));
 
         expect(toast.error).toHaveBeenCalledTimes(1);
         expect(bars()).toContain('failed');
     });
 
-    it('reads again while CI goes on, and stops when it is closed', async () => {
+    it('reads again while CI goes on, and stops when collapsed or unmounted', async () => {
         await draw('draft');
         const read = vi.spyOn(transport, 'getPullRequestCi');
-        await press(counter());
-        await act(async () => reactRoot.render(null));
+        await press(footer());
+        await press(footer());
         read.mockClear();
-        await act(async () =>
-            reactRoot.render(
-                <RootStoreProvider value={root}>
-                    <ProjectProvider value={root.selectedProject!}>
-                        <Rows />
-                    </ProjectProvider>
-                </RootStoreProvider>
-            )
-        );
 
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-        await act(async () => counter().click());
+        await act(async () => footer().click());
         expect(read).toHaveBeenCalledTimes(1);
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);
 
-        await act(async () => reactRoot.render(null));
+        await act(async () => footer().click());
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS * 3));
         expect(read).toHaveBeenCalledTimes(2);
     });
@@ -201,9 +206,9 @@ describe('the checks of a pull request in its row', () => {
             .mockResolvedValueOnce({ ci: { ...ci!, settling: true } })
             .mockResolvedValue({ ci });
         vi.useFakeTimers();
-        await act(async () => counter().click());
+        await act(async () => footer().click());
         await act(async () => vi.advanceTimersByTimeAsync(0));
-        expect(dialog()?.textContent).toContain('After merge to main');
+        expect(details()?.textContent).toContain('After merge to main');
 
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);
@@ -215,18 +220,18 @@ describe('the checks of a pull request in its row', () => {
         await draw('closed');
         const url = 'https://github.com/acme/car-rental/pull/19';
         const none = { state: 'none' as const, passing: 0, failing: 0, pending: 0, skipped: 0 };
-        await press(counter());
-        expect(dialog()).not.toBeNull();
+        await press(footer());
+        expect(details()).not.toBeNull();
 
         await act(async () => pullRequestCiOf(transport).note(url, none));
         await settle();
-        expect(counter()).toBeNull();
-        expect(dialog()).toBeNull();
+        expect(footer()).toBeNull();
+        expect(details()).toBeNull();
 
         await act(async () => pullRequestCiOf(transport).note(url, { ...none, state: 'pending', pending: 1 }));
         await settle();
         expect(bars()).toEqual(['running']);
-        expect(dialog()).toBeNull();
+        expect(details()).toBeNull();
     });
 
     it('tells the checks that wait from those that run, and shows what the counts lack', () => {
@@ -251,27 +256,69 @@ describe('the checks of a pull request in its row', () => {
         expect(ci.latest('https://github.com/Acme/app/pull/1', undefined, ci.next())).toEqual(checks);
     });
 
-    it('is reached from the row with the arrow keys', async () => {
-        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
-        await draw('open');
-        const row = container.querySelector<HTMLElement>('[role="row"]')!;
-        await act(async () => row.focus());
-        await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-        expect(document.activeElement).toBe(counter());
-
-        for (const type of ['keydown', 'keyup'])
-            await act(async () => counter().dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true })));
-        await settle();
-        expect(dialog()).not.toBeNull();
-        expect(open).not.toHaveBeenCalled();
-    });
-
-    it('keeps the link when the device cannot say more', async () => {
+    it('shows an error note inside the expanded drawer when the device cannot read the checks', async () => {
         await draw('merged');
         vi.spyOn(transport, 'getPullRequestCi').mockRejectedValue(new Error('404'));
-        await press(counter());
+        await press(footer());
 
-        expect(dialog()?.textContent).toContain("Couldn't read the checks");
-        expect(button('Open Release the booking form')).toBeDefined();
+        expect(details()?.textContent).toContain("Couldn't read the checks");
+    });
+
+    it('renders standalone non-PR CI runs under the PR cards and expands their jobs inline', async () => {
+        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
+        const [releaseRun, prCheckRun, pushRun] = fixtureCiRuns(Date.now());
+        await draw('open', [releaseRun!, prCheckRun!, pushRun!]);
+
+        const ciCards = [...container.querySelectorAll<HTMLElement>('[data-ci-run-card]')];
+        expect(ciCards).toHaveLength(3);
+        expect(ciCards[0]!.textContent).toContain('Release 1.4.0');
+        expect(ciCards[0]!.textContent).toContain('Workflow run');
+        expect(ciCards[0]!.textContent).toContain('4 of 6 done');
+        expect(ciCards[1]!.textContent).toContain('#42 Round prices once');
+        expect(ciCards[1]!.textContent).toContain('PR #42');
+        expect(ciCards[1]!.textContent).not.toContain('Workflow run');
+        expect(ciCards[2]!.textContent).toContain('CI, Deploy preview');
+        expect(ciCards[2]!.textContent).toContain('After push to feature/weekend-prices');
+
+        const releaseFooter = ciCards[0]!.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(releaseFooter.getAttribute('aria-label')).toContain('4 of 6 done');
+        await press(releaseFooter);
+        expect(releaseFooter.getAttribute('aria-expanded')).toBe('true');
+        expect(ciCards[0]!.querySelectorAll('[role="region"] [role="row"]')).toHaveLength(6);
+
+        const releaseHeader = ciCards[0]!.querySelector<HTMLElement>('[role="row"]')!;
+        expect(releaseHeader.getAttribute('aria-label')).toContain('Workflow run, 4 of 6 done');
+        await press(releaseHeader);
+        expect(open).toHaveBeenCalledWith(releaseRun!.url);
+    });
+
+    it('uses after-merge ciRun for both bars and summary instead of pre-merge PR checks', async () => {
+        const [, failedRun] = fixtureCiRuns(Date.now());
+        await draw('merged');
+        const pr = gitFactsOf(transport).of(PLACE).pr!;
+        const afterMergeRun: ChatCiRun = {
+            ...failedRun!,
+            url: pr.url,
+            afterMerge: true,
+            mergedInto: 'main',
+        };
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <BranchPullRequestList
+                            projectId={FIXTURE_PROJECT_ID}
+                            chatId={FIXTURE_LAST_RUN_CHAT_ID}
+                            rows={[{ ...pr, state: 'merged', stale: false, ciRun: afterMergeRun }]}
+                        />
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        expect(bars()).toEqual(['passed', 'failed', 'passed', 'skipped']);
+        expect(footer().textContent).toContain('1 of 4 failed');
+        expect(footer().getAttribute('aria-label')).toContain('1 of 4 failed');
     });
 });

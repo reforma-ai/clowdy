@@ -19,11 +19,9 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { IdleContextPreference, idleContextPreference } from '../chats/idleContextPreference';
-import { INFO_PANEL_BLOCKS, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { RecapPreference, recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
-import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
 
@@ -50,6 +48,8 @@ const BLOCK_TITLES: Record<SummaryBlock, string> = {
     agents: 'Show running agents',
     tasks: 'Show tasks',
     workProgress: 'Show work progress',
+    ci: 'Show CI runs',
+    lastRun: 'Show last run changes',
 };
 const blockSelect = (block: SummaryBlock) => named<HTMLElement>(container, 'button', BLOCK_TITLES[block])!;
 const press = (target: HTMLElement) =>
@@ -87,8 +87,6 @@ function reset() {
     chatListPreferences.setShowFinishedThreads(false);
     chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowWorkProgress(true);
-    alwaysShowInfo.setEnabled(true);
-    infoPanelPreferences.reset();
 }
 
 beforeEach(async () => {
@@ -184,8 +182,14 @@ describe('ChatPage', () => {
     });
 
     it('offers a visibility selector for each block', () => {
-        expect(container.textContent).toContain('Above the composer');
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
+        expect(container.textContent).toContain('Chat banners');
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
+            'Always',
+            'Always',
+            'Always',
+            'Always',
+            'Always',
+        ]);
     });
 
     it('says what each switch does in a line with no period after it', () => {
@@ -193,6 +197,8 @@ describe('ChatPage', () => {
             'Show the agents and background commands at work above the message box',
             "Show the chat's tasks and their progress above the message box",
             'Show the step checklist above the message box',
+            "Show the chat's CI runs at the end of the conversation",
+            'Show changed files from the last run at the end of the conversation',
         ]) {
             expect(container.textContent).toContain(line);
             expect(container.textContent).not.toContain(`${line}.`);
@@ -201,11 +207,19 @@ describe('ChatPage', () => {
 
     it('shows independent visibility choices in the settings', () => {
         act(() => composerBannerPreferences.setVisibility('tasks', 'hidden'));
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Hide', 'Always']);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
+            'Always',
+            'Hide',
+            'Always',
+            'Always',
+            'Always',
+        ]);
         expect(new ComposerBannerPreferences(window.localStorage).above).toEqual({
             agents: 'always',
             tasks: 'hidden',
             workProgress: 'always',
+            ci: 'always',
+            lastRun: 'always',
         });
     });
 
@@ -421,58 +435,5 @@ describe('ChatPage', () => {
         expect(chatListPreferences.showWorkingSummary).toBe(true);
         expect(workingSummary().checked).toBe(true);
         expect(localStorage.getItem('clowdy:show-working-summary')).toBe('true');
-    });
-
-    it('lets you toggle Always show chat info, Context usage, and Info panel sections', () => {
-        const infoSection = container.querySelector('[data-settings-search-id="chat.info-panel"]')!;
-        expect(infoSection).not.toBeNull();
-        expect(infoSection.textContent).toContain('Info panel');
-
-        const alwaysShowSwitch = named<HTMLInputElement>(infoSection, 'input', 'Always show chat info')!;
-        expect(alwaysShowSwitch.checked).toBe(true);
-        act(() => alwaysShowSwitch.click());
-        expect(alwaysShowInfo.enabled).toBe(false);
-        expect(alwaysShowSwitch.checked).toBe(false);
-
-        const contextSwitch = named<HTMLInputElement>(infoSection, 'input', 'Context usage')!;
-        expect(contextSwitch.checked).toBe(true);
-        act(() => contextSwitch.click());
-        expect(infoPanelPreferences.isShown('context')).toBe(false);
-        expect(contextSwitch.checked).toBe(false);
-
-        const sortable = infoSection.querySelector('[aria-label="Info panel sections"]')!;
-        const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
-        expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
-
-        const lastRunSwitch = named<HTMLInputElement>(sortable, 'input', 'Last run')!;
-        expect(lastRunSwitch.checked).toBe(false);
-        act(() => lastRunSwitch.click());
-        expect(infoPanelPreferences.isShown('lastRun')).toBe(true);
-        expect(lastRunSwitch.checked).toBe(true);
-
-        const commandsSwitch = named<HTMLInputElement>(sortable, 'input', 'Commands and links')!;
-        expect(commandsSwitch.checked).toBe(true);
-        act(() => commandsSwitch.click());
-        expect(infoPanelPreferences.isShown('commands')).toBe(false);
-        expect(commandsSwitch.checked).toBe(false);
-
-        const changesHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')!;
-        act(() => {
-            changesHandle.focus();
-            changesHandle.dispatchEvent(
-                new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
-            );
-        });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['commands', 'changes']);
-        expect(document.activeElement).toBe(
-            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')
-        );
-
-        act(() => {
-            document.activeElement?.dispatchEvent(
-                new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
-            );
-        });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'commands']);
     });
 });

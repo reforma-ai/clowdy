@@ -402,7 +402,7 @@ export class BackendMcpService {
 
         const servers: BackendMcpServer[] = [];
         for (const row of rows) {
-            const policy = policies.get(row.id) ?? { mode: 'admins' as const, userIds: [] };
+            const policy = policies.get(row.id) ?? { mode: 'selected' as const, userIds: [] };
             const canUse =
                 actor.kind === 'client'
                     ? await this.store.resourceAccess.canUseResource(tx, teamId, 'mcp', row.id, actor.userId)
@@ -864,7 +864,7 @@ export class BackendMcpService {
         );
 
         const policies = await this.store.resourceAccess.listSharesForResource(tx, 'mcp', serverId);
-        const policy = policies.find(item => item.teamId === teamId) ?? { mode: 'admins' as const, userIds: [] };
+        const policy = policies.find(item => item.teamId === teamId) ?? { mode: 'selected' as const, userIds: [] };
         return formatServer(row, policy, {
             canUse,
             canManage: isAdmin,
@@ -909,7 +909,7 @@ export class BackendMcpService {
 
         const servers: BackendMcpServer[] = [];
         for (const row of rows) {
-            const policy = policies.get(row.id) ?? { mode: 'admins' as const, userIds: [] };
+            const policy = policies.get(row.id) ?? { mode: 'selected' as const, userIds: [] };
             const canUse = await this.store.resourceAccess.canUseResource(tx, teamId, 'mcp', row.id, effectiveUserId);
             if (!isAdmin && (!canUse || !Boolean(databaseNumber(row.enabled)))) {
                 continue;

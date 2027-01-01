@@ -55,8 +55,12 @@ export function workedForLabel(startedAt: number, endedAt: number): string {
         : m.desktop_conversation_worked_for_value0_h_value1_m({ value0: hours, value1: minutes % 60 });
 }
 
-/** The answer of a turn: its last message with text in it, written out. */
-const isAnswer = (item: StreamItem) => item.body.kind === 'assistant' && item.body.done && item.body.text.trim() !== '';
+const isCompletedMessage = ({ body }: StreamItem) => body.kind === 'assistant' && body.done && body.text.trim() !== '';
+const isProgress = ({ body }: StreamItem) => body.kind === 'assistant' && body.presentation === 'progress';
+const isReply = ({ body }: StreamItem) => body.kind === 'assistant' && body.presentation === 'reply';
+
+/** The answer of a turn: its last completed message that can be an answer. */
+const isAnswer = (item: StreamItem) => isCompletedMessage(item) && !isProgress(item);
 
 const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 
@@ -86,8 +90,8 @@ function plain(turn: readonly StreamItem[], answer?: StreamItem): StreamBlock[] 
 
 /**
  * Once a turn is over, progress comments, tool calls and thoughts fold under one "Worked for" line.
- * The person's message, the answer and items that need attention stay visible. Trailing thoughts
- * join the fold so they do not appear below the answer.
+ * The person's message, replies and items that need attention stay visible. Trailing thoughts
+ * and progress join the fold. Older messages without presentation keep the last-answer rule.
  */
 function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const head = turn[0].body.kind === 'user' && !isThreadNotice(turn[0]) ? 1 : 0;
@@ -95,28 +99,32 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const answer = turn[answerAt];
 
     // The latest turn without an answer (stopped, failed) stays open; a turn the person has since written past folds all.
-    if (answerAt < 0 && !answered) return plain(turn);
+    if (answerAt < 0 && !answered && !turn.some(isProgress)) return plain(turn);
 
     const end = answerAt < 0 ? turn.length : answerAt;
     const between = turn.slice(head, end);
     const after = turn.slice(end);
+    const explicitAnswer = answer !== undefined && isReply(answer);
     // The last site the agent opened stays out of the fold with its card: it is the page the person may want to open.
-    const lastSite = between.findLast(
+    const lastSite = (explicitAnswer ? turn : between).findLast(
         item => item.body.kind === 'tool' && isBrowserCall(item.body.name) && Boolean(browserNavigationUrl(item.body))
     );
-    const kept = (item: StreamItem) => needsAttention(item) || item === lastSite;
-    const work = [...between.filter(item => !kept(item)), ...after.filter(isThought)];
+    const kept = (item: StreamItem) => isReply(item) || needsAttention(item) || item === lastSite;
+    const trailingWork = (item: StreamItem) =>
+        isThought(item) || isProgress(item) || (explicitAnswer && item.body.kind === 'tool' && !kept(item));
+    const work = [...between.filter(item => !kept(item)), ...after.filter(trailingWork)];
 
     if (work.length === 0) return plain(turn, answer);
 
-    const label = workedForLabel(turn[0].at, (answer ?? turn.at(-1)!).at);
+    const finishedAt = (answer ?? turn.at(-1)!).at;
+    const label = workedForLabel(turn[0].at, explicitAnswer ? Math.max(finishedAt, work.at(-1)!.at) : finishedAt);
 
     return [
         ...plain(turn.slice(0, head)),
         { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
         ...plain(between.filter(kept)),
         ...plain(
-            after.filter(item => !isThought(item)),
+            after.filter(item => !trailingWork(item)),
             answer
         ),
     ];
@@ -219,7 +227,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
 
         if (turns.length === 0 || item.body.kind === 'session-handoff') turns.push([item]);
         else if (isThreadNotice(item)) {
-            if (turns.at(-1)!.some(isAnswer)) turns.push([item]);
+            if (turns.at(-1)!.some(isCompletedMessage)) turns.push([item]);
             else turns.at(-1)!.push(item);
         } else if (item.body.kind === 'user') turns.push([item]);
         else turns.at(-1)!.push(item);

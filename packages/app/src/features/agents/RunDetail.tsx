@@ -6,6 +6,7 @@ import { useProjectState, useRunStream } from '../../stores';
 import { beginsWithPrompt, parentPrompt, promptItem } from '../../stream/subagents';
 import { ConversationHeader } from '../chats/ConversationHeader';
 import { ConversationView } from '../chats/ConversationView';
+import { composerBannerPreferences } from '../chats/composerBannerPreferences';
 import { SubagentBox } from '../chats/SubagentBox';
 import { useStreamLinks } from '../chats/useStreamLinks';
 import { chatOfRun } from './agentTree';
@@ -50,6 +51,7 @@ export function RunDetail({ run }: { run: Run }) {
             links={links}
             leading={leading}
             holding={lacksPrompt && parent !== undefined && !parentReady}
+            showWorkProgress={composerBannerPreferences.isShownAbove('workProgress')}
             top={<ConversationHeader chat={chat} subagent={run} />}
             // Copy and the time stay, as in a chat that is read only; there is no one to reply to, fork or edit.
             messageActions={{}}

@@ -147,34 +147,6 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                     {installError || failed?.message}
                 </Text>
             )}
-            {offersInstall && tool && (
-                <Button
-                    size="sm"
-                    color="contrast"
-                    isPending={installing}
-                    isDisabled={!!pending}
-                    onPress={() => confirmToolLicense(tool, accepted => void install(accepted))}
-                >
-                    {m.desktop_install_name({ name: tool.name })}
-                </Button>
-            )}
-            {missingTool && !missingTool.canInstall && missingTool.installGuide && (
-                <LinkButton href={missingTool.installGuide}>{m.desktop_provider_guide_open()}</LinkButton>
-            )}
-            {(installing || failed) && (
-                <Button size="sm" onPress={operation.open}>
-                    {m.desktop_workspace_show_output()}
-                </Button>
-            )}
-            <Button
-                size="sm"
-                color={offersInstall ? undefined : 'contrast'}
-                isPending={pending === 'retry'}
-                isDisabled={installing || pending === 'continue'}
-                onPress={() => void run('retry')}
-            >
-                {m.desktop_try_again()}
-            </Button>
             {canContinue && (
                 <Button
                     size="sm"
@@ -186,6 +158,36 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                     {m.desktop_worktree_step_continue_anyway()}
                 </Button>
             )}
+            <div className={styles.primaryActions}>
+                {missingTool && !missingTool.canInstall && missingTool.installGuide && (
+                    <LinkButton href={missingTool.installGuide}>{m.desktop_provider_guide_open()}</LinkButton>
+                )}
+                {(installing || failed) && (
+                    <Button size="sm" onPress={operation.open}>
+                        {m.desktop_workspace_show_output()}
+                    </Button>
+                )}
+                <Button
+                    size="sm"
+                    color={offersInstall ? undefined : 'contrast'}
+                    isPending={pending === 'retry'}
+                    isDisabled={installing || pending === 'continue'}
+                    onPress={() => void run('retry')}
+                >
+                    {m.desktop_try_again()}
+                </Button>
+                {offersInstall && tool && (
+                    <Button
+                        size="sm"
+                        color="contrast"
+                        isPending={installing}
+                        isDisabled={!!pending}
+                        onPress={() => confirmToolLicense(tool, accepted => void install(accepted))}
+                    >
+                        {m.desktop_install_name({ name: tool.name })}
+                    </Button>
+                )}
+            </div>
             {operation.showUpdate && (
                 <PlaceTransportProvider value={transport}>
                     <Suspense fallback={null}>

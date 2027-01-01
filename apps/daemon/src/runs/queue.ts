@@ -31,9 +31,10 @@ import type {
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { AttachmentRecord } from '../db/attachments';
+import type { RunWork } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
-import type { RunDriver } from './driver';
+import type { PendingPrompt, RunDriver } from './driver';
 import type { RunService } from './service';
 
 export interface QueueDeps {
@@ -78,6 +79,11 @@ const COMPACT_TEXT = 'Compact the conversation';
 
 const isCompact = (item: QueuedMessage) => item.command === 'compact';
 
+const promptAttachmentIds = (item: QueuedMessage): string[] => [
+    ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
+    ...(item.attachments ?? []).map(file => file.id),
+];
+
 /** The threads a queued notice reports; none for any other message. */
 const noticesOf = (item: QueuedMessage): ThreadNotice[] =>
     item.from?.kind === 'threadNotice' ? item.from.threads : [];
@@ -104,8 +110,8 @@ function holdFor(run: Run): QueuePause | undefined {
 /**
  * What the person writes while a chat's orchestrator works waits on the chat (`Chat.queue`), and its bubble reaches the stream only when the agent gets
  * the message. When the orchestrator comes to rest the head of the queue becomes its next turn, ordinary messages one per turn, steers batched first, exactly like a message
- * sent to a chat at rest; Stop and a failed turn hold the queue until the person sends a message from it. A steer goes to the running turn as soon as the
- * agent can take one (`RunDriver.steer`): its bubble is written at that moment, between what the agent said before and after.
+ * sent to a chat at rest; Stop and a failed turn hold the queue until the person sends a message from it. A steer joins a pending first prompt, or goes to
+ * the running turn as soon as the agent can take one (`RunDriver.steer`). Its bubble is written when it leaves the queue.
  */
 export class ChatQueue {
     /** Queued messages whose steer is with the agent: nothing else may hand them over, or drop them, until it answers. */
@@ -121,6 +127,7 @@ export class ChatQueue {
 
     constructor(private deps: QueueDeps) {
         deps.runs.onOrchestratorStatus = run => this.onStatus(run);
+        deps.driver.onPendingPrompt = (run, work) => this.addSteersToPrompt(run, work);
         deps.driver.onTurnStarted = runId => {
             const chatId = getRun(deps.store.db, runId)?.chatId;
 
@@ -540,10 +547,7 @@ export class ChatQueue {
             stopped ? `${STOPPED_TURN_MESSAGE}\n\n${content}` : content,
             {
                 dataDir: this.deps.dataDir,
-                attachments: batch.flatMap(entry => [
-                    ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
-                    ...(entry.attachments ?? []).map(file => file.id),
-                ]),
+                attachments: batch.flatMap(promptAttachmentIds),
             }
         );
 
@@ -604,6 +608,45 @@ export class ChatQueue {
 
     /* -------------------------------- Steering -------------------------------- */
 
+    /** Send the pending prompt and its steers together so a steer cannot replace a prompt that has just been sent. */
+    private addSteersToPrompt(run: Run, work: RunWork): PendingPrompt | undefined {
+        const { store } = this.deps;
+        const chat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        if (!chat || chat.orchestratorRunId !== run.id || chat.queuePaused || this.hasSteerInFlight(chat.id)) {
+            return undefined;
+        }
+
+        const items = queueOf(chat).filter(item => item.mode === 'steer');
+        if (items.length === 0) return undefined;
+
+        const nextPrompt = [work.nextPrompt, ...items.map(item => item.content)].join('\n\n');
+        const nextAttachments = [...(work.nextAttachments ?? []), ...items.flatMap(promptAttachmentIds)];
+        return {
+            work: { ...work, nextPrompt, nextAttachments },
+            reserve: () => {
+                const release = this.holdSteers(chat.id, items);
+                return delivered => {
+                    try {
+                        if (delivered) store.tx(() => this.taken(chat.id, run.id, items));
+                    } finally {
+                        release();
+                    }
+                    if (!delivered) this.settleIfAtRest(run.id);
+                };
+            },
+        };
+    }
+
+    private holdSteers(chatId: string, items: QueuedMessage[]): () => void {
+        for (const item of items) this.steering.add(item.id);
+        this.steeringChats.add(chatId);
+        return () => {
+            for (const item of items) this.steering.delete(item.id);
+            this.steeringChats.delete(chatId);
+            this.deps.store.activitySettled();
+        };
+    }
+
     /**
      * Hands a live-only steer (such as a worktree board broadcast) directly to an active running session without queueing it.
      * Serialized with `steerPass` on the same chat. Never wakes idle, waiting, paused, or non-steerable chats.
@@ -634,7 +677,7 @@ export class ChatQueue {
                         run && !isAtRest(run) && shownRunStatus(run) === 'running' && !driver.cannotSteer(runId)
                     );
                 });
-                if (!eligible) return;
+                if (!eligible || this.hasSteerInFlight(chatId)) return;
 
                 this.steeringChats.add(chatId);
                 try {
@@ -685,6 +728,7 @@ export class ChatQueue {
      * keeps its place for the next turn. The orchestrator may have come to rest while a steer was out, which the queue did not settle then; it does now.
      */
     private async steerPass(chatId: string): Promise<void> {
+        if (this.hasSteerInFlight(chatId)) return;
         const { store, driver } = this.deps;
         let runId: string | undefined;
 
@@ -699,8 +743,7 @@ export class ChatQueue {
                 break;
             }
 
-            for (const item of items) this.steering.add(item.id);
-            this.steeringChats.add(chatId);
+            const release = this.holdSteers(chatId, items);
 
             let taken = false;
             const target = runId;
@@ -710,15 +753,10 @@ export class ChatQueue {
                     target,
                     items.map(item => item.content).join('\n\n'),
                     () => this.taken(chatId, target, items),
-                    items.flatMap(item => [
-                        ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
-                        ...(item.attachments ?? []).map(file => file.id),
-                    ])
+                    items.flatMap(promptAttachmentIds)
                 );
             } finally {
-                for (const item of items) this.steering.delete(item.id);
-                this.steeringChats.delete(chatId);
-                store.activitySettled();
+                release();
             }
 
             if (!taken) {
@@ -726,8 +764,11 @@ export class ChatQueue {
             }
         }
 
-        const run = runId ? getRun(store.db, runId) : undefined;
+        if (runId) this.settleIfAtRest(runId);
+    }
 
+    private settleIfAtRest(runId: string): void {
+        const run = getRun(this.deps.store.db, runId);
         if (run && isAtRest(run)) {
             this.settle(run);
         }

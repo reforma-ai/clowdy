@@ -10,6 +10,17 @@ export interface NativeEvents {
     wsClose: { socketId: string; code: number; reason: string; wasClean: boolean };
 }
 
+/** The public half of an SSH key whose private half never leaves the secure hardware of this device. */
+export interface NativeHardwareSshKey {
+    id: string;
+    name: string;
+    /** Base64 of the 65-byte uncompressed X9.62 P-256 public key point (0x04 || X || Y). */
+    publicKeyPointBase64: string;
+    backing: 'secure-enclave' | 'strongbox' | 'keystore';
+    /** Unix time in milliseconds. */
+    createdAt: number;
+}
+
 /** Shared wire contract implemented by the inline Swift and Kotlin plugins. */
 export interface ClowdyNativePlugin {
     httpRequest(options: {
@@ -55,7 +66,7 @@ export interface ClowdyNativePlugin {
         id: number;
         title: string;
         body: string;
-        kind: 'completion' | 'attention' | 'failure' | 'reply';
+        kind: 'completion' | 'attention' | 'failure' | 'reply' | 'ssh-approval';
         space?: string;
         sound: boolean;
         machineId?: string;
@@ -64,6 +75,20 @@ export interface ClowdyNativePlugin {
     }): Promise<void>;
     removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;
     takePushSyncNeeded(): Promise<{ needed: boolean }>;
+    sshKeyCapabilities(): Promise<{
+        supported: boolean;
+        biometric: 'faceId' | 'touchId' | 'biometrics' | 'none';
+        hardwareBacked: boolean;
+    }>;
+    /** Never asks for biometrics. */
+    sshKeyList(): Promise<{ keys: NativeHardwareSshKey[] }>;
+    sshKeyCreate(options: { name: string }): Promise<{ key: NativeHardwareSshKey }>;
+    sshKeyDelete(options: { id: string }): Promise<void>;
+    /**
+     * Asks for the user's presence on every call, then signs the SHA-256 of the data with ECDSA.
+     * Rejects with the message `Cancelled` when the prompt is dismissed.
+     */
+    sshKeySign(options: { id: string; dataBase64: string; prompt: string }): Promise<{ signatureDerBase64: string }>;
     addListener<K extends keyof NativeEvents>(
         eventName: K,
         listener: (event: NativeEvents[K]) => void

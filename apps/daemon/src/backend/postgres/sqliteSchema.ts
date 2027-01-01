@@ -478,7 +478,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'organization_resource_access',
         tbl_name: 'organization_resource_access',
-        sql: "CREATE TABLE organization_resource_access (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),\n        resourceId TEXT NOT NULL,\n        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
+        sql: "CREATE TABLE organization_resource_access (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),\n        resourceId TEXT NOT NULL,\n        mode TEXT NOT NULL CHECK(mode IN ('automations','all','members','selected')),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
     },
     {
         type: 'table',
@@ -497,6 +497,12 @@ export const SQLITE_SCHEMA = [
         name: 'organization_routes',
         tbl_name: 'organization_routes',
         sql: "CREATE TABLE organization_routes (\n        teamId TEXT PRIMARY KEY REFERENCES teams(id),\n        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_service_users',
+        tbl_name: 'organization_service_users',
+        sql: "CREATE TABLE organization_service_users (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        serviceKind TEXT NOT NULL CHECK(serviceKind IN ('automations')),\n        userId TEXT NOT NULL UNIQUE REFERENCES users(id),\n        PRIMARY KEY(teamId, serviceKind)\n    )",
     },
     {
         type: 'table',
@@ -1853,6 +1859,26 @@ export const TABLES: {
             },
             {
                 name: 'shortId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_service_users',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'serviceKind',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'userId',
                 type: 'TEXT',
                 pk: 0,
             },

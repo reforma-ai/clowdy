@@ -26,13 +26,13 @@ describe('config', () => {
         expect(() => loadConfig({ CLOWDY_MAX_RUNS_NEW_PROVIDER: '0' }, 'linux', providers)).toThrow(
             /CLOWDY_MAX_RUNS_NEW_PROVIDER/
         );
-        expect(loadConfig({}, 'linux', PROVIDERS).engineCaps).toMatchObject({ claude: 6, codex: 4 });
+        expect(loadConfig({}, 'linux', PROVIDERS).engineCaps).toMatchObject({ claude: 6, codex: 6 });
     });
 
-    test('defaults: fake engine, random port and token, 8 runs, normal speed', () => {
+    test('defaults to twelve runs per device and six per provider', () => {
         const config = loadConfig({}, 'linux');
 
-        expect(config).toMatchObject({ port: 0, engine: 'fake', maxRuns: 8, fakeSpeed: 1 });
+        expect(config).toMatchObject({ port: 0, engine: 'fake', maxRuns: 12, defaultEngineCap: 6, fakeSpeed: 1 });
         expect(config.token).toMatch(/^[0-9a-f]{64}$/);
         expect(loadConfig({}, 'linux').token).not.toBe(config.token);
     });

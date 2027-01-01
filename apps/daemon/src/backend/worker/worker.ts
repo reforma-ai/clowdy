@@ -204,7 +204,9 @@ class BackendConnection {
     }
 
     sendPush(id: string, event: BackendPushEvent): void {
-        if (this.connected && this.pushActive) this.send({ type: 'push', id, event });
+        // The backend calls it active by what phones want to hear of chats, which says nothing about SSH keys.
+        const wanted = this.pushActive || event.kind === 'ssh-approval';
+        if (this.connected && wanted) this.send({ type: 'push', id, event });
     }
 
     sendPushRemoval(event: BackendPushRemoval): void {
@@ -419,7 +421,7 @@ export class BackendWorker {
         return this.connections.get(backendId)?.sendChatActivity(`act_${crypto.randomUUID()}`, entries) ?? false;
     }
 
-    /** Sent to each backend that has a phone of the owner, and kept for none that is away. */
+    /** Sent to each backend that has a phone of the owner (`ssh-approval` to every connected one), and kept for none that is away. */
     push(event: BackendPushEvent): void {
         for (const connection of this.connections.values()) connection.sendPush(`psh_${crypto.randomUUID()}`, event);
     }

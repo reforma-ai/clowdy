@@ -3,14 +3,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
     CLOUD_DEPLOYED_TAG,
     cloudSelection,
     desktopRelease,
     lockfileChangedBeyondDesktopVersion,
+    mobileSelection,
+    mobileWebSelection,
+    readRequest,
 } from './stable-release';
+
+vi.mock('./github', () => ({ downloadAsset: vi.fn() }));
+
+import { downloadAsset } from './github';
 
 describe('Desktop Stable delivery', () => {
     test.each([
@@ -23,6 +30,27 @@ describe('Desktop Stable delivery', () => {
 
     test('leaves the shell version alone when the tested snapshot predates an already published shell', () => {
         expect(() => desktopRelease('0.1.19', '0.1.18', true, true)).toThrow(/predates shell 0\.1\.19/);
+    });
+
+    test('reads older changesets with mobile web publication disabled', () => {
+        const request = { source: 'a'.repeat(40), desktop: { kind: 'ota' }, android: false, ios: false, notes: '' };
+        expect(readRequest(JSON.stringify(request)).mobileWeb).toBe(false);
+        expect(
+            readRequest(JSON.stringify({ ...request, desktop: { kind: 'none' }, cloud: false, mobileWeb: true }))
+                .mobileWeb
+        ).toBe(true);
+        expect(() => readRequest(JSON.stringify({ ...request, mobileWeb: 'true' }))).toThrow(/Invalid Stable/);
+    });
+
+    test('ignores mobile-only shell version bumps in unrelated lockfile inputs', () => {
+        const before = `{
+    "apps/mobile": {
+      "name": "@clowdy/mobile",
+      "version": "0.2.0",
+    },
+}
+`;
+        expect(lockfileChangedBeyondDesktopVersion(before, before.replace('0.2.0', '0.2.1'))).toBe(false);
     });
 
     test('ignores desktop-only version bumps in bun.lock for mobile and cloud inputs', () => {
@@ -117,10 +145,12 @@ describe('Stable release approval', () => {
     }
 
     beforeEach(() => {
+        vi.mocked(downloadAsset).mockReset();
         directory = mkdtempSync(path.join(tmpdir(), 'clowdy-stable-test-'));
         git('init', '-b', 'main');
         git('config', 'user.name', 'Test');
         git('config', 'user.email', 'test@example.com');
+        file('apps/mobile/package.json', JSON.stringify({ version: '0.2.0', name: 'mobile' }));
         file(desktop, JSON.stringify({ version: '0.1.18', name: 'desktop' }));
         lock('0.1.18');
         source = commit('Existing main');
@@ -139,7 +169,12 @@ describe('Stable release approval', () => {
         const laterMain = commit('Add another feature');
         git('merge', '--no-ff', 'approve');
 
-        expect(approve(laterMain).split('\n').slice(1, 8)).toEqual([
+        expect(
+            approve(laterMain)
+                .split('\n')
+                .filter(line => !line.startsWith('mobile_'))
+                .slice(1, 8)
+        ).toEqual([
             'approved=true',
             `source=${source}`,
             `desktop_source=${approvedShell}`,
@@ -157,7 +192,12 @@ describe('Stable release approval', () => {
         git('checkout', 'main');
         git('merge', '--no-ff', 'approve');
 
-        expect(approve(source).split('\n').slice(1, 8)).toEqual([
+        expect(
+            approve(source)
+                .split('\n')
+                .filter(line => !line.startsWith('mobile_'))
+                .slice(1, 8)
+        ).toEqual([
             'approved=true',
             `source=${source}`,
             `desktop_source=${source}`,
@@ -175,7 +215,12 @@ describe('Stable release approval', () => {
         git('checkout', 'main');
         git('merge', '--no-ff', 'approve');
 
-        expect(approve(source).split('\n').slice(1, 8)).toEqual([
+        expect(
+            approve(source)
+                .split('\n')
+                .filter(line => !line.startsWith('mobile_'))
+                .slice(1, 8)
+        ).toEqual([
             'approved=true',
             `source=${source}`,
             `desktop_source=${source}`,
@@ -224,6 +269,111 @@ describe('Stable release approval', () => {
         });
     });
 
+    test('plans only native inputs and bumps the shell patch after native changes', async () => {
+        const receipt = () => JSON.stringify({ versionCode: 1, revision: source, version: '0.2.0' });
+        vi.mocked(downloadAsset).mockImplementation(async () => receipt());
+        file('apps/mobile/src/App.tsx', 'web update');
+        let head = commit('Change mobile web');
+        expect(await mobileSelection(head, 'android', true, directory)).toMatchObject({ publish: false });
+        file('apps/mobile/package.json', JSON.stringify({ version: '0.2.0', dependencies: { react: '20' } }));
+        head = commit('Change web dependency');
+        expect(await mobileSelection(head, 'android', true, directory)).toMatchObject({ publish: false });
+        file('apps/mobile/android/build.gradle', 'native update');
+        head = commit('Change Android shell');
+        expect(await mobileSelection(head, 'android', true, directory)).toMatchObject({
+            publish: true,
+            version: '0.2.1',
+        });
+        expect(await mobileSelection(head, 'ios', true, directory)).toMatchObject({ publish: false });
+        file(
+            'apps/mobile/package.json',
+            JSON.stringify({ version: '0.2.0', dependencies: { '@capacitor/core': '9.2.1' } })
+        );
+        head = commit('Change native plugin dependency');
+        expect(await mobileSelection(head, 'ios', true, directory)).toMatchObject({ publish: true, version: '0.2.1' });
+    });
+
+    test('rebuilds when the source shell version is ahead and rejects older sources', async () => {
+        vi.mocked(downloadAsset).mockResolvedValue(
+            JSON.stringify({ versionCode: 1, revision: source, version: '0.1.0' })
+        );
+        expect(await mobileSelection(source, 'ios', true, directory)).toMatchObject({
+            publish: true,
+            version: '0.2.0',
+        });
+        vi.mocked(downloadAsset).mockResolvedValue(
+            JSON.stringify({ versionCode: 1, revision: source, version: '0.3.0' })
+        );
+        await expect(mobileSelection(source, 'ios', true, directory)).rejects.toThrow(/predates ios shell/);
+        expect(await mobileSelection(source, 'ios', false, directory)).toEqual({
+            publish: false,
+            explanation: 'Publication disabled',
+        });
+    });
+
+    test('bumps a legacy shell receipt conservatively when its revision is missing', async () => {
+        vi.mocked(downloadAsset).mockResolvedValue(JSON.stringify({ versionCode: 1, version: '0.2.0' }));
+        expect(await mobileSelection(source, 'android', true, directory)).toMatchObject({
+            publish: true,
+            version: '0.2.1',
+        });
+    });
+
+    test('plans Stable mobile web independently from native shells', async () => {
+        vi.mocked(downloadAsset).mockResolvedValue(undefined);
+        expect(await mobileWebSelection(source, directory)).toMatchObject({ publish: true });
+        const manifest = {
+            format: 1,
+            target: 'mobile',
+            channel: 'stable',
+            version: 1,
+            minShell: '0.2.0',
+            archive: {
+                name: 'mobile-bundle-1.zip',
+                sha256: 'a'.repeat(64),
+                size: 1,
+            },
+            files: { 'index.html': { sha256: 'b'.repeat(64), size: 1 } },
+        };
+        vi.mocked(downloadAsset).mockResolvedValue(JSON.stringify({ body: JSON.stringify(manifest) }));
+        file('unrelated.txt', 'unrelated');
+        let head = commit('Unrelated change');
+        expect(await mobileWebSelection(head, directory)).toMatchObject({ publish: false });
+        file('apps/mobile/src/App.tsx', 'web update');
+        head = commit('Change mobile web');
+        expect(await mobileWebSelection(head, directory)).toMatchObject({ publish: true });
+        expect(vi.mocked(downloadAsset)).toHaveBeenCalledWith('mobile-ota', 'manifest.json');
+    });
+
+    test('approves a mobile-only patch version bump and builds OTA from that snapshot', () => {
+        // Include the mobile workspace version in both the source and prepared locks.
+        file(
+            'bun.lock',
+            `{
+    "apps/desktop": {
+      "name": "@clowdy/desktop",
+      "version": "0.1.18",
+    },
+    "apps/mobile": {
+      "name": "@clowdy/mobile",
+      "version": "0.2.0",
+    },
+}
+`
+        );
+        source = commit('Record mobile workspace');
+        git('checkout', '-b', 'approve');
+        request({ desktop: { kind: 'none' }, cloud: false, mobileWeb: true, android: true });
+        file('apps/mobile/package.json', JSON.stringify({ version: '0.2.1', name: 'mobile' }));
+        file('bun.lock', git('show', `${source}:bun.lock`).replace('"0.2.0"', '"0.2.1"'));
+        const build = commit('Prepare mobile shell release');
+        git('checkout', 'main');
+        git('merge', '--no-ff', 'approve');
+        const lines = approve(source).split('\n');
+        expect(lines).toContain(`mobile_source=${build}`);
+        expect(lines).toContain('mobile_web=true');
+    });
+
     test('skips an already approved source quietly during automatic preparation', () => {
         git('checkout', '-b', 'approve');
         request({ desktop: { kind: 'ota' }, cloud: true, android: false });
@@ -235,6 +385,19 @@ describe('Stable release approval', () => {
             `changes=false\nalready_approved=true\nrequest=.clowdy/releases/${source}.json`
         );
         expect(() => prepare()).toThrow(/already approved/);
+    });
+
+    test('rejects a mobile shell approval that changes dependencies', () => {
+        git('checkout', '-b', 'approve');
+        request({ desktop: { kind: 'none' }, cloud: false, android: true });
+        file(
+            'apps/mobile/package.json',
+            JSON.stringify({ version: '0.2.0', name: 'mobile', dependencies: { react: '20' } })
+        );
+        commit('Alter shell dependencies after planning');
+        git('checkout', 'main');
+        git('merge', '--no-ff', 'approve');
+        expect(() => approve(source)).toThrow(/only the package version/);
     });
 
     test('rejects an approval that changes packaged code', () => {

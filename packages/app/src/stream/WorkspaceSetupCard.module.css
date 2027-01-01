@@ -13,6 +13,11 @@
     background-color: var(--color-surface-float);
 }
 
+.collapsible {
+    gap: 0;
+    padding: 0;
+}
+
 .head {
     display: flex;
     align-items: center;
@@ -22,6 +27,35 @@
     border-bottom: 1px solid var(--color-surface-border);
 }
 
+.headTrigger {
+    width: 100%;
+    padding: var(--spacing-12);
+    border: none;
+    border-radius: calc((var(--radius-xl) - 1px) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--transition-duration-fast) ease;
+}
+
+.headTrigger[aria-expanded='true'] {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    corner-shape: superellipse(var(--squircle-value)) superellipse(var(--squircle-value)) square square;
+}
+
+.headTrigger:hover {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.headTrigger:focus-visible {
+    @ruleset focus-ring;
+}
+
 .headIcon {
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
@@ -29,20 +63,52 @@
 
 /* The branch gives way first; a title that would leave it no room wraps. */
 .title {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
     max-width: 65%;
     font-weight: 500;
+}
+
+.headMeta {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-8);
+    margin-left: auto;
 }
 
 .branch {
     @ruleset typography-text-code-sm;
 
+    flex: 1 1 0;
     min-width: 0;
-    margin-left: auto;
     overflow: hidden;
     color: var(--color-secondary-muted-text);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.headMeta .time {
+    line-height: var(--leading-md);
+}
+
+.chevron {
+    color: var(--color-secondary-muted-text);
+}
+
+.headTrigger:hover .chevron,
+.headTrigger:focus-visible .chevron {
+    color: var(--color-secondary-content);
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    min-width: 0;
+    margin-inline: var(--spacing-12);
+    padding-block: var(--spacing-12);
+    border-top: 1px solid var(--color-surface-border);
 }
 
 .body {
@@ -141,6 +207,7 @@
 .logToggle {
     @ruleset typography-text-sm;
 
+    flex-shrink: 0;
     gap: var(--spacing-4);
     min-height: var(--spacing-30);
     margin-block: calc((var(--spacing-18) - var(--spacing-30)) / 2);
@@ -165,16 +232,4 @@
     background-color: var(--color-secondary-muted-light);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-}
-
-.readyTitle {
-    flex-shrink: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.readyContent {
-    padding-block: var(--spacing-8);
 }

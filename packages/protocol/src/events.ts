@@ -36,6 +36,7 @@ import type {
 } from './domain';
 import type { GitChecks } from './git';
 import type { MessageDescriptor } from './messages';
+import type { RunConcurrency } from './runConcurrency';
 
 /**
  * The daemon's change feed. Every event has a strictly increasing `cursor`; a client that stores the cursor of
@@ -198,6 +199,7 @@ export interface RootSnapshot {
     delegation?: DelegationSettings;
     threadLimits?: { maxThreadDepth: number; maxActiveThreads: number; maxThreads: number };
     workflowMaxConcurrentAgents?: number;
+    runConcurrency?: RunConcurrency & { maxProcesses?: number };
     branchPrefix?: string;
     worktreeStart?: WorktreeStart;
     /** Agent memory on this daemon (`settings.setMemory`). Absent from a daemon without memory. */

@@ -287,5 +287,6 @@
     "common_editor_unchanged_lines": "{count} unchanged lines",
     "common_toast_source_connector": " in ",
     "common_type_to_confirm": "Type {text} to confirm",
-    "common_reorder_label": "Reorder {label}"
+    "common_reorder_label": "Reorder {label}",
+    "common_download": "Download"
 }

@@ -43,8 +43,25 @@
     white-space: nowrap;
 }
 
-.folderRow {
+.folderRow,
+.deviceRow {
     font-weight: 500;
+}
+
+.dividedSection {
+    margin-top: var(--spacing-xs);
+    padding-top: var(--spacing-xs);
+    border-top: 1px solid var(--color-secondary-muted);
+}
+
+.groupedHeader {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.groupLabel {
+    color: var(--color-secondary-muted-text);
 }
 
 .chatRow {
@@ -63,7 +80,7 @@
     transition: opacity var(--transition-duration-fast);
 }
 
-.folderRow:is(:hover, :focus-within, [data-hovered], [data-focus-visible]) .unhideButton,
+:is(.folderRow, .deviceRow):is(:hover, :focus-within, [data-hovered], [data-focus-visible]) .unhideButton,
 .unhideButton:is(:hover, :focus-visible) {
     opacity: 1;
 }

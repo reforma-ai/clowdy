@@ -1,15 +1,25 @@
 import { Button } from '@clowdy/components/Button';
 import { useDarkTheme } from '@clowdy/components/hooks';
-import { Dialog } from '@clowdy/components/Modal';
+import {
+    beginDrawerDrag,
+    Dialog,
+    finishDrawerDrag,
+    hasScrolledVerticalAncestor,
+    ModalContext,
+    resetDrawerDrag,
+    shouldCloseDrawerPull,
+    updateDrawerDrag,
+} from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Expand, Play } from '@clowdy/icons/12';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { extractHtmlPreview } from '@clowdy/protocol';
 import { PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getPreviewFramePath } from '../platform/mobileHooks';
 import { Markdown } from './Markdown';
@@ -273,20 +283,69 @@ export function LiveMockup({
     className?: string;
 }) {
     const frame = useRef<HTMLIFrameElement>(null);
+    const modal = use(ModalContext)?.modal;
+    const compact = useCompactScreen();
     const [height, setHeight] = useState<number>();
     const page = usePreviewPage(preview, viewport, true);
     const sent = useRef<string>(undefined);
+    const pulling = useRef(false);
+    const lastDrawerPull = useRef<boolean | undefined>(undefined);
+
+    const canPullDrawer = useCallback(() => {
+        const element = frame.current;
+        if (!dialogKeys || !element || !modal?.isDrawer || !modal.dismissable || modal.disabled || modal.hidden) {
+            return false;
+        }
+        return !modal.isClosing && !hasScrolledVerticalAncestor(element, modal.overlay);
+    }, [dialogKeys, modal]);
+
+    const syncDrawerPull = useCallback(
+        (force = false) => {
+            const target = frame.current?.contentWindow;
+            if (!target || sent.current !== page) return;
+            const enabled = canPullDrawer();
+            if (!force && lastDrawerPull.current === enabled) return;
+            lastDrawerPull.current = enabled;
+            target.postMessage({ previewDrawerPull: enabled }, '*');
+        },
+        [canPullDrawer, page]
+    );
 
     useEffect(() => {
         setHeight(undefined);
+        lastDrawerPull.current = undefined;
     }, [page]);
+
+    useEffect(() => {
+        syncDrawerPull(true);
+        const overlay = modal?.overlay;
+        if (!dialogKeys || !overlay) return;
+        const onScroll = () => syncDrawerPull();
+        // Reset any unfinished iframe pull before parent overlay controls process a new touch or pointer press.
+        const onOverlayInteraction = () => {
+            if (!pulling.current || !modal) return;
+            pulling.current = false;
+            resetDrawerDrag(modal);
+        };
+        overlay.addEventListener('scroll', onScroll, { capture: true, passive: true });
+        overlay.addEventListener('pointerdown', onOverlayInteraction, true);
+        overlay.addEventListener('touchstart', onOverlayInteraction, { capture: true, passive: true });
+        return () => {
+            overlay.removeEventListener('scroll', onScroll, true);
+            overlay.removeEventListener('pointerdown', onOverlayInteraction, true);
+            overlay.removeEventListener('touchstart', onOverlayInteraction, true);
+        };
+    }, [dialogKeys, modal, compact, page, syncDrawerPull]);
 
     useEffect(() => {
         const onMessage = (event: MessageEvent<LiveMessage | null>) => {
             const element = frame.current;
             if (!element || event.source !== element.contentWindow) return;
-            const { previewHeight, previewKey } = event.data ?? {};
-            if (typeof previewHeight === 'number') setHeight(Math.min(Math.max(previewHeight, 0), viewport));
+            const { previewHeight, previewKey, previewPull } = event.data ?? {};
+            if (typeof previewHeight === 'number') {
+                setHeight(Math.min(Math.max(previewHeight, 0), viewport));
+                syncDrawerPull();
+            }
             // The frame is inside the dialog, which listens for its keys there.
             if (dialogKeys && previewKey && DIALOG_KEYS.includes(previewKey)) {
                 // An arrow takes this frame away, and the focus must not go with it.
@@ -295,10 +354,46 @@ export function LiveMockup({
                     new KeyboardEvent('keydown', { key: previewKey, bubbles: true, cancelable: true })
                 );
             }
+            if (dialogKeys && modal?.isDrawer && previewPull && typeof previewPull === 'object') {
+                if (previewPull.phase === 'start') {
+                    if (!canPullDrawer()) return;
+                    pulling.current = true;
+                    beginDrawerDrag(modal);
+                } else if (previewPull.phase === 'move') {
+                    if (!pulling.current) return;
+                    const distance =
+                        typeof previewPull.distance === 'number' && Number.isFinite(previewPull.distance)
+                            ? Math.min(Math.max(previewPull.distance, 0), window.innerHeight || 1000)
+                            : 0;
+                    updateDrawerDrag(modal, distance);
+                } else if (previewPull.phase === 'end') {
+                    if (!pulling.current) return;
+                    pulling.current = false;
+                    const distance =
+                        typeof previewPull.distance === 'number' && Number.isFinite(previewPull.distance)
+                            ? Math.max(0, previewPull.distance)
+                            : 0;
+                    const velocity =
+                        typeof previewPull.velocity === 'number' && Number.isFinite(previewPull.velocity)
+                            ? previewPull.velocity
+                            : 0;
+                    finishDrawerDrag(modal, shouldCloseDrawerPull(distance, velocity));
+                } else if (previewPull.phase === 'cancel') {
+                    if (!pulling.current) return;
+                    pulling.current = false;
+                    resetDrawerDrag(modal);
+                }
+            }
         };
         window.addEventListener('message', onMessage);
-        return () => window.removeEventListener('message', onMessage);
-    }, [viewport, dialogKeys]);
+        return () => {
+            window.removeEventListener('message', onMessage);
+            if (pulling.current && modal) {
+                pulling.current = false;
+                resetDrawerDrag(modal);
+            }
+        };
+    }, [viewport, dialogKeys, modal, canPullDrawer, syncDrawerPull]);
 
     if (page === undefined) return null;
 
@@ -314,8 +409,11 @@ export function LiveMockup({
             sandbox={PREVIEW_FRAME_SANDBOX}
             src={getPreviewFramePath()}
             onLoad={event => {
-                // Writing the mockup into the page loads it again.
-                if (sent.current === page) return;
+                // Writing the mockup into the page loads it again; once loaded, sync drawer swipe eligibility.
+                if (sent.current === page) {
+                    syncDrawerPull(true);
+                    return;
+                }
                 sent.current = page;
                 event.currentTarget.contentWindow?.postMessage(page, '*');
             }}

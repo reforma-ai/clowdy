@@ -119,7 +119,7 @@
         cursor: grabbing;
     }
 
-    .item[aria-disabled='true'] > .content {
+    .item[data-dimmed] > .content {
         opacity: var(--opacity-disabled);
     }
 

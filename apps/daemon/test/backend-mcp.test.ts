@@ -454,7 +454,7 @@ describe('Backend MCP access control, redaction, Personal org, preferences, and 
                 name: 'OrgAdmins',
                 transport: 'http',
                 url: 'https://admins.example.com',
-                access: { mode: 'admins' },
+                access: { mode: 'selected', userIds: [f.alice.user.id, f.carol.user.id] },
             })
         ).json;
         const orgDisabled = (

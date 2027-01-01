@@ -48,6 +48,23 @@ const shape = (blocks: StreamBlock[]) =>
     });
 
 describe('foldFinishedWork', () => {
+    it('folds explicit progress even when the turn ends without a report', () => {
+        const status = item(
+            { kind: 'assistant', text: 'Tests are running.', done: true, presentation: 'progress' },
+            2000
+        );
+        const prompt = user(0);
+        const reply = item({ kind: 'assistant', text: 'Use the release PR.', done: true, presentation: 'reply' }, 1000);
+        const check = tool(1500);
+
+        expect(shape(foldFinishedWork([prompt, status], false))).toEqual(['user', 'worked(1): Worked for 2s']);
+        expect(foldFinishedWork([prompt, reply, check, status], false)).toEqual([
+            { kind: 'item', item: prompt },
+            { kind: 'worked', key: `worked-${check.id}`, label: 'Worked for 2s', items: [check, status] },
+            { kind: 'item', item: reply, answer: true },
+        ]);
+    });
+
     it("folds the work between the person's message and the answer of a finished turn", () => {
         const items = [user(0), said(1000, 'Looking.'), tool(2000), tool(3000), note(4000), said(125_000, 'All done.')];
 

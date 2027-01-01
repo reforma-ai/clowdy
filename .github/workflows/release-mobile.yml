@@ -1,4 +1,4 @@
-name: Release mobile
+name: Release Canary mobile
 
 on:
     workflow_call:
@@ -6,25 +6,22 @@ on:
             revision:
                 type: string
                 required: true
-            android:
-                type: boolean
-                required: true
-            ios:
-                type: boolean
-                required: true
-    push:
-        branches: [main]
-    workflow_dispatch:
-        inputs:
-            retry_testflight:
-                description: Retry the selected Nightly revision if Apple rejected it after upload
+            mobile_web:
                 type: boolean
                 default: false
+            android:
+                type: boolean
+                default: false
+            ios:
+                type: boolean
+                default: false
+    push:
+        branches: [main]
+    workflow_dispatch: {}
 
-# Stable supplies the approved revision through workflow_call. Direct pushes and dispatches build Nightly.
-# Queue builds per channel so a release can finish without replacing a pending build.
+# Direct runs publish Canary web bundles only. Stable explicitly selects web and native shells.
 concurrency:
-    group: release-mobile-${{ github.ref }}-${{ inputs.revision && 'stable' || 'nightly' }}
+    group: release-mobile-${{ inputs.revision && 'stable' || 'canary' }}
     queue: max
 
 permissions:
@@ -32,98 +29,87 @@ permissions:
 
 env:
     NODE_VERSION: 24
-    CLOWDY_MOBILE_CHANNEL: ${{ inputs.revision && 'stable' || 'nightly' }}
+    CLOWDY_MOBILE_CHANNEL: stable
 
 jobs:
     web:
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'reforma-ai/clowdy' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         outputs:
-            channel: ${{ steps.source.outputs.channel }}
             version: ${{ steps.version.outputs.version }}
+            shell-version: ${{ steps.version.outputs.shell-version }}
             build-code: ${{ steps.version.outputs.build-code }}
+            bundled-web-version: ${{ steps.version.outputs.bundled-web-version }}
             revision: ${{ steps.version.outputs.revision }}
-            android: ${{ steps.builds.outputs.android }}
-            ios: ${{ steps.builds.outputs.ios }}
+            mobile-web: ${{ steps.plan.outputs.mobile-web }}
+            android: ${{ steps.plan.outputs.android }}
+            ios: ${{ steps.plan.outputs.ios }}
         steps:
-            - name: Select source and enabled platforms
-              id: source
-              env:
-                  STABLE_ANDROID: ${{ inputs.android }}
-                  STABLE_IOS: ${{ inputs.ios }}
-                  NIGHTLY_ANDROID: ${{ vars.CLOWDY_ANDROID_NIGHTLY_RELEASE == 'true' }}
-                  NIGHTLY_IOS: ${{ vars.CLOWDY_TESTFLIGHT_NIGHTLY_RELEASE == 'true' }}
-              run: |
-                  if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then
-                      android="$NIGHTLY_ANDROID"
-                      ios="$NIGHTLY_IOS"
-                  else
-                      android="$STABLE_ANDROID"
-                      ios="$STABLE_IOS"
-                  fi
-                  printf 'channel=%s\nandroid=%s\nios=%s\n' "$CLOWDY_MOBILE_CHANNEL" "$android" "$ios" >> "$GITHUB_OUTPUT"
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-              if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
               with:
+                  ref: ${{ inputs.revision || github.sha }}
                   fetch-depth: 0
                   persist-credentials: false
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
               with:
                   bun-version-file: package.json
-            - name: Set mobile release version
-              id: version
-              if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
-              env:
-                  APPROVED_REVISION: ${{ inputs.revision }}
-              run: |
-                  if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then
-                      revision="$GITHUB_SHA"
-                      build_code="$(git rev-list --count "$revision")"
-                  else
-                      revision="$APPROVED_REVISION"
-                      [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-                      build_code="$(git rev-list --first-parent --count "$revision")"
-                  fi
-                  series="$(git show "$revision:apps/mobile/package.json" | bun -e 'const { version } = await Bun.stdin.json(); console.log(version.split(".").slice(0, 2).join("."));')"
-                  [[ "$series" =~ ^[0-9]+\.[0-9]+$ ]]
-                  printf 'version=%s.%s\nbuild-code=%s\nrevision=%s\n' \
-                      "$series" "$build_code" "$build_code" "$revision" >> "$GITHUB_OUTPUT"
-            - name: Skip already published mobile builds
-              id: builds
-              if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  BUILD_CODE: ${{ steps.version.outputs.build-code }}
-                  MOBILE_REVISION: ${{ steps.version.outputs.revision }}
-                  ANDROID: ${{ steps.source.outputs.android }}
-                  IOS: ${{ steps.source.outputs.ios }}
-                  RETRY_TESTFLIGHT: ${{ inputs.retry_testflight == true }}
-              run: |
-                  bun apps/mobile/scripts/release-mobile.ts plan "$BUILD_CODE" "$ANDROID" "$IOS" "$RETRY_TESTFLIGHT"
-            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-              if: >-
-                  ${{ (steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true') &&
-                      steps.version.outputs.revision != github.sha }}
-              with:
-                  ref: ${{ steps.version.outputs.revision }}
-                  persist-credentials: false
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-              if: steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true'
               with:
                   node-version: ${{ env.NODE_VERSION }}
             - run: bun install --frozen-lockfile
-              if: steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true'
+            - name: Set mobile release version
+              id: version
+              run: |
+                  revision="$(git rev-parse HEAD)"
+                  build_code="$(git rev-list --count "$revision")"
+                  printf 'bundled-web-version=%s\n' "$build_code" >> "$GITHUB_OUTPUT"
+                  shell_version="$(bun -e 'console.log((await Bun.file("apps/mobile/package.json").json()).version)')"
+                  [[ "$shell_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  series="${shell_version%.*}"
+                  printf 'version=%s.%s\nshell-version=%s\nbuild-code=%s\nrevision=%s\n' \
+                      "$series" "$build_code" "$shell_version" "$build_code" "$revision" >> "$GITHUB_OUTPUT"
+            - name: Select unpublished web and shell builds
+              id: plan
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  STABLE_REVISION: ${{ inputs.revision }}
+                  MOBILE_WEB: ${{ inputs.mobile_web }}
+                  ANDROID: ${{ inputs.android }}
+                  IOS: ${{ inputs.ios }}
+                  MOBILE_REVISION: ${{ steps.version.outputs.revision }}
+                  BUILD_CODE: ${{ steps.version.outputs.build-code }}
+                  CLOWDY_SHELL_VERSION: ${{ steps.version.outputs.shell-version }}
+              run: |
+                  if [[ -z "$STABLE_REVISION" ]]; then
+                      bun apps/mobile/scripts/publish-mobile-ota.ts --check-dev
+                      build="$(sed -n 's/^build=//p' "$GITHUB_OUTPUT" | tail -1)"
+                      printf 'mobile-web=%s\nandroid=false\nios=false\n' "$build" >> "$GITHUB_OUTPUT"
+                  else
+                      printf 'mobile-web=%s\n' "$MOBILE_WEB" >> "$GITHUB_OUTPUT"
+                      bun apps/mobile/scripts/release-mobile.ts plan "$BUILD_CODE" "$ANDROID" "$IOS"
+                  fi
             - run: bun run --cwd packages/icons build
-              if: steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true'
+              if: steps.plan.outputs.mobile-web == 'true' || steps.plan.outputs.android == 'true' || steps.plan.outputs.ios == 'true'
             - run: bun run --cwd apps/mobile build
-              if: steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true'
+              if: steps.plan.outputs.mobile-web == 'true' || steps.plan.outputs.android == 'true' || steps.plan.outputs.ios == 'true'
+            - name: Prepare unsigned Mobile Web OTA
+              if: steps.plan.outputs.mobile-web == 'true'
+              env:
+                  OTA_CHANNEL: ${{ inputs.revision && 'stable' || 'dev' }}
+              run: bun apps/mobile/scripts/publish-mobile-ota.ts --prepare "$RUNNER_TEMP/mobile-ota" --channel "$OTA_CHANNEL"
             - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-              if: steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true'
+              if: steps.plan.outputs.mobile-web == 'true'
+              with:
+                  name: mobile-ota-unsigned
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 3
+                  path: ${{ runner.temp }}/mobile-ota
+            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              if: steps.plan.outputs.android == 'true' || steps.plan.outputs.ios == 'true'
               with:
                   name: mobile-web
                   if-no-files-found: error
-                  overwrite: true
                   retention-days: 3
                   path: apps/mobile/dist
 
@@ -134,6 +120,8 @@ jobs:
         env:
             VERSION: ${{ needs.web.outputs.version }}
             BUILD_CODE: ${{ needs.web.outputs.build-code }}
+            CLOWDY_SHELL_VERSION: ${{ needs.web.outputs.shell-version }}
+            BUNDLED_WEB_VERSION: ${{ needs.web.outputs.bundled-web-version }}
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
@@ -170,10 +158,18 @@ jobs:
                   fi
             - name: Build the Android APK
               working-directory: apps/mobile/android
-              run: >-
-                  ./gradlew --no-daemon :app:assembleRelease -PclowdySideloadUpdates=true
-                  -PclowdyMobileChannel="$CLOWDY_MOBILE_CHANNEL"
-                  -PclowdyVersion="$VERSION" -PclowdyVersionCode="$BUILD_CODE"
+              env:
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+              run: |
+                  : "${CLOWDY_OTA_PUBLIC_KEY:?Set the Stable OTA public key}"
+                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Canary OTA public key}"
+                  stable_key="$(printf '%s' "$CLOWDY_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"
+                  dev_key="$(printf '%s' "$CLOWDY_DEV_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"
+                  ./gradlew --no-daemon :app:assembleRelease -PclowdySideloadUpdates=true \
+                      -PclowdyShellVersion="$CLOWDY_SHELL_VERSION" -PclowdyBundledWebVersion="$BUNDLED_WEB_VERSION" \
+                      -PclowdyOtaPublicKey="$stable_key" -PclowdyDevOtaPublicKey="$dev_key" \
+                      -PclowdyVersion="$VERSION" -PclowdyVersionCode="$BUILD_CODE"
             - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
               with:
                   name: mobile-android-unsigned
@@ -185,15 +181,16 @@ jobs:
     publish-android:
         needs: [web, android]
         runs-on: ubuntu-latest
-        environment: ${{ needs.web.outputs.channel == 'nightly' && 'mobile-nightly-release' || 'mobile-release' }}
+        environment: mobile-release
         concurrency:
-            group: release-mobile-assets-${{ needs.web.outputs.channel }}
+            group: release-mobile-assets
             queue: max
         permissions:
             contents: write
         env:
             VERSION: ${{ needs.web.outputs.version }}
             BUILD_CODE: ${{ needs.web.outputs.build-code }}
+            CLOWDY_SHELL_VERSION: ${{ needs.web.outputs.shell-version }}
             MOBILE_REVISION: ${{ needs.web.outputs.revision }}
         steps:
             # Signing and publication run against trusted workflow code, with only the APK from the source build.
@@ -229,7 +226,6 @@ jobs:
                   tools="$ANDROID_HOME/build-tools/37.0.0"
                   unsigned="$RUNNER_TEMP/mobile-android/app-release-unsigned.apk"
                   app_id=app.clowdy.mobile
-                  if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then app_id+=.nightly; fi
                   package_info="$("$tools/aapt" dump badging "$unsigned" | sed -n '1p')"
                   if [[ "$package_info" != "package: name='$app_id' versionCode='$BUILD_CODE' versionName='$VERSION'"* ]]; then
                       echo '::error::The unsigned APK does not match the release package, version and build number'
@@ -250,10 +246,11 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
 
-    ios-nightly-archive:
+    ios-testflight:
         needs: web
-        if: needs.web.outputs.channel == 'nightly' && needs.web.outputs.ios == 'true'
+        if: needs.web.outputs.ios == 'true'
         runs-on: xcode-27
+        environment: mobile-release
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
@@ -271,83 +268,19 @@ jobs:
                   name: mobile-web
                   path: apps/mobile/dist
             - run: bun run --cwd apps/mobile cap:sync ios
-            - name: Archive Nightly without signing credentials
+            - name: Archive and upload the unified shell to TestFlight
               run: |
-                  bash apps/mobile/scripts/upload-testflight.sh --archive-only "$RUNNER_TEMP/Clowdy.xcarchive"
-                  COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/Clowdy.xcarchive.tar.gz" -C "$RUNNER_TEMP" Clowdy.xcarchive
+                  : "${CLOWDY_BUNDLED_WEB_VERSION:?Set the bundled web version}"
+                  : "${CLOWDY_SHELL_VERSION:?Set the mobile shell version}"
+                  : "${CLOWDY_OTA_PUBLIC_KEY:?Set the Stable OTA public key}"
+                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Canary OTA public key}"
+                  bash apps/mobile/scripts/upload-testflight.sh
               env:
                   VERSION: ${{ needs.web.outputs.version }}
-            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-              with:
-                  name: mobile-ios-archive
-                  if-no-files-found: error
-                  overwrite: true
-                  compression-level: 0
-                  retention-days: 3
-                  path: ${{ runner.temp }}/Clowdy.xcarchive.tar.gz
-
-    ios-testflight:
-        needs: [web, ios-nightly-archive]
-        if: >-
-            ${{ !cancelled() && needs.web.result == 'success' && needs.web.outputs.ios == 'true' &&
-                (needs.web.outputs.channel == 'stable' || needs.ios-nightly-archive.result == 'success') }}
-        runs-on: xcode-27
-        environment: ${{ needs.web.outputs.channel == 'nightly' && 'mobile-nightly-release' || 'mobile-release' }}
-        steps:
-            # Stable builds the approved main revision. Nightly signs an existing archive using the workflow revision.
-            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-              with:
-                  ref: ${{ needs.web.outputs.channel == 'stable' && needs.web.outputs.revision || github.sha }}
-                  persist-credentials: false
-            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-              if: needs.web.outputs.channel == 'stable'
-              with:
-                  node-version: ${{ env.NODE_VERSION }}
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              if: needs.web.outputs.channel == 'stable'
-              with:
-                  bun-version-file: package.json
-            - run: bun install --frozen-lockfile
-              if: needs.web.outputs.channel == 'stable'
-            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-              if: needs.web.outputs.channel == 'stable'
-              with:
-                  name: mobile-web
-                  path: apps/mobile/dist
-            - run: bun run --cwd apps/mobile cap:sync ios
-              if: needs.web.outputs.channel == 'stable'
-            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-              if: needs.web.outputs.channel == 'nightly'
-              with:
-                  name: mobile-ios-archive
-                  path: ${{ runner.temp }}/mobile-ios
-            - name: Extract the Nightly archive
-              if: needs.web.outputs.channel == 'nightly'
-              run: |
-                  python3 - "$RUNNER_TEMP/mobile-ios" <<'PY'
-                  from pathlib import Path, PurePosixPath
-                  import sys
-                  import tarfile
-
-                  directory = Path(sys.argv[1])
-                  with tarfile.open(directory / 'Clowdy.xcarchive.tar.gz') as archive:
-                      members = archive.getmembers()
-                      for member in members:
-                          name = PurePosixPath(member.name)
-                          if (not name.parts or name.parts[0] != 'Clowdy.xcarchive' or '..' in name.parts
-                                  or not (member.isfile() or member.isdir())):
-                              raise ValueError(f'Invalid Nightly archive entry: {member.name}')
-                      archive.extractall(directory, members=members, filter='data')
-                  PY
-            - name: Archive and upload to TestFlight
-              run: |
-                  if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then
-                      bash apps/mobile/scripts/upload-testflight.sh "$RUNNER_TEMP/mobile-ios/Clowdy.xcarchive"
-                  else
-                      bash apps/mobile/scripts/upload-testflight.sh
-                  fi
-              env:
-                  VERSION: ${{ needs.web.outputs.version }}
+                  CLOWDY_BUNDLED_WEB_VERSION: ${{ needs.web.outputs.bundled-web-version }}
+                  CLOWDY_SHELL_VERSION: ${{ needs.web.outputs.shell-version }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
                   APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
                   IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
                   IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
@@ -360,7 +293,7 @@ jobs:
         needs: [web, ios-testflight]
         runs-on: ubuntu-latest
         concurrency:
-            group: release-mobile-assets-${{ needs.web.outputs.channel }}
+            group: release-mobile-assets
             queue: max
         permissions:
             contents: write
@@ -371,9 +304,84 @@ jobs:
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json
+            - run: bun install --frozen-lockfile
             - name: Record successful TestFlight upload
               run: bun apps/mobile/scripts/release-mobile.ts record-testflight "$BUILD_CODE"
               env:
                   GH_TOKEN: ${{ github.token }}
                   BUILD_CODE: ${{ needs.web.outputs.build-code }}
                   MOBILE_REVISION: ${{ needs.web.outputs.revision }}
+                  CLOWDY_SHELL_VERSION: ${{ needs.web.outputs.shell-version }}
+
+    sign-web:
+        needs: web
+        if: needs.web.outputs.mobile-web == 'true'
+        runs-on: ubuntu-latest
+        environment: desktop-release
+        steps:
+            # Signing uses trusted workflow code and prepared artifacts, with no source build in this job.
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+              with:
+                  name: mobile-ota-unsigned
+                  path: ${{ runner.temp }}/mobile-ota
+            - name: Sign and verify Stable Mobile Web OTA
+              if: inputs.revision != ''
+              env:
+                  CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_OTA_SIGNING_KEY }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+              run: bun apps/mobile/scripts/publish-mobile-ota.ts --sign "$RUNNER_TEMP/mobile-ota"
+            - name: Sign and verify Canary Mobile Web OTA
+              if: inputs.revision == ''
+              env:
+                  CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_DEV_OTA_SIGNING_KEY }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+              run: bun apps/mobile/scripts/publish-mobile-ota.ts --sign "$RUNNER_TEMP/mobile-ota"
+            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: mobile-ota-signed
+                  if-no-files-found: error
+                  retention-days: 3
+                  path: |
+                      ${{ runner.temp }}/mobile-ota/manifest.json
+                      ${{ runner.temp }}/mobile-ota/mobile-bundle-*.zip
+
+    publish-web:
+        needs: [web, sign-web, publish-android, record-testflight]
+        # Requested shells publish before the web feed. Web-only runs skip both native paths.
+        if: >-
+            ${{ !cancelled() && needs.web.outputs.mobile-web == 'true' && needs.sign-web.result == 'success' &&
+                (needs.web.outputs.android != 'true' || needs.publish-android.result == 'success') &&
+                (needs.web.outputs.ios != 'true' || needs.record-testflight.result == 'success') }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ needs.web.outputs.revision }}
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+              with:
+                  name: mobile-ota-signed
+                  path: ${{ runner.temp }}/mobile-ota
+            - name: Publish verified Stable Mobile Web OTA and retain current plus previous ZIP
+              if: inputs.revision != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+              run: bun apps/mobile/scripts/publish-mobile-ota.ts --publish "$RUNNER_TEMP/mobile-ota"
+            - name: Publish verified Canary Mobile Web OTA and retain current plus previous ZIP
+              if: inputs.revision == ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+              run: bun apps/mobile/scripts/publish-mobile-ota.ts --publish "$RUNNER_TEMP/mobile-ota"

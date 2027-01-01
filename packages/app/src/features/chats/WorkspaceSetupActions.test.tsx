@@ -189,4 +189,14 @@ describe('setup installation', () => {
         expect(button(m.desktop_install_name({ name: 'Bun' }))).toBeUndefined();
         expect(root.toolsFor(transport).status).toBe('idle');
     });
+
+    it('places Continue anyway on the left and recovery actions grouped on the right', async () => {
+        await start();
+        const labels = [...container.querySelectorAll<HTMLButtonElement>('button')].map(item => item.textContent);
+        expect(labels).toEqual([
+            m.desktop_worktree_step_continue_anyway(),
+            m.desktop_try_again(),
+            m.desktop_install_name({ name: 'Bun' }),
+        ]);
+    });
 });

@@ -223,8 +223,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                         <span>
                                                             {resourceAccessSummary(
                                                                 machine.share.mode,
-                                                                machine.share.userIds,
-                                                                isOwn
+                                                                machine.share.userIds
                                                             )}
                                                         </span>
                                                     )}
@@ -341,7 +340,7 @@ function AddOrganizationDeviceDialog({
 }) {
     const { modal } = useModalContext();
     const [machineId, setMachineId] = useState(machines[0]?.id);
-    const [value, setValue] = useState<ResourceAccessValue>({ mode: 'owner', userIds: [] });
+    const [value, setValue] = useState<ResourceAccessValue>({ mode: 'automations', userIds: [] });
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const save = async () => {

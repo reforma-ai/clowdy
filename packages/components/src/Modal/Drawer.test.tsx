@@ -43,6 +43,18 @@ function drag(modal: Modal, distance: number, cancel = false) {
     handle.dispatchEvent(new PointerEvent('pointermove', { ...init, clientY: 10 + distance }));
     handle.dispatchEvent(new PointerEvent(cancel ? 'pointercancel' : 'pointerup', init));
 }
+function touchOn(
+    target: Element,
+    type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
+    points: [number, number][],
+    timeStamp?: number
+) {
+    const touches = points.map(([clientX, clientY], identifier) => new Touch({ identifier, target, clientX, clientY }));
+    const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches: touches });
+    if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    target.dispatchEvent(event);
+    return event;
+}
 describe('Modal compact drawers', () => {
     it('is a step back until it closes, and going back closes the top one', async () => {
         const entries = history.length;
@@ -206,5 +218,259 @@ describe('Modal compact drawers', () => {
             modal.overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
         expect(modal.overlay.isConnected).toBe(false);
+    });
+
+    it('closes on a downward touch swipe anywhere in the drawer body and cancels underlying presses', async () => {
+        const cancelled = vi.fn();
+        const modal = Modal.create({
+            animate: false,
+            onCancel: cancelled,
+            component: (
+                <div data-body>
+                    <button type="button" data-action>
+                        Action
+                    </button>
+                </div>
+            ),
+        });
+        await settle();
+        const button = modal.windowEl!.querySelector<HTMLButtonElement>('[data-action]')!;
+        const pointerCancelled = vi.fn();
+        button.addEventListener('pointercancel', pointerCancelled);
+
+        // Short pull tracks drag offset, cancels button press, and springs back on release.
+        await act(async () => {
+            touchOn(button, 'touchstart', [[100, 100]]);
+            touchOn(button, 'touchmove', [[100, 110]]);
+            touchOn(button, 'touchmove', [[100, 140]]);
+        });
+        expect(modal.windowEl!.style.getPropertyValue('--drawer-drag')).toBe('30px');
+        expect(pointerCancelled).toHaveBeenCalledOnce();
+        await act(async () => {
+            touchOn(button, 'touchend', []);
+        });
+        expect(modal.overlay.isConnected).toBe(true);
+        expect(modal.windowEl!.style.getPropertyValue('--drawer-drag')).toBe('');
+
+        // Long pull closes through cancel.
+        await act(async () => {
+            touchOn(button, 'touchstart', [[100, 100]]);
+            touchOn(button, 'touchmove', [[100, 110]]);
+            touchOn(button, 'touchmove', [[100, 190]]);
+            touchOn(button, 'touchend', []);
+        });
+        expect(modal.overlay.isConnected).toBe(false);
+        expect(cancelled).toHaveBeenCalledOnce();
+    });
+
+    it('dismisses on a fast downward flick and cancels dismissal on an upward flick', async () => {
+        const modal = Modal.create({ animate: false, component: <div data-body>Body</div> });
+        await settle();
+        const body = modal.windowEl!.querySelector('[data-body]')!;
+
+        // Dragged past 64px, then flicked back up: stays open.
+        await act(async () => {
+            touchOn(body, 'touchstart', [[100, 100]], 100);
+            touchOn(body, 'touchmove', [[100, 110]], 110);
+            touchOn(body, 'touchmove', [[100, 220]], 160);
+            touchOn(body, 'touchmove', [[100, 180]], 190);
+            touchOn(body, 'touchend', [], 195);
+        });
+        expect(modal.overlay.isConnected).toBe(true);
+        expect(modal.windowEl!.style.getPropertyValue('--drawer-drag')).toBe('');
+
+        // Short brisk downward flick (35px in 40ms = 0.875 px/ms): closes.
+        await act(async () => {
+            touchOn(body, 'touchstart', [[100, 100]], 300);
+            touchOn(body, 'touchmove', [[100, 110]], 310);
+            touchOn(body, 'touchmove', [[100, 145]], 350);
+            touchOn(body, 'touchend', [], 355);
+        });
+        expect(modal.overlay.isConnected).toBe(false);
+    });
+
+    it('yields to scrolled nested areas, horizontal or upward swipes, drag controls, zoom, and multi-touch', async () => {
+        const modal = Modal.create({
+            animate: false,
+            component: (
+                <div data-scroller>
+                    <div data-inner>Text</div>
+                    <input type="range" data-range />
+                    <div data-sortable-handle="1">Handle</div>
+                    <div data-touch-none style={{ touchAction: 'none' }}>
+                        Canvas
+                    </div>
+                    <div data-drawer-swipe-ignore>Ignored</div>
+                </div>
+            ),
+        });
+        await settle();
+        const scroller = modal.windowEl!.querySelector<HTMLElement>('[data-scroller]')!;
+        const inner = modal.windowEl!.querySelector<HTMLElement>('[data-inner]')!;
+        const dragValue = () => modal.windowEl!.style.getPropertyValue('--drawer-drag');
+
+        // Scrolled nested area blocks downward drawer pull.
+        scroller.scrollTop = 40;
+        await act(async () => {
+            touchOn(inner, 'touchstart', [[100, 100]]);
+            touchOn(inner, 'touchmove', [[100, 110]]);
+            touchOn(inner, 'touchmove', [[100, 200]]);
+        });
+        expect(dragValue()).toBe('');
+        await act(async () => touchOn(inner, 'touchend', []));
+
+        // At top of nested area, horizontal and upward swipes still yield.
+        scroller.scrollTop = 0;
+        await act(async () => {
+            touchOn(inner, 'touchstart', [[100, 100]]);
+            touchOn(inner, 'touchmove', [[140, 110]]);
+            touchOn(inner, 'touchmove', [[140, 220]]);
+            touchOn(inner, 'touchend', []);
+        });
+        expect(dragValue()).toBe('');
+
+        await act(async () => {
+            touchOn(inner, 'touchstart', [[100, 200]]);
+            touchOn(inner, 'touchmove', [[100, 180]]);
+            touchOn(inner, 'touchmove', [[100, 290]]);
+            touchOn(inner, 'touchend', []);
+        });
+        expect(dragValue()).toBe('');
+
+        // Drag controls never pull the drawer.
+        for (const selector of [
+            '[data-range]',
+            '[data-sortable-handle]',
+            '[data-touch-none]',
+            '[data-drawer-swipe-ignore]',
+        ]) {
+            const control = modal.windowEl!.querySelector(selector)!;
+            await act(async () => {
+                touchOn(control, 'touchstart', [[100, 100]]);
+                touchOn(control, 'touchmove', [[100, 110]]);
+                touchOn(control, 'touchmove', [[100, 200]]);
+                touchOn(control, 'touchend', []);
+            });
+            expect(modal.overlay.isConnected).toBe(true);
+            expect(dragValue()).toBe('');
+        }
+
+        // Second finger cancels an active pull.
+        await act(async () => {
+            touchOn(inner, 'touchstart', [[100, 100]]);
+            touchOn(inner, 'touchmove', [[100, 110]]);
+            touchOn(inner, 'touchmove', [[100, 150]]);
+        });
+        expect(dragValue()).toBe('40px');
+        await act(async () => {
+            touchOn(inner, 'touchstart', [
+                [100, 150],
+                [200, 150],
+            ]);
+        });
+        expect(dragValue()).toBe('');
+
+        // Zoomed viewport blocks pull.
+        vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { offsetTop: 0, height: 600, scale: 1.5 }));
+        await act(async () => {
+            touchOn(inner, 'touchstart', [[100, 100]]);
+            touchOn(inner, 'touchmove', [[100, 110]]);
+            touchOn(inner, 'touchmove', [[100, 200]]);
+            touchOn(inner, 'touchend', []);
+        });
+        expect(modal.overlay.isConnected).toBe(true);
+    });
+
+    it('pulls from the backdrop only when outside clicks are on, and a cancelled backdrop pull does not click-out close', async () => {
+        const locked = Modal.create({ animate: false, clickOut: false, component: <div data-body>Body</div> });
+        await settle();
+        await act(async () => {
+            touchOn(locked.overlay, 'touchstart', [[100, 20]]);
+            touchOn(locked.overlay, 'touchmove', [[100, 30]]);
+            touchOn(locked.overlay, 'touchmove', [[100, 120]]);
+            touchOn(locked.overlay, 'touchend', []);
+        });
+        expect(locked.overlay.isConnected).toBe(true);
+        await act(async () => locked.close(false));
+
+        const modal = Modal.create({ animate: false, clickOut: true, component: <div data-body>Body</div> });
+        await settle();
+        await act(async () => {
+            modal.overlay.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+            touchOn(modal.overlay, 'touchstart', [[100, 20]]);
+            touchOn(modal.overlay, 'touchmove', [[100, 30]]);
+            touchOn(modal.overlay, 'touchmove', [[100, 55]]);
+            modal.overlay.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+            touchOn(modal.overlay, 'touchend', []);
+        });
+        await settle();
+        expect(modal.overlay.isConnected).toBe(true);
+
+        await act(async () => {
+            touchOn(modal.overlay, 'touchstart', [[100, 20]]);
+            touchOn(modal.overlay, 'touchmove', [[100, 30]]);
+            touchOn(modal.overlay, 'touchmove', [[100, 120]]);
+            touchOn(modal.overlay, 'touchend', []);
+        });
+        expect(modal.overlay.isConnected).toBe(false);
+    });
+
+    it('yields to defaultPrevented child drags, long presses, context menus, and detached targets', async () => {
+        const modal = Modal.create({
+            animate: false,
+            component: (
+                <div data-body>
+                    <div data-canvas>Canvas</div>
+                    <div data-removable>Removable</div>
+                </div>
+            ),
+        });
+        await settle();
+        const canvas = modal.windowEl!.querySelector<HTMLElement>('[data-canvas]')!;
+        const removable = modal.windowEl!.querySelector<HTMLElement>('[data-removable]')!;
+        const dragValue = () => modal.windowEl!.style.getPropertyValue('--drawer-drag');
+
+        // Child preventing touchmove owns the gesture.
+        canvas.addEventListener('touchmove', event => event.preventDefault());
+        await act(async () => {
+            touchOn(canvas, 'touchstart', [[100, 100]], 10);
+            touchOn(canvas, 'touchmove', [[100, 104]], 20);
+            touchOn(canvas, 'touchmove', [[100, 200]], 30);
+            touchOn(canvas, 'touchend', [], 40);
+        });
+        expect(dragValue()).toBe('');
+
+        // Long press (>400ms before moving) yields to text selection or context menu.
+        await act(async () => {
+            touchOn(removable, 'touchstart', [[100, 100]], 100);
+            touchOn(removable, 'touchmove', [[100, 120]], 600);
+            touchOn(removable, 'touchmove', [[100, 220]], 650);
+            touchOn(removable, 'touchend', [], 660);
+        });
+        expect(dragValue()).toBe('');
+
+        // Context menu cancels an in-flight pull.
+        await act(async () => {
+            touchOn(removable, 'touchstart', [[100, 100]], 700);
+            touchOn(removable, 'touchmove', [[100, 110]], 710);
+            touchOn(removable, 'touchmove', [[100, 150]], 720);
+        });
+        expect(dragValue()).toBe('40px');
+        await act(async () => {
+            removable.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+        });
+        expect(dragValue()).toBe('');
+
+        // Removing the touched element mid-pull still finishes cleanly when touchend fires on the detached node.
+        await act(async () => {
+            touchOn(removable, 'touchstart', [[100, 100]], 800);
+            touchOn(removable, 'touchmove', [[100, 110]], 810);
+            touchOn(removable, 'touchmove', [[100, 150]], 820);
+            removable.remove();
+            touchOn(removable, 'touchend', [], 900);
+        });
+        expect(dragValue()).toBe('');
+        expect(modal.windowEl!.hasAttribute('data-drawer-dragging')).toBe(false);
+        expect(modal.overlay.isConnected).toBe(true);
     });
 });

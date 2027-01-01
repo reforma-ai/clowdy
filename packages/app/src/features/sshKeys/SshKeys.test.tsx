@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import { autorun } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { backends } from '../backends/backendsStore';
 import { fixtureSshKeys } from './fixtureSshKeys';
 import { SshApprovals } from './SshApprovals';
@@ -55,6 +57,17 @@ const button = (name: string) =>
     [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
 const press = (element: HTMLElement) => act(async () => element.click());
 const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+/** The dialog opens on an animation frame, which the fake clock can outrun. */
+const openedDialog = async () => {
+    await pass(50);
+    return act(() =>
+        vi.waitFor(() => {
+            const dialog = document.querySelector('[role=alertdialog]');
+            if (!dialog) throw new Error('The dialog is not open');
+            return dialog;
+        })
+    );
+};
 
 it('asks what the login is, and takes Allow only after a moment', async () => {
     const { answer } = await start('?sshAsk=login');
@@ -77,8 +90,7 @@ it('asks what the login is, and takes Allow only after a moment', async () => {
 it('warns about a server this Mac does not know and shows its fingerprint', async () => {
     await start('?sshAsk=unverified');
     await act(async () => root.render(<SshApprovals />));
-    await pass(50);
-    const { textContent } = document.querySelector('[role=alertdialog]')!;
+    const { textContent } = await openedDialog();
     expect(textContent).toContain('cannot confirm which server this is');
     expect(textContent).toContain('SHA256:');
     expect(textContent).not.toContain('Only this time');
@@ -132,4 +144,73 @@ it('hides a key and forgets a kept answer', async () => {
     await press(button('Forget'));
     expect(update).toHaveBeenCalledWith({ type: 'forget', rule: '1' });
     expect(document.body.textContent).not.toContain('deploy on prod.example.com');
+});
+
+async function showSettings(search: string) {
+    const calls = await start(search);
+    await act(async () => sshKeySharing.refresh());
+    await act(async () => root.render(<SshKeysSettings />));
+    return calls;
+}
+const labelled = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+
+it('tells a phone apart in the question about a login', async () => {
+    await start('?sshKeys=mobile&sshAsk=unknown');
+    await act(async () => root.render(<SshApprovals />));
+    const { textContent } = await openedDialog();
+    expect(textContent).toContain('an SSH key of this phone');
+    expect(textContent).toContain('iPhone, Secure Enclave');
+    expect(textContent).not.toContain('this Mac');
+});
+
+it('copies the public half of a key on a Mac, where keys are not made or deleted', async () => {
+    const writeClipboard = vi.fn().mockResolvedValue(undefined);
+    const unregister = registerMobilePlatformHooks({ writeClipboard });
+    await showSettings('?sshKeys=on');
+    await press(labelled('Copy public key of GitHub'));
+    unregister();
+    expect(writeClipboard).toHaveBeenCalledWith(expect.stringMatching(/^ssh-ed25519 \S+ GitHub$/));
+    expect(button('Create key')).toBeUndefined();
+    expect(document.querySelector('code')).toBeNull();
+});
+
+it('shows, shares and deletes the key of a phone, deleting only after a second press', async () => {
+    const shareText = vi.fn().mockResolvedValue(true);
+    const unregister = registerMobilePlatformHooks({ shareText });
+    const { update } = await showSettings('?sshKeys=mobile');
+    expect(document.body.textContent).toContain('SSH keys from this phone');
+    expect(document.body.textContent).toContain('Confirm with Face ID');
+    expect(document.body.textContent).toContain('Always on');
+    // The phone itself and its key: what the hardware always asks for has no switch.
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(2);
+    const publicKey = document.querySelector('code')!.textContent;
+    await press(labelled('Share public key of iPhone'));
+    unregister();
+    expect(shareText).toHaveBeenCalledWith({ text: publicKey, title: 'iPhone' });
+
+    const remove = [...document.querySelectorAll('button')].find(({ textContent }) => textContent?.includes('Delete'))!;
+    await press(remove);
+    expect(update).not.toHaveBeenCalled();
+    await press(remove);
+    expect(update).toHaveBeenCalledExactlyOnceWith({ type: 'deleteKey', fingerprint: 'SHA256:phone' });
+    expect(document.body.textContent).toContain('No SSH key on this phone yet');
+});
+
+it('makes a key on a phone before any device may ask', async () => {
+    const { update } = await showSettings('?sshKeys=mobile-empty');
+    await press(button('Create key'));
+    expect(update).toHaveBeenCalledWith({ type: 'createKey' });
+    expect(document.querySelector('code')!.textContent).toMatch(/^ecdsa-sha2-nistp256 /);
+    // No share sheet was registered.
+    expect(labelled('Share public key of iPhone')).toBeNull();
+    expect(button('Create key')).toBeDefined();
+});
+
+it('announces that a bridge came, which decides whether Settings have the page', async () => {
+    stop = sshKeySharing.start(undefined);
+    const seen: boolean[] = [];
+    const unwatch = autorun(() => seen.push(Boolean(sshKeySharing.bridge)));
+    await start('?sshKeys=mobile');
+    unwatch();
+    expect(seen).toEqual([false, true]);
 });

@@ -376,4 +376,123 @@ describe('Hidden folders in sidebar', () => {
         expect(FIXTURE_PERSONAL_PROJECT_ID).toBeTruthy();
         expect(FIXTURE_EMPTY_PROJECT_ID).toBeTruthy();
     });
+
+    it('hides whole remote devices per Space, splits Hidden devices and Hidden folders, and restores on unhide', async () => {
+        const localData = twoFoldersData();
+        const localTransport = new FixtureTransport({ data: localData });
+        const paired = await localTransport.pairBackendWorker({ url: 'https://cloud.clowdy.app', code: 'fix' });
+
+        const remoteData = twoFoldersData();
+        for (const chat of remoteData.chats) {
+            chat.id = `remote-${chat.id}`;
+            if (chat.parentChatId) chat.parentChatId = `remote-${chat.parentChatId}`;
+            if (chat.orchestratorRunId) chat.orchestratorRunId = `remote-${chat.orchestratorRunId}`;
+        }
+        for (const run of remoteData.runs) {
+            run.id = `remote-${run.id}`;
+            run.rootRunId = `remote-${run.rootRunId}`;
+            if (run.chatId) run.chatId = `remote-${run.chatId}`;
+            if (run.parentRunId) run.parentRunId = `remote-${run.parentRunId}`;
+            // Keep remote chats idle so the device shows idle chats inside Hidden devices.
+            run.status = 'succeeded';
+        }
+        const remoteTransport = new FixtureTransport({ data: remoteData });
+        await remoteTransport.pairBackendWorker({ url: 'https://cloud.clowdy.app', code: 'fix' });
+
+        const backends = new Backends();
+        const bridge = mockBackends([{ ...CLOUD_IN, backendId: paired.backendId }], {
+            'GET /v1/spaces': ok([{ id: 'spc_1', teamId: 'team', name: 'Car Rental' }]),
+            'GET /v1/teams': ok([{ id: 'team', name: 'Team', role: 'owner' }]),
+            'GET /v1/machines': ok([
+                machine({ id: 'm_docker', name: 'Docker 1', online: true, workspace: { access: 'owner' } }),
+            ]),
+            'GET /v1/spaces/spc_1/tasks': ok({ revision: 1, statuses: [], tasks: [], labels: [] }),
+            'GET /v1/spaces/spc_1/folders': ok([]),
+            'GET /v1/spaces/spc_1/assignees': ok([]),
+        });
+        vi.spyOn(localTransport, 'getRootSnapshot').mockResolvedValue({
+            ...(await localTransport.getRootSnapshot()),
+            spaceLinks: [{ projectId: FIXTURE_PROJECT_ID, backendId: paired.backendId, spaceId: 'spc_1' }],
+        });
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...(await remoteTransport.getRootSnapshot()),
+            spaceLinks: [{ projectId: FIXTURE_PROJECT_ID, backendId: paired.backendId, spaceId: 'spc_1' }],
+        });
+        const { bridge: webBridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 't',
+            fetch: async input => {
+                if (String(input).endsWith('/daemon/v1/health')) return Response.json({ ok: true });
+                return Response.json({});
+            },
+        });
+        store = new RootStore(localTransport, {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: webBridge.ensureWorkspace,
+            createEnrolledTransport: () => overrideTransport(remoteTransport, { isLocal: false }),
+        });
+        store.watchLinks();
+        await backends.start(bridge, localTransport).loaded;
+        await backends.refreshWorker();
+        await backends.refresh();
+        await store.load();
+        await store.refreshSharedSpaces(true);
+        await store.openEnrolledDaemon({
+            connectionId: 'cloud',
+            machineId: 'm_docker',
+            backendId: paired.backendId,
+        });
+        store.prepareProject(FIXTURE_PROJECT_ID);
+        await draw();
+        await vi.waitFor(() =>
+            expect(store.projectBindings(FIXTURE_PROJECT_ID).some(b => !b.isLocal && b.state?.status === 'ready')).toBe(
+                true
+            )
+        );
+        expect(container.querySelector('[data-device-header="enrolled:cloud:m_docker"]')).not.toBeNull();
+
+        // Hide the entire Docker 1 device AND a folder on Docker 1 AND infra on local.
+        await draw(() => {
+            store.rememberSpaceDevice(FIXTURE_PROJECT_ID, 'enrolled:cloud:m_docker');
+            ui().openDraft([], null, null, null, 'enrolled:cloud:m_docker');
+            store.setFolderHidden(FIXTURE_PROJECT_ID, 'enrolled:cloud:m_docker', INFRA.id, true);
+            store.setDeviceHidden(FIXTURE_PROJECT_ID, 'enrolled:cloud:m_docker', true);
+            store.setFolderHidden(FIXTURE_PROJECT_ID, store.daemons.primaryId, INFRA.id, true);
+        });
+
+        expect(container.querySelector('[data-device-header="enrolled:cloud:m_docker"]')).toBeNull();
+        // New chats skip hidden devices even when remembered as the last Space device, and existing drafts stay reachable.
+        expect(store.newChatBinding(FIXTURE_PROJECT_ID)?.daemonId).toBe(store.daemons.primaryId);
+        expect(store.defaultPlaceBinding(FIXTURE_PROJECT_ID)?.daemonId).toBe(store.daemons.primaryId);
+        expect(container.querySelector('[role="row"][data-key^="@draft:"]')).not.toBeNull();
+
+        const trigger = container.querySelector<HTMLButtonElement>('[data-hidden-folders-trigger]')!;
+        expect(trigger.getAttribute('aria-label')).toContain(m.desktop_space_hidden_items());
+        await press(trigger);
+
+        const popover = document.body.querySelector<HTMLElement>(
+            `[role="grid"][aria-label="${m.desktop_space_hidden_items()}"]`
+        )!;
+        expect(popover.textContent).toContain(m.desktop_space_hidden_devices());
+        expect(popover.textContent).toContain(m.desktop_space_hidden_folders());
+        expect(popover.textContent).toContain('Docker 1');
+        // Docker 1's chat is shown inside the Hidden devices section, and Docker 1 is not duplicated in Hidden folders.
+        expect(popover.querySelectorAll('[role="row"][data-key^="@hidden-device-item:"]')).toHaveLength(1);
+        expect(popover.querySelectorAll('[role="row"][data-key^="@hidden-folder:"]')).toHaveLength(1);
+
+        // Clicking a chat under the hidden device opens it directly.
+        const remoteChatRow = popover.querySelector<HTMLElement>('[role="row"][data-key*="remote-c-infra"]')!;
+        expect(remoteChatRow).not.toBeNull();
+        await press(remoteChatRow);
+        expect(ui().chatId).toBe('remote-c-infra');
+
+        // Reopen and unhide Docker 1 -> returns to the sidebar.
+        await press(container.querySelector<HTMLButtonElement>('[data-hidden-folders-trigger]')!);
+        const showDeviceBtn = document.body.querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.desktop_space_device_show()}"]`
+        )!;
+        await press(showDeviceBtn);
+        expect(container.querySelector('[data-device-header="enrolled:cloud:m_docker"]')).not.toBeNull();
+    });
 });

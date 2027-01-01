@@ -89,6 +89,14 @@ function absolutePath(value: string): boolean {
     const rest = /^[A-Za-z]:[\\/]/.test(value) ? value.slice(3) : value.startsWith('/') ? value.slice(1) : null;
     return rest !== null && rest.split(/[\\/]/).every(segment => segment !== '.' && segment !== '..');
 }
+function homePath(value: string): boolean {
+    if (value.length > 4096 || !text(4096)(value)) return false;
+    if (value === '~') return true;
+    if (!/^~[\\/]/.test(value)) return false;
+    const rest = value.slice(2);
+    return rest.length > 0 && rest.split(/[\\/]/).every(segment => segment !== '.' && segment !== '..');
+}
+const ownerScopedPath = (value: string) => placePath(value) || absolutePath(value) || homePath(value);
 const digits = (max: number) => (value: string) =>
     new RegExp(`^\\d{1,${max}}$`).test(value) && Number.isSafeInteger(Number(value));
 const cursor = digits(16);
@@ -226,6 +234,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setDelegation': OWNER_COMMAND_2,
     'settings.setWorkflowConcurrency': OWNER_COMMAND_2,
     'settings.setThreadLimit': OWNER_COMMAND_2,
+    'settings.setRunConcurrency': { access: 'owner', since: 10 },
     'settings.setBranchPrefix': OWNER_COMMAND_2,
     'settings.setMemory': OWNER_COMMAND_2,
     'settings.setWorktreeStart': OWNER_COMMAND_2,
@@ -567,8 +576,17 @@ const OPERATION_SPECS = [
         operation: 'path-resolve',
         method: 'GET',
         path: `${P}/path/resolve`,
-        query: { ...at, path: placePath },
+        query: { ...at, path: ownerScopedPath },
         required: ['folderId', 'path'],
+    }),
+    defineOp({
+        operation: 'path-file',
+        method: 'GET',
+        path: `${P}/path/file`,
+        ownerOnly: true,
+        query: { ...at, path: ownerScopedPath },
+        required: ['folderId', 'path'],
+        deadlineMs: SLOW_DEADLINE_MS,
     }),
     defineOp({
         operation: 'path-image',

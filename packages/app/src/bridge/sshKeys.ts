@@ -1,5 +1,8 @@
-/** Where a key of this computer is kept. `file` is a private key in `~/.ssh`, the others are SSH agents. */
-export type SshKeySource = 'secretive' | 'onepassword' | 'agent' | 'file';
+/**
+ * Where a key is kept. On a computer `file` is a private key in `~/.ssh`, and `secretive`, `onepassword` and `agent` are SSH agents. The others are
+ * the secure hardware of a phone.
+ */
+export type SshKeySource = 'secretive' | 'onepassword' | 'agent' | 'file' | 'secure-enclave' | 'strongbox' | 'keystore';
 
 export interface SshSharedKey {
     /** `SHA256:…`, which names the key everywhere. */
@@ -9,6 +12,8 @@ export interface SshSharedKey {
     type: string;
     source: SshKeySource;
     shared: boolean;
+    /** The line for `authorized_keys`. Absent when the key cannot be written as one. */
+    publicKey?: string;
 }
 
 /** An answer the user asked to keep, for a server and an account on it or for git signatures. */
@@ -24,7 +29,7 @@ export interface SshRule {
 }
 
 export interface SshSharingState {
-    /** False where the system has no agent the app can use (only macOS for now). */
+    /** False where the system has no agent and no secure hardware the app can use. */
     supported: boolean;
     /** Whether the user's own devices may ask. */
     enabled: boolean;
@@ -33,15 +38,26 @@ export interface SshSharingState {
     keys: SshSharedKey[];
     rules: SshRule[];
     touchId: boolean;
-    /** This Mac has Touch ID to ask for. */
+    /** There is Touch ID, or what the phone has instead, to ask for. */
     touchIdAvailable: boolean;
+    /** What the keys are on. Absent means a Mac. */
+    deviceKind?: 'mac' | 'phone';
+    /** The app makes and deletes the keys itself, as on a phone. */
+    canManageKeys?: boolean;
+    /** What `touchId` is called here. Absent means Touch ID. */
+    biometricLabel?: 'touchId' | 'faceId' | 'biometrics';
+    /** The hardware asks for every signature, so it cannot be switched off. */
+    biometricAlwaysRequired?: boolean;
 }
 
 export type SshSharingUpdate =
     | { type: 'enabled'; enabled: boolean }
     | { type: 'key'; fingerprint: string; shared: boolean }
     | { type: 'touchId'; enabled: boolean }
-    | { type: 'forget'; rule: string };
+    | { type: 'forget'; rule: string }
+    /** Only where `canManageKeys` is on, as is `deleteKey`. */
+    | { type: 'createKey'; name?: string }
+    | { type: 'deleteKey'; fingerprint: string };
 
 /** What the user decides about. */
 export interface SshApprovalRequest {
@@ -54,7 +70,7 @@ export interface SshApprovalRequest {
     hostFingerprint?: string;
     /** The server proved its key, so the answer is of no use with another one. */
     verified: boolean;
-    /** The name is from this Mac's known servers. Otherwise it is what the device calls it. */
+    /** The name is from the known servers of the device with the key. Otherwise it is what the device calls it. */
     known: boolean;
     command?: string;
     /** What an SSH signature is for: `git` for a commit or a tag. */

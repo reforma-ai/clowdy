@@ -4,22 +4,24 @@ def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def sideloadUpdates = providers.gradleProperty('clowdySideloadUpdates').getOrElse('false').toBoolean()
-def mobileChannel = providers.gradleProperty('clowdyMobileChannel').getOrElse('stable')
-if (!(mobileChannel in ['stable', 'nightly'])) {
-    throw new GradleException('clowdyMobileChannel must be stable or nightly')
-}
-def nightly = mobileChannel == 'nightly'
+// JsonOutput quotes and escapes raw PEM values safely for generated Java source.
+def buildString = { name, fallback -> groovy.json.JsonOutput.toJson(providers.gradleProperty(name).getOrElse(fallback)) }
 
 android {
     namespace = "app.clowdy.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
     buildFeatures {
         resValues = true
+        buildConfig = true
     }
     defaultConfig {
-        applicationId nightly ? 'app.clowdy.mobile.nightly' : 'app.clowdy.mobile'
-        resValue 'string', 'app_name', nightly ? 'Clowdy Nightly' : 'Clowdy'
-        manifestPlaceholders['clowdyUrlScheme'] = nightly ? 'clowdy-nightly' : 'clowdy'
+        applicationId 'app.clowdy.mobile'
+        resValue 'string', 'app_name', 'Clowdy'
+        manifestPlaceholders['clowdyUrlScheme'] = 'clowdy'
+        buildConfigField 'long', 'CLOWDY_BUNDLED_WEB_VERSION', providers.gradleProperty('clowdyBundledWebVersion').getOrElse('0').toLong().toString() + 'L'
+        buildConfigField 'String', 'CLOWDY_SHELL_VERSION', buildString('clowdyShellVersion', '0.2.0')
+        buildConfigField 'String', 'CLOWDY_OTA_PUBLIC_KEY', buildString('clowdyOtaPublicKey', '')
+        buildConfigField 'String', 'CLOWDY_DEV_OTA_PUBLIC_KEY', buildString('clowdyDevOtaPublicKey', '')
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode providers.gradleProperty('clowdyVersionCode').getOrElse('1').toInteger()
@@ -50,10 +52,13 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation 'androidx.biometric:biometric:1.1.0'
     implementation project(':capacitor-android')
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.crypto.tink:tink-android:1.15.0'
     implementation "com.google.firebase:firebase-messaging:${rootProject.hasProperty('firebaseMessagingVersion') ? rootProject.ext.firebaseMessagingVersion : '25.0.1'}"
     testImplementation "junit:junit:${rootProject.ext.junitVersion}"
+    testImplementation 'org.json:json:20240303'
 }
 
 apply from: 'capacitor.build.gradle'

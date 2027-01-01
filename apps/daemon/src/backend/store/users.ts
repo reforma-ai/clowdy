@@ -5,6 +5,7 @@ import { nameOf } from '../names';
 import { recordAuditEvent, userTeamIds } from './audit';
 import { assertAdminPrincipal, assertTeamMemberPrincipal, issueCredential } from './credentials';
 import { revokeSpaceAccess } from './revocation';
+import { findServiceUserKind } from './serviceUsers';
 
 import type { BackendCredential, BackendPrincipal, BackendUser } from '@clowdy/protocol';
 import type { BackendAccess } from '../access';
@@ -74,6 +75,7 @@ export async function setUserDisabledState(
     assertAdminPrincipal(backendId, actor);
     if (typeof disabled !== 'boolean') throw new BackendError('invalid');
     const row = await requireUserRow(tx, userId);
+    if (await findServiceUserKind(tx, userId)) throw new BackendError('invalid', 'Service accounts cannot be disabled');
     if ((row.disabledAt !== null) === disabled) return formatUserView(row);
     if (disabled) {
         // A Personal organization has one member, so it cannot be what keeps its owner enabled.
@@ -123,6 +125,8 @@ export async function resetUserCredential(
 }> {
     assertAdminPrincipal(backendId, actor);
     await requireUserRow(tx, userId);
+    if (await findServiceUserKind(tx, userId))
+        throw new BackendError('invalid', 'Service accounts cannot reset credentials');
     await tx.execute(
         tx.dialect === 'postgres'
             ? `DELETE FROM credentials WHERE principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$1`
@@ -150,13 +154,18 @@ export async function listUsers(
         if (await access.isAdmin(tx, teamId, userId))
             return await queryAll<BackendUser>(
                 tx,
-                'SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships."userId" WHERE "teamId"=$1 AND users."disabledAt" IS NULL ORDER BY users.id',
+                `SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships."userId"
+                 WHERE "teamId"=$1 AND users."disabledAt" IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu."userId"=users.id)
+                 ORDER BY users.id`,
                 [teamId]
             );
         return await queryAll<BackendUser>(
             tx,
             `SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships."userId"
-                WHERE memberships."teamId"=$1 AND users."disabledAt" IS NULL AND (users.id=$2 OR EXISTS (
+                WHERE memberships."teamId"=$1 AND users."disabledAt" IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu."userId"=users.id)
+                  AND (users.id=$2 OR EXISTS (
                     SELECT 1 FROM spaces WHERE spaces."teamId"=$1
                     AND ${spaceAccessSql('$2', 'spaces.id', 'spaces."teamId"')}
                     AND ${spaceAccessSql('users.id', 'spaces.id', 'spaces."teamId"')}))
@@ -165,5 +174,12 @@ export async function listUsers(
         );
     }
     assertAdminPrincipal(backendId, actor);
-    return (await queryAll<UserRow>(tx, 'SELECT id, name, "disabledAt" FROM users ORDER BY id')).map(formatUserView);
+    return (
+        await queryAll<UserRow>(
+            tx,
+            `SELECT id, name, "disabledAt" FROM users
+             WHERE NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu."userId"=users.id)
+             ORDER BY id`
+        )
+    ).map(formatUserView);
 }

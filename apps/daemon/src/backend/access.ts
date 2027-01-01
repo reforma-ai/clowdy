@@ -76,7 +76,10 @@ export class BackendAccess {
     /** The people who reach a Space: its directory and the humans eligible as assignees. */
     async usersOf(tx: BackendTransaction, space: BackendSpace): Promise<BackendUser[]> {
         return (await tx.all(
-            `SELECT users.id, users.name FROM users WHERE ${spaceAccessSql('users.id', '$2', '$1')} ORDER BY users.name, users.id`,
+            `SELECT users.id, users.name FROM users
+             WHERE ${spaceAccessSql('users.id', '$2', '$1')}
+               AND NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu."userId"=users.id)
+             ORDER BY users.name, users.id`,
             [space.teamId, space.id]
         )) as BackendUser[];
     }

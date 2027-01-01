@@ -487,7 +487,7 @@ describe('steering', () => {
         // The message the agent was writing ends at the bubble; what it says next follows it.
         expect(bodies(runId)).toEqual([
             { kind: 'user', text: 'Start' },
-            { kind: 'assistant', text: 'before 1', done: true },
+            { kind: 'assistant', text: 'before 1', done: true, presentation: 'reply' },
             { kind: 'user', text: 'Use the blue one' },
         ]);
         expect(engine.steered).toEqual(['Use the blue one']);
@@ -495,7 +495,12 @@ describe('steering', () => {
         release(1);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
-        expect(bodies(runId).at(-1)).toEqual({ kind: 'assistant', text: ' after 1', done: true });
+        expect(bodies(runId).at(-1)).toEqual({
+            kind: 'assistant',
+            text: ' after 1',
+            done: true,
+            presentation: 'reply',
+        });
         expect(engine.turns).toHaveLength(1);
     });
 
@@ -731,42 +736,94 @@ describe('steering', () => {
         gate.release();
     });
 
-    test('a steer for an orchestrator that waits for a slot reaches its turn once the turn starts', async () => {
-        const turns = gatedTurns();
-        const engine = new ScriptEngine(turns.script);
-        const h = await startHarness({ engineCaps: { fake: 1 } }, { engines: scriptEngines(engine) });
+    test.each(['starts', 'fails before output', 'is stopped before output', 'retries before output'])(
+        'steers for a turn waiting for its first slot when it %s',
+        async outcome => {
+            const turns = gatedTurns();
+            const { h, engine, project, send, queue, people, start } = await setup(
+                undefined,
+                { engineCaps: { fake: 1 } },
+                {
+                    script: async function* (turn) {
+                        if (turn.number === 3 && outcome !== 'starts') {
+                            if (outcome === 'is stopped before output') {
+                                await untilAborted(turn.signal);
+                            } else {
+                                yield {
+                                    type: 'error',
+                                    message: 'Could not open the provider session',
+                                    retryable: outcome === 'retries before output',
+                                };
+                            }
+                            return;
+                        }
+                        yield* turns.script(turn);
+                    },
+                }
+            );
+            engine.steerAnswer = () => true;
 
-        harnesses.push(h);
-        engine.steerAnswer = () => true;
+            const runId = await start();
+            turns.release(1);
+            await waitFor(() => h.run(runId).status === 'succeeded', 'the previous turn to end');
 
-        const project = h.openRepo();
-        const first = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
-        const second = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
+            const other = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
+            h.ok('chat.send', { chatId: other.id, text: 'Hold the slot' });
+            await waitFor(() => engine.turns.length === 2, 'the other chat to take the slot');
 
-        h.ok('chat.send', { chatId: first.id, text: 'Hold the slot' });
-        await waitFor(() => engine.turns.length === 1, 'the first chat to start');
+            send('Wait for it');
+            expect(h.run(runId).status).toBe('queued');
 
-        const { runId } = h.ok('chat.send', { chatId: second.id, text: 'Wait for it' }) as { runId: string };
+            const file = (await (
+                await h.fetch(`/v1/projects/${project.id}/attachments?name=notes.txt`, {
+                    method: 'POST',
+                    body: 'hello',
+                    headers: { 'content-type': 'text/plain' },
+                })
+            ).json()) as Attachment;
+            send('Save this for the next turn', { mode: 'queue' });
+            send('And steer this', { mode: 'steer' });
+            send('Use the notes', { mode: 'steer', attachmentIds: [file.id] });
+            expect(people(runId)).toEqual(['Start', 'Wait for it']);
+            expect(queue().map(brief)).toEqual([
+                ['steer', 'And steer this'],
+                ['steer', 'Use the notes'],
+                ['queue', 'Save this for the next turn'],
+            ]);
 
-        expect(h.run(runId).status).toBe('queued');
+            turns.release(2);
+            await waitFor(() => engine.turns.length === 3, 'the waiting turn to start');
 
-        h.ok('chat.send', { chatId: second.id, text: 'And steer this', mode: 'steer' });
-        await Bun.sleep(30);
-
-        expect(engine.steered).toEqual([]);
-
-        turns.release(1);
-        await waitFor(
-            () => getChat(h.store.db, second.id)?.queue === undefined,
-            "the steer to reach the second chat's turn"
-        );
-
-        expect(engine.turns[1].prompt).toContain('Wait for it');
-        expect(engine.steered).toEqual(['And steer this']);
-        expect(
-            listItems(h.store.db, runId, 0).flatMap(item => (item.body.kind === 'user' ? [item.body.text] : []))
-        ).toEqual(['Wait for it', 'And steer this']);
-    });
+            expect(engine.turns[2].prompt).toContain('Wait for it\n\nAnd steer this\n\nUse the notes');
+            expect(engine.turns[2].files?.map(file => file.id)).toEqual([file.id]);
+            expect(engine.steered).toEqual([]);
+            if (outcome === 'fails before output' || outcome === 'is stopped before output') {
+                const stopped = outcome === 'is stopped before output';
+                if (stopped) h.ok('run.cancel', { runId });
+                await waitFor(
+                    () => h.run(runId).status === (stopped ? 'cancelled' : 'failed') && queue()[0]?.mode === 'queue',
+                    'the steers to return to the queue'
+                );
+                expect(people(runId)).toEqual(['Start', 'Wait for it']);
+                expect(queue().map(brief)).toEqual([
+                    ['queue', 'And steer this'],
+                    ['queue', 'Use the notes'],
+                    ['queue', 'Save this for the next turn'],
+                ]);
+                expect(queue()[1].attachments).toEqual([file]);
+                return;
+            }
+            if (outcome === 'retries before output') {
+                await waitFor(() => engine.turns.length === 4, 'the session to retry');
+                expect(engine.turns[3].prompt).toContain('And steer this\n\nUse the notes');
+                expect(engine.turns[3].files?.map(file => file.id)).toEqual([file.id]);
+                expect(engine.steered).toEqual([]);
+            }
+            await waitFor(() => queue().length === 1, 'the initial prompt to produce output');
+            expect(people(runId)).toEqual(['Start', 'Wait for it', 'And steer this', 'Use the notes']);
+            expect(queue().map(brief)).toEqual([['queue', 'Save this for the next turn']]);
+        }
+    );
 });
 
 describe('stop and send for an agent that cannot steer', () => {
@@ -867,7 +924,7 @@ describe('stop and send for an agent that cannot steer', () => {
         // What the stopped turn had said stays, closed, before the bubble.
         expect(bodies(runId).slice(0, 3)).toEqual([
             { kind: 'user', text: 'Start' },
-            { kind: 'assistant', text: 'before 1', done: true },
+            { kind: 'assistant', text: 'before 1', done: true, presentation: 'reply' },
             { kind: 'user', text: 'second' },
         ]);
         expect(engine.steered).toEqual([]);

@@ -3,6 +3,7 @@ import {
     getMobilePlatformHooks,
     registerNativeBackHandler,
 } from '@clowdy/app/platform/mobileHooks';
+import { devicePreferences } from '@clowdy/app/stores/devicePreferences';
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -87,6 +88,14 @@ const boundary = vi.hoisted(() => {
         writeFile: vi.fn(async (_options: unknown) => ({ uri: 'file:///cache/shared.bin' })),
         minimize: vi.fn(async () => undefined),
         wakePoll: vi.fn(),
+        sshStart: vi.fn(),
+        sshStop: vi.fn(),
+        sshActive: vi.fn(),
+        sshWake: vi.fn(),
+        sshPush: vi.fn(),
+        androidCheck: vi.fn(async () => null),
+        webCheck: vi.fn(async () => undefined),
+        webSetChannel: vi.fn(),
     };
 });
 vi.mock('@capacitor/app', () => ({
@@ -139,7 +148,25 @@ vi.mock('@capacitor/push-notifications', () => ({
     },
 }));
 vi.mock('@clowdy/app/theme', () => ({ onSystemBarThemeChange: () => () => undefined }));
-vi.mock('./androidUpdates', () => ({ androidUpdates: { check: async () => null } }));
+vi.mock('@clowdy/app/stores/accountPreferences', () => ({ accountPreferences: { isHeld: () => false } }));
+vi.mock('@clowdy/app/stores/devicePreferences', async () => {
+    const { observable } = await import('mobx');
+    return { devicePreferences: observable({ isShared: false, values: {} }) };
+});
+vi.mock('./androidUpdates', () => ({ androidUpdates: { check: boundary.androidCheck } }));
+vi.mock('./mobileOta', async () => {
+    const { observable } = await import('mobx');
+    const mobileOta = observable({
+        channel: 'stable',
+        canSelectDev: true,
+        check: boundary.webCheck,
+        setChannel: async (channel: string) => {
+            runInAction(() => (mobileOta.channel = channel));
+            boundary.webSetChannel(channel);
+        },
+    });
+    return { mobileOta };
+});
 vi.mock('./clowdyNative', () => ({
     isNativeMobile: () => true,
     ClowdyNative: {
@@ -159,6 +186,17 @@ vi.mock('./mobileBackends', () => ({
             request: boundary.backendRequest,
             onChange: () => () => undefined,
         },
+    },
+}));
+vi.mock('./mobileSshKeys', () => ({
+    mobileSshKeys: {
+        start: (options: unknown) => {
+            boundary.sshStart(options);
+            return boundary.sshStop;
+        },
+        setActive: boundary.sshActive,
+        wake: boundary.sshWake,
+        pushChanged: boundary.sshPush,
     },
 }));
 
@@ -251,6 +289,67 @@ describe('native platform integration', () => {
         expect(boundary.share).toHaveBeenCalledWith({ title: 'report.bin', url: 'file:///cache/shared.bin' });
     });
 
+    it('shares text and treats a dismissed native sheet as cancellation', async () => {
+        const { shareText } = getMobilePlatformHooks();
+        expect(await shareText!({ text: 'ecdsa-sha2-nistp256 AAAA phone', title: 'phone' })).toBe(true);
+        expect(await shareText!({ text: 'key' })).toBe(true);
+        expect(boundary.share.mock.calls).toEqual([
+            [{ text: 'ecdsa-sha2-nistp256 AAAA phone', title: 'phone' }],
+            [{ text: 'key' }],
+        ]);
+        boundary.share.mockRejectedValueOnce(new Error('Share canceled'));
+        expect(await shareText!({ text: 'key' })).toBe(false);
+        boundary.share.mockRejectedValueOnce(new Error('No activity'));
+        await expect(shareText!({ text: 'key' })).rejects.toThrow('No activity');
+    });
+
+    it('opens and closes SSH key channels with the app, and wakes them for the network and a tapped request', () => {
+        expect(boundary.sshStart).toHaveBeenCalledTimes(1);
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        boundary.listeners.get('appStateChange')!({ isActive: true });
+        expect(boundary.sshActive.mock.calls).toEqual([[false], [true]]);
+        boundary.listeners.get('networkStatusChange')!({ connected: false });
+        expect(boundary.sshWake).not.toHaveBeenCalled();
+        boundary.listeners.get('networkStatusChange')!({ connected: true });
+
+        const clicked = vi.fn();
+        const unsubscribe = onNotificationClick(clicked);
+        const approval = { projectId: 'ssh-approval', chatId: 'ssh-approval' };
+        boundary.listeners.get('pushNotificationActionPerformed')!({
+            actionId: 'tap',
+            notification: { id: 'p1', data: { ...approval, machineId: 'm1' } },
+        });
+        const local = boundary.listeners.get('localNotificationActionPerformed')!;
+        local({ actionId: 'tap', notification: { extra: { ...approval, machineId: 'm2' } } });
+        local({ actionId: 'tap', notification: { extra: { ...approval, daemonId: 'enrolled:cloud:m3' } } });
+        expect(boundary.sshWake.mock.calls).toEqual([[], ['m1'], ['m2'], ['m3']]);
+        expect(clicked).not.toHaveBeenCalled();
+        unsubscribe();
+        stop();
+        expect(boundary.sshStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('connects for an SSH request that arrives while the app is open, and stays away in the background', () => {
+        const receive = boundary.listeners.get('pushNotificationReceived')!;
+        const push = { data: { projectId: 'ssh-approval', chatId: 'ssh-approval', machineId: 'm1' } };
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        receive(push);
+        expect(boundary.sshWake).not.toHaveBeenCalled();
+        boundary.listeners.get('appStateChange')!({ isActive: true });
+        receive(push);
+        expect(boundary.sshWake.mock.calls).toEqual([['m1']]);
+    });
+
+    it('tells the key sharing where pushes arrive', async () => {
+        const { isPushActive } = boundary.sshStart.mock.calls[0]![0];
+        await vi.waitFor(() => expect(boundary.pushRegister).toHaveBeenCalled());
+        expect(isPushActive('enrolled:cloud:m1')).toBeUndefined();
+        boundary.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(isPushActive('enrolled:cloud:m1')).toBe(true));
+        await vi.waitFor(() => expect(isPushActive('enrolled:self:m2')).toBe(false));
+        expect(boundary.sshPush).toHaveBeenCalled();
+    });
+
     it('clears stale native sockets and shared cache files at startup', () => {
         expect(boundary.closeAll).toHaveBeenCalledTimes(1);
         expect(boundary.rmdir).toHaveBeenCalledWith({ path: 'share', directory: 'CACHE', recursive: true });
@@ -300,6 +399,57 @@ describe('native platform integration', () => {
         expect(wake.mock.calls).toEqual([['resume'], ['online']]);
         expect(boundary.wakePoll).toHaveBeenCalledTimes(3);
         detach();
+    });
+
+    it.each(['android', 'ios'])(
+        'looks for updates on %s at start, then on resume only after a while',
+        async platform => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            try {
+                // Past the wait that the tests before have begun.
+                vi.setSystemTime(Date.now() + (platform === 'ios' ? 48 : 24) * 60 * 60 * 1000);
+                stop();
+                boundary.getPlatform.mockReturnValue(platform);
+                stop = installPlatformBridge();
+                expect(getMobilePlatformHooks().webOta).toBeDefined();
+                expect(Boolean(getMobilePlatformHooks().appUpdates)).toBe(platform === 'android');
+
+                boundary.webCheck.mockRejectedValueOnce(new Error('Offline'));
+                const resume = () => boundary.listeners.get('appStateChange')!({ isActive: true });
+                const detach = attachMobileRoot({ wake: vi.fn() } as unknown as RootStore);
+                await Promise.resolve();
+                await Promise.resolve();
+                resume();
+                expect(boundary.webCheck).toHaveBeenCalledTimes(1);
+                vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+                resume();
+                expect(boundary.webCheck).toHaveBeenCalledTimes(2);
+                expect(boundary.androidCheck).toHaveBeenCalledTimes(platform === 'android' ? 1 : 0);
+                detach();
+            } finally {
+                vi.useRealTimers();
+            }
+        }
+    );
+
+    it('follows the release channel another device of the account chose, and only that', () => {
+        const account = devicePreferences as { isShared: boolean; values: { releaseChannel?: 'stable' | 'dev' } };
+        const choose = (releaseChannel: 'stable' | 'dev') => runInAction(() => (account.values = { releaseChannel }));
+        choose('dev');
+        const detach = attachMobileRoot({ wake: vi.fn() } as unknown as RootStore);
+        expect(boundary.webSetChannel).not.toHaveBeenCalled();
+        runInAction(() => (account.isShared = true));
+        expect(boundary.webSetChannel.mock.calls).toEqual([['dev']]);
+
+        // The choice of this phone goes to the shell first, and comes back from the account as the same one.
+        void getMobilePlatformHooks().webOta!.setChannel('stable');
+        choose('stable');
+        expect(boundary.webSetChannel.mock.calls).toEqual([['dev'], ['stable']]);
+        choose('dev');
+        expect(boundary.webSetChannel.mock.calls).toEqual([['dev'], ['stable'], ['dev']]);
+        detach();
+        choose('stable');
+        expect(boundary.webSetChannel).toHaveBeenCalledTimes(3);
     });
 
     it('handles one hardware back step and minimizes only at the root', () => {

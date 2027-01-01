@@ -18,8 +18,8 @@ function isScrolled(target: EventTarget | null, overlay: HTMLElement): boolean {
 }
 
 /**
- * Pulling down with one finger anywhere over the overlay of `viewer` closes it. The stylesheet moves the content by `--lightbox-pull` and lets the page show through by
- * `--lightbox-fade` (0 to 1). A drawer moves as a whole, the way its handle moves it. `close` says whether it closed: when it did not, the content goes back.
+ * Pulling down with one finger anywhere over a non-drawer Lightbox overlay closes it. The stylesheet moves the content by `--lightbox-pull` and lets the page show through by
+ * `--lightbox-fade` (0 to 1). Compact drawers handle pull-to-close on `Modal` itself. `close` says whether it closed: when it did not, the content goes back.
  */
 export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () => boolean) {
     const latest = useRef(close);
@@ -63,6 +63,8 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
 
         const onStart = (event: TouchEvent) => {
             if (start) goBack();
+            // Compact drawers handle pull-to-close on the modal itself.
+            if (overlay.hasAttribute('data-modal-drawer')) return;
             // In a page zoomed with two fingers, one finger moves around it.
             const isZoomed = (window.visualViewport?.scale ?? 1) > 1.01;
             // So it does around an image shown at its own size.

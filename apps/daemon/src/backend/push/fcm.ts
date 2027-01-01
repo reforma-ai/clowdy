@@ -83,7 +83,7 @@ export class FcmProvider implements PushProvider {
 
     private async ask(
         target: PushTarget,
-        { title, body, data, sound, kind, spaceName, revision, eventId }: PushMessage
+        { title, body, data, sound, kind, spaceName, revision, eventId, ttlSeconds }: PushMessage
     ): Promise<PushAnswer> {
         return this.request(target, {
             ...(!target.drawsStatus && { notification: { title, body } }),
@@ -101,7 +101,7 @@ export class FcmProvider implements PushProvider {
                 : data,
             android: {
                 priority: 'HIGH',
-                ttl: `${PUSH_TTL_SECONDS}s`,
+                ttl: `${ttlSeconds ?? PUSH_TTL_SECONDS}s`,
                 ...(!target.drawsStatus && {
                     notification: {
                         tag: data.chatId,

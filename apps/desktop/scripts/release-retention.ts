@@ -13,7 +13,7 @@ import {
 
 import type { Release } from './github';
 
-type Channel = 'stable' | 'nightly';
+type Channel = 'stable' | 'canary';
 type DesktopFeed = 'ota' | 'ota-dev';
 
 interface VersionedFile {
@@ -259,7 +259,7 @@ export async function planReleaseRetention(channel: Channel, publicKey: string):
         desktopFeedPlan('ota-dev', publicKey, true),
         downloadAsset('server-dev', MANIFEST_FILE),
     ]);
-    if (!signed) throw new Error('No Nightly Linux announcement to retain');
+    if (!signed) throw new Error('No Canary Linux announcement to retain');
     const { version, protocol } = openManifest(signed, publicKey);
     const servers = await serverReleasePlan(releases, channel, version, protocol, publicKey);
     return { releases: servers, assets: desktop?.remove ?? [] };
@@ -283,8 +283,8 @@ export async function retainReleases(channel: Channel, publicKey: string, apply 
 
 if (import.meta.main) {
     const [channel, flag, ...rest] = process.argv.slice(2);
-    if ((channel !== 'stable' && channel !== 'nightly') || (flag && flag !== '--apply') || rest.length > 0) {
-        throw new Error('Usage: bun apps/desktop/scripts/release-retention.ts <stable|nightly> [--apply]');
+    if ((channel !== 'stable' && channel !== 'canary') || (flag && flag !== '--apply') || rest.length > 0) {
+        throw new Error('Usage: bun apps/desktop/scripts/release-retention.ts <stable|canary> [--apply]');
     }
     if (
         flag === '--apply' &&

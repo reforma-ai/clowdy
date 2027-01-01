@@ -102,6 +102,8 @@ function stable({
         release('server-43'),
         release('server-dev-25'),
         release('mobile', true),
+        release('mobile-ota', true),
+        release('mobile-ota-dev', true),
     ]);
     vi.mocked(github.downloadAsset).mockImplementation(async (tag, name) => {
         if (name.startsWith('server-manifest-')) return serverManifest(name);
@@ -141,6 +143,19 @@ describe('published release retention', () => {
         });
     });
 
+    test('leaves mobile shell and OTA feeds to their own publishers', async () => {
+        stable();
+
+        await retainReleases('stable', publicKey, true);
+
+        for (const tag of ['mobile', 'mobile-ota', 'mobile-ota-dev']) {
+            expect(github.releaseAssetDetails).not.toHaveBeenCalledWith(tag);
+            expect(github.downloadAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+            expect(github.deleteRelease).not.toHaveBeenCalledWith(tag);
+            expect(github.deleteAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+        }
+    });
+
     test('keeps old releases with unrelated attachments', async () => {
         stable({ unrelated: true });
 
@@ -175,7 +190,7 @@ describe('published release retention', () => {
         expect(vi.mocked(github.deleteAsset).mock.calls).toEqual([['ota', 'bundle-38.tar.gz']]);
     });
 
-    test('keeps Nightly history against each pointer and skips an incomplete previous server release', async () => {
+    test('keeps Canary history against each pointer and skips an incomplete previous server release', async () => {
         vi.mocked(github.listReleases).mockResolvedValue([
             release('v1.0.0'),
             release('server-10'),
@@ -184,6 +199,9 @@ describe('published release retention', () => {
             release('server-dev-71'),
             release('server-dev-72'),
             release('server-dev-73'),
+            release('mobile', true),
+            release('mobile-ota', true),
+            release('mobile-ota-dev', true),
         ]);
         vi.mocked(github.downloadAsset).mockImplementation(async (tag, name) =>
             name.startsWith('server-manifest-') ? serverManifest(name) : announcement(tag === 'ota-dev' ? 47 : 72)
@@ -195,13 +213,17 @@ describe('published release retention', () => {
             return linux(Number(tag.slice('server-dev-'.length)));
         });
 
-        await expect(planReleaseRetention('nightly', publicKey)).resolves.toEqual({
+        await expect(planReleaseRetention('canary', publicKey)).resolves.toEqual({
             releases: ['server-dev-71', 'server-dev-69'],
             assets: [{ tag: 'ota-dev', name: 'bundle-44.tar.gz' }],
         });
+        for (const tag of ['mobile', 'mobile-ota', 'mobile-ota-dev']) {
+            expect(github.releaseAssetDetails).not.toHaveBeenCalledWith(tag);
+            expect(github.downloadAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+        }
     });
 
-    test('cleans Linux Nightly even when Desktop Nightly has never published', async () => {
+    test('cleans Linux Canary even when Desktop Canary has never published', async () => {
         vi.mocked(github.listReleases).mockResolvedValue([release('server-dev-40'), release('server-dev-41')]);
         vi.mocked(github.downloadAsset).mockImplementation(async (_, name) =>
             name.startsWith('server-manifest-') ? serverManifest(name) : announcement(41)
@@ -210,7 +232,7 @@ describe('published release retention', () => {
             tag === 'ota-dev' ? undefined : linux(tag === 'server-dev-41' ? 41 : 40)
         );
 
-        await expect(planReleaseRetention('nightly', publicKey)).resolves.toEqual({ releases: [], assets: [] });
+        await expect(planReleaseRetention('canary', publicKey)).resolves.toEqual({ releases: [], assets: [] });
         expect(github.downloadAsset).not.toHaveBeenCalledWith('ota-dev', 'manifest.json');
     });
 

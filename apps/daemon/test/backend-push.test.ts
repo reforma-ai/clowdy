@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { createECDH, randomBytes } from 'node:crypto';
+import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MAX_PUSH_TITLE_LENGTH } from '@clowdy/protocol';
@@ -10,6 +11,8 @@ import { BackendAuth } from '../src/backend/auth';
 import { PostgresBackendDatabase, queryAll } from '../src/backend/database';
 import { BackendMachines } from '../src/backend/machines';
 import { migratePostgres } from '../src/backend/postgres/schema';
+import { ApnsProvider } from '../src/backend/push/apns';
+import { FcmProvider } from '../src/backend/push/fcm';
 import { BackendPush } from '../src/backend/push/service';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
@@ -21,6 +24,7 @@ import { upsertChatReadState } from '../src/db/clientState';
 import { interactiveClient } from './backend-interactive-helper';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
+import type { AddressInfo } from 'node:net';
 import type { BackendPushEvent, BackendPushRegistration, BackendWebPushRegistration } from '@clowdy/protocol';
 import type { PushMessage, PushProvider, PushRemoval, PushResult, PushTarget } from '../src/backend/push/provider';
 
@@ -97,6 +101,66 @@ const news = (fields: Partial<BackendPushEvent> & { revision?: number } = {}): B
     thread: false,
     title: 'Fix the login',
     ...fields,
+});
+
+describe('the time a provider keeps trying', () => {
+    const message = (ttlSeconds?: number): PushMessage => ({
+        title: 'Box',
+        body: 'Approve SSH key request',
+        data: { projectId: 'ssh-approval', chatId: 'ssh-approval', machineId: 'machine_1' },
+        sound: true,
+        kind: 'ssh-approval',
+        ...(ttlSeconds && { ttlSeconds }),
+    });
+    const target = { appId: 'app.clowdy.mobile', token: 'ab'.repeat(32) };
+
+    test('is what the push says on Android, else an hour', async () => {
+        const ttls: string[] = [];
+        const server = Bun.serve({
+            port: 0,
+            fetch: async request => {
+                if (new URL(request.url).pathname === '/token')
+                    return Response.json({ access_token: 'access', expires_in: 3600 });
+                ttls.push(((await request.json()) as { message: { android: { ttl: string } } }).message.android.ttl);
+                return Response.json({});
+            },
+        });
+        cleanup.push(() => server.stop(true));
+        const apiUrl = `http://127.0.0.1:${server.port}`;
+        const provider = new FcmProvider(
+            {
+                projectId: 'test',
+                clientEmail: 'push@example.com',
+                privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey,
+            },
+            { apiUrl, tokenUrl: `${apiUrl}/token` }
+        );
+        expect(await provider.send(target, message(90))).toBe('sent');
+        expect(await provider.send(target, message())).toBe('sent');
+        expect(ttls).toEqual(['90s', '3600s']);
+    });
+
+    test('is what the push says on iOS, else an hour', async () => {
+        const left: number[] = [];
+        const server = createHttp2Server();
+        server.on('stream', (stream, headers) => {
+            left.push(Number(headers['apns-expiration']) - Date.now() / 1000);
+            stream.respond({ ':status': 200 });
+            stream.end();
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(() => void server.close());
+        const provider = new ApnsProvider(
+            { key: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey, keyId: 'KEY', teamId: 'TEAM' },
+            { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+        );
+        cleanup.push(() => provider.close());
+        expect(await provider.send(target, message(90))).toBe('sent');
+        expect(await provider.send(target, message())).toBe('sent');
+        expect(left[0]).toBeGreaterThan(80);
+        expect(left[0]).toBeLessThanOrEqual(90);
+        expect(left[1]).toBeGreaterThan(3500);
+    });
 });
 
 for (const dialect of ['sqlite', 'postgres'] as const) {
@@ -567,6 +631,68 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(await heard({ thread: true })).toEqual(['chats-and-threads']);
             expect(await heard({ kind: 'failure' })).toEqual(['attention', 'chats', 'chats-and-threads']);
             expect(await heard({ kind: 'attention', thread: true })).toEqual(['attention', 'chats-and-threads']);
+        });
+
+        test('wakes every phone of the owner for an SSH key, whatever it wants to hear of chats', async () => {
+            const rig = await backend({ webConfigured: true });
+            const { pair, connect, signIn, register, call, url, android, ios, web, store, auth, user } = rig;
+            await register(await signIn(), { scope: 'none', attentionSound: false, drawsStatus: true });
+            await register(await signIn(), { platform: 'ios', token: 'ab'.repeat(32), scope: 'none', locale: 'ru' });
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            expect(await call(browser.apiToken, 'PUT', '/v1/session/push', webSubscription())).toMatchObject({
+                body: { active: true },
+            });
+            const machine = await connect(await pair());
+            const wake = news({
+                projectId: 'ssh-approval',
+                chatId: 'ssh-approval',
+                kind: 'ssh-approval',
+                title: 'Box',
+                eventId: 'ssh-approval:1',
+            });
+            machine.push(wake);
+            await waitFor(() => android.sent.length === 1 && ios.sent.length === 1, 'the wakes');
+            await machine.settle();
+            const expected = {
+                title: 'Box',
+                kind: 'ssh-approval',
+                sound: true,
+                ttlSeconds: 90,
+                eventId: 'ssh-approval:1',
+            };
+            expect(android.sent).toMatchObject([{ ...expected, body: 'Approve SSH key request' }]);
+            expect(android.sent[0]).not.toHaveProperty('revision');
+            expect(ios.sent).toMatchObject([{ ...expected, body: 'Подтвердите запрос SSH-ключа' }]);
+            expect(web.sent).toEqual([]);
+            expect(await store.db.read(tx => queryAll(tx, 'SELECT * FROM push_deliveries'))).toEqual([]);
+            android.result = 'gone';
+            machine.push(wake);
+            await waitFor(async () => (await rig.rows()).length === 1, 'the dead token to go');
+        });
+
+        test('a worker sends an SSH wake, and no chat title, while no phone wants to hear of chats', async () => {
+            const { url, store, pair, signIn, register, android } = await backend();
+            await register(await signIn(), { scope: 'none' });
+            const { machine, credential } = await pair();
+            const directory = mkdtempSync(join(tmpdir(), 'clowdy-push-worker-'));
+            const workerStore = new WorkerStore(directory);
+            cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+            cleanup.push(() => workerStore.close());
+            workerStore.saveMembership({
+                backendId: store.backendId,
+                machineId: machine.id,
+                url,
+                token: credential.token,
+                ca: null,
+            });
+            const worker = new BackendWorker(workerStore, { version: '1.0.0', onPushState: () => undefined });
+            cleanup.push(() => worker.stop());
+            worker.start();
+            await waitFor(() => worker.connected(store.backendId), 'the worker');
+            worker.push(news());
+            worker.push(news({ kind: 'ssh-approval', title: 'Box' }));
+            await waitFor(() => android.sent.length > 0, 'the wake');
+            expect(android.sent.map(({ title }) => title)).toEqual(['Box']);
         });
 
         test('a phone that wants nothing keeps the titles on the machine', async () => {

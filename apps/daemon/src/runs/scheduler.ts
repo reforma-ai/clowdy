@@ -2,7 +2,6 @@ import { getProject } from '../db/projects';
 import { getRun, runningCounts } from '../db/runs';
 import { engineName, formatMoment } from './limits';
 
-import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { EngineLimits } from './limits';
@@ -29,7 +28,7 @@ export class Scheduler {
 
     constructor(
         private store: Store,
-        private config: Config,
+        private maxRuns: () => number,
         private limits: EngineLimits,
         private agents: AgentRegistry,
         /** Moves a queued run to `running`. */
@@ -108,7 +107,7 @@ export class Scheduler {
             const projectLimit = getProject(this.store.db, waiter.projectId)?.settings.maxParallelRuns;
             const fits =
                 (pausedUntil === undefined || this.limits.canRetry(run.id)) &&
-                total.all < this.config.maxRuns &&
+                total.all < this.maxRuns() &&
                 (total.engines.get(run.engine) ?? 0) < this.limits.capOf(run.engine) &&
                 (projectLimit === undefined || (total.projects.get(waiter.projectId) ?? 0) < projectLimit);
 

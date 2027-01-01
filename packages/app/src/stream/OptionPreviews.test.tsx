@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { extractHtmlPreview, isHtmlPreview } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -206,6 +207,72 @@ describe('the page of an HTML preview', () => {
         expect(Number.parseInt(frame.style.height)).toBeLessThanOrEqual(window.innerHeight);
         await say({ previewKey: 'ArrowRight' });
         expect(dialog()?.querySelector('h2')?.textContent).toBe('At the top');
+    });
+
+    it('bridges downward touch pulls from a live preview iframe to dismiss a compact drawer unless scrolled', async () => {
+        const original = window.matchMedia.bind(window);
+        vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === COMPACT_SCREEN_QUERY
+                ? ({
+                      matches: true,
+                      media: query,
+                      addEventListener: () => undefined,
+                      removeEventListener: () => undefined,
+                  } as unknown as MediaQueryList)
+                : original(query)
+        );
+        try {
+            await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
+            await openLarge(1);
+            const drawer = dialog()!;
+            expect(drawer.hasAttribute('data-modal-drawer')).toBe(true);
+            const frame = drawer.querySelector('iframe')!;
+            const say = (data: unknown) =>
+                act(async () => {
+                    window.dispatchEvent(new MessageEvent('message', { data, source: frame.contentWindow }));
+                });
+
+            // When outer drawer is scrolled down, iframe pull does not drag the drawer.
+            const dataEl = drawer.querySelector<HTMLElement>('[data-modal-data]')!;
+            dataEl.scrollTop = 40;
+            await say({ previewPull: { phase: 'start' } });
+            await say({ previewPull: { phase: 'move', distance: 50 } });
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('');
+
+            // At top of outer drawer, iframe pull drags the drawer and dismisses past threshold.
+            dataEl.scrollTop = 0;
+            await say({ previewPull: { phase: 'start' } });
+            await say({ previewPull: { phase: 'move', distance: 35 } });
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('35px');
+            await say({ previewPull: { phase: 'end', distance: 35, velocity: 0 } });
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('');
+            expect(dialog()).not.toBeNull();
+
+            // Cancelled iframe pull and unfinished pull cleared on parent overlay pointerdown.
+            await say({ previewPull: { phase: 'start' } });
+            await say({ previewPull: { phase: 'move', distance: 40 } });
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('40px');
+            await say({ previewPull: { phase: 'cancel' } });
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('');
+
+            await say({ previewPull: { phase: 'start' } });
+            await say({ previewPull: { phase: 'move', distance: 25 } });
+            expect(drawer.hasAttribute('data-drawer-dragging')).toBe(true);
+            await act(async () => {
+                drawer
+                    .closest('[data-modal-overlay]')!
+                    .dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+            });
+            expect(drawer.hasAttribute('data-drawer-dragging')).toBe(false);
+            expect(drawer.style.getPropertyValue('--drawer-drag')).toBe('');
+
+            await say({ previewPull: { phase: 'start' } });
+            await say({ previewPull: { phase: 'move', distance: 80 } });
+            await say({ previewPull: { phase: 'end', distance: 80, velocity: 0 } });
+            await vi.waitFor(() => expect(dialog()).toBeNull());
+        } finally {
+            vi.restoreAllMocks();
+        }
     });
 
     it('frames its picture in the inert live sandbox so script-drawn mockups render immediately', async () => {

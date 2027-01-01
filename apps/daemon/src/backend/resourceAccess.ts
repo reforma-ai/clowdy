@@ -4,6 +4,7 @@ import { queryAll, queryOne } from './database';
 import { BackendError } from './errors';
 import { recordAuditEvent } from './store/audit';
 import { assertTeamAdminPrincipal } from './store/credentials';
+import { findServiceUserKind } from './store/serviceUsers';
 import { isActiveUser } from './store/users';
 
 import type {
@@ -154,6 +155,8 @@ export class BackendResourceAccess {
 
         if (!input || typeof input !== 'object' || !isResourceAccessMode(input.mode))
             throw new BackendError('invalid', 'Unsupported access mode');
+        if (type === 'mcp' && input.mode !== 'all' && input.mode !== 'selected')
+            throw new BackendError('invalid', 'Unsupported access mode');
         if (
             input.userIds !== undefined &&
             (!Array.isArray(input.userIds) ||
@@ -192,6 +195,8 @@ export class BackendResourceAccess {
         for (const userId of uniqueUserIds) {
             if (!(await this.store.access.isMember(tx, teamId, userId)))
                 throw new BackendError('invalid', 'Every selected user must be an active organization member');
+            if (type === 'mcp' && (await findServiceUserKind(tx, userId)))
+                throw new BackendError('invalid', 'Service accounts cannot be selected for MCP servers');
         }
 
         const previousUserIds =
@@ -319,13 +324,17 @@ export class BackendResourceAccess {
         if (resolvedOwnerUserId !== null && !(await isActiveUser(tx, resolvedOwnerUserId))) return false;
 
         const isOwner = resolvedOwnerUserId !== null && userId === resolvedOwnerUserId;
+        const serviceKind = await findServiceUserKind(tx, userId);
+        if (resourceType === 'mcp' && serviceKind !== null) return false;
         switch (row.mode) {
-            case 'owner':
-                return isOwner;
-            case 'admins':
-                return isOwner || membership.role === 'admin';
+            case 'automations':
+                if (resourceType === 'mcp') return false;
+                return isOwner || serviceKind === 'automations';
             case 'all':
                 return true;
+            case 'members':
+                if (resourceType === 'mcp') return false;
+                return isOwner || serviceKind === null;
             case 'selected':
                 if (isOwner) return true;
                 return Boolean(
@@ -457,7 +466,7 @@ export class BackendResourceAccess {
             tx,
             `SELECT "resourceType", "resourceId" FROM organization_resource_access
              WHERE "teamId"=$1 AND (
-                 mode IN ('all','admins')
+                 mode IN ('all','members')
                  OR EXISTS (
                      SELECT 1 FROM organization_resource_members m
                      WHERE m."teamId"=organization_resource_access."teamId"
@@ -495,16 +504,5 @@ export class BackendResourceAccess {
             await this.bumpResourceEpoch(tx, teamId, 'machine', row.resourceId);
         }
         return rows.map(row => row.resourceId);
-    }
-
-    async bumpTeamAdminModeEpochs(tx: BackendTransaction, teamId: string): Promise<void> {
-        const rows = await queryAll<{ resourceType: BackendOrganizationResourceType; resourceId: string }>(
-            tx,
-            `SELECT "resourceType", "resourceId" FROM organization_resource_access
-             WHERE "teamId"=$1 AND mode='admins'
-             ORDER BY "resourceType", "resourceId"`,
-            [teamId]
-        );
-        for (const row of rows) await this.bumpResourceEpoch(tx, teamId, row.resourceType, row.resourceId);
     }
 }

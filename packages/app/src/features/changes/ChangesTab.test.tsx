@@ -1173,15 +1173,14 @@ describe('the sidebar', () => {
         ).toBe('false');
 
         const pullRequest = sidebar.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
-        const checks = pullRequest.querySelector('button[aria-haspopup="dialog"] [data-state="failed"]')!;
+        const card = pullRequest.closest('[data-pull-request-card]')!;
+        const checks = card.querySelector('button[aria-expanded] [data-state="failed"]')!;
 
         open.mockClear();
         await press(checks.closest('button')!);
         await settle();
         expect(open).not.toHaveBeenCalled();
-        expect(
-            document.querySelector('[role="dialog"][aria-label="Checks of Charge a weekend surcharge"]')
-        ).not.toBeNull();
+        expect(card.querySelector('[role="region"][aria-label="Checks of Charge a weekend surcharge"]')).not.toBeNull();
     });
 
     it('is hidden by a press on its button to the left of Close panel, previews on hover, and comes back on a second press', async () => {

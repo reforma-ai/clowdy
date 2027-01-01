@@ -11,6 +11,8 @@ import type { FsErrorReason } from '@clowdy/protocol';
 
 /** Opening a link in place of the file that was checked fails instead of following it (Windows has no such flag). */
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
+/** Avoid blocking on a FIFO or named pipe when opening an arbitrary path (Windows has no such flag). */
+const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 
 /** A name for what the daemon keeps next to a file for a moment; `TRANSIENT_NAME` is what a watcher leaves out. */
 export const transientName = (kind: 'tmp' | 'replaced') => `.clowdy-${randomBytes(4).toString('hex')}.${kind}`;
@@ -37,7 +39,7 @@ export async function readFileBytes(
     rel: string,
     maxBytes: number
 ): Promise<{ bytes: Buffer<ArrayBuffer>; version: string }> {
-    const handle = await open(real, constants.O_RDONLY | NO_FOLLOW);
+    const handle = await open(real, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 
     try {
         for (let attempt = 1; ; attempt++) {

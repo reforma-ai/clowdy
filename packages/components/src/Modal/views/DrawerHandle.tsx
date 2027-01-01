@@ -2,34 +2,41 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useRef } from 'react';
 
+import {
+    DrawerPullVelocity,
+    finishDrawerDrag,
+    resetDrawerDrag,
+    shouldCloseDrawerPull,
+    updateDrawerDrag,
+} from '../drawerPull';
 import styles from '../styles/Modal.module.css';
 
 import type { PointerEvent } from 'react';
 import type { ModalInstance } from '../typings';
 
-/** A pull this long (px) closes the drawer once the finger lifts. */
-const CLOSE_DISTANCE = 64;
 /** A finger that moved less than this (px) tapped. */
 const TAP_SLOP = 6;
 
-/** Stands over the window, on the page behind. Only the handle owns the dismiss gesture, leaving the body free to scroll. */
+/** Stands over the window, on the page behind, providing a direct mouse and touch pull target in addition to body swipes. */
 export const DrawerHandle = observer(({ modal }: { modal: ModalInstance }) => {
-    const gesture = useRef<{ pointer: number; start: number; distance: number } | null>(null);
+    const gesture = useRef<{
+        pointer: number;
+        start: number;
+        distance: number;
+        velocity: DrawerPullVelocity;
+    } | null>(null);
     const moved = useRef(false);
     if (!modal.isDrawer) return null;
 
     const reset = () => {
         gesture.current = null;
-        modal.windowEl?.style.removeProperty('--drawer-drag');
-        modal.windowEl?.removeAttribute('data-drawer-dragging');
+        resetDrawerDrag(modal);
     };
     const end = (event: PointerEvent<HTMLButtonElement>) => {
         const drag = gesture.current;
         if (!drag || drag.pointer !== event.pointerId) return;
         gesture.current = null;
-        if (drag.distance >= CLOSE_DISTANCE) modal.dismissFromCloseButton();
-        // A closed drawer leaves from where the finger let it go.
-        if (!modal.isClosing || modal.hidden) reset();
+        finishDrawerDrag(modal, shouldCloseDrawerPull(drag.distance, drag.velocity.get(event.timeStamp)));
     };
 
     return (
@@ -49,7 +56,9 @@ export const DrawerHandle = observer(({ modal }: { modal: ModalInstance }) => {
             onPointerDown={event => {
                 moved.current = false;
                 if (event.button !== 0 || !modal.dismissable || modal.disabled) return;
-                gesture.current = { pointer: event.pointerId, start: event.clientY, distance: 0 };
+                const velocity = new DrawerPullVelocity();
+                velocity.reset(event.timeStamp, 0);
+                gesture.current = { pointer: event.pointerId, start: event.clientY, distance: 0, velocity };
                 event.currentTarget.setPointerCapture?.(event.pointerId);
             }}
             onPointerMove={event => {
@@ -57,8 +66,8 @@ export const DrawerHandle = observer(({ modal }: { modal: ModalInstance }) => {
                 if (!drag || drag.pointer !== event.pointerId) return;
                 moved.current ||= Math.abs(event.clientY - drag.start) > TAP_SLOP;
                 drag.distance = Math.max(0, event.clientY - drag.start);
-                modal.windowEl?.setAttribute('data-drawer-dragging', '');
-                modal.windowEl?.style.setProperty('--drawer-drag', `${drag.distance}px`);
+                drag.velocity.push(event.timeStamp, drag.distance);
+                updateDrawerDrag(modal, drag.distance);
             }}
             onPointerUp={end}
             onPointerCancel={reset}
