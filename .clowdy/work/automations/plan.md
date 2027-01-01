@@ -1,8 +1,8 @@
 # Automations: plan
 
-Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [mockup](mockup.html).
+Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [document and commands](format.md), mockups of the [graph](mockup-graph.html) and the [lists](mockup.html).
 
-Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 and 37). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
+Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 42, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
 ## Rules for every stage
 
@@ -10,7 +10,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 - The coordinating chat owns database schema versions and shared protocol files. A stage proposes its change, and the coordinator gives it a version, so parallel stages do not collide.
 - Every table works in SQLite and Postgres. Compatibility with older app versions is not needed.
 - The request channel to a device carries only start, cancel and query. Progress travels in a separate durable stream.
-- Stages 1 and 13 get an independent security review. Other reviews follow milestones.
+- Stages 1, 13 and 17 get an independent security review. Other reviews follow milestones.
 
 ## Milestone A: automations by hand and on schedule
 
@@ -24,6 +24,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 | 6. Automations section | `CLO-1353` | 3 | a new `packages/app/src/features/automations/`, `ProjectSidebar.tsx`, navigation |
 | 7. Schedule | `CLO-282` | 5, 6 | the schedule module and its form section |
 | 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, `shell/activity*`, notifications |
+| 17. Commands and editing by chat | `CLO-1368` | 5, 6 | a new `runs/automation-tools.ts`, `cli/`, drafts in `backend/automations/`, `packages/system-skills/skills/automations/` |
 
 1. - [ ] Internal service identity that can prepare a Space and start one chat
    - [ ] Separate grant for automation chats and the threads under them, with no terminal, files or other chats
@@ -34,9 +35,12 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 3. - [ ] Definitions, snapshots, runs, steps, attempts and the state machine
    - [ ] Manual start, run again, retry step, parallel limit, retention, admin rights
    - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
+   - [ ] The automation document with step ids, branches and parallel work, one validator that returns all problems at once, versions
    - [ ] Delivery as its own last action, with its own retry
 4. - [ ] Worktree per run, Script and Agent steps, context and results
    - [ ] One orchestrator chat per run that knows all steps, other agents as its threads, step events in its chat
+   - [ ] The orchestrator wakes when the agents of a step have finished, and closes the step
+   - [ ] Branches: choice by the orchestrator or a Script, Finish with its own result. Parallel agents and Scripts in their own copies
    - [ ] Review step: reviewers at once on one commit, findings as data, on a worker layer shared with `workflows/workers.ts`
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
@@ -45,10 +49,12 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
-   - [ ] Return to an earlier Agent step in its own chat with the reason, draft PR after the third
+   - [ ] Return to the orchestrator with the reason, in a branch too, draft PR after the third
    - [ ] Rounds of review: answers to findings, fixes by reviewers in turn, the same reviewers again, early stop on a dispute or no change
-6. - [ ] Mockup of the additions, accepted by the user before the code
-   - [ ] Entry button, runs list, run screen, form, phone layout
+6. - [ ] `mockup-graph.html` accepted by the user before the code
+   - [ ] One graph view shared with CI (`features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`): cards of different heights, branch names, the line back
+   - [ ] Graph with settings at the side for an automation, the same graph with states for a run
+   - [ ] Entry button, runs list, phone layout
    - [ ] Automation chats out of the main list and search
    - [ ] Review step in the form and its rounds and findings on the run
    - [ ] Settings for return and approval, passes, checks and cost on the run
@@ -57,8 +63,13 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
    - [ ] Ready automation: scheduled upkeep
 8. - [ ] Questions in Cloud, one inbound path, first answer wins, agent resumes
    - [ ] Approval of an exact commit with its changes shown: approve, send back, cancel
+   - [ ] A choice of branch by a person
    - [ ] Answers kept in Cloud while the device is offline
    - [ ] Runs in "Waiting for you" from Cloud, a new list on the phone, who is called
+17. - [ ] Commands for everything the interface does, with the effective user checked and no fallback to the device's owner
+    - [ ] Drafts with a list of changes, Apply in the chat and on the graph, history and restoring
+    - [ ] The skill, with examples that run through the real validator
+    - [ ] Change by chat beside the graph
 
 ## Milestone B: software factory
 
@@ -96,7 +107,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 
 ## Final check (stage 16, `CLO-1360`)
 
-Needs 7, 11, 14 and 15. The flows, each ready automation started from its filled-in form, load, security review of the whole, documentation and the full test suite once.
+Needs 7, 11, 14, 15 and 17. The flows, each ready automation started from its filled-in form, load, security review of the whole, documentation and the full test suite once.
 
 ## Order
 
@@ -104,7 +115,7 @@ Needs 7, 11, 14 and 15. The flows, each ready automation started from its filled
 2. Stages 2, 3 and 10
 3. Stages 4 and 6
 4. Stages 5 and 12
-5. Stages 7, 8 and 13
+5. Stages 7, 8, 13 and 17
 6. Stages 11, 14 and 15
 7. Stage 16
 
@@ -112,7 +123,8 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 
 ## Needed from the user
 
-- Before the code of stage 6: a look at the mockup of the additions
+- Before the code: the open points at the end of `decisions.md`
+- Before the code of stage 6: a look at `mockup-graph.html`
 - Before stage 13: new permissions and event delivery for the Clowdy GitHub App, and a test repository
 - Before stage 14: a GitLab test project
 - Before stage 15: a Slack app and a test workspace
@@ -124,5 +136,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - "Anyone" gives strangers the same. The warning informs and does not protect.
 - Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work, and each round of review costs one agent per reviewer. The run shows it, and no spending limit stops it.
 - Checks are the agent's own words. The project's test command and CI are the facts beside them.
+- Branches and parallel work make stages 3 to 6 larger. A branch is a list inside a step and parallel work is single steps, which keeps the state of a run simple.
 - Stage 13 grew with follow-up runs. If it becomes too large, they move to a stage of their own.
 - Terms of AI providers for unattended use of subscriptions were not checked.

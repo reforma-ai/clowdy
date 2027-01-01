@@ -1,6 +1,6 @@
 # Automations: specification
 
-Feature task `CLO-1347`. Based on the user's draft, [settled decisions](decisions.md) (numbers in parentheses) and [research](research/index.md). Screens: [mockup](mockup.html), entry point: [footer](images/footer.png). Items marked **Default** were chosen while writing and can be changed by the user.
+Feature task `CLO-1347`. Based on the user's draft, [settled decisions](decisions.md) (numbers in parentheses) and [research](research/index.md). Screens: [graph, run and editing by chat](mockup-graph.html), [lists and board](mockup.html), entry point: [footer](images/footer.png). The document, commands and skill for agents: [format](format.md). Items marked **Default** were chosen while writing and can be changed by the user.
 
 ## Outcome
 
@@ -53,32 +53,58 @@ Set once for the automation: device, folder, existing checkout or new worktree, 
 
 ## Steps
 
-Steps run in order, and the next one starts only after success. A step can also return work or wait for approval (below).
+Every run begins with the orchestrator (38). Then steps run from top to bottom, and the next one starts only after success. A step can also choose a branch, run several agents at once, return work or wait for approval (below).
 
-**One chat per run** (36). A run has one root chat, the orchestrator. Every other agent of the run, reviewers included, is a thread under it. With the same-chat setting the next run for the task or PR continues this chat.
+**One chat per run** (36). A run has one root chat, the orchestrator. Every other agent of the run, reviewers included, is a thread under it, also when Clowdy starts it. With the same-chat setting the next run for the task or PR continues this chat.
 
-- The orchestrator gets the task and the list of all steps of the automation. It decides whether to do the work itself or to hand it to its own threads.
-- Clowdy moves the run from step to step and starts the configured reviewers (37). The orchestrator cannot skip a step, call it passed, or message or stop a reviewer that Clowdy started.
+- The orchestrator is the fixed first card of the graph. It gets the task, its own instruction and the list of all steps. An automation may consist of it alone.
+- It decides whether to do its work itself or to hand it to its own threads, and may start anything it can start today, an agent-written workflow included.
+- Clowdy moves the run from step to step and starts the configured agents and reviewers (37). The orchestrator cannot skip a step, call a Script or Review passed, or message or stop a reviewer that Clowdy started.
 - Every start, end and result of a step appears in the orchestrator's chat as it happens, for people and for the agent.
-- Within its own step the orchestrator may start anything it can start today, an agent-written workflow included.
+
+**When the orchestrator wakes** (38). Clowdy wakes it with one message when the agents of a step have all ended, failed ones included. In between it is not disturbed.
+
+| A step ended | The orchestrator |
+| --- | --- |
+| An agent's | Looks at the work, then closes the step with its report or sends that agent back to finish |
+| Several agents at once | Brings their results together, then closes the step |
+| A Script or a Review that returns work | Gets the reason or the findings, and fixes them itself or gives them to the agent that did the work, which still has its memory |
+| A Script or a Review that passed | Is not woken. The result waits in its chat |
+
+The next step starts only when its turn is over, so two never work in one folder.
 
 **Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
 
-**Agent** gives an instruction and the context. The first one goes to the orchestrator. A later one goes to the orchestrator too (**Default**), or to a separate agent in a thread of its own (15). AI assignees of the task arrive as the team, not as one merged prompt.
+**Agent** gives an instruction and the context, either to the orchestrator (**Default**) or to a chosen role in a thread of its own (15). AI assignees of the task arrive as the team, not as one merged prompt.
 
-An Agent step ends with an explicit report (7): success, failure or needs a person, with a summary and optional data. Without one there is a single reminder, then the step fails.
+An Agent step ends with an explicit report of the orchestrator (7): success, failure or needs a person, with a summary and optional data. Without one there is a single reminder, then the step fails.
+
+**Choose** (39) sends the run down one of two to six branches. Each has a name and a condition in plain words, and the last one is "otherwise".
+
+- Who decides is set per step: the orchestrator by the conditions in words (**Default**), a Script that prints the name of a branch, or a person through the same waiting as an approval. There is no separate rule builder: an exact rule is a Script.
+- An unknown or missing answer takes "otherwise", and the run says so. The choice and its reason are kept.
+- A branch is a list of steps of any kind, further choices included, up to three levels deep. An empty branch goes straight on.
+- After a branch the run continues with the step below the choice. A branch can also end the run with **Finish** and its own result, for example a comment instead of a pull request.
+- A return does not choose again. The run stays in its branch.
+
+**Parallel** (39) starts two to five agents or Scripts at once and waits for all of them.
+
+- Each is a single step, not a chain. **Proposed, not confirmed.** One orchestrator closes every step, so parallel chains would interrupt each other and mix returns and approvals. Work that needs its own chain can be handed out by the orchestrator.
+- Each works in its own copy of the run's folder from the same commit. When all have finished, the orchestrator brings their changes together. **Default**
+- One that fails does not stop the others. When all have ended, the step fails with the list of what failed.
+
+An automation has at most 30 steps, counted with all branches. Lines never go back up, apart from a return, so every run ends.
 
 **Review** (34) starts one to five reviewers at once. Each has a role and an instruction, for example code review and security review. Clowdy chooses and starts them, so the agent that did the work has no say in who checks it or what they are told.
 
 - **Round.** Clowdy commits the work, and every reviewer reads that same commit at the same time. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. Each works in a new thread under the orchestrator.
 - **Findings.** A reviewer returns a list: where, why, and one of three marks. **Fix myself**, **return** to the agent, or **suggestion**. The reviewer's instruction says in plain words what belongs where, for example "fix serious mistakes and obvious bugs yourself, return what is disputable". There is no separate rule builder.
 - **Fix myself** exists only when the step allows reviewers to fix (35). While reading, nobody edits. When all have finished, those with something to fix do it one after another in the same folder, each with its own commit. Two reviewers therefore never overwrite each other. Without that permission reviewers only read, and if the folder changed Clowdy puts the commit back and says so in the run.
-- **Return.** All returned findings go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why. Only the reviewer who raised a finding can close it.
+- **Return.** All returned findings go to the orchestrator as one message. Each gets an answer: fixed, or disagrees and says why. Only the reviewer who raised a finding can close it.
 - **Suggestion** never starts another round. Suggestions are listed in the PR.
-- **Next round.** After any change to the code, by the agent or by a reviewer, the Scripts between that Agent step and the Review run again, then the same reviewers continue their chats. They check their open findings and what changed since, including the fixes of the other reviewers. Anything new about code that did not change is a suggestion, so the circle closes.
+- **Next round.** After any change to the code, by the agent or by a reviewer, the Scripts between the last Agent step and the Review run again, then the same reviewers continue their chats. They check their open findings and what changed since, including the fixes of the other reviewers. Anything new about code that did not change is a suggestion, so the circle closes.
 - A single reviewer who fixed something is not checked by another one. Its fixes are then covered by the Scripts only, and the PR lists them as made by the reviewer.
 - A reviewer that could not finish is retried, then the run waits for a person. It never counts as a pass.
-- Without an Agent step to return to, the findings are the result of the run.
 
 **When the circle stops.** Reviewers judge the code, and Clowdy decides about the circle. After each round, when every reviewer has finished, it counts. The agent that did the work has no say.
 
@@ -99,10 +125,10 @@ An automation with a Review step tells its agent not to call reviewers of its ow
 
 **Retry.** Attempts and delay are set per step. Agent steps retry temporary failures twice in the same chat. Scripts do not retry unless asked, because they may repeat side effects. **Default**
 
-**Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step. Its main uses are a Script with the project's own tests and a Review step.
+**Return to an earlier step** (23). "If it fails" is set on a Script: stop the run (**Default**), or return the work. A Review always returns what it marked so.
 
 - A Script returns work when it exits with an error. A Review returns work by its returned findings. Failure of an Agent step means it could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
-- The earlier step continues in its own chat and worktree with the reason: the findings, or the exit code and the end of the output. The steps after it then run again in order, each in the chat it already has. The form shows which steps would run again, since a Script may repeat side effects.
+- Work always returns to the orchestrator, so there is no target to choose and it is clear in every branch who gets it (38). It gets the findings, or the exit code and the end of the output. After its turn the Scripts and Reviews since the last Agent step that ran go again in order. The graph shows which ones, since a Script may repeat side effects.
 - At most 3 returns per step in one run. The count does not reset when another step returns work. **Default**
 - After the third, the work is not lost (30): when the result is a pull request or a merge, Clowdy opens a draft PR with the open problems listed, and the run waits for a person. Choices: accept as it is, which marks the PR ready, send back with a comment, or cancel, which leaves the draft. With another result the run waits with the same choices and no PR.
 - Every pass is kept in the run. Context holds the latest results.
@@ -110,7 +136,8 @@ An automation with a Review step tells its agent not to call reviewers of its ow
 **Approval** (24). Any step can require approval before what follows, including the last one before delivery. It is off by default.
 
 - The run waits the same way as for an answer and shows the step's summary, its checks and the changes. The approval is for that exact commit. Choices: approve, send back with a comment, cancel the run.
-- Sending back continues that Agent step in its chat with the comment. After a Script it continues the nearest earlier Agent step, and is not offered when there is none. It does not count as a return.
+- Sending back gives the comment to the orchestrator and does not count as a return.
+- There are no separate requirements to fill in (41). What a person should look at belongs in the step's instruction.
 - A message in the step's chat while it waits is an ordinary message. The agent answers, and approval is asked again for what is there then.
 - If a step runs again after a return, its approval is asked again.
 - Anyone with access to the Space can approve, and the first decision wins. A replaced run's request no longer accepts one. **Default**
@@ -182,7 +209,7 @@ States: queued, preparing, running, waiting for a person, waiting for device, re
 
 ## Access
 
-- Admins of the Organization create, edit, turn on and delete automations and connect services (5). Connecting a GitHub installation requires proof that the admin controls it.
+- Admins of the Organization create, edit, turn on and delete automations and connect services (5). Agents prepare such changes as drafts ([format](format.md#draft-and-apply)). Connecting a GitHub installation requires proof that the admin controls it.
 - Everyone with access to the Space sees runs and chats, starts, cancels, retries, answers and writes in the chats.
 - Access to automation chats is separate from access to the device. It includes reading the changes and screenshots of the run, and gives no terminal, other files or other chats. Still, whoever writes in such a chat directs an agent with full rights on that device, and the device's settings say so.
 - Runs act as the Automations account (3). In a Personal organization they act as its only member.
@@ -228,10 +255,13 @@ Three ready automations are offered on the empty screen and when adding a new on
 
 - **Entry**: a labeled button at the left of the bar under the chat list, with the number of runs waiting for a person (20). On a phone it is in the same bar.
 - **Runs**: the main screen. Active runs first, then history, with filters by automation and state.
-- **Run**: steps and sub-agents on the left, the chat or the log on the right.
-- **Configure**: the list of automations and one open form for each.
+- **Configure**: the list of automations and the graph of each. Choosing a ready automation shows its graph first.
+- **Graph** (40): from top to bottom, with zoom and dragging of the view. Triggers and the orchestrator come first, the result last. Reviewers and parallel agents are rows inside one card. A dashed line leads back to the orchestrator. A press on a card opens its settings at the side, on a phone in a drawer.
+- The picture is arranged by itself. Steps are added with a plus on a line, and moved or removed in the card's menu. Cards and lines are not dragged by hand, so a change by an agent never spoils the layout. **Default**
+- **Run**: the same graph with the state of each step, branches not taken faded, and the orchestrator's chat, a step's agent or the log at the side.
+- **Editing by chat** (42): beside the graph, with changes marked and listed before they apply. See [format](format.md).
 - Automation chats are ordinary chats and never appear in the main chat list (4).
 
 ## Not in the first version
 
-Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, parallel steps other than reviewers, loops other than a return, a visual editor, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, parallel chains of steps, loops other than a return, placing cards by hand, a check that decides whether a schedule should start at all, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
