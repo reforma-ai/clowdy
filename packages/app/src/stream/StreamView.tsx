@@ -22,7 +22,7 @@ import {
 } from 'react';
 
 import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
-import { canDownloadRemoteFile, downloadImageBlob } from '../features/files/downloadFile';
+import { canDownloadRemoteFile, downloadImageBlob, loadShownImage } from '../features/files/downloadFile';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
 import { COMPACT_TOOL } from './compaction';
@@ -693,11 +693,7 @@ export const StreamView = observer(function StreamView({
     const onDownloadLightboxImage = useCallback((image: LightboxImage) => {
         if (!image.src) return;
         const src = image.src;
-        void downloadImageBlob(image.label ?? image.alt, async () => {
-            const response = await fetch(src);
-            if (!response.ok) throw new Error('Image unavailable');
-            return response.blob();
-        });
+        void downloadImageBlob(image.label ?? image.alt, () => loadShownImage(src));
     }, []);
 
     return (

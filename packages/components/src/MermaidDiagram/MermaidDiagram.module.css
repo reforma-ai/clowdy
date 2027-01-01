@@ -11,6 +11,10 @@
         padding: var(--spacing-xs);
     }
 
+    .expand {
+        margin-inline-end: auto;
+    }
+
     .image {
         display: block;
         width: auto;
