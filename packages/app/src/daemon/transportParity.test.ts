@@ -227,6 +227,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     'settings.setDelegation': { type: 'settings.setDelegation', settings: { preferParentProvider: true } },
     'settings.setWorkflowConcurrency': { type: 'settings.setWorkflowConcurrency', value: 4 },
     'settings.setThreadLimit': { type: 'settings.setThreadLimit', key: 'maxThreadDepth', value: 4 },
+    'settings.setRunConcurrency': { type: 'settings.setRunConcurrency', key: 'maxRunsPerProvider', value: 8 },
     'settings.setBranchPrefix': { type: 'settings.setBranchPrefix', prefix: 'clowdy' },
     'settings.setMemory': { type: 'settings.setMemory', enabled: true },
     'settings.setWorktreeStart': { type: 'settings.setWorktreeStart', value: 'base' },

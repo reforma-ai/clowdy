@@ -4,6 +4,7 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { DelegationPage } from './DelegationPage';
@@ -29,6 +30,23 @@ beforeEach(async context => {
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     transport = new FixtureTransport();
+    if (context.task.name.includes('an older daemon')) {
+        const getSnapshot = transport.getRootSnapshot.bind(transport);
+        vi.spyOn(transport, 'getRootSnapshot').mockImplementation(async () => ({
+            ...(await getSnapshot()),
+            runConcurrency: undefined,
+        }));
+    }
+    if (context.task.name.includes('an older relay')) {
+        transport.capabilities = {
+            ...resolveChannelConfig({}).capabilities,
+            runConcurrencySettings: false,
+        };
+    }
+    if (context.task.name.includes('at the device process limit')) {
+        await transport.command({ type: 'settings.setRunConcurrency', key: 'maxRuns', value: 24 });
+        await transport.command({ type: 'settings.setRunConcurrency', key: 'maxRunsPerProvider', value: 24 });
+    }
     await transport.command({
         type: 'settings.setDelegation',
         requestId: 'request-initial',
@@ -117,6 +135,13 @@ const button = (name: string) =>
 const openCode = () => press(button('Configure Code'));
 const saveRole = () => press(button('Save role'));
 const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code model"]');
+const numberField = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+const increment = (input: HTMLInputElement) =>
+    act(async () => {
+        input.focus();
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+    });
 
 describe('delegation settings', () => {
     it('removes and restores built-in roles while keeping Default', async () => {
@@ -394,6 +419,52 @@ describe('delegation settings', () => {
         expect(
             (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
         ).toEqual({ claude: ['shell', 'edits', 'web'] });
+    });
+
+    it.each([
+        { label: 'Parallel runs', initial: 12, updated: { maxRuns: 13, maxRunsPerProvider: 6 } },
+        { label: 'Parallel runs per provider', initial: 6, updated: { maxRuns: 12, maxRunsPerProvider: 7 } },
+    ])('saves the $label device setting without changing the other limit', async ({ label, initial, updated }) => {
+        const input = numberField(label);
+        expect(input.value).toBe(String(initial));
+        await increment(input);
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).runConcurrency).toMatchObject(updated));
+    });
+
+    it('restores the provider run limit when saving fails', async () => {
+        const command = vi.spyOn(transport, 'command').mockResolvedValue({
+            ok: false,
+            requestId: 'unsent',
+            error: { code: 'unavailable', message: 'Offline' },
+        });
+        const input = numberField('Parallel runs per provider');
+        await increment(input);
+        expect(command).toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'settings.setRunConcurrency', key: 'maxRunsPerProvider', value: 7 })
+        );
+        await vi.waitFor(() => {
+            expect(input.disabled).toBe(false);
+            expect(input.value).toBe('6');
+        });
+        expect((await transport.getRootSnapshot()).runConcurrency?.maxRunsPerProvider).toBe(6);
+    });
+
+    it('stops increasing both run settings at the device process limit', async () => {
+        const command = vi.spyOn(transport, 'command');
+        for (const label of ['Parallel runs', 'Parallel runs per provider']) {
+            const input = numberField(label);
+            expect(input.value).toBe('24');
+            await increment(input);
+            expect(input.value).toBe('24');
+        }
+        expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'settings.setRunConcurrency' }));
+    });
+
+    it.each(['an older daemon', 'an older relay'])('leaves run limits disabled for %s', () => {
+        expect(numberField('Parallel runs').disabled).toBe(true);
+        expect(numberField('Parallel runs per provider').disabled).toBe(true);
+        expect(numberField('Active threads').disabled).toBe(false);
+        expect(container.textContent).toContain('Update this device to change its run limits');
     });
 
     it('saves the worker limit for new workflows', async () => {

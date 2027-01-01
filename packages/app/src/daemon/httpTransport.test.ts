@@ -974,6 +974,27 @@ describe('HttpTransport commands', () => {
         expect(offers({ isLocal: false, backendTunnel: true })).toEqual([false, false]);
     });
 
+    it('negotiates run concurrency settings again when a relay address changes', () => {
+        const address = { url: 'http://127.0.0.1:4311', token: 'secret' };
+        const direct = new HttpTransport(address);
+        const relay = new HttpTransport({ ...address, backendTunnel: true });
+        try {
+            expect(direct.capabilities.runConcurrencySettings).toBeUndefined();
+            expect(relay.capabilities.runConcurrencySettings).toBe(false);
+
+            relay.setAddress({ ...address, workspaceRevision: 10 });
+            expect(relay.capabilities.runConcurrencySettings).toBe(true);
+            relay.setAddress({ ...address, workspaceRevision: 9 });
+            expect(relay.capabilities.runConcurrencySettings).toBe(false);
+            relay.setAddress({ ...address, workspaceRevision: 10 });
+            relay.setAddress(address);
+            expect(relay.capabilities.runConcurrencySettings).toBe(false);
+        } finally {
+            direct.close();
+            relay.close();
+        }
+    });
+
     it('attaches x-clowdy-turn-attempt only when workspaceTurnPinning is enabled, refreshes it via setAddress, and keeps omitted-feature retries and explicit fallbacks clean', async () => {
         const retryHttp = scriptedFetch([
             new Response('bad gateway', { status: 502 }),

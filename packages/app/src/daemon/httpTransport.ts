@@ -218,17 +218,20 @@ const DESKTOP_PROXY_TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
 
-/** What a relay of this contract revision takes; a direct connection has none and needs no such answer. */
-const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig =>
-    revision === undefined
-        ? channel
-        : {
-              ...channel,
-              capabilities: {
-                  ...channel.capabilities,
-                  setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
-              },
-          };
+/** Direct connections discover run concurrency in the snapshot. A relay must advertise that it accepts the command. */
+const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig => ({
+    ...channel,
+    capabilities: {
+        ...channel.capabilities,
+        ...(revision !== undefined && {
+            setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
+        }),
+        runConcurrencySettings:
+            revision === undefined && channel.kind !== 'cloud-web'
+                ? undefined
+                : (revision ?? 0) >= workspaceCommandRevision({ type: 'settings.setRunConcurrency' }),
+    },
+});
 
 /** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
 const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>

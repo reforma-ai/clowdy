@@ -55,8 +55,8 @@ function currentTranslateX(node: HTMLElement | null, fallback: number): number {
 }
 
 /**
- * Slides between the views with two fingers. From the chat, one finger can open the list from the left half or the tools from the right half, and close the list over the chat
- * beside it. In the tools, one finger slides between tabs, with the chat before the first tab. Returns live state for both tracks.
+ * Slides between the views with two fingers. From the chat, one finger can open the list by swiping right or the tools by swiping left from anywhere on screen, and close the
+ * list over the chat beside it. In the tools, one finger slides between tabs, with the chat before the first tab. Returns live state for both tracks.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
@@ -299,8 +299,7 @@ export function useViewSwipe(
                         return Boolean(swipeTab) || (next < 0 && has('chat'));
                     }
 
-                    const middle = node.offsetWidth / 2;
-                    return pull > 0 ? localX < middle : localX > middle && has('tools');
+                    return pull > 0 ? has('list') : has('tools');
                 },
             }
         );

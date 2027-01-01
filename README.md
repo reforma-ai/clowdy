@@ -68,6 +68,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **Readable shell activity:** See Git operations, code searches, file reads and project checks in chat. Expand a row for the original command and output, including for calls that run several commands together.
 - **Forked threads:** With a provider that supports chat forks, an agent can start a thread with the conversation through a selected answer and give it a new assignment.
+- **Parallel run limits** (awaiting integration): Set how many agent turns can run at once per device and per provider in Settings → Delegation → Limits.
 - **Continue with another agent:** Hand off a conversation to another provider, including from an earlier answer.
 - **Refresh context after inactivity:** Set a token threshold to continue a large idle chat in a fresh session with access to earlier messages.
 

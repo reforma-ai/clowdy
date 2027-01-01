@@ -234,6 +234,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setDelegation': OWNER_COMMAND_2,
     'settings.setWorkflowConcurrency': OWNER_COMMAND_2,
     'settings.setThreadLimit': OWNER_COMMAND_2,
+    'settings.setRunConcurrency': { access: 'owner', since: 10 },
     'settings.setBranchPrefix': OWNER_COMMAND_2,
     'settings.setMemory': OWNER_COMMAND_2,
     'settings.setWorktreeStart': OWNER_COMMAND_2,

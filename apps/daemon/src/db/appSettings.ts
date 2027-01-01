@@ -26,7 +26,13 @@ import {
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
-import type { ContextPolicyRecord, ContextRecord, MemorySettings, ToolDenyRecord } from '@clowdy/protocol';
+import type {
+    ContextPolicyRecord,
+    ContextRecord,
+    MemorySettings,
+    RunConcurrency,
+    ToolDenyRecord,
+} from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'PR attribution preferences conflict; resolve this in Source Control settings';
 
@@ -393,6 +399,26 @@ export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: numbe
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ).run(`threadLimit.${key}`, String(value));
     return value;
+}
+
+/** Settings stored on this device take precedence over its startup configuration. */
+export function readRunConcurrency(db: Database): Partial<RunConcurrency> {
+    const limits: Partial<RunConcurrency> = {};
+    for (const key of ['maxRuns', 'maxRunsPerProvider'] as const) {
+        const value = Number(
+            db
+                .query<{ value: string }, [string]>('SELECT value FROM app_settings WHERE key = ?')
+                .get(`runConcurrency.${key}`)?.value
+        );
+        if (Number.isSafeInteger(value) && value > 0) limits[key] = value;
+    }
+    return limits;
+}
+
+export function writeRunConcurrency(db: Database, key: keyof RunConcurrency, value: number): void {
+    db.query(
+        'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(`runConcurrency.${key}`, String(value));
 }
 
 /**

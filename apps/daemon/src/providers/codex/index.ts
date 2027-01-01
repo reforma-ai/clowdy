@@ -37,7 +37,7 @@ export const codex: Provider = {
     spec: {
         id: 'codex',
         name: 'Codex',
-        runCap: 4,
+        runCap: 6,
         ownImages: true,
         foldEffects: effects => {
             const config = Object.assign({}, ...effects.map(effect => effect.providerData ?? {}));

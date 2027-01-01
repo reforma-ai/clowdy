@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { daemonDataDir, type EngineId, userConfigDir } from '@clowdy/protocol';
+import { DEFAULT_RUN_CONCURRENCY, daemonDataDir, type EngineId, userConfigDir } from '@clowdy/protocol';
 
 export interface Config {
     dataDir: string;
@@ -171,7 +171,7 @@ export function loadConfig(
             .map(origin => origin.trim())
             .filter(Boolean),
         engine,
-        maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', 8, v => Number.isInteger(v) && v >= 1, 'a positive integer'),
+        maxRuns: numberFrom(env, 'CLOWDY_MAX_RUNS', DEFAULT_RUN_CONCURRENCY.maxRuns, isCap, 'a positive integer'),
         engineCaps: {
             ...Object.fromEntries(
                 providers
@@ -189,7 +189,13 @@ export function loadConfig(
             ),
             fake: numberFrom(env, 'CLOWDY_MAX_RUNS_FAKE', 1000, isCap, 'a positive integer'),
         },
-        defaultEngineCap: numberFrom(env, 'CLOWDY_MAX_RUNS_AGENT', 4, isCap, 'a positive integer'),
+        defaultEngineCap: numberFrom(
+            env,
+            'CLOWDY_MAX_RUNS_AGENT',
+            DEFAULT_RUN_CONCURRENCY.maxRunsPerProvider,
+            isCap,
+            'a positive integer'
+        ),
         maxProcesses: numberFrom(env, 'CLOWDY_MAX_PROCESSES', 24, isCap, 'a positive integer'),
         maxThreadDepth: numberFrom(env, 'CLOWDY_MAX_THREAD_DEPTH', 3, isCap, 'a positive integer'),
         maxActiveThreads: numberFrom(env, 'CLOWDY_MAX_ACTIVE_THREADS', 30, isCap, 'a positive integer'),

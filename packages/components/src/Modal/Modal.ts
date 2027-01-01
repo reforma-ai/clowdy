@@ -957,6 +957,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         };
 
         const handleCloseButtonPointerUp = (e: PointerEvent) => {
+            if (this.windowEl?.hasAttribute('data-drawer-dragging')) {
+                this.#initialCoords = null;
+
+                return;
+            }
+
             const target = e.target as HTMLElement | null;
 
             if (!target || !matchesSelector(target, closeButtonSelector)) {
@@ -1071,8 +1077,13 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                 return;
             }
 
-            // Window is hidden, ignore closing
-            if (!wasLastOnPointerDown || this.hidden || this.interactions.isDragging) {
+            // Window is hidden or being pulled down as a drawer, ignore closing
+            if (
+                !wasLastOnPointerDown ||
+                this.hidden ||
+                this.interactions.isDragging ||
+                this.windowEl?.hasAttribute('data-drawer-dragging')
+            ) {
                 resetClickOutState();
 
                 return;

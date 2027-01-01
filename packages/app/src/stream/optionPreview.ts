@@ -137,6 +137,13 @@ export function lowestEdge(element: Element): number {
     return Math.max(own, ...[...element.children].map(lowestEdge));
 }
 
+/** Downward touch gesture forwarded from a live mockup inside a compact drawer. */
+export interface PreviewPullMessage {
+    phase: 'start' | 'move' | 'end' | 'cancel';
+    distance?: number;
+    velocity?: number;
+}
+
 /** What a live mockup tells the window around it. The mockup's own script can say the same, so neither is trusted with more than it does. */
 export interface LiveMessage {
     /** Grows with the content; it never shrinks, so the dialog or message does not jump. */
@@ -144,6 +151,7 @@ export interface LiveMessage {
     /** Natural horizontal width of the content, so a scaled thumbnail fits it without cross-origin reads. */
     previewWidth?: number;
     previewKey?: string;
+    previewPull?: PreviewPullMessage;
 }
 
 /** The keys that stay the dialog's while the focus is in the mockup. */
@@ -180,6 +188,126 @@ addEventListener('keydown', event => {
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     parent.postMessage({ previewKey: event.key }, '*');
 });
+let drawerPull = false;
+addEventListener('message', event => {
+    if (event.source !== parent || !event.data || typeof event.data !== 'object') return;
+    if (typeof event.data.previewDrawerPull === 'boolean') drawerPull = event.data.previewDrawerPull;
+});
+const isScrolled = target => {
+    for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
+        if (node.scrollTop > 1) return true;
+    }
+    return (document.scrollingElement?.scrollTop ?? 0) > 1;
+};
+const isBlocked = target => {
+    for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
+        if (node.matches('[role="slider"], [role="separator"], input[type="range"], [data-drawer-swipe-ignore]')) return true;
+        if (getComputedStyle(node).touchAction === 'none') return true;
+    }
+    return false;
+};
+let pullStart = null;
+let pulling = false;
+let pullOriginY = 0;
+let pullDistance = 0;
+let pullSamples = [];
+let unbindPullTarget = null;
+const clearPull = () => {
+    unbindPullTarget?.();
+    unbindPullTarget = null;
+    pullStart = null;
+    pulling = false;
+    pullDistance = 0;
+    pullSamples = [];
+};
+const cancelPull = () => {
+    const active = pulling;
+    clearPull();
+    if (active) parent.postMessage({ previewPull: { phase: 'cancel' } }, '*');
+};
+const pointOf = (touch, useScreen) => ({
+    x: useScreen ? touch.screenX : touch.clientX,
+    y: useScreen ? touch.screenY : touch.clientY,
+});
+const velocityOf = timeStamp => {
+    const recent = pullSamples.filter(sample => timeStamp - sample.t <= 100);
+    if (recent.length < 2) return 0;
+    const last = recent[recent.length - 1];
+    if (timeStamp - last.t > 50) return 0;
+    let first = recent[recent.length - 2];
+    let direction = Math.sign(last.y - first.y);
+    for (let i = recent.length - 2; i > 0; i--) {
+        const stepDir = Math.sign(recent[i].y - recent[i - 1].y);
+        if (direction === 0) direction = stepDir;
+        else if (stepDir !== 0 && stepDir !== direction) break;
+        first = recent[i - 1];
+    }
+    const span = last.t - first.t;
+    return span >= 4 ? (last.y - first.y) / span : 0;
+};
+const onPullEnd = event => {
+    if (!pulling) return clearPull();
+    const distance = pullDistance;
+    const velocity = velocityOf(event.timeStamp);
+    clearPull();
+    parent.postMessage({ previewPull: { phase: 'end', distance, velocity } }, '*');
+};
+const onPullMove = event => {
+    if (!pullStart) return;
+    if (event.touches.length !== 1) return cancelPull();
+    if (!pulling && (event.defaultPrevented || event.timeStamp - pullStart.t > 400)) {
+        clearPull();
+        return;
+    }
+    const pt = pointOf(event.touches[0], pullStart.useScreen);
+    if (!pulling) {
+        const dx = pt.x - pullStart.x;
+        const dy = pt.y - pullStart.y;
+        if (Math.hypot(dx, dy) < 8) return;
+        if (dy <= 0 || dy <= Math.abs(dx) * 1.2 || !drawerPull || isScrolled(pullStart.target)) {
+            clearPull();
+            return;
+        }
+        pulling = true;
+        pullOriginY = pt.y;
+        pullDistance = 0;
+        pullSamples = [{ t: event.timeStamp, y: 0 }];
+        pullStart.target?.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' }));
+        parent.postMessage({ previewPull: { phase: 'start' } }, '*');
+    }
+    if (event.cancelable) event.preventDefault();
+    pullDistance = Math.max(0, pt.y - pullOriginY);
+    pullSamples.push({ t: event.timeStamp, y: pullDistance });
+    while (pullSamples.length > 2 && event.timeStamp - pullSamples[0].t > 100) pullSamples.shift();
+    parent.postMessage({ previewPull: { phase: 'move', distance: pullDistance } }, '*');
+};
+addEventListener('touchstart', event => {
+    if (pullStart || pulling) cancelPull();
+    if (!drawerPull || event.touches.length !== 1 || (visualViewport?.scale ?? 1) > 1.01) return;
+    if (isBlocked(event.target) || isScrolled(event.target)) return;
+    const touch = event.touches[0];
+    const useScreen = touch.screenY !== 0;
+    const pt = pointOf(touch, useScreen);
+    const target = event.target;
+    pullStart = { x: pt.x, y: pt.y, t: event.timeStamp, useScreen, target };
+    if (target instanceof Node) {
+        const onDetachedMove = moveEvent => {
+            if (!document.contains(target)) onPullMove(moveEvent);
+        };
+        target.addEventListener('touchmove', onDetachedMove, { passive: false });
+        target.addEventListener('touchend', onPullEnd);
+        target.addEventListener('touchcancel', cancelPull);
+        unbindPullTarget = () => {
+            target.removeEventListener('touchmove', onDetachedMove);
+            target.removeEventListener('touchend', onPullEnd);
+            target.removeEventListener('touchcancel', cancelPull);
+        };
+    }
+}, { capture: true, passive: true });
+addEventListener('touchmove', onPullMove, { passive: false });
+addEventListener('touchend', onPullEnd);
+addEventListener('touchcancel', cancelPull);
+addEventListener('contextmenu', cancelPull, true);
 })()</script>`;
 
 /** The page of the frame an HTML preview is drawn in: the app's colours, the rules of its classes, and a policy that loads nothing. */

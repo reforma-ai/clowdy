@@ -385,11 +385,16 @@ describe('MobileShell', () => {
             expect(shade.inert).toBe(false);
         });
 
-        it('leaves outward swipes in the chat alone', async () => {
-            await swipe(160, 300, { count: 1 });
+        it('opens the list or tools by swiping from anywhere across the chat width', async () => {
+            // Pulling right starting in the right half still opens the left chats panel.
+            await swipe(240, 420, { count: 1 });
+            expect(view()).toBe('list');
+            await swipe(340, 140, { count: 1 });
             expect(view()).toBe('chat');
-            await swipe(140, 10, { count: 1 });
-            expect(view()).toBe('chat');
+
+            // Pulling left starting in the left half still opens the right tools panel.
+            await swipe(120, -60, { count: 1 });
+            expect(view()).toBe('tools');
         });
 
         it('opens the tools from the right half of the chat and darkens the chat during the swipe', async () => {

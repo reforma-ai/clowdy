@@ -19,6 +19,7 @@ import {
     delegationProfiles,
     delegationRoleMessages,
     isLegacyDelegationRole,
+    RUN_CONCURRENCY_MAX,
     removeDelegationRole,
 } from '@clowdy/protocol';
 import { toJS } from 'mobx';
@@ -43,11 +44,28 @@ import type {
     DelegationTool,
     DelegationToolCategory,
     DelegationToolDeny,
-    RootSnapshot,
 } from '@clowdy/protocol';
 import type { ModelChoice } from '../chats/modelSelection';
 
 const LIMITS = [
+    {
+        key: 'maxRuns',
+        get title() {
+            return m.desktop_settings_delegation_parallel_runs();
+        },
+        get description() {
+            return m.desktop_settings_delegation_parallel_runs_desc();
+        },
+    },
+    {
+        key: 'maxRunsPerProvider',
+        get title() {
+            return m.desktop_settings_delegation_parallel_runs_per_provider();
+        },
+        get description() {
+            return m.desktop_settings_delegation_parallel_runs_per_provider_desc();
+        },
+    },
     {
         key: 'maxActiveThreads',
         get title() {
@@ -76,6 +94,10 @@ const LIMITS = [
         },
     },
 ] as const;
+type LimitKey = (typeof LIMITS)[number]['key'];
+type Limits = Partial<Record<LimitKey, number>> & { maxProcesses?: number };
+const isRunLimit = (key: LimitKey): key is 'maxRuns' | 'maxRunsPerProvider' =>
+    key === 'maxRuns' || key === 'maxRunsPerProvider';
 type RoleModel = NonNullable<DelegationSettings['default']>[number];
 const sameModel = (a: ModelChoice, b: ModelChoice) =>
     a.engine === b.engine && a.model === b.model && a.effort === b.effort;
@@ -380,12 +402,13 @@ export const DelegationPage = observer(function DelegationPage() {
     const [settings, setSettings] = useState<DelegationSettings>();
     const [editing, setEditing] = useState<DelegationRoleProfile>();
     const [modelsChanged, setModelsChanged] = useState(false);
-    const [limits, setLimits] = useState<RootSnapshot['threadLimits']>();
+    const [limits, setLimits] = useState<Limits>();
     const [workflowLimit, setWorkflowLimit] = useState<number>();
     const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
     const savingWorkflowRef = useRef(false);
-    const [savingLimits, setSavingLimits] = useState<Set<string>>(new Set());
-    const savingLimitsRef = useRef(new Set<string>());
+    const [savingLimits, setSavingLimits] = useState<Set<LimitKey>>(new Set());
+    const savingLimitsRef = useRef(new Set<LimitKey>());
+    const supportsRunConcurrency = transport.capabilities?.runConcurrencySettings !== false;
     const current = useRef<DelegationSettings | undefined>(undefined);
     const confirmed = useRef<DelegationSettings>({});
     const pending = useRef<Promise<void>>(Promise.resolve());
@@ -396,7 +419,10 @@ export const DelegationPage = observer(function DelegationPage() {
             .getRootSnapshot()
             .then(snapshot => {
                 if (live) {
-                    setLimits(snapshot.threadLimits);
+                    setLimits({
+                        ...snapshot.threadLimits,
+                        ...(supportsRunConcurrency && snapshot.runConcurrency),
+                    });
                     setWorkflowLimit(snapshot.workflowMaxConcurrentAgents);
                     current.current = snapshot.delegation ?? {};
                     confirmed.current = current.current;
@@ -409,7 +435,7 @@ export const DelegationPage = observer(function DelegationPage() {
         return () => {
             live = false;
         };
-    }, [transport]);
+    }, [transport, supportsRunConcurrency]);
 
     // The account's settings reach the device while the page is open. An edit under way is newer.
     const delivered = root.sessionForTransport(transport)?.delegation;
@@ -462,23 +488,41 @@ export const DelegationPage = observer(function DelegationPage() {
             });
     }
 
-    async function saveLimit(key: keyof NonNullable<RootSnapshot['threadLimits']>, value: number) {
-        if (!Number.isSafeInteger(value) || value < 1 || savingLimitsRef.current.has(key)) return;
+    async function saveLimit(key: LimitKey, value: number) {
+        const runLimit = isRunLimit(key);
+        if (
+            !Number.isSafeInteger(value) ||
+            value < 1 ||
+            limits?.[key] === undefined ||
+            limits[key] === value ||
+            (runLimit && value > (limits.maxProcesses ?? RUN_CONCURRENCY_MAX)) ||
+            savingLimitsRef.current.has(key)
+        ) {
+            return;
+        }
         savingLimitsRef.current.add(key);
         setSavingLimits(new Set(savingLimitsRef.current));
-        const result = await daemonCommand(root, transport, { type: 'settings.setThreadLimit', key, value });
-        if (result.ok) {
-            setLimits(previous => previous && { ...previous, [key]: value });
-        } else {
-            toast.error({ message: displayError(result.error) });
-            const snapshot = await transport.getRootSnapshot().catch(() => undefined);
-            if (snapshot?.threadLimits) {
-                const confirmed = snapshot.threadLimits[key];
+        try {
+            const result = await daemonCommand(
+                root,
+                transport,
+                runLimit
+                    ? { type: 'settings.setRunConcurrency', key, value }
+                    : { type: 'settings.setThreadLimit', key, value }
+            );
+            if (result.ok) {
+                setLimits(previous => previous && { ...previous, [key]: value });
+            } else {
+                toast.error({ message: displayError(result.error) });
+                const snapshot = await transport.getRootSnapshot().catch(() => undefined);
+                const confirmed = runLimit ? snapshot?.runConcurrency?.[key] : snapshot?.threadLimits?.[key];
+                if (confirmed === undefined) return;
                 setLimits(previous => previous && { ...previous, [key]: confirmed });
             }
+        } finally {
+            savingLimitsRef.current.delete(key);
+            setSavingLimits(new Set(savingLimitsRef.current));
         }
-        savingLimitsRef.current.delete(key);
-        setSavingLimits(new Set(savingLimitsRef.current));
     }
 
     async function saveWorkflowLimit(value: number) {
@@ -573,15 +617,25 @@ export const DelegationPage = observer(function DelegationPage() {
                             title={title}
                             description={description}
                             controlWidth
-                            footer={savingLimits.has(key) ? m.desktop_settings_delegation_saving() : undefined}
+                            footer={
+                                savingLimits.has(key)
+                                    ? m.desktop_settings_delegation_saving()
+                                    : key === 'maxRuns' && limits && limits.maxRuns === undefined
+                                      ? m.desktop_settings_delegation_run_limits_unavailable()
+                                      : undefined
+                            }
                         >
                             <Input
                                 type="number"
                                 size="sm"
                                 minValue={1}
-                                maxValue={Number.MAX_SAFE_INTEGER}
+                                maxValue={
+                                    isRunLimit(key)
+                                        ? (limits?.maxProcesses ?? RUN_CONCURRENCY_MAX)
+                                        : Number.MAX_SAFE_INTEGER
+                                }
                                 aria-label={title}
-                                isDisabled={!limits || savingLimits.has(key)}
+                                isDisabled={limits?.[key] === undefined || savingLimits.has(key)}
                                 value={limits?.[key] ?? Number.NaN}
                                 onChange={value => void saveLimit(key, value)}
                             />
