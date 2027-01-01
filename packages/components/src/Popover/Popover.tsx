@@ -49,10 +49,44 @@ export interface PopoverProps extends Omit<RACPopoverProps, 'className' | 'style
 /** A screen with no room for a popover at the side of what opened it: a menu's submenu, a picker beside a menu. */
 const NO_ROOM_BESIDE_QUERY = '(max-width: 767px)';
 
-/** Where a popover opens: as asked, or under its trigger (over the menu it belongs to) when it asks for a side and the screen has none. */
-function usePlacement(asked: RACPopoverProps['placement']): RACPopoverProps['placement'] {
+/** A touch device whose primary pointer is a finger: phones and touch tablets. */
+const COARSE_POINTER_QUERY = '(pointer: coarse)';
+
+/**
+ * Where a popover opens:
+ * - On phones and touch tablets, modal popovers and submenus default to above and centered (`top`) so a finger tapping
+ *   from below does not cover the menu; React Aria flips them below when there is no room above and shifts them inside
+ *   the viewport. Overlays pinned to their trigger (`shouldFlip === false`, negative `offset`) and non-modal popovers
+ *   keep their placement.
+ * - On narrow screens, any popover that keeps its placement still falls back under its trigger when it asks for a side
+ *   where there is no room beside it.
+ */
+function usePlacement(
+    asked: RACPopoverProps['placement'],
+    {
+        isCompact,
+        isNonModal,
+        offset,
+        shouldFlip,
+    }: {
+        isCompact: boolean;
+        isNonModal?: boolean;
+        offset: number;
+        shouldFlip?: boolean;
+    }
+): RACPopoverProps['placement'] {
     const context = useContext(PopoverContext);
     const isNarrow = useMediaQuery(NO_ROOM_BESIDE_QUERY);
+    const isCoarsePointer = useMediaQuery(COARSE_POINTER_QUERY);
+    // React Aria's `SubmenuTrigger` sets `isNonModal: true` in PopoverContext so hover stays open on desktop; treat submenus as menus.
+    const isSubmenu = Boolean(context && 'trigger' in context && context.trigger === 'SubmenuTrigger');
+    const contextNonModal = Boolean(context && 'isNonModal' in context && context.isNonModal && !isSubmenu);
+    const nonModal = isNonModal ?? contextNonModal;
+
+    if ((isCompact || isCoarsePointer) && !nonModal && offset >= 0 && shouldFlip !== false) {
+        return 'top';
+    }
+
     // A submenu gets its side from its trigger, through the context.
     const placement = asked ?? (context && 'placement' in context ? context.placement : undefined);
 
@@ -105,10 +139,16 @@ export function Popover({
     const ref = useMergedRef(popover, refProp);
     const trigger = useContext(OverlayTriggerStateContext);
     const isOpen = props.isOpen ?? trigger?.isOpen ?? false;
+    const isCompact = useCompactScreen();
     // One that does not hold the page (a hint beside a field, a card under the pointer) is not a step.
-    const isStep = useCompactScreen() && isOpen && !props.isNonModal;
+    const isStep = isCompact && isOpen && !props.isNonModal;
     const widthStyle = resolveOverlayWidth(width);
-    const placement = usePlacement(asked);
+    const placement = usePlacement(asked, {
+        isCompact,
+        isNonModal: props.isNonModal,
+        offset,
+        shouldFlip: props.shouldFlip,
+    });
     const paddingClass = PADDING_CLASSES[spacing as Spacing];
 
     const layer = useLayer();

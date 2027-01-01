@@ -158,6 +158,7 @@ function ManageMemberDialog({
 
     return (
         <DialogLayout
+            className={styles.memberDialog}
             title={m.web_manage_person({ name })}
             onSubmit={() => void save(membershipOf(scope))}
             actions={

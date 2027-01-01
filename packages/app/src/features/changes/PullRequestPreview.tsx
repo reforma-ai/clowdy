@@ -1,10 +1,13 @@
+import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { isCiFinished } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
+import { useId } from 'react';
 
 import { CiFailure, CiRunSummary, JobBars, JobList } from '../ciRuns/CiRunDetails';
 import { failedJobs, orderedJobs } from '../ciRuns/ciRun';
@@ -26,6 +29,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
     stale,
     warning,
     note,
+    onOpen,
 }: {
     projectId: ProjectId;
     pr: GitPullRequestSummary;
@@ -36,21 +40,29 @@ export const PullRequestPreview = observer(function PullRequestPreview({
     warning?: string;
     /** What else there is to know of the place it is shown at. */
     note?: string;
+    /** When provided, turns the PR header into a pressable link that opens the pull request. */
+    onOpen?: () => void;
 }) {
     const { run, failed } = usePullRequestCi(projectId, pr.url);
     const number = pullRequestNumber(pr.number, provider);
     const Site = provider === 'gitlab' ? Gitlab : Github;
     const jobs = orderedJobs(run?.jobs ?? []);
     const hasNoChecks = run !== undefined && jobs.length === 0 && !isCiFinished(run.state);
-
-    return (
+    const detailsId = useId();
+    const openLabel = pr.title
+        ? `${m.desktop_git_request_open({ request: number })}: ${pr.title}`
+        : m.desktop_git_request_open({ request: number });
+    const headerContent = (
         <>
-            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
-                <Site size={14} className={styles.site} aria-hidden="true" />
-                <div className={styles.copy}>
+            <Site size={14} className={styles.site} aria-hidden="true" />
+            <div className={styles.copy}>
+                <div className={styles.titleRow}>
                     <Text variant="sm" weight="medium" className={styles.title}>
                         {pr.title || number}
                     </Text>
+                    {onOpen && <ArrowUpRight size={14} className={styles.openIcon} aria-hidden="true" />}
+                </div>
+                <div id={onOpen ? detailsId : undefined} className={styles.details}>
                     <Text variant="xs" color="secondary" className={styles.metadata}>
                         <span className={styles.number}>{number}</span>
                         <PullRequestCommitCount count={pr.commitCount} />
@@ -73,6 +85,29 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                         </Text>
                     )}
                 </div>
+            </div>
+        </>
+    );
+
+    return (
+        <>
+            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
+                {onOpen ? (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="unset"
+                        className={styles.headerButton}
+                        contentClassName={styles.headerButtonContent}
+                        aria-label={openLabel}
+                        aria-describedby={detailsId}
+                        onPress={onOpen}
+                    >
+                        {headerContent}
+                    </Button>
+                ) : (
+                    headerContent
+                )}
             </div>
             {jobs.length > 0 ? (
                 <>

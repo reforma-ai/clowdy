@@ -44,6 +44,37 @@ export const isSamePlace = (a: Place, b: Place): boolean =>
     a.folder.id === b.folder.id && a.workspace?.id === b.workspace?.id;
 
 /**
+ * The latest snapshot of a selected checkout's worktree from the project's chats, so a worktree that finishes preparing or renames its branch updates live while its overview stays open.
+ */
+export function latestCheckoutWorkspace(
+    chats: ReadonlyMap<string, Pick<Chat, 'archivedAt' | 'workspace'>>,
+    folderId: string,
+    workspace: ChatWorkspace
+): ChatWorkspace {
+    let archivedById: ChatWorkspace | undefined;
+    let byPath: ChatWorkspace | undefined;
+    let archivedByPath: ChatWorkspace | undefined;
+
+    for (const chat of chats.values()) {
+        const candidate = chat.workspace;
+        if (candidate?.folderId !== folderId) continue;
+
+        const unarchived = chat.archivedAt === undefined;
+        if (candidate.id === workspace.id) {
+            if (unarchived) return candidate;
+            archivedById ??= candidate;
+            continue;
+        }
+        if (samePath(candidate.path, workspace.path)) {
+            if (unarchived) byPath ??= candidate;
+            else archivedByPath ??= candidate;
+        }
+    }
+
+    return archivedById ?? byPath ?? archivedByPath ?? workspace;
+}
+
+/**
  * The place a chat works in: the folder it works in (`folder` when the caller knows it, else the chat's own `folderId`, which a thread has from its parent) and the worktree
  * the chat has, if it is a checkout of that folder (the daemon pins a chat with a worktree to the worktree's folder, so a mismatch is a stale read and the worktree is left out).
  */
@@ -82,7 +113,10 @@ export function currentPlace(
     if (ui.checkout) {
         const { folder, workspace } = ui.checkout;
         const latestFolder = folders.find(candidate => candidate.id === folder.id) ?? folder;
-        return workspace ? { folder: latestFolder, workspace } : { folder: latestFolder };
+        const latestWorkspace = workspace
+            ? latestCheckoutWorkspace(project.chats, latestFolder.id, workspace)
+            : undefined;
+        return latestWorkspace ? { folder: latestFolder, workspace: latestWorkspace } : { folder: latestFolder };
     }
 
     const chat = ui.chatId ? project.chats.get(ui.chatId) : undefined;
@@ -97,7 +131,9 @@ export function panelPlace(project: Pick<ProjectState, 'chats' | 'project'>, ui:
     const selected = ui.sidePanelPlace;
     const folder = selected && project.project.folders.find(candidate => candidate.id === selected.folder.id);
     if (folder && (!selected?.workspace || selected.workspace.folderId === folder.id)) {
-        return selected?.workspace ? { folder, workspace: selected.workspace } : { folder };
+        return selected?.workspace
+            ? { folder, workspace: latestCheckoutWorkspace(project.chats, folder.id, selected.workspace) }
+            : { folder };
     }
     return currentPlace(project, ui);
 }

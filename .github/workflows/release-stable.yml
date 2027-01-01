@@ -21,6 +21,7 @@ jobs:
             source: ${{ steps.release.outputs.source }}
             desktop_source: ${{ steps.release.outputs.desktop_source }}
             desktop: ${{ steps.release.outputs.desktop }}
+            cloud: ${{ steps.release.outputs.cloud }}
             android: ${{ steps.release.outputs.android }}
             ios: ${{ steps.release.outputs.ios }}
         steps:
@@ -81,6 +82,16 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
               run: bun apps/desktop/scripts/release-retention.ts stable --apply
+
+    cloud:
+        needs: approve
+        if: needs.approve.outputs.approved == 'true' && needs.approve.outputs.cloud == 'true'
+        permissions:
+            contents: write
+        uses: ./.github/workflows/deploy-alpha-backend.yml
+        secrets: inherit
+        with:
+            revision: ${{ needs.approve.outputs.source }}
 
     mobile:
         needs: approve

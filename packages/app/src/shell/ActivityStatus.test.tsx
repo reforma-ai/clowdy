@@ -424,4 +424,73 @@ describe('agent activity in the title band', () => {
             entries.splice(0, entries.length, ...original);
         }
     });
+
+    it('opens the work-progress card on touch tap in the activity menu without opening the chat when tapping inside the card', async () => {
+        const originalMatchMedia = window.matchMedia.bind(window);
+        const mediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === '(hover: none), (pointer: coarse)'
+                ? ({
+                      matches: true,
+                      media: query,
+                      onchange: null,
+                      addEventListener() {},
+                      removeEventListener() {},
+                      addListener() {},
+                      removeListener() {},
+                      dispatchEvent: () => false,
+                  } as MediaQueryList)
+                : originalMatchMedia(query)
+        );
+        state.store.activity.runs.set('a', {
+            status: 'running',
+            workPlan: {
+                steps: [
+                    { title: 'Read code', status: 'completed' },
+                    { title: 'Edit component', activeTitle: 'Editing component', status: 'in_progress' },
+                ],
+            },
+        });
+        const touch = {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            width: 20,
+            height: 20,
+            pressure: 0.5,
+        };
+        const tap = async (target: HTMLElement) =>
+            act(async () => {
+                target.dispatchEvent(new PointerEvent('pointerdown', touch));
+                target.dispatchEvent(new PointerEvent('pointerup', touch));
+                target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+            });
+
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const spaces = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row =>
+                row.textContent?.includes('Spaces')
+            )!;
+            const trigger = spaces.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+            expect(trigger).not.toBeNull();
+
+            await tap(trigger);
+            const dialog = () =>
+                document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Work progress"]');
+            expect(dialog()).not.toBeNull();
+            expect(state.store.activity.open).not.toHaveBeenCalled();
+
+            // Tapping a step inside the card must not bubble to the menu item and open the chat.
+            const step = dialog()!.querySelector<HTMLElement>('li')!;
+            await tap(step);
+            expect(state.store.activity.open).not.toHaveBeenCalled();
+            expect(dialog()).not.toBeNull();
+            expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+        } finally {
+            mediaSpy.mockRestore();
+        }
+    });
 });

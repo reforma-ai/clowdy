@@ -247,6 +247,7 @@ export function AgentList({
     const root = useRootStore();
     const { compact } = root.ui;
     const hasTouchPointer = useMediaQuery('(any-pointer: coarse)');
+    const noHover = useMediaQuery('(hover: none)');
     const touchList = compact || hasTouchPointer;
     useDraftRevision();
     useDraftFilesRevision();
@@ -265,6 +266,9 @@ export function AgentList({
     const [menuRun, setMenuRun] = useState<Run | null>(null);
     // The chat whose `⋯` menu is open: its row keeps the hover plate while the pointer is in the menu.
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
+    useEffect(() => {
+        if (noHover) setMenuOpenId(null);
+    }, [noHover]);
     const list = useRef<HTMLDivElement>(null);
     const scrollportRef = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
@@ -1264,7 +1268,7 @@ export function AgentList({
             return;
         }
 
-        if (card.missing || card.pending) {
+        if (card.missing || (card.pending && !card.workspace)) {
             toast.error({
                 message: card.missing
                     ? m.desktop_conversation_worktree_no_longer_exists()
@@ -1784,7 +1788,7 @@ export function AgentList({
                 label={runLabel(run)}
                 depth={depth}
                 drop={order.drop?.indicatorId === id ? order.drop.position : undefined}
-                canArchive={!busySubagents(ownerRuns).has(id)}
+                canArchive={!noHover && !busySubagents(ownerRuns).has(id)}
                 isMenuOpen={contextMenu.isOpen && menuRun?.id === id}
                 onArchive={onArchiveSubagent}
             />
@@ -1879,6 +1883,7 @@ export function AgentList({
                             busy={busy}
                             status={status}
                             showPullRequests={showPullRequests}
+                            showRowActions={!noHover}
                             crossWorktree={
                                 groupedByWorktree &&
                                 row.depth > 0 &&
@@ -2205,6 +2210,7 @@ function RowEnd({
     linked,
     showPullRequests,
     crossWorktree,
+    showRowActions,
 }: {
     chat: Chat;
     actions: ChatActions;
@@ -2218,30 +2224,36 @@ function RowEnd({
     linked?: LinkedChat;
     showPullRequests: boolean;
     crossWorktree: boolean;
+    /** False on touch-only pointers, where long press opens the chat menu instead of inline hover buttons. */
+    showRowActions: boolean;
 }) {
     const close = () => onOpenChange(false);
 
     return (
         <span className={styles.chatActions}>
             <RowControls className={styles.actionControls}>
-                <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
-                    <RowActionButton
-                        className={styles.rowAction}
-                        icon={<More />}
-                        label={m.desktop_conversation_chat_actions()}
-                        tooltip={null}
-                    />
-                    <Popover placement="bottom end" spacing="xs">
-                        <ChatMenu chat={chat} actions={actions} onClose={close} />
-                    </Popover>
-                </PopoverTrigger>
-                {!busy && (
-                    <RowActionButton
-                        className={cn(styles.rowAction, styles.archiveAction)}
-                        icon={<Archive />}
-                        label={m.desktop_conversation_archive()}
-                        onPress={() => actions.archive(chat)}
-                    />
+                {showRowActions && (
+                    <>
+                        <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
+                            <RowActionButton
+                                className={styles.rowAction}
+                                icon={<More />}
+                                label={m.desktop_conversation_chat_actions()}
+                                tooltip={null}
+                            />
+                            <Popover placement="bottom end" spacing="xs">
+                                <ChatMenu chat={chat} actions={actions} onClose={close} />
+                            </Popover>
+                        </PopoverTrigger>
+                        {!busy && (
+                            <RowActionButton
+                                className={cn(styles.rowAction, styles.archiveAction)}
+                                icon={<Archive />}
+                                label={m.desktop_conversation_archive()}
+                                onPress={() => actions.archive(chat)}
+                            />
+                        )}
+                    </>
                 )}
                 <PlaceTransportProvider value={transport}>
                     <BranchPullRequestBadge

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -989,5 +990,168 @@ describe('the keyboard on the list', () => {
         expect(rowOf('c-1').querySelector('[data-tone="accent"]')).not.toBeNull();
 
         chatListPreferences.setShowWorkProgress(true);
+    });
+
+    it('omits inline more and archive buttons on chat and sub-agent rows on touch pointers while keeping context menus', async () => {
+        await draw(() => ui().expandChats(['c-1']));
+        // Positive control: desktop pointers render inline row actions on both chats and finished sub-agents.
+        expect(buttonIn('c-4', m.desktop_conversation_chat_actions())).not.toBeNull();
+        expect(buttonIn('c-4', m.desktop_conversation_archive())).not.toBeNull();
+        expect(buttonIn('r-na-01', m.desktop_conversation_archive())).not.toBeNull();
+
+        const original = window.matchMedia.bind(window);
+        const mediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === '(hover: none)'
+                ? ({
+                      matches: true,
+                      media: query,
+                      onchange: null,
+                      addEventListener() {},
+                      removeEventListener() {},
+                      addListener() {},
+                      removeListener() {},
+                      dispatchEvent: () => false,
+                  } as MediaQueryList)
+                : original(query)
+        );
+
+        try {
+            // Remount so useMediaQuery('(hover: none)') picks up the mocked touch pointer.
+            act(() => reactRoot.unmount());
+            reactRoot = createRoot(container);
+            await draw(() => ui().expandChats(['c-1']));
+
+            expect(buttonIn('c-4', m.desktop_conversation_chat_actions())).toBeNull();
+            expect(buttonIn('c-4', m.desktop_conversation_archive())).toBeNull();
+            expect(buttonIn('r-na-01', m.desktop_conversation_archive())).toBeNull();
+
+            // Long press dispatches contextmenu and still opens the full chat menu (including Archive).
+            await act(async () => {
+                rowOf('c-4').dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+                );
+            });
+            expect(menuItem(m.desktop_conversation_archive())).toBeDefined();
+
+            // Close the chat menu and confirm it is gone before opening the sub-agent menu.
+            await key(menuItem(m.desktop_conversation_archive()), 'Escape');
+            expect(menuItem(m.desktop_conversation_archive())).toBeUndefined();
+
+            // Long press on a finished sub-agent still opens its Archive context menu.
+            await act(async () => {
+                rowOf('r-na-01').dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+                );
+            });
+            expect(menuItem(m.desktop_conversation_archive())).toBeDefined();
+        } finally {
+            mediaSpy.mockRestore();
+        }
+    });
+
+    it('opens the work-progress card popover on tap on mobile/touch without selecting the chat', async () => {
+        const orchestrator = project().runs.get('r-orch-1')!;
+        const workPlan = {
+            steps: [
+                { title: 'Inspect', status: 'completed' as const },
+                { title: 'Update UI', activeTitle: 'Updating UI', status: 'in_progress' as const },
+                { title: 'Verify', status: 'pending' as const },
+            ],
+        };
+
+        // Desktop: pill stays non-interactive (no button wrapper) so clicking the row opens the chat.
+        await draw(() => {
+            ui().openChat('c-4');
+            project().runs.set(orchestrator.id, { ...orchestrator, workPlan });
+        });
+        expect(isSelected('c-4')).toBe(true);
+        expect(rowOf('c-1').querySelector('button[aria-haspopup="dialog"]')).toBeNull();
+
+        const original = window.matchMedia.bind(window);
+        const mediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === '(hover: none), (pointer: coarse)' || query === '(hover: none)'
+                ? ({
+                      matches: true,
+                      media: query,
+                      onchange: null,
+                      addEventListener() {},
+                      removeEventListener() {},
+                      addListener() {},
+                      removeListener() {},
+                      dispatchEvent: () => false,
+                  } as MediaQueryList)
+                : original(query)
+        );
+        const touch = {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            width: 20,
+            height: 20,
+            pressure: 0.5,
+        };
+        const tap = async (target: HTMLElement) =>
+            act(async () => {
+                target.dispatchEvent(new PointerEvent('pointerdown', touch));
+                target.dispatchEvent(new PointerEvent('pointerup', touch));
+                target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+            });
+        const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Work progress"]');
+
+        try {
+            act(() => reactRoot.unmount());
+            reactRoot = createRoot(container);
+            await draw();
+
+            const trigger = rowOf('c-1').querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+            expect(trigger).not.toBeNull();
+            expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+            await tap(trigger);
+
+            // Card opens with every step, while c-4 remains selected (c-1 was not opened).
+            expect(isSelected('c-4')).toBe(true);
+            expect(isSelected('c-1')).toBe(false);
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+            expect(dialog()).not.toBeNull();
+            expect(dialog()!.textContent).toContain('Work progress');
+            expect(dialog()!.textContent).toContain('1 of 3 done');
+            expect(dialog()!.textContent).toContain('Inspect');
+            expect(dialog()!.textContent).toContain('Update UI');
+            expect(dialog()!.textContent).toContain('Verify');
+
+            // Tapping a step inside the card does not open or select the chat.
+            await tap(dialog()!.querySelector<HTMLElement>('li')!);
+            expect(isSelected('c-4')).toBe(true);
+            expect(isSelected('c-1')).toBe(false);
+            expect(dialog()).not.toBeNull();
+
+            // Long press inside the card does not bubble to open the chat context menu.
+            await act(async () => {
+                dialog()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+            });
+            expect(menuItem(m.desktop_conversation_archive())).toBeUndefined();
+
+            // Tapping the pill again closes the card without opening the chat.
+            await tap(trigger);
+            expect(dialog()).toBeNull();
+            expect(isSelected('c-4')).toBe(true);
+
+            // Reopen and verify Escape closes it.
+            await tap(trigger);
+            expect(dialog()).not.toBeNull();
+            await key(dialog()!, 'Escape');
+            expect(dialog()).toBeNull();
+
+            // Reopen and verify clearing the workPlan closes the card automatically.
+            await tap(trigger);
+            expect(dialog()).not.toBeNull();
+            await draw(() => project().runs.set(orchestrator.id, { ...orchestrator, workPlan: undefined }));
+            expect(dialog()).toBeNull();
+        } finally {
+            mediaSpy.mockRestore();
+        }
     });
 });
