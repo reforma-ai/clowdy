@@ -10,3 +10,22 @@
 .pullRequest[data-stale] {
     opacity: var(--opacity-inactive);
 }
+
+.pullRequest[data-open] {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.previewPopover {
+    width: min(21rem, calc(100vw - var(--spacing-16)));
+    max-width: calc(100vw - var(--spacing-16));
+}
+
+.previewDialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    padding: var(--spacing-12);
+    min-height: 0;
+    overflow-y: auto;
+    outline: none;
+}

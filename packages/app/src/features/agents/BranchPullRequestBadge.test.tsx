@@ -369,4 +369,172 @@ describe('the pull request of a branch in the chat list', () => {
         expect(here).not.toHaveBeenCalled();
         expect(branches).not.toHaveBeenCalled();
     });
+
+    it('opens the PR card popover on tap when hover is unavailable and opens the PR from its header', async () => {
+        const original = window.matchMedia.bind(window);
+        vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === '(hover: none)'
+                ? ({
+                      matches: true,
+                      media: query,
+                      onchange: null,
+                      addEventListener() {},
+                      removeEventListener() {},
+                      addListener() {},
+                      removeListener() {},
+                      dispatchEvent: () => false,
+                  } as MediaQueryList)
+                : original(query)
+        );
+        const read = vi.spyOn(transport, 'getPullRequestCi');
+        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
+        const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+
+        await draw();
+        expect(badge().getAttribute('aria-haspopup')).toBe('dialog');
+        expect(badge().getAttribute('aria-expanded')).toBe('false');
+        expect(read).not.toHaveBeenCalled();
+
+        await act(async () => badge().click());
+        await wait();
+
+        expect(open).not.toHaveBeenCalled();
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(badge().getAttribute('aria-expanded')).toBe('true');
+        expect(dialog()).not.toBeNull();
+        expect(dialog()!.querySelectorAll('[data-job]')).toHaveLength(7);
+
+        // Tapping a job does not open the PR.
+        await act(async () => dialog()!.querySelector<HTMLElement>('[data-job]')!.click());
+        expect(open).not.toHaveBeenCalled();
+
+        // Tapping the badge again dismisses the popover without opening the PR.
+        const touch = {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            width: 20,
+            height: 20,
+            pressure: 0.5,
+        };
+        await act(async () => {
+            badge().dispatchEvent(new PointerEvent('pointerdown', touch));
+            badge().dispatchEvent(new PointerEvent('pointerup', touch));
+            badge().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        });
+        expect(dialog()).toBeNull();
+        expect(open).not.toHaveBeenCalled();
+
+        // Reopen and tap the clickable PR header to open the URL and close the popover.
+        await act(async () => badge().click());
+        await wait();
+        const headerButton = dialog()!.querySelector<HTMLButtonElement>('button')!;
+        expect(headerButton).not.toBeNull();
+        await act(async () => headerButton.click());
+
+        expect(open).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
+        expect(dialog()).toBeNull();
+    });
+
+    it('opens the PR card popover on a touch press even when a hover pointer is present', async () => {
+        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
+        const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+        const touch = {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            width: 20,
+            height: 20,
+            pressure: 0.5,
+        };
+
+        await draw();
+        await act(async () => {
+            badge().dispatchEvent(new PointerEvent('pointerdown', touch));
+            badge().dispatchEvent(new PointerEvent('pointerup', touch));
+            badge().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        });
+        await wait();
+
+        expect(open).not.toHaveBeenCalled();
+        expect(dialog()).not.toBeNull();
+
+        await act(async () => dialog()!.querySelector<HTMLButtonElement>('button')!.click());
+        expect(open).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
+        expect(dialog()).toBeNull();
+    });
+
+    it('notifies aheadMenu.onOpenChange, closes on Escape, and stops contextmenu bubbling from the preview', async () => {
+        const onOpenChange = vi.fn();
+        const rowContextMenu = vi.fn();
+        const project = root.selectedProject!;
+        const folder = project.project.folders.find(candidate => candidate.id === 'fld_car_rental')!;
+        const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+        const touch = {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            width: 20,
+            height: 20,
+            pressure: 0.5,
+        };
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={project}>
+                        <PlaceTransportProvider value={transport}>
+                            <div role="row" onContextMenu={rowContextMenu}>
+                                <Badge
+                                    branchKey={{
+                                        projectId: FIXTURE_PROJECT_ID,
+                                        folderId: 'fld_car_rental',
+                                        branch: 'clowdy/ab12cd34',
+                                    }}
+                                    aheadMenu={{
+                                        projectId: FIXTURE_PROJECT_ID,
+                                        folder,
+                                        transport,
+                                        onOpenChange,
+                                    }}
+                                    visible
+                                    crossWorktree={false}
+                                />
+                            </div>
+                        </PlaceTransportProvider>
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(badge()).not.toBeNull());
+
+        await act(async () => {
+            badge().dispatchEvent(new PointerEvent('pointerdown', touch));
+            badge().dispatchEvent(new PointerEvent('pointerup', touch));
+            badge().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        });
+        await wait();
+
+        expect(dialog()).not.toBeNull();
+        expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+        // Long press inside the preview popover must not bubble contextmenu to the enclosing row.
+        await act(async () => {
+            dialog()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        });
+        expect(rowContextMenu).not.toHaveBeenCalled();
+
+        // Escape closes the popover and notifies onOpenChange(false).
+        await act(async () => {
+            dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        expect(dialog()).toBeNull();
+        expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    });
 });
