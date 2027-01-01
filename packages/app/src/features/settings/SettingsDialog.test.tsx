@@ -77,7 +77,7 @@ describe('the Settings window', () => {
             'Shortcuts',
             'Spaces',
             'Worktrees',
-            'Cloud & Devices',
+            'Devices',
             'Providers',
             'Delegation',
             'Skills',
