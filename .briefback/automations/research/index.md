@@ -71,3 +71,10 @@ The user supplied a draft ("Workflows & Automations") and asked for it to be cha
 - One active run per workflow with "cancel previous" by default breaks the draft's own bug fixing and code review cases: the second ticket or PR would cancel work on the first.
 - "Any success ends the step" has no meaning yet for an agent: a finished turn does not say whether the work succeeded.
 - Same Chat keeps one chat and its worktree, while one run can have several agent steps.
+
+## Telling team members from outsiders
+
+- GitHub answers a person's access to one repository: [`GET /repos/{owner}/{repo}/collaborators/{username}/permission`](https://docs.github.com/en/rest/collaborators/collaborators) returns `admin`, `write`, `read` or `none`. Which App permission it needs was not found in the documentation.
+- GitLab: [`GET /projects/:id/members/all/:user_id`](https://docs.gitlab.com/api/project_members/) includes inherited members. Developer is `30`, Maintainer `40`, Owner `50`.
+- Slack: the [user object](https://docs.slack.dev/reference/objects/user-object) marks guests (`is_restricted`, `is_ultra_restricted`) and names the person's workspace (`team_id`). `is_stranger` alone is not enough: it is false for outside people in a shared channel.
+- A chat already has a work mode policy to reuse: `AutopilotPolicy` in `packages/protocol/src/domain.ts` covers level, permissions, questions, tests, reviews and delivery.
