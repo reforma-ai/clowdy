@@ -25,5 +25,12 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 19 | The screens in `mockup.html` are accepted as concepts | The entry point was unclear to the user and is still open |
 | 20 | The entry point is a labeled Automations button at the left of the bar under the chat list. Archive moves to the right, beside hidden folders. When Space dots occupy the bar, only the icon stays. The section opens in place of the chat and the side panel | `images/footer.png`, variant 1. `images/entry.png` shows a rejected position |
 | 21 | "Anyone" stays in "Who can start" with a warning, chosen after learning that an agent cannot be reliably restricted | Confirms decision 17. Runs started by outsiders have full permissions |
+| 22 | Three ready automations ship with the first version: fix a bug, review a PR, scheduled upkeep | 22 to 27 were accepted together after the [study of Obvious](research/obvious.md). Details in `spec.md` marked Default are proposals |
+| 23 | A failed step can return work to an earlier Agent step with the reason, up to 3 times | Replaces the draft's "no loops". Other loops stay out |
+| 24 | A step can require approval before the next one | Same waiting mechanism as decision 8 |
+| 25 | Each run and PR shows proof: what was checked and how, screenshots, what was not checked | |
+| 26 | One list of everything that waits for a person across Spaces, with answers from the phone | The app already has such a list for chats (`packages/app/src/shell/activitySections.ts`). Extend it |
+| 27 | Tokens and cost are shown for each run | Agents report cost at API prices, and not all of them do (`packages/protocol/src/usage.ts`) |
+| 28 | Nothing merges by default | Proposed with 22 to 27 and not objected to |
 
 Nothing that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.

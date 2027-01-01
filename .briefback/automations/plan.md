@@ -19,11 +19,11 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
 | 1. Account and chat access | `CLO-1348` | | `backend/store/serviceUsers.ts`, `backend/resourceAccess.ts`, `backend/machines/`, `actor.ts`, chat routes |
 | 2. Git identity and delivery | `CLO-1350` | 1 | `backend/github*.ts`, `backend/http/routes/githubExecution.ts`, `git/`, `runs/git-tools.ts` |
 | 3. Run state in Cloud | `CLO-1351` | 1 | a new `backend/automations/` |
-| 4. Steps on the device | `CLO-1352` | 3 | a new `apps/daemon/src/automations/`, `runs/prompts.ts` |
-| 5. Cancel, overlap, recovery | `CLO-1354` | 4 | both automation folders |
+| 4. Steps on the device | `CLO-1352` | 2, 3 | a new `apps/daemon/src/automations/`, `runs/prompts.ts` |
+| 5. Cancel, overlap, returns, recovery | `CLO-1354` | 4 | both automation folders |
 | 6. Automations section | `CLO-1353` | 3 | a new `packages/app/src/features/automations/`, `ProjectSidebar.tsx`, navigation |
 | 7. Schedule | `CLO-282` | 5, 6 | the schedule module and its form section |
-| 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, notifications |
+| 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, `shell/activity*`, notifications |
 
 1. - [ ] Internal service identity that can prepare a Space and start one chat
    - [ ] Separate grant for automation chats, with no terminal, files or other chats
@@ -33,16 +33,26 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Check of the chosen delivery when saving
 3. - [ ] Definitions, snapshots, runs, steps, attempts and the state machine
    - [ ] Manual start, run again, retry step, parallel limit, retention, admin rights
+   - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
 4. - [ ] Worktree per run, Script and Agent steps, context and results
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
+   - [ ] Checks in the report, screenshots in Cloud, Checks section in the PR
+   - [ ] Delivery by the last Agent step, tokens and cost with threads and sub-agents
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
-6. - [ ] Entry button, runs list, run screen, form, phone layout
+   - [ ] Return to an earlier Agent step in its own chat with the reason
+6. - [ ] Mockup of the additions, accepted by the user before the code
+   - [ ] Entry button, runs list, run screen, form, phone layout
    - [ ] Automation chats out of the main list and search
+   - [ ] Settings for return and approval, passes, checks and cost on the run
+   - [ ] Ready automations: the choice and the filled-in form
 7. - [ ] Times with a time zone, one run after missed times, offline retry
+   - [ ] Ready automation: scheduled upkeep
 8. - [ ] Questions in Cloud, one inbound path, first answer wins, agent resumes
+   - [ ] Approval: approve, send back, cancel, never by an agent
+   - [ ] Automation runs in the existing "Waiting for you" list on computer and phone
 
 ## Milestone B: software factory
 
@@ -58,6 +68,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
 10. - [ ] One list of people and roles everywhere a task shows or changes its assignee
 11. - [ ] Starts when a task begins to fit, loop protection, AI assignees as the team
     - [ ] Waiting column and answers in the task
+    - [ ] Ready automation: fix a bug
 
 ## Milestone C: integrations
 
@@ -72,12 +83,13 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
     - [ ] Form drawn from the module, Who can start, a test module that needs no core change
 13. - [ ] Connection with proof of control, PR conditions, one automatic run, tags
     - [ ] The PR's own commit, trust carried by a run, replies as the Clowdy App
-14. - [ ] GitLab.com and own servers by the same rules
+    - [ ] Ready automation: review a PR
+14. - [ ] GitLab.com and own servers by the same rules, with the ready PR review
 15. - [ ] Mention and channel message, a thread as the subject, results in the thread
 
 ## Final check (stage 16, `CLO-1360`)
 
-Needs 7, 11, 14 and 15. The flows, load, security review of the whole, documentation and the full test suite once.
+Needs 7, 11, 14 and 15. The flows, each ready automation started from its filled-in form, load, security review of the whole, documentation and the full test suite once.
 
 ## Order
 
@@ -94,6 +106,7 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 ## Needed from the user
 
 - Approval of this plan
+- Before the code of stage 6: a look at the mockup of the additions
 - Before stage 13: new permissions and event delivery for the Clowdy GitHub App, and a test repository
 - Before stage 14: a GitLab test project
 - Before stage 15: a Slack app and a test workspace
@@ -103,4 +116,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - Stage 1 changes who can read chats. A mistake exposes private work, so nothing builds on it before its security review.
 - Whoever writes in an automation chat directs an agent with full rights on that device.
 - "Anyone" gives strangers the same. The warning informs and does not protect.
+- Returns multiply usage: one run can repeat its steps up to 3 times for each step that returns work. The run shows it, and no spending limit stops it.
+- Checks are the agent's own words. The independent check step lowers the risk of a false report and does not remove it.
 - Terms of AI providers for unattended use of subscriptions were not checked.

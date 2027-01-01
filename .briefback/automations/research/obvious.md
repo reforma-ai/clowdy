@@ -46,12 +46,12 @@ Two hands-on accounts were found. The dev.to review is a copy of the first.
 | Isolation | A sandbox per task | No |
 | Roles, parallel work, chat behind each run, own steps | Yes | Yes |
 
-## Proposed changes (not decided)
+## Changes to our plan
 
-First version:
+Accepted by the user for the first version (decisions 22 to 27):
 
 1. Three ready automations: fix a bug, review a PR, scheduled upkeep
-2. A failed step can return work to an earlier Agent step with the reason, up to 3 times. The user's draft excluded loops, so this needs their decision
+2. A failed step can return work to an earlier Agent step with the reason, up to 3 times. This replaces the draft's rule against loops
 3. A step can require approval before the next one, using the same waiting mechanism
 4. Proof on each run and PR: what was checked, how, with screenshots for UI, and what was not checked
 5. One list of everything waiting across Spaces, from the existing "waiting for you" indicator, and answers from the phone

@@ -53,7 +53,7 @@ Set once for the automation: device, folder, existing checkout or new worktree, 
 
 ## Steps
 
-Steps run in order, and the next one starts only after success.
+Steps run in order, and the next one starts only after success. A step can also return work or wait for approval (below).
 
 **Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
 
@@ -65,13 +65,42 @@ An Agent step ends with an explicit report (7): success, failure or needs a pers
 
 **Retry.** Attempts and delay are set per step. Agent steps retry temporary failures twice in the same chat. Scripts do not retry unless asked, because they may repeat side effects. **Default**
 
+**Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step.
+
+- It applies when an Agent step reports failure or a Script exits with an error after its own retries. A lost connection, a provider error or a time limit is not a reason to return.
+- The earlier step continues in its own chat and worktree with the reason: the report's summary, or the exit code and the end of the output. The steps after it then run again in order.
+- At most 3 returns per step in one run, then the run fails with the last reason. Retry by a person starts the count again. **Default**
+- Every pass is kept in the run. Context holds the latest results.
+
+**Approval** (24). A step other than the last can require approval before the next one. It is off by default.
+
+- The run waits the same way as for an answer and shows the step's summary and checks. Choices: approve, send back with a comment, cancel the run.
+- Sending back continues that Agent step in its chat with the comment. After a Script it continues the nearest earlier Agent step, and is not offered when there is none. It does not count as a return.
+- Anyone with access to the Space can approve, and the first decision wins. An agent cannot: Cloud refuses a decision from an agent's session. A replaced run's request no longer accepts one. **Default**
+
 **Time limits.** 30 minutes for a Script and 6 hours of work for an Agent step, both editable. Waiting for a person does not count. **Default**
 
 ## Work settings
 
 Shown open in the form, with no Safe or Full switch (18): ask about important decisions, run tests, independent review, and where the result goes (pull request, branch, merge, comments, or nothing). Agents get their own "automation" mode instructions. Permissions are full by default (16).
 
-**Delivery.** Commits carry the name of the Automations account. Push, pull requests, merges and comments go through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy checks that the chosen delivery is possible and says what is missing.
+**Delivery.** The default is a pull request. Clowdy merges only when an admin chose merge for that automation (28). The last Agent step delivers, so nothing is published before earlier checks pass and approvals are given. **Default**
+
+Commits carry the name of the Automations account. Push, pull requests, merges and comments go through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy checks that the chosen delivery is possible and says what is missing.
+
+## Proof of checks
+
+Each Agent step reports what it checked (25): what, how, and whether it passed, failed or was not checked, with screenshots for visible changes.
+
+- The run shows the list. A pull request gets a Checks section that Clowdy writes from the reports and keeps current.
+- The instructions ask the agent to check a feature the way people use it, and to name what was not checked.
+- Checks by an agent are marked as its own report. A Script's exit code is shown as a fact.
+- When tests are on and a report lists no checks, the one reminder asks for them. If there are still none, the run says that nothing was checked. **Default**
+- Cloud keeps up to 10 screenshots per step with the run, within the Organization's file limit. Pull requests link to the run instead of embedding them, since private images cannot be shown there. **Default**
+
+## Cost
+
+Each step and run shows tokens, and cost when the agent reports it (27). Threads and sub-agents count, and so do repeated passes. Cost is what the work would cost at API prices, not what a subscription charges, and the run says so. If only some agents reported a cost, the figure is marked incomplete. It uses the numbers of the Usage page, so the two agree.
 
 ## Needs a person
 
@@ -79,6 +108,8 @@ Shown open in the form, with no Safe or Full switch (18): ask about important de
 2. The run shows **Waiting for answer**. A task moves to a **Waiting** column before Review. Space members can be notified.
 3. Anyone with access to the Space answers in the task or in the chat. The first answer wins.
 4. The answer becomes a message in that chat. The agent continues with its memory and worktree, and the task returns to In progress.
+
+**One list of everything that waits** (26). Questions, approvals and failed runs of all Spaces appear in the existing "Waiting for you" list beside chats, on the computer and on the phone. Each row says what the run waits for and since when, and opens the place to answer. The data comes from Cloud, so the list works while the device is offline. An answer given then is delivered when the device returns.
 
 Answers go through one inbound path, so an integration can deliver them later without changing the core (8). The first version accepts them only in Clowdy.
 
@@ -121,6 +152,18 @@ GitHub, GitLab and Slack are separate packages behind one contract (10, 11). The
 
 Connection secrets are encrypted in Cloud and never leave it. A device receives only short-lived access to one repository for its own Git operation, and it never reaches a log or an agent.
 
+## Ready automations
+
+Three ready automations are offered on the empty screen and when adding a new one (22). Choosing one opens the ordinary form already filled in. The admin picks the device and folder and turns it on. It is a copy, so later changes to ours do not touch it.
+
+| Ready automation | Starts | Steps | Result |
+| --- | --- | --- | --- |
+| Fix a bug | A task in To do with a chosen label | Fix, then an independent check in a new chat that returns work to Fix | Pull request |
+| Review a PR | A PR or MR from the team opens, or the agent is tagged | Review | Comments |
+| Scheduled upkeep | Weekly | Update dependencies and repair what broke, then an independent check that returns work | Pull request |
+
+Each appears once its trigger exists. None of them merges, and approval is off. **Default**
+
 ## Interface
 
 - **Entry**: a labeled button at the left of the bar under the chat list, with the number of runs waiting for a person (20). On a phone it is in the same bar.
@@ -131,4 +174,4 @@ Connection secrets are encrypted in Cloud and never leave it. A device receives 
 
 ## Not in the first version
 
-Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, loops and parallel steps, a visual editor, templates, and distribution of secrets to devices.
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, parallel steps and loops other than a return, a visual editor, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
