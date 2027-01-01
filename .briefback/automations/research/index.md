@@ -103,3 +103,7 @@ A fresh reviewer compared the first plan with the code. Items marked * were chec
 - No code fetches a PR head for a new worktree.
 - Roles and usage limits are one settings object that is replaced whole.
 - Both databases use one sequential schema version, so parallel stages would collide on it.
+
+## Competitor study
+
+[Obvious](obvious.md), a cloud software factory, with a comparison and proposed changes to the plan.
