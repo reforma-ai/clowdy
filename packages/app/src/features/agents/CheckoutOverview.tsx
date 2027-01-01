@@ -10,15 +10,20 @@ import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Archive, ArrowDown, Close, Copy, Folder, More, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
+import { untracked } from 'mobx';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { isWorkspaceSetup, lastFailedSetup, type WorkspaceSetupCall, WorkspaceSetupCard } from '../../stream';
 import { BranchPicker } from '../changes/BranchPicker';
 import { useGitFacts } from '../changes/useGitFacts';
+import { chatWritability } from '../chats/chatProvider';
+import { isRunActive } from '../chats/chatRun';
+import { WorkspaceSetupActions } from '../chats/WorkspaceSetupActions';
 import { openInFiles } from '../files/openInFiles';
 import {
     actionIcon,
@@ -32,7 +37,13 @@ import {
     useOpenApps,
 } from '../openWith';
 import { openQuickSearch } from '../quickSearch/openQuickSearch';
-import { type CheckoutSelection, isPlaceReady, type Place, placePath } from '../sidePanel/currentPlace';
+import {
+    type CheckoutSelection,
+    isPlaceReady,
+    latestCheckoutWorkspace,
+    type Place,
+    placePath,
+} from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone, useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
@@ -46,8 +57,9 @@ import { openNewChatIn } from './openNewChat';
 import { archivedChatsOf } from './SpaceMenu';
 import { samePath } from './workspaceChoice';
 
-import type { FolderWorktrees } from '@clowdy/protocol';
-import type { ProjectState } from '../../stores';
+import type { Chat, ChatWorkspace, FolderWorktrees, StreamItem } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
+import type { ProjectState, StreamStore } from '../../stores';
 
 function checkoutArchive(project: ProjectState, { folder, workspace }: Place, byWorktree: boolean) {
     const { chats } = project;
@@ -66,6 +78,134 @@ function checkoutArchive(project: ProjectState, { folder, workspace }: Place, by
     });
 }
 
+function latestPendingSetupItem(items: readonly StreamItem[]): (StreamItem & { body: WorkspaceSetupCall }) | undefined {
+    const setupItem = items.findLast(item => isWorkspaceSetup(item.body));
+    return setupItem && isWorkspaceSetup(setupItem.body) && setupItem.body.state !== 'done'
+        ? (setupItem as StreamItem & { body: WorkspaceSetupCall })
+        : undefined;
+}
+
+function workspaceSetupChat(
+    project: ProjectState,
+    folderId: string,
+    workspace: ChatWorkspace,
+    streams: StreamStore
+): Chat | undefined {
+    const candidates = [...project.chats.values()].filter(
+        chat =>
+            chat.orchestratorRunId !== undefined &&
+            chat.workspace?.folderId === folderId &&
+            (chat.workspace.id === workspace.id || samePath(chat.workspace.path, workspace.path))
+    );
+    if (candidates.length === 0) return undefined;
+
+    const setupStateOf = (chat: Chat): 'present' | 'unknown' | 'absent' => {
+        // Peek without tracking `streams.#streams`, because `useChatStream` adds new entries to that map during render.
+        const stream = untracked(() => streams.peek(chat.orchestratorRunId!));
+        if (!stream) return 'unknown';
+        if (latestPendingSetupItem(stream.items)) return 'present';
+        return stream.status === 'ready' || stream.status === 'failed' ? 'absent' : 'unknown';
+    };
+    const rank = (chat: Chat) => {
+        const run = project.runs.get(chat.orchestratorRunId!);
+        const active = isRunActive(run);
+        const state = setupStateOf(chat);
+        // Active runs with or potentially holding live setup outrank inactive ones, while loaded streams without a setup step fall through so another chat's stream can be checked.
+        const priority = state === 'absent' ? 0 : active ? (state === 'present' ? 4 : 3) : state === 'present' ? 2 : 1;
+        return {
+            priority,
+            active: active ? 1 : 0,
+            unarchived: chat.archivedAt === undefined ? 1 : 0,
+            failed: run?.status === 'failed' ? 1 : 0,
+            run,
+            chat,
+        };
+    };
+
+    candidates.sort((a, b) => {
+        const left = rank(a);
+        const right = rank(b);
+        if (left.priority !== right.priority) return right.priority - left.priority;
+        if (left.active !== right.active) return right.active - left.active;
+        if (left.unarchived !== right.unarchived) return right.unarchived - left.unarchived;
+        if (left.active) {
+            return (left.run?.startedAt ?? left.chat.createdAt) - (right.run?.startedAt ?? right.chat.createdAt);
+        }
+        if (left.failed !== right.failed) return right.failed - left.failed;
+        return (right.run?.finishedAt ?? right.chat.updatedAt) - (left.run?.finishedAt ?? left.chat.updatedAt);
+    });
+
+    return candidates[0];
+}
+
+const PendingWorkspaceSetup = observer(function PendingWorkspaceSetup({
+    project,
+    folderId,
+    workspace,
+    transport,
+}: {
+    project: ProjectState;
+    folderId: string;
+    workspace: ChatWorkspace;
+    transport: Transport;
+}) {
+    const root = useRootStore();
+    const streams = typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+    const chat = workspaceSetupChat(project, folderId, workspace, streams);
+    const stream = useChatStream(chat);
+    // Track load completion on the active candidate so an empty stream re-renders and falls through to the next chat.
+    void stream?.status;
+    const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
+    const { agents, status: agentsStatus } = useAgents();
+    const items = stream?.items ?? [];
+    const setupItem = latestPendingSetupItem(items);
+    const setupCall = setupItem?.body;
+    const active = isRunActive(run);
+    const writable = chat ? chatWritability(chat, run, agents, agentsStatus).writable : false;
+    const canRetry =
+        chat !== undefined &&
+        chat.archivedAt === undefined &&
+        setupItem !== undefined &&
+        run?.status === 'failed' &&
+        writable &&
+        transport.capabilities?.setupRetry !== false &&
+        lastFailedSetup(items)?.id === setupItem.id;
+    const failureOf = useCallback(() => {
+        if (!chat) return undefined;
+        const current = project.chats.get(chat.id);
+        const last = current?.orchestratorRunId ? project.runs.get(current.orchestratorRunId) : undefined;
+        return current && !current.archivedAt && last?.status === 'failed'
+            ? `${last.id}:${last.finishedAt}`
+            : undefined;
+    }, [project, chat]);
+
+    if (!setupCall) {
+        return (
+            <Alert role="status">
+                <AlertTitle>{m.desktop_conversation_worktree_not_prepared_yet()}</AlertTitle>
+            </Alert>
+        );
+    }
+
+    return (
+        <WorkspaceSetupCard
+            call={setupCall}
+            active={active}
+            actions={
+                canRetry ? (
+                    <WorkspaceSetupActions
+                        chatId={chat.id}
+                        canContinue={setupCall.setup.canContinue === true}
+                        missingProgram={setupCall.setup.steps.find(step => step.state === 'error')?.missingProgram}
+                        failureOf={failureOf}
+                        transport={transport}
+                    />
+                ) : undefined
+            }
+        />
+    );
+});
+
 export const CheckoutOverview = observer(function CheckoutOverview({
     checkout,
     missing,
@@ -81,11 +221,13 @@ export const CheckoutOverview = observer(function CheckoutOverview({
     const transport = usePlaceTransport();
     const [archiveOpen, setArchiveOpen] = useState(false);
 
-    const { workspace } = checkout;
     const { folders } = project.project;
     const folderIndex = folders.findIndex(candidate => candidate.id === checkout.folder.id);
     const currentFolder = folders[folderIndex];
     const folder = currentFolder ?? checkout.folder;
+    const workspace = checkout.workspace
+        ? latestCheckoutWorkspace(project.chats, folder.id, checkout.workspace)
+        : undefined;
     const place = { folder, workspace };
     const path = placePath(place);
     const actual = worktrees
@@ -116,9 +258,7 @@ export const CheckoutOverview = observer(function CheckoutOverview({
             ? workspace
                 ? m.desktop_conversation_this_worktree_no_longer_exists()
                 : m.desktop_conversation_this_folder_no_longer_exists()
-            : pending
-              ? m.desktop_conversation_worktree_not_prepared_yet()
-              : undefined;
+            : undefined;
     const name = folderNames(currentFolder ? folders : [folder])[Math.max(0, folderIndex)] ?? path;
     const branch =
         gitHead && gitHead.kind !== 'detached' ? gitHead.name : (git?.branch ?? actual?.branch ?? workspace?.branch);
@@ -253,10 +393,20 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                         </Popover>
                     </MenuTrigger>
                 </header>
-                {description && (
-                    <Alert role={isCloning || pending ? 'status' : 'alert'}>
+                {description ? (
+                    <Alert role={isCloning ? 'status' : 'alert'}>
                         <AlertTitle>{description}</AlertTitle>
                     </Alert>
+                ) : (
+                    pending &&
+                    workspace && (
+                        <PendingWorkspaceSetup
+                            project={project}
+                            folderId={folder.id}
+                            workspace={workspace}
+                            transport={transport}
+                        />
+                    )
                 )}
                 {(clone || repair?.locate) && (
                     <div className={styles.recovery}>
