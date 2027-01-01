@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, PROTOCOL_VERSION, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { flagsOf } from '../src/cli/args';
@@ -14,9 +14,11 @@ import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
+import { infoPath } from '../src/instance';
 import { imageTools } from '../src/runs/image-tools';
 import { memoryTools } from '../src/runs/memory-tools';
 import { planUpdateTool } from '../src/runs/plan-tool';
+import { lastTurnText } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
@@ -48,6 +50,164 @@ const bridges: ToolBridge[] = [];
 afterEach(async () => {
     bridges.splice(0).forEach(bridge => bridge.stop());
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+describe('local terminal CLI', () => {
+    test('lists Spaces and starts a new chat through the generated launcher without session credentials', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const project = h.openRepo();
+        h.ok('agent.add', { id: 'local-fixture', name: 'Fixture', command: process.execPath, args: [FAKE_AGENT] });
+        const launcher = installShim(h.config.dataDir);
+        const invoke = (args: string[]) =>
+            run(process.platform === 'win32' ? [process.execPath, CLI_ENTRY, ...args] : [launcher.command, ...args], {
+                env: { CLOWDY_DATA_DIR: h.config.dataDir, HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: '' },
+            });
+
+        const list = await invoke(['spaces', '--json']);
+        expect(list.code).toBe(0);
+        expect(JSON.parse(list.stdout).result).toContainEqual({ id: project.id, name: 'repo' });
+
+        const completed = await invoke([
+            'run',
+            '--space',
+            project.id,
+            '--agent',
+            'local-fixture',
+            '--prompt',
+            'say Headless fixture finished',
+            '--events',
+        ]);
+        expect(completed.stderr).toBe('');
+        expect(completed.code).toBe(0);
+        const events = completed.stdout
+            .trim()
+            .split('\n')
+            .map(line => JSON.parse(line));
+        const started = events[0];
+        expect(started).toMatchObject({ type: 'started' });
+        expect(events.some(event => event.type === 'item' && event.item.runId === started.runId)).toBe(true);
+        const reply = lastTurnText(h.store.db, started.runId);
+        expect(reply).toMatch(/\S/);
+        expect(events.at(-1)).toMatchObject({
+            type: 'result',
+            ok: true,
+            result: {
+                chatId: started.chatId,
+                runId: started.runId,
+                status: 'succeeded',
+                text: reply,
+            },
+        });
+        expect(getChat(h.store.db, started.chatId)).toMatchObject({ projectId: project.id });
+
+        const timedOut = await invoke([
+            'run',
+            '--space',
+            project.id,
+            '--agent',
+            'local-fixture',
+            '--prompt',
+            'sleep 2000\nsay After timeout',
+            '--timeout',
+            '1',
+            '--json',
+        ]);
+        expect(timedOut.code).toBe(1);
+        const failed = JSON.parse(timedOut.stdout);
+        expect(failed).toMatchObject({ ok: false, error: { message: expect.stringContaining('Timed out') } });
+        await waitFor(() => h.run(failed.runId).status === 'succeeded', 'the run after the terminal stopped waiting');
+    });
+
+    test('separates local terminal commands from agent credentials and does not need a daemon for help', async () => {
+        const invoke = (args: string[], env?: Record<string, string>) =>
+            run([process.execPath, CLI_ENTRY, ...args], { env });
+        expect((await invoke(['--help'])).stdout).toContain('run --space');
+        expect((await invoke(['run', '--json'])).code).toBe(2);
+        const denied = await invoke(['run', '--json'], { CLOWDY_CLI_AUTH: 'fixture-credential' });
+        expect(denied.code).toBe(1);
+        expect(JSON.parse(denied.stdout)).toMatchObject({ ok: false, error: { code: 'refused' } });
+    });
+
+    test.skipIf(process.platform === 'win32')('starts Desktop only for an unavailable daemon', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const project = h.openRepo();
+        const dataDir = tempDir();
+        const desktop = join(dataDir, 'Desktop app');
+        const starts = join(dataDir, 'starts');
+        writeFileSync(
+            desktop,
+            [
+                '#!/bin/sh',
+                'set -eu',
+                '[ "$#" -eq 1 ] && [ "$1" = "--start-cli-daemon" ] || exit 1',
+                '[ -z "${CLOWDY_CLI_DESKTOP-}${ELECTRON_RUN_AS_NODE-}" ] || exit 1',
+                'printf "start\\n" >> "$CLOWDY_DATA_DIR/starts"',
+                'cp "$FIXTURE_DAEMON_INFO" "$CLOWDY_DATA_DIR/daemon.json"',
+                'printf "Desktop startup log\\n"',
+                '',
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        const env = {
+            CLOWDY_DATA_DIR: dataDir,
+            CLOWDY_CLI_DESKTOP: desktop,
+            FIXTURE_DAEMON_INFO: infoPath(h.config.dataDir),
+            ELECTRON_RUN_AS_NODE: '1',
+        };
+        const invoke = (args: string[], extra?: Record<string, string>) =>
+            run([process.execPath, CLI_ENTRY, ...args], { env: { ...env, ...extra } });
+
+        expect((await invoke(['spaces', '--help'])).code).toBe(0);
+        expect((await invoke(['run', '--json'])).code).toBe(2);
+        expect((await invoke(['spaces', '--json'], { CLOWDY_CLI_AUTH: 'session' })).code).toBe(1);
+        expect(existsSync(starts)).toBe(false);
+
+        for (const _phase of ['cold', 'warm']) {
+            const result = await invoke(['spaces', '--json']);
+            expect(result.code).toBe(0);
+            expect(result.stderr).toBe('');
+            expect(JSON.parse(result.stdout).result).toContainEqual({ id: project.id, name: 'repo' });
+            expect(readFileSync(starts, 'utf8')).toBe('start\n');
+        }
+    });
+
+    test('does not start Desktop when a live daemon uses a different protocol', async () => {
+        const pid = process.pid;
+        const startedAt = Date.now();
+        const dataDir = tempDir();
+        const daemon = Bun.serve({
+            hostname: '127.0.0.1',
+            port: 0,
+            fetch: () => Response.json({ ok: true, pid, startedAt, protocol: PROTOCOL_VERSION + 1 }),
+        });
+        try {
+            writeFileSync(infoPath(dataDir), JSON.stringify({ token: 'fixture', pid, startedAt, port: daemon.port }));
+            const result = await run([process.execPath, CLI_ENTRY, 'spaces', '--json'], {
+                env: { CLOWDY_DATA_DIR: dataDir, CLOWDY_CLI_DESKTOP: join(dataDir, 'missing-desktop') },
+            });
+            expect(result.code).toBe(4);
+            expect(JSON.parse(result.stdout)).toMatchObject({
+                ok: false,
+                error: { code: 'unreachable', message: expect.stringContaining('different protocol versions') },
+            });
+        } finally {
+            daemon.stop(true);
+        }
+    });
+
+    test('reports a launch failure through the local CLI result', async () => {
+        const dataDir = tempDir();
+        const result = await run([process.execPath, CLI_ENTRY, 'spaces', '--json'], {
+            env: { CLOWDY_DATA_DIR: dataDir, CLOWDY_CLI_DESKTOP: join(dataDir, 'missing-desktop') },
+        });
+        expect(result.code).toBe(4);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+            ok: false,
+            error: { code: 'unreachable', message: expect.stringContaining('Could not start the local Clowdy daemon') },
+        });
+    });
 });
 
 interface Ran {

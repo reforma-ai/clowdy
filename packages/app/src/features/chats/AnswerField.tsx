@@ -42,6 +42,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
     const triggers = useMentionTriggers(box, place, chatId);
     const doc = useDraftDoc(draftKey);
     const isNote = controls.variant === 'note';
+    const isSubnote = controls.variant === 'subnote';
     const held = attach.files.length;
     const gallery = draftImageGallery(attach.files);
 
@@ -64,7 +65,8 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
         <div
             ref={box}
             className={styles.field}
-            data-note={isNote || undefined}
+            data-note={isNote || isSubnote || undefined}
+            data-subnote={isSubnote || undefined}
             onFocus={() => {
                 setComposerDraftFocused(draftKey, true);
                 controls.onFocus();

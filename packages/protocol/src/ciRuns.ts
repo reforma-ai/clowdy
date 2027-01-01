@@ -21,6 +21,29 @@ export interface CiJob extends CiStep {
     failure?: string[];
 }
 
+/** A job in the workflow definition or a call to a reusable workflow. */
+export interface CiGraphNode {
+    id: string;
+    name: string;
+    /** IDs of prerequisite nodes at this level of the graph. */
+    needs: string[];
+    /** The runtime jobs in CiRun.jobs represented by this node. */
+    jobIds: string[];
+    children?: CiGraphNode[];
+}
+
+/** A provider's individual workflow run within the CI shown on a card. */
+export interface CiWorkflowRun {
+    id: string;
+    name: string;
+    state: CiState;
+    url?: string;
+    /** The jobs reported for this workflow, as IDs in CiRun.jobs. */
+    jobIds: string[];
+    /** Available when the definition for this run can be read. */
+    graph?: CiGraphNode[];
+}
+
 /** CI as it was last read: a run, or the checks of a pull request. */
 export interface CiRun {
     url: string;
@@ -31,6 +54,8 @@ export interface CiRun {
     startedAt: number;
     finishedAt?: number;
     jobs: CiJob[];
+    /** The runs the provider identifies, with any independent checks still present in jobs. */
+    workflows?: CiWorkflowRun[];
     /** Its failed jobs can be started again from here (`ROUTES.projectChatCiRerun`, `ROUTES.projectGitPullRequestCiRerun`). */
     canRerun?: boolean;
     /** The pull request is merged, and these are the runs that its merge started, not the checks it had before. */
@@ -55,6 +80,8 @@ export interface ChatCiRun extends CiRun {
     /** The thread that follows it; absent when the chat does itself. */
     sourceChatId?: ChatId;
     kind: 'run' | 'checks';
+    /** Identifies the completed result that may be dismissed. A new attempt has a different token. */
+    dismissToken?: string;
 }
 
 /** How CI ended, for the message that tells its agent. `missing` is none: no checks started, or they can't be read any more. */

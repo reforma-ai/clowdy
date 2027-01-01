@@ -21,7 +21,28 @@ export function parseEnrolledDaemonId(daemonId: string): { connectionId: string;
     return { connectionId: connectionId!, machineId: machineId! };
 }
 
-/** True when `value` is a syntactically valid daemon identifier (`local` or `enrolled:*`). */
+/** Builds a canonical daemon identifier for a remote Linux host reached directly over SSH. */
+export function sshDaemonId(environmentId: string): string {
+    if (!SAFE_SEGMENT.test(environmentId)) {
+        throw new Error('Invalid SSH daemon identifier');
+    }
+    return `ssh:${environmentId}`;
+}
+
+/** Parses a direct SSH daemon identifier, or returns `null`. */
+export function parseSshDaemonId(daemonId: string): { environmentId: string } | null {
+    if (!daemonId.startsWith('ssh:')) return null;
+    const parts = daemonId.split(':');
+    if (parts.length !== 2) return null;
+    const [, environmentId] = parts;
+    if (!SAFE_SEGMENT.test(environmentId ?? '')) return null;
+    return { environmentId: environmentId! };
+}
+
+/** True when `value` is a syntactically valid daemon identifier (`local`, `enrolled:*`, or `ssh:*`). */
 export function isValidDaemonId(value: unknown): value is string {
-    return typeof value === 'string' && (value === LOCAL_DAEMON_ID || parseEnrolledDaemonId(value) !== null);
+    return (
+        typeof value === 'string' &&
+        (value === LOCAL_DAEMON_ID || parseEnrolledDaemonId(value) !== null || parseSshDaemonId(value) !== null)
+    );
 }

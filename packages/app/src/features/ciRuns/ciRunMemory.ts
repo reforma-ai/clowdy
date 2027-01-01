@@ -36,6 +36,26 @@ export function rememberCardView(id: string, view: CardView): void {
     if (views.size > MAX_VIEWS) views.delete(views.keys().next().value!);
 }
 
+/** What the person chose among the workflow runs of a card: one of them, the calls they opened in its graph and the job they chose there. */
+export interface WorkflowView {
+    workflow?: string;
+    path: readonly string[];
+    node?: string;
+}
+
+const NEW_WORKFLOW_VIEW: WorkflowView = { path: [] };
+const workflowViews = new Map<string, WorkflowView>();
+
+/** By the address of the CI, so a card in the chat and one in the side panel start alike. */
+export const workflowViewOf = (url: string): WorkflowView => workflowViews.get(url) ?? NEW_WORKFLOW_VIEW;
+
+export function rememberWorkflowView(url: string, view: WorkflowView): void {
+    workflowViews.delete(url);
+    workflowViews.set(url, view);
+
+    if (workflowViews.size > MAX_VIEWS) workflowViews.delete(workflowViews.keys().next().value!);
+}
+
 /** Closes every remembered card in `ids` that was left open, keeping which jobs were expanded inside. */
 export function collapseCardViews(ids: readonly string[]): void {
     for (const id of ids) {

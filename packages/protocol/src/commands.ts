@@ -38,21 +38,21 @@ const questionNoteSchema = z.object({
 
 export type QuestionNoteInput = z.infer<typeof questionNoteSchema>;
 
+const questionAnswerEntrySchema = z.object({
+    answer: z.string(),
+    attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+    note: questionNoteSchema.optional(),
+});
+
+export type QuestionEntryAnswerInput = z.infer<typeof questionAnswerEntrySchema>;
+
 const questionAnswerFields = {
     ...base,
     runId: z.string(),
     questionId: z.string(),
     answer: z.string().optional(),
     attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-    answers: z
-        .record(
-            z.string(),
-            z.object({
-                answer: z.string(),
-                attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-            })
-        )
-        .optional(),
+    answers: z.record(z.string(), questionAnswerEntrySchema).optional(),
 };
 
 const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unknown }) =>
@@ -992,6 +992,13 @@ export const commandSchema = z.discriminatedUnion('type', [
      * It is not activity: the chat keeps its place in the order.
      */
     z.object({ ...base, type: z.literal('chat.compact'), chatId: z.string() }),
+    z.object({
+        ...base,
+        type: z.literal('chat.dismissCi'),
+        chatId: z.string(),
+        ciRunId: z.string().min(1).max(200),
+        token: z.string().regex(/^[0-9a-f]{64}$/),
+    }),
     /**
      * Hides the chat from the lists without deleting anything (refused while any of its runs is active), or brings it back. `removeWorkspace` also removes the chat's worktree,
      * as `chat.delete` does, and is `invalid` when the chat is brought back. Answers `{ chat, warning? }`.

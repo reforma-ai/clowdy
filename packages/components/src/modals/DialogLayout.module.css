@@ -1,10 +1,12 @@
 @layer components {
     .layout {
+        --clowdy-dialog-padding: var(--spacing-20);
+
         display: flex;
         flex-direction: column;
         gap: var(--spacing-xxl);
         min-width: 0;
-        padding: var(--spacing-20);
+        padding: var(--clowdy-dialog-padding);
     }
 
     .header {
@@ -16,6 +18,41 @@
 
     .title {
         margin: 0;
+    }
+
+    /* Keep the heading clear of a floating close button without narrowing the description below. */
+    :global([data-modal-window]:has(> [data-modal-close])) .title {
+        padding-inline-end: calc(
+            var(--spacing-sm) +
+            var(--spacing-30) +
+            var(--spacing-md) -
+            var(--clowdy-dialog-padding)
+        );
+    }
+
+    /* On a bottom drawer, side and bottom insets align with the close glyph and the heading shares the close button's row. */
+    :global([data-modal-drawer]) .layout {
+        --clowdy-dialog-padding: var(--spacing-16);
+
+        padding: var(--clowdy-dialog-padding);
+    }
+
+    :global([data-modal-drawer]:has(> [data-modal-close])) .layout {
+        padding-top: calc(
+            var(--drawer-close-top, var(--spacing-8)) -
+            1px +
+            (var(--spacing-30) - var(--leading-xl)) /
+            2
+        );
+    }
+
+    :global([data-modal-drawer]:has(> [data-modal-close])) .title {
+        padding-inline-end: calc(
+            var(--drawer-close-inset, var(--spacing-8)) +
+            var(--spacing-30) +
+            var(--spacing-md) -
+            var(--clowdy-dialog-padding)
+        );
     }
 
     .actions {

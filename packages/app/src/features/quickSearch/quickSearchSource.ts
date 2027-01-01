@@ -1,8 +1,6 @@
 import { openChat } from '../chats/archiveChat';
-import { docPaths } from '../chats/mentionItems';
 import { isHiddenPath, treeLayout } from '../files';
-import { compareDocs } from '../files/docsScope';
-import { filesManagerOf as managerOf, showFilesTab, tabOf } from '../files/openInFiles';
+import { filesManagerOf as managerOf, showFilesTab } from '../files/openInFiles';
 import { type ServerPlaceKey, serversOf } from '../servers/serversStore';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { filterTasks, NO_FILTER } from '../tasks/taskView';
@@ -10,9 +8,9 @@ import { foundChats } from './quickSearchChats';
 import { foundCommands } from './quickSearchServers';
 
 import type { FileManager } from '@clowdy/file-manager';
-import type { DocsTree, ProjectId } from '@clowdy/protocol';
+import type { ProjectId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
-import type { Found, FoundChat, FoundCommand, FoundDoc, FoundTask, QuickSearchSource } from './QuickSearchModel';
+import type { Found, FoundChat, FoundCommand, FoundTask, QuickSearchSource } from './QuickSearchModel';
 
 /** The most files the daemon is asked for by the project's list: its own cap. */
 const FILE_LIMIT = 100;
@@ -41,23 +39,6 @@ export function mergeFiles(query: string, ...lists: ReadonlyArray<readonly strin
 }
 
 /**
- * The documents whose path has every word of `query` (any case), ranked by `compareDocs`: the names that start with the first word first, then the ones that have it, then the
- * ones only the path has, the shorter name first; the order they came in is kept where they tie, which is the order of the sources and of their trees, so Briefback comes first. A path is the
- * document's own in the project folder, so its source's root is part of it (and no document is hidden for being in a dot folder: that is where they are).
- */
-export function matchDocs(query: string, paths: readonly string[]): string[] {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-    return [...new Set(paths)]
-        .filter(path => {
-            const lower = path.toLowerCase();
-
-            return words.every(word => lower.includes(word));
-        })
-        .toSorted(compareDocs(query));
-}
-
-/**
  * Opens a result in the side panel's Files tab: the panel shows, the tab is the Files one, and the file is in a tab of the editor, with the match selected
  * when the result is a line. The tab shows the place the window is working in, which is the one the palette searched.
  */
@@ -65,16 +46,14 @@ export async function openFound(
     root: RootStore,
     projectId: ProjectId,
     place: Place,
-    found: Exclude<Found, FoundCommand | FoundChat | FoundDoc | FoundTask>
+    found: Exclude<Found, FoundCommand | FoundChat | FoundTask>
 ): Promise<void> {
     // A worktree that is not made yet has no file to open (the palette lists none of it either).
     if (!isPlaceReady(place)) return;
 
-    const tab = tabOf(found.path);
+    showFilesTab(root, projectId);
 
-    showFilesTab(root, projectId, tab);
-
-    const manager = await managerOf(root, projectId, place, tab);
+    const manager = await managerOf(root, projectId, place);
 
     if (found.kind === 'file') {
         await manager.open(found.path);
@@ -95,11 +74,9 @@ export async function openFound(
 export async function selectedText(root: RootStore, projectId: ProjectId, place: Place): Promise<string | undefined> {
     const ui = root.projectUi(projectId);
 
-    // The Docs tab is the same editor, over tabs of its own: the selection is the one of the tab on show.
-    if (!ui.sidePanelOpen || (ui.sidePanelTab !== 'files' && ui.sidePanelTab !== 'docs') || !isPlaceReady(place))
-        return undefined;
+    if (!ui.sidePanelOpen || ui.sidePanelTab !== 'files' || !isPlaceReady(place)) return undefined;
 
-    return (await managerOf(root, projectId, place, ui.sidePanelTab)).selectedText();
+    return (await managerOf(root, projectId, place)).selectedText();
 }
 
 /**
@@ -111,11 +88,11 @@ const isNoise = (path: string) =>
 
 /**
  * The palette's search of one place of a project, a folder's own checkout or the worktree of a chat. The names come from the daemon's list of the project's files (git's tracked
- * and unignored ones, the worktree's in place of its folder's) and from the place's file tree, so a file the tree shows is found whether git ignores it or not; the documents from
- * the daemon's list of the place's document sources; the content from the place's file manager, which searches through the daemon (ripgrep) and, where a provider has no search, reads the files itself.
- * All three are what the Files and Docs tabs show, so a file or a plan that only the worktree has is found, and one that only the folder's own checkout has is not, in a
+ * and unignored ones plus visible doc dot-folders such as `.briefback` and `.clowdy`, the worktree's in place of its folder's) and from the place's file tree, so a file the tree shows is found whether git ignores it or not;
+ * the content from the place's file manager, which searches through the daemon (ripgrep) and, where a provider has no search, reads the files itself.
+ * Both are what the Files tab shows, so a file or a plan that only the worktree has is found, and one that only the folder's own checkout has is not, in a
  * chat of the worktree. A worktree that is not made yet has none of them: the lists are empty, and the chats are still searched. A hidden file that git
- * tracks (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/acp/plan.md, `.github/workflows/ci.yml`, `.eslintrc`) is found by its name though the tree does not show it, after the files that are not hidden where they match
+ * tracks (`.github/workflows/ci.yml`, `.eslintrc`) is found by its name though the tree does not show it, after the files that are not hidden where they match
  * alike: it is part of the project. The hidden files that only the tree knows (git ignores them: caches, `.DS_Store`, a local `.env`) are left out unless the tree shows them.
  */
 export function quickSearchSource(
@@ -130,8 +107,6 @@ export function quickSearchSource(
     const ready = isPlaceReady(place);
     const transport = root.transportFor({ projectId, workspaceId });
     let manager: FileManager | undefined;
-    // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
-    let documents: Promise<DocsTree> | undefined;
     const hasServers =
         ready &&
         typeof transport?.listServers === 'function' &&
@@ -244,27 +219,6 @@ export function quickSearchSource(
                 shown.status === 'fulfilled' ? shown.value : []
             );
         },
-        docs: async query => {
-            if (!ready) return [];
-
-            // The daemon reads the folder's document sources from the disk (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), which the file names leave out as
-            // hidden: the Docs tab's own tree is the same files. A path is the document's own in the folder, the root of its source first.
-            documents ??= transport.getDocsTree(projectId, workspaceId);
-
-            const tree = await documents.catch((error: unknown) => {
-                documents = undefined;
-
-                throw error;
-            });
-            const mine = tree.find(entry => entry.folderId === folder.id);
-
-            return matchDocs(
-                query,
-                mine?.sources.flatMap(({ root: sourceRoot, nodes }) =>
-                    docPaths(nodes).map(path => `${sourceRoot}/${path}`)
-                ) ?? []
-            );
-        },
         text: async query => {
             if (!ready) return { files: [], truncated: false };
 
@@ -299,8 +253,6 @@ export function quickSearchSource(
 
             if (found.kind === 'task') root.projectUi(spaceProject.id).openTask(found.task.id);
             else if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
-            else if (found.kind === 'doc')
-                void openFound(root, projectId, place, { kind: 'file', id: found.id, path: found.path });
             else void openFound(root, projectId, place, found);
         },
         dispose: () => {

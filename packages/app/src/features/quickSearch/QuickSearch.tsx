@@ -27,7 +27,6 @@ import {
     type Found,
     type FoundChat,
     type FoundCommand,
-    type FoundDoc,
     type FoundFile,
     type FoundLine,
     type FoundTask,
@@ -56,9 +55,6 @@ const PLACEHOLDERS: Record<QuickSearchTab, string> = {
     get files() {
         return m.desktop_workspace_search_files_by_name();
     },
-    get docs() {
-        return m.desktop_workspace_search_documents_by_name();
-    },
     get text() {
         return m.desktop_workspace_search_the_text_in_files();
     },
@@ -78,9 +74,6 @@ const HINTS: Record<QuickSearchTab, string> = {
     get files() {
         return m.desktop_workspace_type_the_name_of_a_file_or_a_part_of_its_path();
     },
-    get docs() {
-        return m.desktop_workspace_type_the_name_of_a_document_or_a_part_of_its_path();
-    },
     get text() {
         return m.desktop_workspace_type_the_words_to_find_in_your_files();
     },
@@ -98,9 +91,6 @@ const EMPTY: Record<QuickSearchTab, string> = {
     },
     get files() {
         return m.desktop_workspace_no_files_found();
-    },
-    get docs() {
-        return m.desktop_workspace_no_documents_found();
     },
     get text() {
         return m.desktop_workspace_no_matches();
@@ -264,7 +254,7 @@ function TaskRow({ found: { task, status }, query }: { found: FoundTask; query: 
     );
 }
 
-function FileRow({ found: { path }, query }: { found: FoundFile | FoundDoc; query: string }) {
+function FileRow({ found: { path }, query }: { found: FoundFile; query: string }) {
     const folder = dirname(path);
     const name = basename(path);
 

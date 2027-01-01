@@ -52,6 +52,7 @@ type ChatCommand =
     | 'chat.setAutopilot'
     | 'chat.setModel'
     | 'chat.compact'
+    | 'chat.dismissCi'
     | 'chat.setArchived'
     | 'chat.delete'
     | 'chat.send'
@@ -289,6 +290,10 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     },
 
     'chat.rename': ({ store }, command) => ({ chat: renameChat(store, command.chatId, command.title) }),
+
+    'chat.dismissCi': ({ ciRuns }, { chatId, ciRunId, token }) => ({
+        dismissed: ciRuns.dismiss(chatId, ciRunId, token),
+    }),
 
     'chat.setMode': ({ store }, command) => ({ chat: setChatMode(store, command.chatId, command.mode) }),
 

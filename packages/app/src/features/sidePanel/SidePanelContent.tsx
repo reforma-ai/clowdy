@@ -14,7 +14,7 @@ import { panelPlaceTarget } from './infoSelection';
 import type { HostedBrowserTarget } from '@clowdy/protocol';
 import type { SidePanelTab } from '../../stores';
 
-// Its own chunk, loaded when the Files or the Docs tab is first shown (they are one view): the editor and the file tree are the heaviest part of the panel.
+// Its own chunk, loaded when the Files tab is first shown: the editor and the file tree are the heaviest part of the panel.
 const FilesTab = lazy(() => import('../files/FilesTab'));
 // Likewise for the terminal: xterm is loaded when the tab is first shown.
 const TerminalTab = lazy(() => import('../terminal/TerminalTab'));
@@ -71,10 +71,10 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
                     <InfoTab key={JSON.stringify([binding?.daemonId, activeProject?.id])} />
                 </ActivePlaceProvider>
             )}
-            {(chosen === 'files' || chosen === 'docs') && (
+            {chosen === 'files' && (
                 <ActivePlaceProvider showUnavailable>
                     <Suspense fallback={<PanelLoadingState />}>
-                        <FilesTab variant={chosen} />
+                        <FilesTab />
                     </Suspense>
                 </ActivePlaceProvider>
             )}

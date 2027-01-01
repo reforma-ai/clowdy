@@ -1,15 +1,14 @@
 import type { MessageDescriptor } from './messages';
 
 /**
- * Where a project folder keeps the documents its work is written down in: the roots the Docs tab shows, each a gray label with its Markdown file tree. One registry for
- * the daemon (which lists them for the `@` mentions and the palette, from the disk) and the app (which finds them in the file tree it holds, so a root an agent creates
- * shows up through the file manager's watch), kept pure for that reason: `docSourcesOf` is told what exists and no more.
+ * Where a project folder keeps the documents its work is written down in: the roots the daemon's `docs` tree lists, and whose top-level dot folders (`VISIBLE_DOT_FOLDERS`)
+ * stay visible in the Files tree and file search. Kept pure so callers can run `docSourcesOf` over any folder existence check.
  *
  * A source is a root of the folder, never a tool's whole folder: a tool's own folder holds templates, scripts and agent files that are Markdown too.
  */
 export interface DocSourceDef {
     id: string;
-    /** What the Docs tab calls it: the tool's name, and what the root holds where one tool has several roots. */
+    /** Display label: the tool's name, and what the root holds where one tool has several roots. */
     label: string;
     labelMessage?: MessageDescriptor;
     /** The folder, relative to the project folder, with `/` separators. */
@@ -19,7 +18,7 @@ export interface DocSourceDef {
 }
 
 /**
- * The sources a project folder can have, in the order the Docs tab draws them. Briefback is Clowdy's own format: its plans, research and handoffs are what the work
+ * The sources a project folder can have, in registry order. Briefback is Clowdy's own format: its plans, research and handoffs are what the work
  * is done from. `.clowdy/docs` is kept as one more source while the format of project documents is open; the agents' skills still write there.
  */
 export const DOC_SOURCES: readonly DocSourceDef[] = [
@@ -66,6 +65,18 @@ export const DOC_SOURCES: readonly DocSourceDef[] = [
     },
 ];
 
+/**
+ * Top-level dot folders parsed by `DOC_SOURCES` (`.briefback`, `.clowdy`, `.specify`, `.kiro`): shown in the Files tree and
+ * file search even while hidden files are off, while nested dotfiles inside them still follow the hidden filter.
+ */
+export const VISIBLE_DOT_FOLDERS: readonly string[] = [
+    ...new Set(
+        DOC_SOURCES.flatMap(source => [source.root, ...(source.requires ? [source.requires] : [])])
+            .map(path => path.split('/')[0]!)
+            .filter(segment => segment.startsWith('.'))
+    ),
+];
+
 /** Whether a name is a Markdown file: a document is one. */
 export const isMarkdownFile = (name: string) => /\.(?:md|markdown)$/i.test(name);
 
@@ -80,8 +91,7 @@ export function docSourcesOf(isDirectory: (path: string) => boolean): DocSourceD
 }
 
 /**
- * Whether a path of the project folder (`/`-separated) is a document: a Markdown file below the root of any source of the registry. The rule is static, so a path can be
- * sent to the Docs tab without asking what the folder has; `specs/x.md` of a folder without `.specify` is one, and the tab opens it though its tree does not draw it.
+ * Whether a path of the project folder (`/`-separated) is a document: a Markdown file below the root of any source of the registry.
  */
 export function isDocumentPath(path: string): boolean {
     return isMarkdownFile(path) && DOC_SOURCES.some(source => path.startsWith(`${source.root}/`));

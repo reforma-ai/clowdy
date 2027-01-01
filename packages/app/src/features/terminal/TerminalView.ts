@@ -4,6 +4,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { writeClipboardText } from '@clowdy/lib/clipboard';
 import { openExternalUrl } from '@clowdy/lib/externalLink';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { TERMINAL_SCROLLBACK } from '@clowdy/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -15,6 +16,7 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { PREFERRED_BROWSER_TARGET } from '../../bridge/browser';
+import { attachTouchWheel } from '../../gestures/touchWheel';
 import { hotkeys } from '../../hotkeys/registry';
 import { isAppShortcut, shellSequence } from './shellKeys';
 import styles from './TerminalView.module.css';
@@ -104,7 +106,8 @@ export class TerminalView implements TerminalViewHandle {
             this.#create(host);
         }
 
-        this.#xterm?.focus();
+        // A drawn keyboard waits for a tap: it would come up for a terminal that is only passed by.
+        if (!usesScreenKeyboard()) this.#xterm?.focus();
         this.#syncQuote();
     }
 
@@ -188,6 +191,7 @@ export class TerminalView implements TerminalViewHandle {
         xterm.onScroll(() => this.#syncQuote());
         xterm.open(host);
         xterm.element?.addEventListener('mousedown', this.#onMouseDown);
+        if (xterm.element) attachTouchWheel(xterm.element);
         document.addEventListener('mouseup', this.#onMouseUp);
         this.#loadWebgl(xterm);
         xterm.onData(data => void this.#stream?.write(data));

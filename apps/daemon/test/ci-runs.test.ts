@@ -757,6 +757,205 @@ describe('CiRuns', () => {
             expect(shown(chat)).toMatchObject([{ state: 'running' }]);
         });
 
+        test('runs of one commit keep their workflows and graphs on the card they share', async () => {
+            const chat = chatWith();
+            const other = RUN_URL.replace('7', '8');
+            // One that was stored before its workflows were.
+            run = snapshot('running', { title: 'CI' });
+            await ci.follow(chat.id, RUN_URL);
+            run = snapshot('running', {
+                title: 'CI',
+                url: other,
+                runIds: [8],
+                workflows: [
+                    {
+                        id: '8',
+                        name: 'CI',
+                        state: 'running',
+                        url: other,
+                        jobIds: ['1'],
+                        graph: [
+                            {
+                                id: 'shell',
+                                name: 'shell',
+                                needs: [],
+                                jobIds: ['1'],
+                                children: [{ id: 'shell/macos', name: 'macos', needs: [], jobIds: ['1'] }],
+                            },
+                        ],
+                    },
+                ],
+            });
+            await ci.follow(chat.id, other);
+
+            const [card] = shown(chat);
+            const [first, second] = card!.jobs.map(({ id }) => id);
+
+            expect(first).not.toBe(second);
+            expect(card!.workflows).toEqual([
+                { id: '7', name: 'CI', state: 'running', url: RUN_URL, jobIds: [first!] },
+                {
+                    id: '8',
+                    name: 'CI',
+                    state: 'running',
+                    url: other,
+                    jobIds: [second!],
+                    graph: [
+                        {
+                            id: 'shell',
+                            name: 'shell',
+                            needs: [],
+                            jobIds: [second!],
+                            children: [{ id: 'shell/macos', name: 'macos', needs: [], jobIds: [second!] }],
+                        },
+                    ],
+                },
+            ]);
+        });
+
+        test('dismissing a finished card acknowledges its grouped results in that chat only', async () => {
+            const chat = chatWith();
+            const otherChat = createChat(h.store, { projectId: chat.projectId, title: 'Other chat' });
+            run = snapshot('passed');
+            await ci.follow(chat.id, RUN_URL);
+            const otherUrl = RUN_URL.replace('/7', '/8');
+            run = snapshot('passed', { title: 'Build frontend', url: otherUrl, runIds: [8] });
+            await ci.follow(chat.id, otherUrl);
+            const unrelated = RUN_URL.replace('/7', '/9');
+            run = snapshot('running', { title: 'Deploy', url: unrelated, runIds: [9], commit: 'c2' });
+            await ci.follow(chat.id, unrelated);
+
+            const cards = shown(chat);
+            const card = cards.find(row => row.state === 'passed');
+            const pending = cards.find(row => row.state === 'running');
+            expect(card?.dismissToken).toMatch(/^[0-9a-f]{64}$/);
+            expect(pending?.dismissToken).toBeUndefined();
+            const args = { ciRunId: card!.id, token: card!.dismissToken! };
+            expect(h.ok('chat.dismissCi', { chatId: otherChat.id, ...args })).toEqual({ dismissed: false });
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: true });
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: false });
+            expect(shown(chat)).toEqual([pending!]);
+            const records = listCiRuns(h.store.db, chat.id);
+            expect(records).toHaveLength(3);
+            const grouped = records.filter(record => record.snapshot?.commit === 'c1');
+            expect(grouped.every(record => record.watch.dismissed?.length === 64)).toBe(true);
+            expect(grouped.every(record => record.watch.seen === undefined)).toBe(true);
+
+            const first = grouped.find(record => record.id === card!.id)!;
+            saveCiRun(h.store.db, { ...first, snapshot: { ...first.snapshot!, attempt: 2 } });
+            const retry = shown(chat).find(row => row.id === card!.id);
+            expect(retry?.dismissToken).toMatch(/^[0-9a-f]{64}$/);
+            expect(retry?.dismissToken).not.toBe(args.token);
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: false });
+            expect(shown(chat)).toContainEqual(retry!);
+        });
+
+        test('a merged PR dismissal hides its completed workflow without ending an agent wait', async () => {
+            const chat = chatWith();
+            run = snapshot('passed');
+            await ci.follow(chat.id, RUN_URL);
+            const merged = checks('passed', {
+                closed: true,
+                merge: { at: now, commit: 'c1', branch: 'main' },
+                settling: true,
+            });
+            const record = {
+                id: 'cci_merge',
+                projectId: chat.projectId,
+                chatId: chat.id,
+                target: PR_URL,
+                snapshot: merged,
+                watch: { changedAt: now, asks: [{ chatId: chat.id, at: now }] },
+                createdAt: now,
+            };
+            saveCiRun(h.store.db, record);
+            expect(shown(chat)).toMatchObject([{ id: record.id, settling: true }]);
+            expect(shown(chat)[0]?.dismissToken).toBeUndefined();
+
+            saveCiRun(h.store.db, { ...record, snapshot: { ...merged, settling: undefined } });
+            const [card] = shown(chat);
+            expect(ci.dismiss(chat.id, card!.id, card!.dismissToken!)).toBe(true);
+            expect(shown(chat)).toEqual([]);
+            expect(waitsForCi(h.store, chat, now)).toBe(true);
+            expect(listCiRuns(h.store.db, chat.id)).toHaveLength(2);
+
+            const recorded = listCiRuns(h.store.db, chat.id).find(each => each.id === record.id)!;
+            saveCiRun(h.store.db, {
+                ...recorded,
+                snapshot: { ...recorded.snapshot!, finishedAt: now + 1, jobs: [job('another-attempt', 'passed')] },
+            });
+            expect(shown(chat)).toMatchObject([{ id: card!.id, state: 'passed' }]);
+            expect(ci.dismiss(chat.id, card!.id, card!.dismissToken!)).toBe(false);
+        });
+
+        describe('whose graph was not there when it ended', () => {
+            const workflow = { id: '7', name: 'Release', state: 'passed' as const, jobIds: ['1'] };
+            const graph = [{ id: 'build', name: 'build', needs: [], jobIds: ['1'] }];
+            const pending = () => snapshot('passed', { workflows: [workflow], graphPending: true });
+            const follows = async () => {
+                const chat = chatWith();
+                await ci.follow(chat.id, RUN_URL);
+                run = pending();
+                await pass(15_000);
+                await waitFor(() => wakes.length === 1, 'the agent is told');
+                await rests(chat);
+
+                return chat;
+            };
+
+            test('gets it from a later reading, and the agent is not woken again', async () => {
+                const chat = await follows();
+                const { changedAt } = listCiRuns(h.store.db, chat.id)[0]!.watch;
+                expect(shown(chat)[0]?.workflows).toEqual([workflow]);
+
+                run = snapshot('passed', { workflows: [{ ...workflow, graph }] });
+                await pass(15_000);
+                expect(shown(chat)[0]?.workflows).toEqual([{ ...workflow, graph }]);
+                expect(listCiRuns(h.store.db, chat.id)[0]!.watch.changedAt).toBe(changedAt);
+
+                const before = reads;
+                await pass(5 * 60_000);
+                await pass(60_000);
+                expect(reads).toBe(before);
+                expect(wakes).toHaveLength(1);
+            });
+
+            test('is read a few times more and then left alone', async () => {
+                await follows();
+                const before = reads;
+
+                for (let minute = 0; minute < 30; minute++) await pass(60_000);
+
+                expect(reads - before).toBeGreaterThan(0);
+                expect(reads - before).toBeLessThanOrEqual(3);
+                expect(wakes).toHaveLength(1);
+            });
+
+            test('stays as it ended when somebody started it again meanwhile', async () => {
+                const chat = await follows();
+                run = snapshot('running', { attempt: 2 });
+                const before = reads;
+
+                for (let minute = 0; minute < 5; minute++) await pass(60_000);
+
+                expect(reads - before).toBe(1);
+                expect(shown(chat)).toMatchObject([{ state: 'passed' }]);
+            });
+
+            test('is not read again when its definition is of no use', async () => {
+                const chat = chatWith();
+                await ci.follow(chat.id, RUN_URL);
+                run = snapshot('passed', { workflows: [workflow] });
+                await pass(15_000);
+                const before = reads;
+
+                for (let minute = 0; minute < 5; minute++) await pass(60_000);
+
+                expect(reads).toBe(before);
+                expect(shown(chat)).toHaveLength(1);
+            });
+        });
+
         test('runs of other commits have a card each', async () => {
             const chat = chatWith();
             await ci.follow(chat.id, RUN_URL);

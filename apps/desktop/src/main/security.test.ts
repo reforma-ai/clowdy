@@ -1,7 +1,19 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { PREFERRED_BROWSER_TARGET } from '../shared/browser';
-import { hasLaunchSwitches, lockNavigation, permissionAllowed, restrictPermissions, routeAppLink } from './security';
+import {
+    hasLaunchSwitches,
+    isCliDaemonLaunch,
+    lockNavigation,
+    permissionAllowed,
+    restrictPermissions,
+    routeAppLink,
+    windowOptions,
+} from './security';
+
+test('keeps the desktop window at or above the 768px desktop shell minimum', () => {
+    expect(windowOptions('/preload.cjs', 'darwin')).toMatchObject({ minWidth: 768, minHeight: 600 });
+});
 
 test.each([
     ['_blank', true, false],
@@ -31,6 +43,16 @@ describe('hasLaunchSwitches', () => {
     test('lets the Windows installer restart the app after an update', () => {
         expect(hasLaunchSwitches(['--updated'], 'win32')).toBe(false);
         expect(hasLaunchSwitches(['--updated', '--inspect'], 'win32')).toBe(true);
+    });
+
+    test('only permits an exact standalone request for a windowless start', () => {
+        const flag = '--start-cli-daemon';
+        expect(isCliDaemonLaunch([flag], 'darwin')).toBe(true);
+        expect(isCliDaemonLaunch([flag], 'win32')).toBe(true);
+        expect(isCliDaemonLaunch([flag], 'linux')).toBe(false);
+        expect(isCliDaemonLaunch([flag, '--remote-debugging-port=9222'], 'darwin')).toBe(false);
+        expect(isCliDaemonLaunch([flag, '/user-data-dir=x'], 'win32')).toBe(false);
+        expect(hasLaunchSwitches([flag], 'win32')).toBe(true);
     });
 });
 

@@ -4,7 +4,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { MENTION_TRIGGER, SKILL_TRIGGER } from './composerMentions';
-import { chatItems, docItems, FILES_SHOWN, fileItems, skillItems, taskItems } from './mentionItems';
+import { chatItems, FILES_SHOWN, fileItems, skillItems, taskItems } from './mentionItems';
 
 import type { RichInputTrigger, RichInputTriggerItem } from '@clowdy/components/RichInput';
 import type { SkillEntry } from '@clowdy/protocol';
@@ -13,8 +13,8 @@ import type { SkillEntry } from '@clowdy/protocol';
 const orNothing = <T>(promise: Promise<T[]>): Promise<T[]> => promise.catch(() => []);
 
 /**
- * The two pick lists of the message box. `@` offers the project's tasks, chats, documents and files, `/` its skills. Both
- * open above the whole box, as wide as it is, and are searched as the person types. The documents and files are those of the box's `place`, the ones the Files and Docs tabs show
+ * The two pick lists of the message box. `@` offers the project's tasks, chats and files, `/` its skills. Both
+ * open above the whole box, as wide as it is, and are searched as the person types. The files are those of the box's `place`, the ones the Files tab shows
  * for it: the worktree's for a chat that works in one (and none while the worktree is not made yet: it has no files), the folder's own checkout's otherwise. A path that is picked
  * is the one the agent reads from its working directory: relative for the place's own folder, absolute for another folder of the project.
  */
@@ -64,20 +64,13 @@ export function useMentionTriggers(
         const mention: RichInputTrigger = {
             char: MENTION_TRIGGER,
             position: 'any',
-            accessibilityLabel: 'Mention a task, chat, document or file',
+            accessibilityLabel: 'Mention a task, chat or file',
             ...menu,
             onSearch: async (query): Promise<RichInputTriggerItem[]> => {
                 const { folders } = project.project;
-                // A worktree that is not made yet has no files and no documents to list, and the folder's own checkout is not what the chat works in.
-                const [, docs, files] = await Promise.all([
+                // A worktree that is not made yet has no files to list, and the folder's own checkout is not what the chat works in.
+                const [, files] = await Promise.all([
                     project.source?.ensureLoaded().catch(() => undefined),
-                    ready
-                        ? orNothing(
-                              transport
-                                  .getDocsTree(projectId, workspaceId)
-                                  .then(tree => docItems(tree, folders, query, folderId))
-                          )
-                        : Promise.resolve([]),
                     ready
                         ? orNothing(
                               transport
@@ -90,7 +83,6 @@ export function useMentionTriggers(
                 return [
                     ...taskItems(project.taskList, query, project.statuses),
                     ...chatItems(project.chatList, query, currentChatId, project.runs),
-                    ...docs,
                     ...files,
                 ];
             },

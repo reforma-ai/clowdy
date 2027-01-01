@@ -11,6 +11,7 @@ import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { FilesService } from '../files/service';
+import type { FilePreviewServer } from '../fs/previewServer';
 import type { FsService } from '../fs/service';
 import type { AgentGit } from '../git/agentGit';
 import type { GitBranchMerge } from '../git/branchMerge';
@@ -104,6 +105,7 @@ export interface Services {
     files: FilesService;
     /** The files of a project's folders for the file manager. */
     fs: FsService;
+    filePreview: FilePreviewServer;
     attachments: AttachmentsService;
     mcp: McpService;
     skills: SkillsService;

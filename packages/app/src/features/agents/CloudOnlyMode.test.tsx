@@ -242,7 +242,7 @@ describe('cloudOnly workspace UI', () => {
         });
 
         expect(container.textContent).toContain(m.desktop_first_device_title());
-        expect(container.textContent).toContain('Settings → Cloud & Devices → This device');
+        expect(container.textContent).toContain('Settings → Devices → This device');
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_new_chat()}"]`)).toBeNull();
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
 
@@ -308,7 +308,7 @@ describe('cloudOnly workspace UI', () => {
         const sidebarText = container.textContent ?? '';
         expect(sidebarText).toContain('Appearance');
         expect(sidebarText).toContain('Spaces');
-        expect(sidebarText).toContain('Cloud & Devices');
+        expect(sidebarText).toContain('Devices');
         expect(sidebarText).not.toContain('Dictation');
         expect(sidebarText).not.toContain('Security');
 

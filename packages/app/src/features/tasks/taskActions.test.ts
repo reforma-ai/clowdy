@@ -595,13 +595,13 @@ describe('Open the linked chat', () => {
 });
 
 describe('Open the latest document', () => {
-    /** The paths open in the tabs of the main folder's file manager, which the Files and Docs tabs share. */
-    const tabsOfFolder = (kind: 'files' | 'docs' = 'docs') =>
+    /** The paths open in the tabs of the main folder's file manager. */
+    const tabsOfFolder = () =>
         filesStoreOf(root)
-            .managerOf(FIXTURE_PROJECT_ID, { folder: project().project.folders[0] }, kind)
+            .managerOf(FIXTURE_PROJECT_ID, { folder: project().project.folders[0] })
             .tabs.documents.map(document => document.path);
 
-    it('opens the newest document the daemon lists for the task, on the Docs tab', async () => {
+    it('opens the newest document the daemon lists for the task, on the Files tab', async () => {
         await mount();
         artifactsOf['t-23'] = [docArtifact('old', 'notes/old.md', 1), docArtifact('new', 'decisions/pricing.md', 9)];
         goTo('t-23');
@@ -609,7 +609,7 @@ describe('Open the latest document', () => {
         press('d');
         await settle();
 
-        expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'docs']);
+        expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'files']);
         expect(tabsOfFolder()).toEqual(['.clowdy/docs/decisions/pricing.md']);
         expect(notices).toEqual([]);
     });

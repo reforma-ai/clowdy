@@ -32,6 +32,7 @@ export const CiRuns = observer(function CiRuns({
     const stream = useChatStream(chat);
     const liveUserMessages = stream?.liveUserMessageCount ?? 0;
     const queueKey = (chat.queue ?? []).map(entry => entry.id).join('\0');
+    const [graphOf, setGraphOf] = useState<string>();
     const [collapseSignal, setCollapseSignal] = useState(0);
     const tracker = useRef<{
         chatId: ChatId;
@@ -89,17 +90,20 @@ export const CiRuns = observer(function CiRuns({
     const rerun = (ci: ChatCiRun) => rerunCi(() => transport.rerunChatCi(project.id, chat.id, ci.id));
 
     // Under an agent at work the card would hang below the live activity, and a fix would only wait for its turn.
-    if (runs.length === 0 || (run && isBusyRunStatus(run.status))) return null;
+    const isAway = run !== undefined && isBusyRunStatus(run.status);
+    // A graph that is open in its window stays there, while its card waits out of sight.
+    if (runs.length === 0 || (isAway && !runs.some(ci => ci.id === graphOf))) return null;
 
     return (
         // Keep the CI card clear of the composer banners' adjacent-banner layout.
-        <div>
+        <div hidden={isAway}>
             <ComposerBanner bannerBlock="ci" className={styles.card}>
                 {runs.map(ci => (
                     <CiRunRow
                         key={ci.id}
                         run={ci}
                         collapseSignal={collapseSignal}
+                        onGraphOpenChange={(id, isOpen) => setGraphOf(isOpen ? id : undefined)}
                         onFix={writable && ci.state === 'failed' ? () => fix(ci) : undefined}
                         onRerun={writable && ci.canRerun ? () => rerun(ci) : undefined}
                     />

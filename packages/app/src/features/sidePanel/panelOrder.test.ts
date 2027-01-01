@@ -19,13 +19,12 @@ afterEach(() => panelOrder.reset());
 
 describe('panel order', () => {
     it('uses rail order by default and repairs old, incomplete and duplicate entries', () => {
-        expect(new PanelOrder().order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks', 'browser']);
-        expect(new PanelOrder(memory('["tasks","tasks","files"]')).order).toEqual([
+        expect(new PanelOrder().order).toEqual(['info', 'files', 'changes', 'terminal', 'tasks', 'browser']);
+        expect(new PanelOrder(memory('["tasks","tasks","files","docs"]')).order).toEqual([
             'info',
             'tasks',
             'files',
             'changes',
-            'docs',
             'terminal',
             'browser',
         ]);
@@ -33,7 +32,6 @@ describe('panel order', () => {
             'info',
             'files',
             'changes',
-            'docs',
             'terminal',
             'tasks',
             'browser',
@@ -42,16 +40,16 @@ describe('panel order', () => {
     it('persists the order and resets it', () => {
         const storage = memory();
         const order = new PanelOrder(storage);
-        order.setOrder(['tasks', 'files', 'changes', 'docs', 'terminal']);
+        order.setOrder(['tasks', 'files', 'changes', 'terminal']);
         expect(new PanelOrder(storage).order).toEqual(order.order);
         order.reset();
         expect(new PanelOrder(storage).order[0]).toBe('info');
     });
     it('uses the current position for both commands and the shortcuts page on each platform', () => {
-        panelOrder.setOrder(['tasks', 'files', 'info', 'changes', 'terminal', 'docs']);
+        panelOrder.setOrder(['tasks', 'files', 'info', 'changes', 'terminal']);
         expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
         expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'darwin')).toEqual([['meta', '1']]);
-        expect(commandPresses({ keys: sidePanelTabKeys('docs') }, 'win32')).toEqual([['ctrl', '5']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '4']]);
         const task = shortcutEntries('darwin').find(entry => entry.command.id === 'sidePanel.tab.tasks')!;
         expect(task.sequences).toEqual([[['meta', '1']]]);
     });
@@ -59,23 +57,15 @@ describe('panel order', () => {
         const storage = memory();
         const order = new PanelOrder(storage);
         order.setHidden(['browser']);
-        expect(order.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
-        order.setOrder(['info', 'tasks', 'files', 'changes', 'docs', 'terminal']);
+        expect(order.order).toEqual(['info', 'files', 'changes', 'terminal', 'tasks']);
+        order.setOrder(['info', 'tasks', 'files', 'changes', 'terminal']);
         // The saved order still has the tab, after the one it followed (Tasks).
-        expect(new PanelOrder(storage).order).toEqual([
-            'info',
-            'tasks',
-            'browser',
-            'files',
-            'changes',
-            'docs',
-            'terminal',
-        ]);
+        expect(new PanelOrder(storage).order).toEqual(['info', 'tasks', 'browser', 'files', 'changes', 'terminal']);
         order.setHidden([]);
-        expect(order.order).toEqual(['info', 'tasks', 'browser', 'files', 'changes', 'docs', 'terminal']);
+        expect(order.order).toEqual(['info', 'tasks', 'browser', 'files', 'changes', 'terminal']);
         order.setHidden(['browser']);
         order.reset();
         order.setHidden([]);
-        expect(order.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks', 'browser']);
+        expect(order.order).toEqual(['info', 'files', 'changes', 'terminal', 'tasks', 'browser']);
     });
 });

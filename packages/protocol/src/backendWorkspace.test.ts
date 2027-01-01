@@ -30,6 +30,22 @@ import { commandSchema } from './commands';
 import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
 
 describe('workspace route boundary', () => {
+    test('admits file previews for members with a confined place path', () => {
+        const route = '/v1/projects/prj_1/fs/preview';
+        const classified = classifyBackendWorkspaceRoute('POST', route, 'http');
+        expect(classified?.operation).toBe('fs-preview');
+        expect(classified?.ownerOnly).not.toBe(true);
+        const body = { folderId: 'fld_1', workspaceId: 'wsp_1', path: 'pages/layout.html' };
+        expect(parseBackendWorkspaceBody('fs-preview', JSON.stringify(body))).toBe(JSON.stringify(body));
+        for (const path of ['', '.', '..', '../secret', '/tmp/secret', 'a/../b', 'a\\b', 'a\0b', '~/file', 'C:/file']) {
+            expect(parseBackendWorkspaceBody('fs-preview', JSON.stringify({ ...body, path })), path).toBeNull();
+        }
+        expect(parseBackendWorkspaceBody('fs-preview', JSON.stringify({ path: 'index.html' }))).toBeNull();
+        expect(parseBackendWorkspaceBody('fs-preview', JSON.stringify({ ...body, extra: true }))).toBeNull();
+        expect(classifyBackendWorkspaceRoute('GET', route, 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
+    });
+
     test('admits hosted Browser streaming only for an explicit supported version and session', () => {
         const path = '/v1/projects/prj_1/browser-preview/stream';
         const session = 'sessionId=a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
@@ -691,7 +707,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(10);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(11);
+        expect(workspaceCommandRevision({ type: 'chat.dismissCi', ...chat })).toBe(11);
         expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);

@@ -24,8 +24,8 @@ let store: RootStore;
 
 const project = () => store.selectedProject!;
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
-const docsOf = async (place: Place) =>
-    (await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place, 'docs')).tabs.documents.map(
+const filesOf = async (place: Place) =>
+    (await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place)).tabs.documents.map(
         document => document.path
     );
 const worktree = (): Place => ({
@@ -47,13 +47,13 @@ afterEach(() => {
     localStorage.clear();
 });
 
-describe('opening a document on the Docs tab', () => {
+describe('opening a document on the Files tab', () => {
     it("opens it in the folder's own checkout when no chat is open", async () => {
         expect(await openDocument(store, project(), 'decisions/pricing.md')).toBe(true);
 
-        expect(await docsOf({ folder: FOLDER })).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(await docsOf(worktree())).toEqual([]);
-        expect(ui().sidePanelTab).toBe('docs');
+        expect(await filesOf({ folder: FOLDER })).toEqual(['.clowdy/docs/decisions/pricing.md']);
+        expect(await filesOf(worktree())).toEqual([]);
+        expect(ui().sidePanelTab).toBe('files');
     });
 
     it('opens it in the worktree of the open chat, since that is the place the tab shows', async () => {
@@ -61,8 +61,8 @@ describe('opening a document on the Docs tab', () => {
 
         expect(await openDocument(store, project(), 'decisions/pricing.md')).toBe(true);
 
-        expect(await docsOf(worktree())).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(await docsOf({ folder: FOLDER })).toEqual([]);
+        expect(await filesOf(worktree())).toEqual(['.clowdy/docs/decisions/pricing.md']);
+        expect(await filesOf({ folder: FOLDER })).toEqual([]);
     });
 
     it("says the document is not on the disk, and opens nothing, while the chat's worktree is not made yet", async () => {

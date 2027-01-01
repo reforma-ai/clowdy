@@ -4,23 +4,28 @@ import { Text } from '@clowdy/components/Text';
 import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { draftOf, messageOf, useDraftRevision } from './composerDrafts';
-import { draftImageGallery, useDraftFiles } from './composerFiles';
+import { draftImageGallery, useDraftFiles, useDraftFilesRevision } from './composerFiles';
 import { useReplyQuote } from './composerQuotes';
+import { listExistingDraftKeys } from './existingChatJournal';
 import { questionAnswerKey, questionNoteKey } from './useOwnAnswer';
 
-/** Keep an untransferred answer visible when the message box already has a draft. */
+/** Keep an untransferred answer or note visible when the message box already has a draft. */
 export function CancelledAnswerDraft({
     chatId,
     questionId,
+    draftKey,
     note = false,
+    label,
     restore,
 }: {
     chatId: string;
     questionId: string;
+    draftKey?: string;
     note?: boolean;
+    label?: string;
     restore: (key: string) => void;
 }) {
-    const key = note ? questionNoteKey(chatId, questionId) : questionAnswerKey(chatId, questionId);
+    const key = draftKey ?? (note ? questionNoteKey(chatId, questionId) : questionAnswerKey(chatId, questionId));
     useDraftRevision();
     const files = useDraftFiles(key);
     const gallery = draftImageGallery(files);
@@ -34,9 +39,10 @@ export function CancelledAnswerDraft({
     return (
         <div>
             <Text variant="sm" color="secondary">
-                {note
-                    ? localizedMessages.desktop_conversation_additional_note()
-                    : localizedMessages.desktop_answer_draft_unsent()}
+                {label ??
+                    (note
+                        ? localizedMessages.desktop_conversation_additional_note()
+                        : localizedMessages.desktop_answer_draft_unsent())}
             </Text>
             {text && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>}
             {files.length > 0 && (
@@ -67,5 +73,42 @@ export function CancelledAnswerDraft({
                 {localizedMessages.desktop_answer_draft_use()}
             </Button>
         </div>
+    );
+}
+
+/** Lists every unsent answer, per-question note, and round note kept for a cancelled question card. */
+export function CancelledQuestionDrafts({
+    chatId,
+    questionId,
+    restore,
+}: {
+    chatId: string;
+    questionId: string;
+    restore: (key: string) => void;
+}) {
+    useDraftRevision();
+    useDraftFilesRevision();
+    const base = questionAnswerKey(chatId, questionId);
+    const roundNoteKey = questionNoteKey(chatId, questionId);
+    const keys = listExistingDraftKeys(base).filter(key => key === base || key.startsWith(`${base}:`));
+
+    return (
+        <>
+            {keys.map(key => {
+                const isRoundNote = key === roundNoteKey;
+                const isSubNote = !isRoundNote && key.endsWith(':');
+                return (
+                    <CancelledAnswerDraft
+                        key={key}
+                        chatId={chatId}
+                        questionId={questionId}
+                        draftKey={key}
+                        note={isRoundNote}
+                        label={isSubNote ? localizedMessages.desktop_question_note_label() : undefined}
+                        restore={restore}
+                    />
+                );
+            })}
+        </>
     );
 }

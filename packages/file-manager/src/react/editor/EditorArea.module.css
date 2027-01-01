@@ -44,6 +44,16 @@
     border: none;
 }
 
+/* A page with no background of its own stays readable on a white canvas, while dark-aware pages follow the app's color scheme. */
+.htmlPreview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    background-color: white;
+}
+
 /* The icon of the empty editor, in the caption's color so the two read as one block. */
 .emptyIcon {
     margin-bottom: var(--spacing-12);

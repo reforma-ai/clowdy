@@ -19,13 +19,13 @@ describe('settingsSearchIndex', () => {
     it('finds settings across pages with parent page subtitles and ranks label matches first', () => {
         const sleepResults = searchSettings('sleep', [
             ...SAMPLE_PAGES,
-            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+            { id: 'machines', label: 'Devices', group: 'Workspace' },
         ]);
 
         expect(sleepResults[0]).toMatchObject({
             id: 'machines.sleep-mode',
             label: 'Sleep mode',
-            subtitle: 'Cloud & Devices',
+            subtitle: 'Devices',
             pageId: 'machines',
             targetId: 'machines.sleep-mode',
         });
@@ -80,7 +80,7 @@ describe('settingsSearchIndex', () => {
     it('filters conditional rows by context and indexes account sessions stack and delegation limits', () => {
         const allPages: readonly SettingsSearchPageMeta[] = [
             ...SAMPLE_PAGES,
-            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+            { id: 'machines', label: 'Devices', group: 'Workspace' },
             { id: 'account', label: 'Account', group: 'Cloud' },
             { id: 'delegation', label: 'Delegation', group: 'Agents' },
             { id: 'memory', label: 'Memory', group: 'Agents' },
@@ -122,7 +122,7 @@ describe('settingsSearchIndex', () => {
     it('finds Agent mode by its label and indexes options inside selects', () => {
         const allPages: readonly SettingsSearchPageMeta[] = [
             ...SAMPLE_PAGES,
-            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+            { id: 'machines', label: 'Devices', group: 'Workspace' },
         ];
 
         const agentMode = searchSettings('Agent mode', allPages);
@@ -147,7 +147,7 @@ describe('settingsSearchIndex', () => {
         expect(sleepOption[0]).toMatchObject({
             id: 'machines.sleep-mode',
             label: 'Sleep mode',
-            subtitle: 'Cloud & Devices: Always keep awake',
+            subtitle: 'Devices: Always keep awake',
         });
 
         const dynamic = buildDynamicSettingsEntries({

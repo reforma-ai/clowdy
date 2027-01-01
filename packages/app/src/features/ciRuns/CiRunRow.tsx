@@ -2,7 +2,15 @@ import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clow
 import { useEffect, useRef, useState } from 'react';
 
 import { ComposerBannerHeader } from '../chats/ComposerBanner';
-import { CiLinkButton, CiRunDetails, CiRunSummary, CiRunTitle, ciRunSummary, JobSegments } from './CiRunDetails';
+import {
+    CiLinkButton,
+    CiRunDetails,
+    CiRunSummary,
+    CiRunTitle,
+    ciRunSummary,
+    hasWorkflowSegments,
+    JobSegments,
+} from './CiRunDetails';
 import styles from './CiRuns.module.css';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 
@@ -15,18 +23,21 @@ import type { ChatCiRun } from '@clowdy/protocol';
 export function CiRunRow({
     run,
     collapseSignal = 0,
+    onGraphOpenChange,
     onFix,
     onRerun,
 }: {
     run: ChatCiRun;
     /** Bumped when the user sends a new message so an expanded card folds back out of the way. */
     collapseSignal?: number;
+    onGraphOpenChange?: (id: string, open: boolean) => void;
     onFix?: () => Promise<unknown>;
     onRerun?: () => Promise<unknown>;
 }) {
     const isPullRequest = run.kind === 'checks';
-    const showSegments = run.jobs.length > 1;
+    const showSegments = run.jobs.length > 1 || hasWorkflowSegments(run);
     const [view, setView] = useState(() => cardViewOf(run.id));
+    const [isGraphOpen, setIsGraphOpen] = useState(false);
     const lastCollapse = useRef(collapseSignal);
     const change = (next: Partial<typeof view>) => {
         const changed = { ...view, ...next };
@@ -36,7 +47,8 @@ export function CiRunRow({
     };
 
     useEffect(() => {
-        if (collapseSignal === lastCollapse.current) return;
+        // The graph goes away with the card, so the card folds once the person has closed it.
+        if (collapseSignal === lastCollapse.current || isGraphOpen) return;
         lastCollapse.current = collapseSignal;
         setView(current => {
             if (!current.open) return current;
@@ -44,7 +56,7 @@ export function CiRunRow({
             rememberCardView(run.id, closed);
             return closed;
         });
-    }, [collapseSignal, run.id]);
+    }, [collapseSignal, run.id, isGraphOpen]);
 
     const open = view.open ?? false;
 
@@ -80,6 +92,10 @@ export function CiRunRow({
                                 showBars={false}
                                 openJobs={view.jobs}
                                 onOpenJobsChange={jobs => change({ jobs })}
+                                onGraphOpenChange={isOpen => {
+                                    setIsGraphOpen(isOpen);
+                                    onGraphOpenChange?.(run.id, isOpen);
+                                }}
                                 onFix={onFix}
                                 onRerun={onRerun}
                             />

@@ -54,7 +54,7 @@ try {
                         const minutes = Math.max(1, Math.ceil((result.expiresAt - Date.now()) / 60_000));
                         console.log(`\nPairing code: ${result.code}`);
                         console.log(`Expires in ${minutes} minute${minutes === 1 ? '' : 's'}`);
-                        console.log('\nEnter this code in Clowdy -> Settings -> Cloud & Devices -> Connect device');
+                        console.log('\nEnter this code in Clowdy -> Settings -> Devices -> Connect device');
                     } else {
                         console.log(
                             `\nTo confirm the first client, run clowdy-server machine client-trust ${result.backendId}`

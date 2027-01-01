@@ -155,6 +155,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     },
     'chat.setModel': { type: 'chat.setModel', chatId: 'cht_1', model: 'sonnet' },
     'chat.compact': { type: 'chat.compact', chatId: 'cht_1' },
+    'chat.dismissCi': { type: 'chat.dismissCi', chatId: 'cht_1', ciRunId: 'cci_1', token: '1'.repeat(64) },
     'chat.retrySetup': { type: 'chat.retrySetup', chatId: 'cht_1', skipFailed: true },
     'chat.setArchived': {
         type: 'chat.setArchived',
@@ -358,6 +359,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getProjectFiles: t => t.getProjectFiles('prj_1', 'app', 20),
     resolvePath: t => t.resolvePath('prj_1', PLACE, 'src/app.ts'),
     getImageAtPath: t => t.getImageAtPath('prj_1', PLACE, 'src/logo.png'),
+    createFilePreview: t => t.createFilePreview('prj_1', PLACE, 'layout.html'),
     getFileAtPath: t => t.getFileAtPath('prj_1', PLACE, '/tmp/report.pdf'),
     uploadAttachment: t => t.uploadAttachment('prj_1', new File(['hi'], 'hi.txt', { type: 'text/plain' })),
     getAttachment: t => t.getAttachment('prj_1', 'att_1'),
@@ -682,5 +684,26 @@ describe('HttpTransport <-> relay policy parity', () => {
                 'websocket'
             )?.operation
         ).toBe('fs-watch-socket');
+    });
+});
+
+describe('file preview capability negotiation', () => {
+    it('advertises direct daemon support and respects remote operation advertisements', () => {
+        for (const [options, expected] of [
+            [{ isLocal: true }, true],
+            [{ isLocal: false }, true],
+            [{ backendTunnel: true }, false],
+            [{ backendTunnel: true, workspaceOperations: ['fs-preview'] }, true],
+            [{ isLocal: true, workspaceOperations: [] }, false],
+            [{ isLocal: false, workspaceOperations: ['fs-read'] }, false],
+        ] as const) {
+            const transport = new TestHttpTransport({ url: 'http://127.0.0.1:4310', token: 'test', ...options });
+            expect(transport.capabilities.filePreview).toBe(expected);
+            transport.setAddress({ url: 'http://127.0.0.1:4311', token: 'test', workspaceOperations: ['fs-preview'] });
+            expect(transport.capabilities.filePreview).toBe(true);
+            transport.setAddress({ url: 'http://127.0.0.1:4311', token: 'test', workspaceOperations: [] });
+            expect(transport.capabilities.filePreview).toBe(false);
+            transport.close();
+        }
     });
 });

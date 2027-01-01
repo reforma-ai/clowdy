@@ -119,6 +119,7 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 
 export interface IpcActions {
     computerAccess?: Pick<import('./computer/nativeComputer').NativeComputer, 'settings' | 'update'>;
+    cliInstaller?: NonNullable<DesktopBridge['cliInstaller']>;
     localeChanged?: (snapshot: LocaleSnapshot) => void;
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
@@ -163,6 +164,7 @@ export function registerIpc(
     trustedOrigin: string,
     {
         computerAccess,
+        cliInstaller,
         localeChanged,
         setThemeSource,
         getDaemon,
@@ -186,6 +188,18 @@ export function registerIpc(
         mcpOAuth,
     }: IpcActions
 ): void {
+    ipcMain.on(IPC_CHANNELS.cliInstallAvailable, event => {
+        event.returnValue = isTrustedSender(event, trustedOrigin) && Boolean(cliInstaller);
+    });
+    ipcMain.handle(IPC_CHANNELS.cliInstalled, event => {
+        assertTrustedSender(event, trustedOrigin);
+        return cliInstaller?.installed();
+    });
+    ipcMain.handle(IPC_CHANNELS.installCli, event => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!cliInstaller) throw new Error('CLI installation is unavailable');
+        return cliInstaller.install();
+    });
     ipcMain.handle(IPC_CHANNELS.getLocale, event => {
         assertTrustedSender(event, trustedOrigin);
         return localeSnapshot();
@@ -681,6 +695,12 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         assertTrustedSender(event, trustedOrigin);
 
         return remote.connect(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.ensureDaemon, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.ensureDaemon(id);
     });
 
     ipcMain.handle(REMOTE_CHANNELS.disconnect, (event, id: unknown) => {

@@ -556,8 +556,8 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
                                             label:
                                                 source.authIssue === 'signed_out'
                                                     ? m.desktop_connections_sign_in()
-                                                    : m.desktop_machines(),
-                                            onPress: () => root.ui.openSettings('machines'),
+                                                    : 'Account',
+                                            onPress: () => root.ui.openSettings('account'),
                                         }
                                       : undefined
                             }

@@ -21,6 +21,8 @@ import {
     folderNames,
     followedPreset,
     isBusyRunStatus,
+    isCiFinished,
+    isSafeRelativePath,
     isTerminalRunStatus,
     isValidComposerDraftKey,
     latestBranchPullRequest,
@@ -531,6 +533,7 @@ export class FixtureTransport implements Transport {
     #chatOutputs: ChatOutput[];
     #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    readonly #ciDismissTokens = new WeakMap<ChatCiRun, string>();
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
@@ -2509,7 +2512,18 @@ export class FixtureTransport implements Transport {
         const runs = this.#ciRuns.filter(
             run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
         );
-        return { runs: structuredClone(runs) };
+        return {
+            runs: structuredClone(
+                runs.map(run => {
+                    if (run.settling || !isCiFinished(run.state)) return run;
+                    const token =
+                        this.#ciDismissTokens.get(run) ??
+                        `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '');
+                    this.#ciDismissTokens.set(run, token);
+                    return { ...run, dismissToken: token };
+                })
+            ),
+        };
     }
 
     async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
@@ -3280,13 +3294,22 @@ export class FixtureTransport implements Transport {
 
         const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
 
-        // Like the daemon: every folder's files (the worktree's in place of its folder's), the folder's name counting as part of the path when there are several.
+        // Like the daemon: every folder's files (the worktree's in place of its folder's), including visible doc dot-folders, the folder's name counting as part of the path when there are several.
         const names = folderNames(project.folders);
         const several = project.folders.length > 1;
         const found = project.folders.flatMap((folder, index) => {
             const root = this.#rootOf(folder, workspace);
+            const docs = Object.keys(this.#data.docs[root] ?? this.#data.docs[folder.path] ?? {}).map(
+                path => `.clowdy/docs/${path}`
+            );
+            const briefback = Object.keys(this.#data.briefback[root] ?? this.#data.briefback[folder.path] ?? {}).map(
+                path => `.briefback/${path}`
+            );
+            const paths = [
+                ...new Set([...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []), ...briefback, ...docs]),
+            ];
 
-            return (this.#data.files[root] ?? this.#data.files[folder.path] ?? []).map(path => ({
+            return paths.map(path => ({
                 folderId: folder.id,
                 path,
                 searched: several ? `${names[index]}/${path}` : path,
@@ -3351,6 +3374,14 @@ export class FixtureTransport implements Transport {
             signal
         );
         return file.kind === 'binary' ? file.blob : new Blob([file.text], { type: 'application/octet-stream' });
+    }
+
+    async createFilePreview(projectId: ProjectId, place: PlaceRef, path: string): Promise<{ url: string }> {
+        if (!isSafeRelativePath(path) || path.includes('\\') || path.includes(':') || /^~(?:\/|$)/.test(path))
+            throw new TransportError('The preview path must be relative to the folder', 400);
+        await this.getFileAtPath(projectId, place, path);
+        const encoded = path.split('/').map(encodeURIComponent).join('/');
+        return { url: `http://127.0.0.1:41999/p/fixture/${encoded}` };
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
@@ -5275,6 +5306,28 @@ export class FixtureTransport implements Transport {
 
                 return ok({ chat: structuredClone(chat) });
             }
+            case 'chat.dismissCi': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                const rootId = this.#rootChatId(chat.projectId, chat.id);
+                const run = this.#ciRuns.find(
+                    each =>
+                        each.id === command.ciRunId &&
+                        each.chatId === rootId &&
+                        (chat.id === rootId || each.sourceChatId === chat.id)
+                );
+                if (
+                    !run ||
+                    run.settling ||
+                    !isCiFinished(run.state) ||
+                    this.#ciDismissTokens.get(run) !== command.token
+                )
+                    return ok({ dismissed: false });
+
+                this.#ciRuns = this.#ciRuns.filter(each => each !== run);
+                this.#emit(chat.projectId, { type: 'chat.ci.changed', chatId: rootId });
+                return ok({ dismissed: true });
+            }
             case 'chat.compact': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
 
@@ -6301,6 +6354,7 @@ export class FixtureTransport implements Transport {
                     if (body.attachments) body.attachments = body.attachments.map(copyFile);
                     for (const answer of Object.values(body.answers ?? {})) {
                         if (answer.attachments) answer.attachments = answer.attachments.map(copyFile);
+                        if (answer.note?.attachments) answer.note.attachments = answer.note.attachments.map(copyFile);
                     }
                     if (body.note?.attachments) body.note.attachments = body.note.attachments.map(copyFile);
                 } else if (body.kind === 'tool' && body.state === 'running') {
@@ -6376,7 +6430,11 @@ export class FixtureTransport implements Transport {
             dropped.flatMap(({ body }) => {
                 if (body.kind === 'user') return (body.attachments ?? []).map(file => file.id);
                 if (body.kind === 'question')
-                    return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+                    return [
+                        ...(body.attachments ?? []),
+                        ...Object.values(body.answers ?? {}).flatMap(answer => answer.note?.attachments ?? []),
+                        ...(body.note?.attachments ?? []),
+                    ].map(file => file.id);
                 return [];
             })
         );
@@ -7002,7 +7060,7 @@ export class FixtureTransport implements Transport {
         input: {
             answer?: string;
             attachmentIds: string[];
-            answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+            answers?: Record<string, { answer: string; attachmentIds?: string[]; note?: QuestionNoteInput }>;
             note?: QuestionNoteInput;
         }
     ): Outcome {
@@ -7018,7 +7076,10 @@ export class FixtureTransport implements Transport {
         const claimedFiles = new Set<StoredFile>();
         const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
             const files: StoredFile[] = [];
-            for (const id of new Set(ids)) {
+            const seenInCall = new Set<string>();
+            for (const id of ids) {
+                if (seenInCall.has(id)) return fail('invalid', 'A file is listed more than once');
+                seenInCall.add(id);
                 const stored = this.#files.get(id);
                 if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
                 if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
@@ -7032,7 +7093,12 @@ export class FixtureTransport implements Transport {
 
         let answer = '';
         let attachments: Attachment[] = [];
-        let storedAnswers: Record<string, { answer: string; attachments?: Attachment[] }> | undefined;
+        let storedAnswers:
+            | Record<
+                  string,
+                  { answer: string; attachments?: Attachment[]; note?: { text: string; attachments?: Attachment[] } }
+              >
+            | undefined;
 
         if (input.answers) {
             const questions = item.body.questions;
@@ -7055,7 +7121,21 @@ export class FixtureTransport implements Transport {
                 const claimed = claimFiles(ids);
                 if (!Array.isArray(claimed)) return claimed;
                 allFiles.push(...claimed);
-                storedAnswers[q.id] = { answer: words, ...(claimed.length > 0 && { attachments: claimed }) };
+
+                const entryNoteText = entry.note?.text.trim() ?? '';
+                const entryNoteIds = entry.note?.attachmentIds ?? [];
+                const entryNoteFiles = claimFiles(entryNoteIds);
+                if (!Array.isArray(entryNoteFiles)) return entryNoteFiles;
+                const entryNote =
+                    entryNoteText || entryNoteFiles.length > 0
+                        ? { text: entryNoteText, ...(entryNoteFiles.length > 0 && { attachments: entryNoteFiles }) }
+                        : undefined;
+
+                storedAnswers[q.id] = {
+                    answer: words,
+                    ...(claimed.length > 0 && { attachments: claimed }),
+                    ...(entryNote && { note: entryNote }),
+                };
             }
 
             attachments = allFiles;

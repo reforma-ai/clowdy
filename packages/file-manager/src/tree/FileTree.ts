@@ -15,6 +15,8 @@ export interface FileTreeFilters {
     exclude?: readonly string[];
     /** Shown only while `showHidden` is on, e.g. dotfiles. */
     hidden?: readonly string[];
+    /** Exact paths exempt from `hidden` globs (their own nested hidden descendants still follow `hidden`). */
+    visible?: readonly string[];
 }
 
 type Visibility = 'shown' | 'hidden' | 'excluded';
@@ -102,6 +104,7 @@ export class FileTree {
     readonly #provider: FileSystemProvider;
     readonly #exclude: Minimatch[];
     readonly #hidden: Minimatch[];
+    readonly #visible: ReadonlySet<string>;
     /** How each path matches the globs by itself; its folders are checked on their own. */
     readonly #visibility = new Map<string, Visibility>();
     /** Changes seen while a listing is in flight, replayed on top of it. */
@@ -172,10 +175,11 @@ export class FileTree {
         { keepAlive: true }
     );
 
-    constructor(provider: FileSystemProvider, { exclude = [], hidden = [] }: FileTreeFilters = {}) {
+    constructor(provider: FileSystemProvider, { exclude = [], hidden = [], visible = [] }: FileTreeFilters = {}) {
         this.#provider = provider;
         this.#exclude = exclude.map(glob => new Minimatch(glob, { dot: true }));
         this.#hidden = hidden.map(glob => new Minimatch(glob, { dot: true }));
+        this.#visible = new Set(visible.map(normalizePath).filter(Boolean));
     }
 
     get(path: string): FileEntry | undefined {
@@ -606,9 +610,11 @@ export class FileTree {
         if (visibility === undefined) {
             visibility = this.#exclude.some(glob => glob.match(path))
                 ? 'excluded'
-                : this.#hidden.some(glob => glob.match(path))
-                  ? 'hidden'
-                  : 'shown';
+                : this.#visible.has(path)
+                  ? 'shown'
+                  : this.#hidden.some(glob => glob.match(path))
+                    ? 'hidden'
+                    : 'shown';
             this.#visibility.set(path, visibility);
         }
 

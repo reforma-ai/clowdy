@@ -113,7 +113,8 @@ export function windowOptions(
     return {
         width: 1440,
         height: 900,
-        minWidth: 960,
+        // Keep the desktop shell active (`Shell` starts at 768px, with the chat list as an overlay below 960px).
+        minWidth: 768,
         minHeight: 600,
         show: false,
         ...chrome,
@@ -252,6 +253,11 @@ export function restrictPermissions(
 
 /** The Windows installer restarts the app with it after an update; Chromium has no such switch. */
 const UPDATED_SWITCH = '--updated';
+
+/** An exact, windowless launch request from the installed CLI. No other arguments may accompany it. */
+export function isCliDaemonLaunch(argv: readonly string[], platform = process.platform): boolean {
+    return (platform === 'darwin' || platform === 'win32') && argv.length === 1 && argv[0] === '--start-cli-daemon';
+}
 
 /**
  * A packaged app starts without command-line switches: a debugging port, a proxy,

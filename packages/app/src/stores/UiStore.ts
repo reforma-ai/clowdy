@@ -70,30 +70,21 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_S
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
-export const SIDE_PANEL_TABS = [
-    'info',
-    'files',
-    'changes',
-    'docs',
-    'terminal',
-    'tasks',
-    'browser',
-    'sideChats',
-] as const;
+export const SIDE_PANEL_TABS = ['info', 'files', 'changes', 'terminal', 'tasks', 'browser', 'sideChats'] as const;
 
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 
 /** The sizes of the side panel the corner button offers: not shown, beside the chat, and in the chat's place. */
 export type SidePanelSize = 'hide' | 'half' | 'wide';
 
-/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Docs, Changes, Tasks). */
+/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Changes, Tasks). */
 export type NoHalfReason = 'tab' | 'window';
 
 /** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
 const FULL_TABS: readonly SidePanelTab[] = [];
 
-/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
-const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
+/** The tabs that are a list beside a view (Files: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
+const TREE_TABS: readonly SidePanelTab[] = ['files', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
 export interface ProjectView {
@@ -433,9 +424,6 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
 
     return initial;
 }
-
-/** The tools a phone has. The others need a keyboard (Terminal), a wide page (Browser) or a place beside the chat (Ask). */
-const COMPACT_PANEL_TABS: readonly SidePanelTab[] = ['info', 'changes', 'tasks', 'files', 'docs'];
 
 type PanelPlace = Place & { daemonId?: string };
 
@@ -2196,8 +2184,10 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
-    /** The mobile shell supplies navigation and limits which tools are available. It follows the screen (`shell/AppShell.tsx`). */
+    /** The mobile shell supplies navigation. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
+    /** A phone (`COMPACT_SCREEN_QUERY`: under 768px, or a short touch screen). Wider touch tablets use `MobileShell` without being phones. */
+    phone = isCompactScreen();
     mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
     /** On a phone: the list of chats is on show, over whatever of the project was. */
@@ -2317,8 +2307,9 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
-    setCompact(compact: boolean): void {
+    setCompact(compact: boolean, phone = compact): void {
         this.compact = compact;
+        this.phone = compact && phone;
         if (!compact) {
             this.mobileInfoBesideChat = false;
             this.chatListOpen = false;
@@ -2333,9 +2324,10 @@ export class UiStore {
         this.chatListOpen = open;
     }
 
-    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and a phone has only some of them. Whatever offers a tool asks this first. */
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on and a screen wider than a phone, and Ask has no place beside the chat in the mobile shell. Whatever offers a tool asks this first. */
     hasPanelTab(tab: SidePanelTab): boolean {
-        if (this.compact && !COMPACT_PANEL_TABS.includes(tab)) return false;
+        if (this.compact && tab === 'sideChats') return false;
+        if (this.phone && tab === 'browser') return false;
 
         return tab !== 'browser' || this.browserEnabled();
     }

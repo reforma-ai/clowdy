@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Compartment, EditorSelection, EditorState, Text } from '@codemirror/state';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
 
-import { extname, isRichMarkdown, mediaKind } from '../paths';
+import { extname, isHtmlFile, isRichMarkdown, mediaKind } from '../paths';
 import { FileSystemError } from '../provider';
 
 import type { ChangeSpec, Extension, Transaction, TransactionSpec } from '@codemirror/state';
@@ -21,7 +21,7 @@ export function sizeLimit(path: string): number {
 
 export type DocumentStatus = 'loading' | 'text' | 'binary' | 'tooLarge' | 'error';
 
-/** How a text file shows: as text in the code editor, as rich text (markdown), or as an image (SVG). */
+/** How a text file shows: as text in the code editor, as rich text (markdown), or as a preview (an SVG image or an HTML page). */
 export type DocumentView = 'source' | 'rich' | 'preview';
 
 /** A 1-based position. Columns count UTF-16 code units. */
@@ -43,8 +43,6 @@ export interface DocumentEditor {
 
 /** Holds the extensions a view supplies (keymaps, language, theme), so they stay out of the core. */
 const viewExtensions = new Compartment();
-/** Whether the text can be edited, which the manager can change while the document is open. */
-const readOnly = new Compartment();
 
 function offsetOf(doc: Text, { line, column }: TextPosition): number {
     const target = doc.line(Math.min(Math.max(1, line), doc.lines));
@@ -136,14 +134,14 @@ export class TextDocument {
         this.#manager = manager;
     }
 
-    /** The view a file has besides source: rich text for markdown, a preview for SVG; `null` for other files. */
+    /** The view a file has besides source: rich text for markdown, a preview for SVG and HTML; `null` for other files. */
     @computed
     get renderedView(): Exclude<DocumentView, 'source'> | null {
         if (isRichMarkdown(this.path)) {
             return 'rich';
         }
 
-        return extname(this.path) === 'svg' ? 'preview' : null;
+        return extname(this.path) === 'svg' || isHtmlFile(this.path) ? 'preview' : null;
     }
 
     /** The rendered view until switched to source; source for a file without one. */
@@ -282,11 +280,6 @@ export class TextDocument {
         this.dispatch({ effects: viewExtensions.reconfigure(extension) });
     }
 
-    /** @internal Takes over whether the manager allows edits. */
-    syncReadOnly(): void {
-        this.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(this.#manager.readonly)) });
-    }
-
     /** Routes changes through `editor`, which must already show `state` and report back with `setState`. */
     attach(editor: DocumentEditor): void {
         this.#editor = editor;
@@ -388,7 +381,7 @@ export class TextDocument {
         this.savedDoc = Text.of(draft.baseText.split('\n'));
         this.state = EditorState.create({
             doc: draft.text,
-            extensions: [viewExtensions.of([]), readOnly.of(EditorState.readOnly.of(this.#manager.readonly))],
+            extensions: [viewExtensions.of([]), EditorState.readOnly.of(this.#manager.readonly)],
         });
         this.status = 'text';
         this.error = null;
@@ -464,7 +457,7 @@ export class TextDocument {
         } else {
             this.state = EditorState.create({
                 doc: text,
-                extensions: [viewExtensions.of([]), readOnly.of(EditorState.readOnly.of(this.#manager.readonly))],
+                extensions: [viewExtensions.of([]), EditorState.readOnly.of(this.#manager.readonly)],
             });
         }
 

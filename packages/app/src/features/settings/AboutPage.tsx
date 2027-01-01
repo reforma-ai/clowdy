@@ -19,7 +19,7 @@ import { devicePreferences, switchAppChannel } from '../../stores/devicePreferen
 import { MobileAppUpdateRow, useMobileAppUpdates, useMobileWebOta, WebOtaUpdateRow } from './MobileAppUpdates';
 
 import type { ReleaseChannel } from '@clowdy/protocol';
-import type { UpdateStatus } from '../../bridge/bridge';
+import type { DesktopBridge, UpdateStatus } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
 
 export function AboutPage() {
@@ -50,6 +50,7 @@ export function AboutPage() {
                     >
                         <LinkButton href={LICENSE_URL}>Apache-2.0</LinkButton>
                     </SettingsLayout.Row>
+                    {window.desktop?.cliInstaller && <CliInstallRow installer={window.desktop.cliInstaller} />}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
@@ -67,6 +68,52 @@ export function AboutPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>
+    );
+}
+
+function CliInstallRow({ installer }: { installer: NonNullable<DesktopBridge['cliInstaller']> }) {
+    const [installed, setInstalled] = useState<boolean>();
+    const [installing, setInstalling] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        void installer.installed().then(
+            value => active && setInstalled(value),
+            () => active && setInstalled(false)
+        );
+        return () => {
+            active = false;
+        };
+    }, [installer]);
+
+    async function install() {
+        setInstalling(true);
+        try {
+            await installer.install();
+            setInstalled(true);
+        } catch {
+            toast.error({ message: m.desktop_cli_install_failed() });
+        } finally {
+            setInstalling(false);
+        }
+    }
+
+    return (
+        <SettingsLayout.Row
+            searchId="about.cli"
+            title={m.desktop_cli_title()}
+            description={installed ? m.desktop_cli_installed_description() : m.desktop_cli_description()}
+        >
+            {installed ? (
+                <Text variant="sm" color="secondary">
+                    {m.desktop_cli_installed()}
+                </Text>
+            ) : (
+                <Button size="sm" isPending={installed === undefined || installing} onPress={() => void install()}>
+                    {m.desktop_cli_install()}
+                </Button>
+            )}
+        </SettingsLayout.Row>
     );
 }
 

@@ -33,6 +33,8 @@ export interface FileManagerOptions {
     exclude?: readonly string[];
     /** Globs for paths the explorer shows only with "Show hidden files", e.g. dotfiles. */
     hidden?: readonly string[];
+    /** Exact paths exempt from `hidden` globs (their own nested hidden descendants still follow `hidden`). */
+    visible?: readonly string[];
     /** Searches file contents, e.g. with ripgrep on a server. Without it, search reads the shown text files through the provider. */
     search?: SearchService;
     /** The system clipboard's files. Without it the tree has no Copy and no Paste: there is nowhere to copy to. */
@@ -58,8 +60,6 @@ export class FileManager {
     readonly saveParticipants: readonly SaveParticipant[];
     /** What was asked for last, the open file or the tree: a view with room for only one of them shows it. Tabs that are reopened ask for nothing. */
     @observable accessor front: 'file' | 'tree' = 'tree';
-    /** The host shows the files without letting them be changed; see `setViewOnly`. */
-    @observable private accessor viewOnly = false;
     /** The latest path to show in the explorer; see `reveal`. */
     @observableRef accessor revealed: { path: string; expand?: boolean } | null = null;
     /** What the Files filter looks for. */
@@ -81,29 +81,27 @@ export class FileManager {
     #resyncTimer: ReturnType<typeof setTimeout> | undefined;
     #resyncDelay = 2000;
 
-    constructor({ provider, saveParticipants = [], notify, exclude, hidden, search, clipboard }: FileManagerOptions) {
+    constructor({
+        provider,
+        saveParticipants = [],
+        notify,
+        exclude,
+        hidden,
+        visible,
+        search,
+        clipboard,
+    }: FileManagerOptions) {
         this.provider = provider;
-        this.tree = new FileTree(provider, { exclude, hidden });
+        this.tree = new FileTree(provider, { exclude, hidden, visible });
         this.search = new TextSearch(this, search);
         this.saveParticipants = saveParticipants;
         this.clipboard = clipboard;
         this.#notify = notify ?? ((message, error) => console.error(message, error));
     }
 
-    /** Nothing can be edited, created, moved or deleted: the provider allows no edits, or the host asked for a view only. */
-    @computed
+    /** Nothing can be edited, created, moved or deleted: the provider allows no edits. */
     get readonly(): boolean {
-        return this.viewOnly || (this.provider.capabilities?.readonly ?? false);
-    }
-
-    /** Makes the files view only, or lets them be edited again. Unsaved edits stay in their tabs. */
-    @action
-    setViewOnly(viewOnly: boolean): void {
-        this.viewOnly = viewOnly;
-
-        for (const document of this.tabs.documents) {
-            document.syncReadOnly();
-        }
+        return this.provider.capabilities?.readonly ?? false;
     }
 
     /** Brings the open file or the tree to the front, for a view with room for only one of them. */

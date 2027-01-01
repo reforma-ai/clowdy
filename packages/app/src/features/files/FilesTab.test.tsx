@@ -38,11 +38,11 @@ const settle = () =>
         await new Promise(resolve => setTimeout(resolve, 20));
     });
 const rows = () => [...container.querySelectorAll('[role="treeitem"]')].map(row => row.textContent);
-const draw = async (variant: 'files' | 'docs' = 'files') => {
+const draw = async () => {
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                <Tab variant={variant} />
+                <Tab />
             </RootStoreProvider>
         )
     );
@@ -69,45 +69,58 @@ afterEach(() => {
     localStorage.clear();
 });
 
-describe('the Docs tab over a place', () => {
-    it("draws the documents of the folder's own checkout when no chat is open", async () => {
-        await draw('docs');
+describe('the Files tab over a place', () => {
+    it("shows visible dot-folders like .briefback and .clowdy of the folder's own checkout when no chat is open", async () => {
+        await draw();
 
-        expect(rows().some(text => text?.includes('weekend-pricing'))).toBe(true);
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(false);
+        expect(rows().some(text => text?.includes('.briefback'))).toBe(true);
+        expect(rows().some(text => text?.includes('.clowdy'))).toBe(true);
     });
 
-    it("draws the plan only the worktree has when the chat that works in it is open, and the folder's own again when it is not", async () => {
+    it("draws the worktree's own files when the chat that works in it is open, and the folder's own again when it is not", async () => {
         ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
-        await draw('docs');
+        await draw();
 
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(true);
-        expect(rows().some(text => text?.includes('weekend-pricing'))).toBe(true);
+        const worktree = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+            workspace: worktree.workspace,
+        });
+
+        expect(manager.tree.isVisible('.briefback/weekend-surcharge/plan.md')).toBe(true);
+        expect(manager.tree.isVisible('.briefback/weekend-pricing/plan.md')).toBe(true);
 
         act(() => ui().openChat(null));
         await settle();
         await settle();
 
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(false);
-        expect(rows().some(text => text?.includes('weekend-pricing'))).toBe(true);
+        const checkoutManager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+        });
+
+        expect(checkoutManager.tree.get('.briefback/weekend-surcharge/plan.md')).toBeUndefined();
+        expect(checkoutManager.tree.isVisible('.briefback/weekend-pricing/plan.md')).toBe(true);
 
         // The worktree's own manager is kept, and comes back with the chat.
         act(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
         await settle();
 
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(true);
+        expect(manager.tree.isVisible('.briefback/weekend-surcharge/plan.md')).toBe(true);
     });
 
-    it('draws the plan only the worktree has once a new-chat page that chose it has its row, though no chat works in it', async () => {
+    it('uses the worktree once a new-chat page that chose it has its row, though no chat works in it', async () => {
         store.dispose();
         store = new RootStore(new FixtureTransport({ data: createFixtureData() }));
         await store.load();
         store.selectProject(FIXTURE_PROJECT_ID);
         ui().openDraft([], null, { mode: 'existing', path: FIXTURE_WORKTREE_PATH });
-        await draw('docs');
+        await draw();
 
         // The page has not asked for the worktree yet: the place is the folder's own checkout.
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(false);
+        const checkoutManager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+        });
+        expect(checkoutManager.tree.get('.briefback/weekend-surcharge/plan.md')).toBeUndefined();
 
         const opened = await store.command({
             type: 'workspace.open',
@@ -118,23 +131,27 @@ describe('the Docs tab over a place', () => {
 
         if (!opened.ok) throw new Error(opened.error.message);
 
-        act(() => ui().setDraftWorkspaceRow((opened.data as { workspace: ChatWorkspace }).workspace));
+        const workspace = (opened.data as { workspace: ChatWorkspace }).workspace;
+        act(() => ui().setDraftWorkspaceRow(workspace));
         await settle();
         await settle();
 
-        expect(rows().some(text => text?.includes('weekend-surcharge'))).toBe(true);
+        const worktreeManager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+            workspace,
+        });
+        expect(worktreeManager.tree.isVisible('.briefback/weekend-surcharge/plan.md')).toBe(true);
     });
 
-    it("keeps a document the person opened in the worktree's tabs when another chat comes on show and goes", async () => {
+    it("keeps a file the person opened in the worktree's tabs when another chat comes on show and goes", async () => {
         ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
-        await draw('docs');
+        await draw();
 
         const worktree = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
-        const manager = await filesStoreOf(store).startedManagerOf(
-            FIXTURE_PROJECT_ID,
-            { folder: store.selectedProject!.project.folders[0]!, workspace: worktree.workspace },
-            'docs'
-        );
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+            workspace: worktree.workspace,
+        });
 
         await manager.open('.briefback/weekend-surcharge/plan.md');
         act(() => ui().openChat(null));
@@ -162,9 +179,9 @@ describe('closing the last tab', () => {
 
     it('shuts the panel when the last file closes, and opens it again on the empty editor', async () => {
         ui().openSidePanelTab('files');
-        await draw('files');
+        await draw();
 
-        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'files');
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place());
 
         await manager.open('README.md');
         await manager.open('src/booking/price.ts');
@@ -192,7 +209,7 @@ describe('closing the last tab', () => {
             )
         );
         ui().openSidePanelTab('files');
-        await draw('files');
+        await draw();
 
         expect(ui().sidePanelOpen).toBe(true);
         expect(container.textContent).toContain('Open file');
@@ -200,44 +217,10 @@ describe('closing the last tab', () => {
         expect(container.querySelector('.cm-editor')).toBeNull();
         expect(rows().length).toBeGreaterThan(0);
     });
-
-    it('shuts the panel when the last document closes, the same way', async () => {
-        ui().openSidePanelTab('docs');
-        await draw('docs');
-
-        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'docs');
-
-        await manager.open('.briefback/weekend-pricing/plan.md');
-        await settle();
-        await vi.waitFor(() => expect(closeButton('Close plan.md')).not.toBeNull());
-
-        await press(closeButton('Close plan.md')!);
-        await settle();
-
-        expect(manager.tabs.documents).toHaveLength(0);
-        expect(ui().sidePanelOpen).toBe(false);
-    });
-
-    it('keeps the panel when Files gives way to Docs that has nothing open', async () => {
-        ui().openSidePanelTab('files');
-        await draw('files');
-
-        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, place(), 'files');
-
-        await manager.open('README.md');
-        await settle();
-        expect(closeButton('Close README.md')).not.toBeNull();
-
-        await draw('docs');
-
-        expect(ui().sidePanelOpen).toBe(true);
-        expect(container.textContent).toContain('Open file');
-        expect(manager.tabs.documents).toHaveLength(1);
-    });
 });
 
 describe('a chat whose worktree is not made yet', () => {
-    it("shows a note in place of the files and the documents, not an error and not the folder's own checkout, and the tree once the worktree is made", async () => {
+    it("shows a note in place of the files, not an error and not the folder's own checkout, and the tree once the worktree is made", async () => {
         const made = await store.command({
             type: 'chat.create',
             projectId: FIXTURE_PROJECT_ID,
@@ -248,12 +231,7 @@ describe('a chat whose worktree is not made yet', () => {
 
         await vi.waitFor(() => expect(project.chats.get(chat.id)?.workspace?.ready).toBe(false));
         ui().openChat(chat.id);
-        await draw('files');
-
-        expect(container.textContent).toContain('The worktree is not made yet');
-        expect(rows()).toEqual([]);
-
-        await draw('docs');
+        await draw();
 
         expect(container.textContent).toContain('The worktree is not made yet');
         expect(rows()).toEqual([]);
@@ -265,7 +243,7 @@ describe('a chat whose worktree is not made yet', () => {
         await settle();
 
         expect(container.textContent).not.toContain('The worktree is not made yet');
-        expect(rows().some(text => text?.includes('weekend-pricing'))).toBe(true);
+        expect(rows().some(text => text?.includes('.briefback'))).toBe(true);
     });
 });
 
@@ -276,13 +254,11 @@ describe('Add to chat over the open file', () => {
         act(async () => editor().dispatch({ selection: { anchor: from, head: to } }));
 
     async function openPrice() {
-        await draw('files');
+        await draw();
 
-        const manager = await filesStoreOf(store).startedManagerOf(
-            FIXTURE_PROJECT_ID,
-            { folder: store.selectedProject!.project.folders[0]! },
-            'files'
-        );
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+        });
 
         await manager.open('src/booking/price.ts');
         await settle();
@@ -468,14 +444,14 @@ describe('Add to chat from the tree', () => {
 });
 
 describe('on a phone', () => {
-    it('shows the files without letting them be changed', async () => {
+    it('lets the files be changed, as a wide window does', async () => {
         store.ui.setCompact(true);
-        await draw('files');
+        await draw();
 
         const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
             folder: store.selectedProject!.project.folders[0]!,
         });
 
-        expect(manager.readonly).toBe(true);
+        expect(manager.readonly).toBe(false);
     });
 });

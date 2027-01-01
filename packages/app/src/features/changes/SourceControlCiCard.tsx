@@ -7,13 +7,14 @@ import { Workflow } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { parsePullRequestUrl } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { titleWhenCut } from '../../shared/titleWhenCut';
 import { useProjectState, useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
-import { CiRunDetails, CiRunTitle, causeOf, ciRunSummary, JobBars } from '../ciRuns/CiRunDetails';
-import { fixRequest, orderedJobs } from '../ciRuns/ciRun';
+import { CiBars, CiRunDetails, CiRunTitle, causeOf, ciRunSummary, progressParts } from '../ciRuns/CiRunDetails';
+import { fixRequest } from '../ciRuns/ciRun';
 import { cardViewOf, rememberCardView } from '../ciRuns/ciRunMemory';
 import { rerunCi } from '../ciRuns/rerunCi';
 import { openEffects } from '../openWith';
@@ -39,13 +40,11 @@ export function InlineChatRunDetails({
     chatId,
     run,
     onClose,
-    showCause = true,
 }: {
     projectId: ProjectId;
     chatId?: ChatId;
     run: ChatCiRun;
     onClose: () => void;
-    showCause?: boolean;
 }) {
     const transport = usePlaceTransport();
     const project = useProjectState();
@@ -63,27 +62,18 @@ export function InlineChatRunDetails({
         rerunCi(() =>
             chatId ? transport.rerunChatCi(projectId, chatId, run.id) : transport.rerunPullRequestCi(projectId, run.url)
         );
-    const cause = showCause ? causeOf(run) : undefined;
-
     return (
-        <>
-            {cause && (
-                <Text variant="xs" color="secondary" className={styles.cause}>
-                    {cause}
-                </Text>
-            )}
-            <CiRunDetails
-                run={run}
-                showBars={false}
-                openJobs={openJobs}
-                onOpenJobsChange={jobs => {
-                    rememberCardView(run.id, { ...cardViewOf(run.id), jobs });
-                    setOpenJobs(jobs);
-                }}
-                onFix={!archived && run.state === 'failed' && hasComposer ? fix : undefined}
-                onRerun={!archived && run.canRerun ? rerun : undefined}
-            />
-        </>
+        <CiRunDetails
+            run={run}
+            showBars={false}
+            openJobs={openJobs}
+            onOpenJobsChange={jobs => {
+                rememberCardView(run.id, { ...cardViewOf(run.id), jobs });
+                setOpenJobs(jobs);
+            }}
+            onFix={!archived && run.state === 'failed' && hasComposer ? fix : undefined}
+            onRerun={!archived && run.canRerun ? rerun : undefined}
+        />
     );
 }
 
@@ -93,21 +83,22 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
     chatId,
     run,
     onOpen,
+    endAction,
 }: {
     projectId: ProjectId;
     chatId?: ChatId;
     run: ChatCiRun;
     onOpen?: () => void;
+    endAction?: ReactNode;
 }) {
     const [open, setOpen] = useState(() => cardViewOf(run.id).open ?? false);
     const isPullRequest = run.kind === 'checks';
     const parsedPr = isPullRequest ? parsePullRequestUrl(run.url) : undefined;
-    const subtitle =
-        causeOf(run) ??
-        (parsedPr
-            ? pullRequestNumber(parsedPr.number, parsedPr.provider === 'gitlab' ? 'gitlab' : undefined)
-            : m.desktop_ci_workflow_run());
-    const bars = run.jobs.length > 0 ? orderedJobs(run.jobs) : [{ id: run.state, state: run.state }];
+    const subtitle = parsedPr
+        ? pullRequestNumber(parsedPr.number, parsedPr.provider === 'gitlab' ? 'gitlab' : undefined)
+        : (causeOf(run) ?? m.desktop_ci_workflow_run());
+    const parts = progressParts(run);
+    const bars = parts.length > 0 ? parts : [{ id: run.state, state: run.state }];
     const summaryText = ciRunSummary(run);
     const summaryColor = ciSummaryColor(run, undefined);
 
@@ -118,12 +109,18 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
 
     return (
         <div role="listitem" className={styles.card} data-ci-run-card={run.id}>
-            <GridList size="sm" className={styles.headList} aria-label={run.title}>
+            <GridList
+                size="sm"
+                className={styles.headList}
+                aria-label={run.title}
+                keyboardNavigationBehavior={endAction ? 'tab' : 'arrow'}
+            >
                 <GridListItem
                     id={run.id}
                     textValue={`${run.title} ${subtitle} ${summaryText}`}
                     className={styles.row}
                     align="start"
+                    endAffix={endAction}
                     aria-label={`${m.desktop_ci_open({ title: run.title })}, ${subtitle}, ${summaryText}`}
                     icon={
                         isPullRequest ? (
@@ -144,7 +141,7 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
                             <CiRunTitle run={run}>{run.title}</CiRunTitle>
                         </Text>
                         <Text variant="xs" color="secondary" className={styles.metadata}>
-                            <span className={styles.source} title={subtitle}>
+                            <span className={styles.source} onPointerEnter={titleWhenCut(subtitle)}>
                                 {subtitle}
                             </span>
                         </Text>
@@ -162,7 +159,7 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
                                 aria-label={`${m.desktop_ci_checks_of({ title: run.title })}, ${summaryText}`}
                                 aria-expanded={state.isExpanded}
                             >
-                                <JobBars jobs={bars} className={styles.bars} />
+                                <CiBars parts={bars} className={styles.bars} />
                                 <Text variant="xs" color={summaryColor} className={styles.checksSummary}>
                                     {summaryText}
                                 </Text>
@@ -185,7 +182,6 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
                                         projectId={projectId}
                                         chatId={chatId}
                                         run={run}
-                                        showCause={false}
                                         onClose={() => setExpanded(false)}
                                     />
                                 </div>

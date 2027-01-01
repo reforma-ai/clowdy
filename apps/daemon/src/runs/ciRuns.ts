@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
     clampAutopilotPolicyForLevel,
     defaultAutopilotCiWake,
@@ -21,7 +22,16 @@ import { resolvePlace } from '../domain/places';
 import { queueOf } from '../domain/queue';
 import { commandOf } from '../engine/acp/permission';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
-import { ciRunOf, hasNoChecks, lacksLogs, namesOf, overallState, restarted, resultOf } from '../git/ciRuns';
+import {
+    ciRunOf,
+    hasNoChecks,
+    lacksLogs,
+    namesOf,
+    overallState,
+    restarted,
+    resultOf,
+    withoutGraphs,
+} from '../git/ciRuns';
 import { parseRemote } from '../git/githubRemote';
 import { gitDirsOf } from '../git/lastFetch';
 import { PullRequestCi, RERUN_MS } from '../git/pullRequestCi';
@@ -39,6 +49,8 @@ import type {
     ChatCiRun,
     ChatPullRequestLink,
     CiEndState,
+    CiGraphNode,
+    CiWorkflowRun,
     GitHubRepo,
     Run,
 } from '@clowdy/protocol';
@@ -98,6 +110,9 @@ const READS_AT_ONCE = 4;
 /** How long the logs of failed jobs are waited for before the agent is told, and how long they are read for after the end. */
 const LOGS_WAIT_MS = MINUTE;
 const LOGS_READ_MS = 3 * MINUTE;
+/** When the graph of CI that ended is read again, after each time it was not there, and how long after the end. Then the card goes without it. */
+const GRAPH_RETRIES_MS = [5000, 65_000, 3 * MINUTE];
+const GRAPH_READ_MS = 10 * MINUTE;
 /**
  * How often a run that an agent watches is looked for, later and later: the command may start before the run does (`git push && sleep 20 && gh run watch …`). One that still goes on is
  * looked for longer.
@@ -176,6 +191,34 @@ const toCiRun = (record: CiRunRecord, snapshot: CiSnapshot): ChatCiRun => ({
 
 type ShownRecord = CiRunRecord & { snapshot: CiSnapshot };
 
+/** The workflow runs of a followed run, with the IDs its jobs have beside those of other runs (`toOneRun`). */
+function workflowsOf({ id, snapshot }: ShownRecord): CiWorkflowRun[] {
+    const { title, state, url, jobs, runIds } = snapshot;
+    const idOf = (jobId: string) => `${id}:${jobId}`;
+    const withIds = (nodes: readonly CiGraphNode[]): CiGraphNode[] =>
+        nodes.map(node => ({
+            ...node,
+            jobIds: node.jobIds.map(idOf),
+            ...(node.children && { children: withIds(node.children) }),
+        }));
+    // One that was read before its workflows were kept is one run all the same.
+    const runs: readonly CiWorkflowRun[] =
+        snapshot.workflows ??
+        runIds.slice(0, 1).map(runId => ({
+            id: String(runId),
+            name: title,
+            state,
+            url,
+            jobIds: jobs.map(job => job.id),
+        }));
+
+    return runs.map(run => ({
+        ...run,
+        jobIds: run.jobIds.map(idOf),
+        ...(run.graph && { graph: withIds(run.graph) }),
+    }));
+}
+
 /** The runs of one commit that a chat follows one by one, as one: each job with the name of its workflow before it. */
 function toOneRun(records: readonly ShownRecord[]): ChatCiRun {
     const [first] = records;
@@ -201,6 +244,7 @@ function toOneRun(records: readonly ShownRecord[]): ChatCiRun {
                 ...(job.waitsFor && { waitsFor: job.waitsFor.map(name => `${snapshot.title} / ${name}`) }),
             }))
         ),
+        workflows: records.flatMap(workflowsOf),
         canRerun: (isCiFinished(state) && snapshots.some(({ failedRunIds }) => failedRunIds.length > 0)) || undefined,
     };
 }
@@ -255,14 +299,18 @@ const isShown = ({ snapshot, watch }: CiRunRecord, now: number): boolean =>
     !isEmpty({ snapshot, watch }) &&
     (watch.seen === undefined || watch.seen !== resultOf(snapshot));
 
-/** The CI a chat shows: what its whole thread tree follows for a top-level chat, its own for a thread. A finished one goes when the person writes. */
-export function chatCiRuns(store: Store, chatId: string, now = Date.now()): ChatCiRun[] {
-    const chat = requireChat(store, chatId);
-    const root = rootChatOf(store, chat);
-    const shown = listCiRuns(store.db, root.id).filter(
+/** The CI a chat shows: what its whole thread tree follows for a top-level chat, its own for a thread. */
+function shownCiRecords(store: Store, chatId: string, rootId: string, now: number): ShownRecord[] {
+    return listCiRuns(store.db, rootId).filter(
         (record): record is ShownRecord =>
-            isShown(record, now) && (chat.id === root.id || record.sourceChatId === chat.id)
+            record.snapshot !== undefined &&
+            (chatId === rootId || record.sourceChatId === chatId) &&
+            isShown(record, now) &&
+            (record.watch.dismissed === undefined || record.watch.dismissed !== dismissalResult(record.snapshot))
     );
+}
+
+function ciCardGroups(shown: readonly ShownRecord[]): ShownRecord[][] {
     // One commit is one card. The card of a pull request, of its merge or of a push has the runs that are followed one by one too, and that of a pull request those of a push.
     const pullRequests = shown.filter(({ watch }) => !watch.run && !watch.push);
     const commits = new Set(pullRequests.flatMap(commitsOf));
@@ -281,12 +329,47 @@ export function chatCiRuns(store: Store, chatId: string, now = Date.now()): Chat
     const singles = cards.filter(({ watch }) => watch.run);
 
     return cards.flatMap(record => {
-        if (!record.watch.run) return [toCiRun(record, record.snapshot)];
+        if (!record.watch.run) return [[record]];
 
         const ofCommit = runsOfCommit(record, singles);
 
         if (ofCommit[0] !== record) return [];
-        return [ofCommit.length > 1 ? toOneRun(ofCommit) : toCiRun(record, record.snapshot)];
+        return [ofCommit];
+    });
+}
+
+/** A successful aggregate may run again on the same commit without an attempt number. */
+function dismissalResult(snapshot: CiSnapshot): string | undefined {
+    const result = resultOf(snapshot);
+    if (result === undefined || snapshot.settling) return undefined;
+
+    const runIds = [...snapshot.runIds].sort();
+    const jobIds = snapshot.jobs.map(({ id }) => id).sort();
+    return createHash('sha256')
+        .update(JSON.stringify([result, snapshot.finishedAt, runIds, jobIds]))
+        .digest('hex');
+}
+
+/** Matches the exact finished results on the card, even if the set of workflows changes during a request. */
+function dismissTokenOf(records: readonly ShownRecord[]): string | undefined {
+    const results = records.map(({ id, snapshot }) => [id, dismissalResult(snapshot)]);
+
+    if (results.some(([, result]) => result === undefined)) return undefined;
+
+    return createHash('sha256').update(JSON.stringify(results)).digest('hex');
+}
+
+/** A finished card goes when the person writes or dismisses it. */
+export function chatCiRuns(store: Store, chatId: string, now = Date.now()): ChatCiRun[] {
+    const chat = requireChat(store, chatId);
+    const root = rootChatOf(store, chat);
+
+    return ciCardGroups(shownCiRecords(store, chat.id, root.id, now)).map(records => {
+        const first = records[0]!;
+        const run = records.length > 1 ? toOneRun(records) : toCiRun(first, first.snapshot);
+        const dismissToken = dismissTokenOf(records);
+
+        return dismissToken ? { ...run, dismissToken } : run;
     });
 }
 
@@ -470,6 +553,8 @@ interface Sighting {
 export class CiRuns {
     readonly #now: () => number;
     readonly #slots = new Slots(READS_AT_ONCE);
+    /** CI that ended without a graph, by its record: how many times it was read again for it, and when the next time is. */
+    readonly #graphs = new Map<string, { tries: number; at: number }>();
     /** When each target is read next, by the ID of its record or link. */
     readonly #paces = new Map<string, Pace>();
     readonly #reading = new Set<string>();
@@ -515,6 +600,7 @@ export class CiRuns {
             const records = listLiveCiRuns(store.db);
             const links = listAllChatPullRequestLinks(store.db);
             const byTarget = new Map(records.map(record => [`${record.chatId}\n${record.target}`, record]));
+            const ids = new Set(records.map(({ id }) => id));
             const linked = new Set(links.map(link => `${link.chatId}\n${link.url}`));
 
             for (const record of records) {
@@ -522,6 +608,8 @@ export class CiRuns {
                     this.#remove(record);
                 }
             }
+
+            for (const id of this.#graphs.keys()) if (!ids.has(id)) this.#graphs.delete(id);
 
             await Promise.all([
                 ...records.filter(record => record.watch.run).map(record => this.#readRun(record)),
@@ -698,6 +786,48 @@ export class CiRuns {
             if (watch.run && !watch.asks) deleteCiRun(store.db, record.id);
             else saveCiRun(store.db, { ...record, watch });
 
+            this.#emit(root.projectId, root.id);
+
+            return true;
+        });
+    }
+
+    /** Acknowledges this result without dropping subscriptions or the agent's wait for it. */
+    dismiss(chatId: string, id: string, token: string): boolean {
+        const { store } = this.deps;
+        const chat = requireChat(store, chatId);
+        const root = rootChatOf(store, chat);
+
+        return store.tx(() => {
+            const shown = shownCiRecords(store, chat.id, root.id, this.#now());
+            const card = ciCardGroups(shown).find(records => records[0]?.id === id);
+            if (!card || dismissTokenOf(card) !== token) return false;
+
+            // A completed workflow that was folded into this card should not take its place when it goes away.
+            const commits = new Set(card.flatMap(commitsOf));
+            const keys = runKeysOf(card);
+            const jobs = new Set(card.flatMap(({ snapshot }) => snapshot.jobs.map(job => job.id)));
+            const finishedAt = Math.max(0, ...card.map(record => record.snapshot.finishedAt ?? 0));
+            const covers = ({ snapshot, watch }: ShownRecord) => {
+                const included = watch.push
+                    ? commits.has(commitOf(watch.push.repo, watch.push.commit).toLowerCase())
+                    : watch.run &&
+                      !card[0]!.watch.run &&
+                      snapshot.runIds.length > 0 &&
+                      [...runKeysOf([{ snapshot }])].every(key => keys.has(key));
+                if (!included || (finishedAt && (snapshot.finishedAt ?? 0) > finishedAt)) return false;
+
+                // GitHub reuses workflow IDs on retry, but the jobs have new IDs.
+                return snapshot.jobs.length && jobs.size
+                    ? snapshot.jobs.every(job => jobs.has(job.id))
+                    : finishedAt > 0 && snapshot.finishedAt !== undefined;
+            };
+            for (const record of shown) {
+                const dismissed = dismissalResult(record.snapshot);
+                if (dismissed && (card.includes(record) || covers(record))) {
+                    saveCiRun(store.db, { ...record, watch: { ...record.watch, dismissed } });
+                }
+            }
             this.#emit(root.projectId, root.id);
 
             return true;
@@ -932,13 +1062,16 @@ export class CiRuns {
         const { push } = watch;
         if (!push) return;
 
+        let isForGraph = false;
+
         if (snapshot && isCiFinished(snapshot.state)) {
             const quiet = this.#now() - watch.changedAt;
             const ended = this.#now() - (snapshot.finishedAt ?? watch.changedAt);
 
             if (ended > NEXT_RUN_MS && quiet > NEXT_RUN_MS && !this.#awaitsLogs(record, LOGS_READ_MS)) {
                 if (watch.seen === resultOf(snapshot)) this.#remove(record);
-                return;
+                if (!this.#isGraphDue(record)) return;
+                isForGraph = true;
             }
         }
 
@@ -948,7 +1081,7 @@ export class CiRuns {
             async () => {
                 const place = this.#placeOf(this.#sourceOf(record) ?? getChat(store.db, record.chatId));
 
-                this.#apply(record.id, await source.readPush(place, push.repo, push, snapshot));
+                this.#takeRead(record, await source.readPush(place, push.repo, push, snapshot), isForGraph);
                 this.#dropQuietPush(record.id);
                 this.#dropReplaced(record.chatId);
             },
@@ -1296,8 +1429,14 @@ export class CiRuns {
         const { store, source } = this.deps;
         const { run, changedAt } = record.watch;
 
-        if (!run || (record.snapshot && isCiFinished(record.snapshot.state) && !this.#awaitsLogs(record, LOGS_READ_MS)))
-            return;
+        if (!run) return;
+
+        const isForGraph =
+            record.snapshot !== undefined &&
+            isCiFinished(record.snapshot.state) &&
+            !this.#awaitsLogs(record, LOGS_READ_MS);
+
+        if (isForGraph && !this.#isGraphDue(record)) return;
 
         await this.#read(
             record.id,
@@ -1305,7 +1444,7 @@ export class CiRuns {
             async () => {
                 const place = this.#placeOf(this.#sourceOf(record) ?? getChat(store.db, record.chatId));
 
-                this.#apply(record.id, await source.readRun(place, run.repo, run.id, record.snapshot));
+                this.#takeRead(record, await source.readRun(place, run.repo, run.id, record.snapshot), isForGraph);
             }
         );
     }
@@ -1316,6 +1455,9 @@ export class CiRuns {
         if (!chat || chat.archivedAt !== undefined || this.#paceOfLink(chat, link, record) === undefined) return;
 
         const every = () => this.#paceOfLink(chat, link, this.#recordOfLink(link)) ?? RESTING_MS;
+
+        // What is known of it is read again less often than its graph is looked for.
+        if (record && this.#isGraphDue(record) && !this.#paces.get(link.id)?.fails) this.#paces.delete(link.id);
 
         await this.#read(link.id, every, () => this.#loadLink(link));
     }
@@ -1513,6 +1655,42 @@ export class CiRuns {
         }
     }
 
+    /** Takes what was read. CI that had ended was read for its graph only: that it was started again meanwhile is no news to the chat. */
+    #takeRead({ id, snapshot }: CiRunRecord, read: CiSnapshot, isForGraph: boolean): void {
+        if (isForGraph && snapshot && resultOf(read) !== resultOf(snapshot)) {
+            this.#graphs.set(id, { tries: GRAPH_RETRIES_MS.length, at: 0 });
+            return;
+        }
+
+        this.#apply(id, read);
+    }
+
+    /** Whether CI that ended is to be read again now, as its graph couldn't be read. Only a few times, and not long after it ended. */
+    #isGraphDue({ id, snapshot, watch }: CiRunRecord): boolean {
+        if (!snapshot?.graphPending || !isCiFinished(snapshot.state)) return false;
+        if (watch.seen === resultOf(snapshot) || this.#now() - watch.changedAt > GRAPH_READ_MS) return false;
+
+        const { tries, at } = this.#graphs.get(id) ?? { tries: 0, at: 0 };
+
+        return tries < GRAPH_RETRIES_MS.length && at <= this.#now();
+    }
+
+    #noteGraph(id: string, { graphPending, state }: CiSnapshot): void {
+        if (!graphPending || !isCiFinished(state)) {
+            this.#graphs.delete(id);
+            return;
+        }
+
+        const last = this.#graphs.get(id);
+
+        // Readings that come for another reason in between are no tries.
+        if (last && last.at > this.#now()) return;
+
+        const tries = last ? last.tries + 1 : 0;
+
+        this.#graphs.set(id, { tries, at: this.#now() + (GRAPH_RETRIES_MS[tries] ?? 0) });
+    }
+
     /** `quiet` is for a chat that is left alone: its card changes, and nothing else follows from it. */
     #apply(id: string, snapshot: CiSnapshot, quiet = false, more: Partial<CiWatch> = {}): void {
         const { store } = this.deps;
@@ -1528,9 +1706,20 @@ export class CiRuns {
 
             if (recent && resultOf(snapshot) === rerun.of) return;
 
-            const changed = JSON.stringify(record.snapshot) !== JSON.stringify(snapshot);
+            this.#noteGraph(id, snapshot);
 
-            if (!changed && !rerun) return;
+            const isSame = (a: CiSnapshot | undefined, b: CiSnapshot) => JSON.stringify(a) === JSON.stringify(b);
+            const changed = !isSame(record.snapshot && withoutGraphs(record.snapshot), withoutGraphs(snapshot));
+
+            if (!changed && !rerun) {
+                // A graph that comes later changes the card and nothing else.
+                if (!isSame(record.snapshot, snapshot)) {
+                    saveCiRun(store.db, { ...record, snapshot });
+                    this.#emit(record.projectId, record.chatId);
+                }
+
+                return;
+            }
 
             saveCiRun(store.db, {
                 ...record,

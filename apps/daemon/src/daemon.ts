@@ -52,6 +52,7 @@ import { createEngines } from './engine';
 import { readLoginPath } from './engine/acp/discovery';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
+import { FilePreviewServer } from './fs/previewServer';
 import { FsService } from './fs/service';
 import { AgentGit } from './git/agentGit';
 import { GitBranchMerge } from './git/branchMerge';
@@ -705,6 +706,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             workflows,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
+            filePreview: new FilePreviewServer(),
             attachments,
             mcp,
             skills,
@@ -845,6 +847,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers.stop();
                 services.models.stop();
                 services.fs.stop();
+                await services.filePreview.stop();
                 skills.stop();
                 mcp.stop();
                 closeWorkerStore(config.dataDir);
