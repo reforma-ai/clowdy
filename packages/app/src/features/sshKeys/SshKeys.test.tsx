@@ -174,13 +174,12 @@ it('copies the public half of a key on a Mac, where keys are not made or deleted
     expect(document.querySelector('code')).toBeNull();
 });
 
-it('shows, shares and deletes the key of a phone, deleting only after a second press', async () => {
+it('shows, shares and deletes the key of a phone, deleting only after a dialog', async () => {
     const shareText = vi.fn().mockResolvedValue(true);
     const unregister = registerMobilePlatformHooks({ shareText });
     const { update } = await showSettings('?sshKeys=mobile');
     expect(document.body.textContent).toContain('SSH keys from this phone');
     expect(document.body.textContent).toContain('Confirm with Face ID');
-    expect(document.body.textContent).toContain('Always on');
     // The phone itself and its key: what the hardware always asks for has no switch.
     expect(document.querySelectorAll('input[role=switch]')).toHaveLength(2);
     const publicKey = document.querySelector('code')!.textContent;
@@ -190,8 +189,10 @@ it('shows, shares and deletes the key of a phone, deleting only after a second p
 
     const remove = [...document.querySelectorAll('button')].find(({ textContent }) => textContent?.includes('Delete'))!;
     await press(remove);
+    const dialog = await openedDialog();
+    expect(dialog.textContent).toContain('Delete SSH key iPhone?');
     expect(update).not.toHaveBeenCalled();
-    await press(remove);
+    await press([...dialog.querySelectorAll('button')].find(({ textContent }) => textContent === 'Delete')!);
     expect(update).toHaveBeenCalledExactlyOnceWith({ type: 'deleteKey', fingerprint: 'SHA256:phone' });
     expect(document.body.textContent).toContain('No SSH key on this phone yet');
 });

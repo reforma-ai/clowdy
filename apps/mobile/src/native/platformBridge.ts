@@ -40,6 +40,8 @@ let pushController: MobilePushController | undefined;
 const appActiveState = observable.box(true);
 let notificationId = Math.floor(Date.now() % 2_000_000_000);
 const nextUpdateCheck = { app: 0, web: 0 };
+/** A tick at the phone's own strength. */
+const ANDROID_LIGHT_TAP_MS = 10;
 
 /** False when the user dismissed the sheet. */
 async function share(options: ShareOptions): Promise<boolean> {
@@ -226,9 +228,14 @@ export function installPlatformBridge(): () => void {
                     await Clipboard.write({ string: text });
                 },
                 triggerHaptic: (style: 'light' | 'medium') => {
-                    void Haptics.impact({ style: style === 'light' ? ImpactStyle.Light : ImpactStyle.Medium }).catch(
-                        () => undefined
-                    );
+                    // The plugin's light impact on Android lasts 50 ms, longer than its medium one, and is felt as a buzz.
+                    const tap =
+                        style === 'medium'
+                            ? Haptics.impact({ style: ImpactStyle.Medium })
+                            : android
+                              ? Haptics.vibrate({ duration: ANDROID_LIGHT_TAP_MS })
+                              : Haptics.impact({ style: ImpactStyle.Light });
+                    void tap.catch(() => undefined);
                 },
                 saveOrShareFile: async (file: { name: string; mediaType: string; bytes: Uint8Array }) => {
                     // biome-ignore lint/suspicious/noControlCharactersInRegex: Native share filenames must not contain control characters

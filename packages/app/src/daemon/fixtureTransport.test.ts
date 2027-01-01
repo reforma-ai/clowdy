@@ -702,12 +702,16 @@ describe('FixtureTransport', () => {
         const tree = await transport.getDocsTree(FIXTURE_PROJECT_ID);
 
         expect(tree.map(folder => folder.folderId)).toEqual(['fld_car_rental']);
-        expect(tree[0].sources.map(({ id, label, root }) => [id, label, root])).toEqual([
-            ['documents', 'Documents', '.clowdy/docs'],
-            ['briefback', 'Briefback', '.briefback'],
+        expect(tree[0].sources.map(({ id, label, root, labelMessage }) => [id, label, root, labelMessage])).toEqual([
+            ['work', 'Work', '.clowdy/work', { key: 'daemon_104ab9213e28' }],
+            ['documents', 'Documents', '.clowdy/docs', { key: 'daemon_b4e929d8bcfe' }],
+            ['briefback', 'Briefback', '.briefback', { key: 'daemon_efdce651536c' }],
         ]);
 
-        const [documents, briefback] = tree[0].sources;
+        const [work, documents, briefback] = tree[0].sources;
+
+        expect(work.nodes.map(node => `${node.kind}:${node.path}`)).toEqual(['dir:pricing-refresh']);
+        expect(work.nodes[0].children?.map(node => node.path)).toEqual(['pricing-refresh/plan.md']);
 
         expect(briefback.nodes.map(node => `${node.kind}:${node.path}`)).toEqual(['dir:weekend-pricing']);
         expect(briefback.nodes[0].children?.map(node => node.path)).toEqual([
@@ -732,6 +736,7 @@ describe('FixtureTransport', () => {
 
         expect(paths).toEqual(
             expect.arrayContaining([
+                '.clowdy/work/pricing-refresh/plan.md',
                 '.briefback/weekend-pricing/plan.md',
                 '.briefback/weekend-pricing/research/competitors.md',
                 '.clowdy/docs/decisions/pricing.md',
@@ -754,6 +759,7 @@ describe('FixtureTransport', () => {
             tree.map(folder => folder.sources.map(source => [source.id, source.nodes.map(node => node.path)]))
         ).toEqual([
             [
+                ['work', ['pricing-refresh']],
                 ['documents', ['decisions', 'specs', 'README.md']],
                 ['briefback', ['weekend-pricing']],
             ],
@@ -1258,6 +1264,7 @@ describe('FixtureTransport', () => {
         const other = (added as { data: { project: { id: string } } }).data.project;
 
         expect((await transport.getDocsTree(other.id))[1].sources.map(source => source.id)).toEqual([
+            'work',
             'documents',
             'briefback',
         ]);

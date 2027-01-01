@@ -1,12 +1,11 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -163,18 +162,24 @@ function ManageMemberDialog({
             onSubmit={() => void save(membershipOf(scope))}
             actions={
                 <>
-                    <ConfirmButton
+                    <Button
                         variant="filling"
                         color="danger"
-                        confirmVariant="filled"
-                        confirmColor="danger"
-                        confirmLabel={m.web_confirm_removal()}
                         className={styles.remove}
                         isDisabled={pending}
-                        onConfirm={() => save(null)}
+                        onPress={() =>
+                            openConfirmModal({
+                                title: m.desktop_remove_name({ name }),
+                                message: m.web_remove_member_message(),
+                                confirmLabel: m.common_remove(),
+                                destructive: true,
+                                initialFocus: 'cancel',
+                                onConfirm: () => save(null),
+                            })
+                        }
                     >
                         {m.web_remove_member()}
-                    </ConfirmButton>
+                    </Button>
                     <Button type="submit" color="contrast" isPending={pending}>
                         {m.web_save_access()}
                     </Button>

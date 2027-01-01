@@ -2699,8 +2699,8 @@ describe('Machines page', () => {
             button.textContent?.includes(m.resource_access_detach())
         )!;
         await press(detach);
-        await settle();
-        await press(detach);
+        expect(attached).toBe(true);
+        await act(async () => confirm.mock.calls[0]![0].onConfirm());
         await settle();
         expect(attached).toBe(false);
         expect(

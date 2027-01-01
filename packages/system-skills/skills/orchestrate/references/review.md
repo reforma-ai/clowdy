@@ -11,9 +11,10 @@ Examine finished changes for defects and avoidable structure. Review reads the c
 ## Scope
 
 1. Paths, symbols or an area named in the request or brief win.
-2. A named branch, tag, commit or pull request: `git diff <base>...HEAD` (three dots), limited to any named paths.
-3. Otherwise the uncommitted work: `git status --short`, `git diff --no-color` and `git diff --cached --no-color`. Read untracked files too, since the diffs omit them. In a shared checkout, review only the paths this work owns.
-4. No local changes: the files changed in this conversation, else `git show --stat --patch --no-color HEAD`.
+2. A named commit: `git show --stat --patch --no-color <sha>` (or `git diff --no-color <from>..<to>` for a commit range), limited to any named paths.
+3. A named branch, tag or pull request: resolve the actual base and head, then run `git diff --no-color <base>...<head>` (three dots), limited to any named paths.
+4. Otherwise the uncommitted work: `git status --short`, `git diff --no-color` and `git diff --cached --no-color`. Read untracked files too, since the diffs omit them. In a shared checkout, review only the paths this work owns.
+5. No local changes: the files changed in this conversation, else `git show --stat --patch --no-color HEAD`.
 
 The diff is where the review starts. Follow it into affected callers and owners, and leave unrelated subsystems, older debt and other people's changes alone.
 

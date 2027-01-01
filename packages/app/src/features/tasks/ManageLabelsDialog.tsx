@@ -55,7 +55,6 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
                     label={editing}
                     carriers={countCarrying(tasks, editing.id)}
                     isCreating={creating}
-                    confirmInDialog
                     onBack={() => setEditing(undefined)}
                 />
             ) : (

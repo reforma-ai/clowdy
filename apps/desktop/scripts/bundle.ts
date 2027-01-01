@@ -6,6 +6,7 @@
  *   renderer/                             the renderer, served from `app://clowdy`
  *   daemon/main.js, mcp-stdio.js, clowdy.js   the daemon and the two programs an agent starts, run by the Bun the shell ships (`bun-runtime.ts`)
  *   system-skills/                        the system skills plugin: `.claude-plugin/plugin.json` and `skills/`
+ *   LICENSE, NOTICE, THIRD-PARTY-LICENSES.md  project and third-party license notices shipped alongside the skills and daemon
  *
  * Its version is the number of reachable commits on the branch it was built from: it grows with every commit on
  * `main`, and a shell built from the same commit carries the same number.
@@ -55,6 +56,10 @@ export async function layoutDaemonPart(outdir: string, info: BundleInfo): Promis
         recursive: true,
     });
     await cp(path.join(systemSkills, 'skills'), path.join(outdir, 'system-skills/skills'), { recursive: true });
+    // Ship current license notices with OTA updates so an older shell receiving new skills still carries their notices.
+    for (const name of ['LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES.md']) {
+        await cp(path.join(repoRoot, name), path.join(outdir, name));
+    }
 }
 
 /** The renderer, built for `app://clowdy` into `outdir`, with the workspace packages it imports built first. */
