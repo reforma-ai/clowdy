@@ -32,10 +32,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 26 | One list of everything that waits for a person across Spaces, with answers from the phone | The computer has such a list for chats (`packages/app/src/shell/ActivityStatus.tsx`), filled from connected devices. The phone shows only a dot (`shell/mobile/MobileShell.tsx`). Runs need a source in Cloud and the phone needs a list |
 | 27 | Tokens and cost are shown for each run | Agents report cost at API prices, and not all of them do (`packages/protocol/src/usage.ts`) |
 | 28 | Nothing merges by default | Proposed with 22 to 27 and not objected to |
-| 29 | The agent in a step calls its own reviewer and fixes what it finds. Ready automations have one Agent step and no separate review step | The user pointed out that the work would be reviewed twice. A return is for a Script with real tests, or for steps an admin adds |
+| 29 | Replaced by 34. It said that the agent calls its own reviewer and no separate review is needed | The user rejected it: the agent that did the work is biased, and nobody knows how it will call the reviewer |
 | 30 | After the third return a person is called, and the work so far is opened as a draft PR with the open problems | |
 | 31 | After a PR is open, the same agent in the same chat repairs failed CI and does what a team member asks with a tag, up to 3 times in a row | The daemon already wakes a chat when CI ends (`apps/daemon/src/runs/ciRuns.ts`). Needs the events of stages 13 and 14 |
 | 32 | A waiting run calls the people assigned to the task, otherwise whoever started it, otherwise no one. Everyone with access sees the number on the Automations button, without a push | |
 | 33 | Scheduled work goes into one chat, and the agent decides what to do when its earlier result is not handled yet | No fixed rule to skip or to open another PR |
+| 34 | A Review step set up in the automation starts several independent reviewers at once after the agent, for example code review and security review, and returns their findings to it | Asked for by the user. The rules for when it stops are proposed in `spec.md`: only must fix findings return work, a dispute goes to a person at once, and 3 returns end in a draft PR |
 
 Nothing that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.

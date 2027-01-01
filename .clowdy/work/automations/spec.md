@@ -57,18 +57,39 @@ Steps run in order, and the next one starts only after success. A step can also 
 
 **Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
 
-**Agent** starts an ordinary Clowdy chat with the instruction, the context and a neutral orchestrator, which calls the roles it needs. It works on its own: it calls its own reviewer, fixes what the review finds and reports when the work is finished. A separate review step is therefore not needed (29). AI assignees of the task arrive as the team, not as one merged prompt. The step chooses a new chat (**Default**) or the previous Agent step's chat (15).
+**Agent** starts an ordinary Clowdy chat with the instruction, the context and a neutral orchestrator, which calls the roles it needs. AI assignees of the task arrive as the team, not as one merged prompt. The step chooses a new chat (**Default**) or the previous Agent step's chat (15).
 
 An Agent step ends with an explicit report (7): success, failure or needs a person, with a summary and optional data. Without one there is a single reminder, then the step fails.
+
+**Review** (34) starts one to five reviewers at once. Each has a role and an instruction, for example code review and security review. Clowdy chooses and starts them, so the agent that did the work has no say in who checks it or what they are told.
+
+- Clowdy commits the work first, and every reviewer reads that same commit in the run's folder. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. They are told not to edit. If the folder changed, Clowdy puts the commit back and says so in the run.
+- Each reviewer works in its own new chat and returns a list of findings: where, why, and **must fix** or **suggestion**.
+- Clowdy waits for all of them. The step passes when every reviewer has finished and no must fix is open. A reviewer that could not finish is retried, then the run waits for a person. It never counts as a pass.
+- Suggestions never return work. They are listed in the PR.
+- With must fix findings, all lists go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why.
+- The steps in between run again, then the same reviewers continue their chats. They check their open findings and what changed since. Anything new about code that did not change is a suggestion, so the circle closes.
+- Without an Agent step to return to, the findings are the result of the run.
+
+**When the circle stops.** Clowdy counts and decides, not an agent:
+
+| What happened | Then |
+| --- | --- |
+| No must fix is open | The next step |
+| The agent disagreed, and the reviewer still insists | A person decides at once |
+| The agent changed nothing, and a must fix is open | A person decides at once |
+| Work came back 3 times, and a must fix is open | Draft PR with the list, and a person decides |
+
+An automation with a Review step tells its agent not to call reviewers of its own, so nothing is checked twice.
 
 **Context** has separate parts: `run`, `trigger`, `subject` and `steps.<id>.result`. A result is limited to 256 KB and stays on the device for later steps, and Cloud keeps a short copy. Larger output is passed as a path. Text from outside services is marked as data, not instructions. This lowers the risk of prompt injection and does not remove it.
 
 **Retry.** Attempts and delay are set per step. Agent steps retry temporary failures twice in the same chat. Scripts do not retry unless asked, because they may repeat side effects. **Default**
 
-**Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step. Its main use is a Script with the project's own tests after the agent: the agent says it is finished, and the exit code shows whether that is true.
+**Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step. Its main uses are a Script with the project's own tests and a Review step.
 
-- A Script returns work when it exits with an error. An Agent step with this setting has one more outcome, **needs changes**, and only that returns work. Failure means the step could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
-- The earlier step continues in its own chat and worktree with the reason: the report's summary, or the exit code and the end of the output. The steps after it then run again in order, each in the chat it already has. The form shows which steps would run again, since a Script may repeat side effects.
+- A Script returns work when it exits with an error. A Review returns work by its must fix findings. Failure of an Agent step means it could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
+- The earlier step continues in its own chat and worktree with the reason: the findings, or the exit code and the end of the output. The steps after it then run again in order, each in the chat it already has. The form shows which steps would run again, since a Script may repeat side effects.
 - At most 3 returns per step in one run. The count does not reset when another step returns work. **Default**
 - After the third, the work is not lost (30): when the result is a pull request or a merge, Clowdy opens a draft PR with the open problems listed, and the run waits for a person. Choices: accept as it is, which marks the PR ready, send back with a comment, or cancel, which leaves the draft. With another result the run waits with the same choices and no PR.
 - Every pass is kept in the run. Context holds the latest results.
@@ -85,7 +106,7 @@ An Agent step ends with an explicit report (7): success, failure or needs a pers
 
 ## Work settings
 
-Shown open in the form, with no Safe or Full switch (18): ask about important decisions, run tests, independent review, and where the result goes (pull request, branch, merge, comments, or nothing). Agents get their own "automation" mode instructions. Permissions are full by default (16).
+Shown open in the form, with no Safe or Full switch (18): ask about important decisions, run tests, and where the result goes (pull request, branch, merge, comments, or nothing). Agents get their own "automation" mode instructions. Permissions are full by default (16).
 
 **Delivery.** After all steps and approvals, Clowdy itself delivers the result: it pushes the branch and opens the pull request from the last Agent step's report, or posts the comments, or merges. Agents are told not to do it. Delivery is retried on its own and never sends work back. No changes means there is nothing to deliver, and the run succeeds.
 
@@ -95,7 +116,7 @@ Commits carry the name of the Automations account. Push, pull requests, merges a
 
 **After the pull request** (31). A PR opened by a run belongs to the run's subject, so its work continues in the same chat with the same agent.
 
-- Failed CI, a merge conflict, or a tag from someone who can start the automation begins a follow-up run there. The text of the tag is the request.
+- Failed CI, a merge conflict, or a tag from someone who can start the automation begins a follow-up run there. The text of the tag is the request. The run goes through the same steps, tests and review included, and reviewers look at what changed since.
 - Such a tag goes only to the automation that opened the PR.
 - At most 3 follow-ups in a row for CI and conflicts, then the run waits for a person. A tag starts the count again. **Default**
 - CI is shown in Checks as a fact.
@@ -180,10 +201,11 @@ Three ready automations are offered on the empty screen and when adding a new on
 
 | Ready automation | Starts | Work | Chat | Result |
 | --- | --- | --- | --- | --- |
-| Fix a bug | A task in To do with a chosen label | One Agent step, then the project's test command | Same, per task | Pull request |
+| Fix a bug | A task in To do with a chosen label | Agent, the project's test command, then Review with a code and a security reviewer | Same, per task | Pull request |
 | Review a PR | A PR or MR from the team opens, or the agent is tagged | One Agent step. On a tag it does what the tag asks | Same, per PR | Comments, and commits to that PR when the tag asks for a change |
 | Scheduled upkeep | Weekly | One Agent step that updates dependencies and repairs what broke, then the test command | Same | Pull request |
 
+- Tests come before the review, so reviewers do not spend time on broken work. Either reviewer can be removed.
 - The test command is a Script step that returns work to the agent when it fails. The form asks for the command, and it can be left empty.
 - On a schedule the agent continues its one chat and decides for itself (33). It is told what happened to its earlier PR, so it can add to it, start afresh or stop because the last one still waits for people.
 - Each appears once its trigger exists. None of them merges, and approval is off. **Default**
@@ -198,4 +220,4 @@ Three ready automations are offered on the empty screen and when adding a new on
 
 ## Not in the first version
 
-Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, parallel steps and loops other than a return, a visual editor, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, parallel steps other than reviewers, loops other than a return, a visual editor, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.

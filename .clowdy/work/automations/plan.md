@@ -36,6 +36,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
    - [ ] Delivery as its own last action, with its own retry
 4. - [ ] Worktree per run, Script and Agent steps, context and results
+   - [ ] Review step: reviewers at once on one commit, findings as data, built like the workers in `workflows/workers.ts`
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
    - [ ] Checks in the report, screenshots on the device, Checks section in the PR
@@ -44,9 +45,11 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
    - [ ] Return to an earlier Agent step in its own chat with the reason, draft PR after the third
+   - [ ] Rounds of review: answers to findings, the same reviewers again, early stop on a dispute or no change
 6. - [ ] Mockup of the additions, accepted by the user before the code
    - [ ] Entry button, runs list, run screen, form, phone layout
    - [ ] Automation chats out of the main list and search
+   - [ ] Review step in the form and its rounds and findings on the run
    - [ ] Settings for return and approval, passes, checks and cost on the run
    - [ ] Ready automations: the choice and the filled-in form
 7. - [ ] Times with a time zone, one run after missed times, offline retry
@@ -119,7 +122,7 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - Stage 1 changes who can read chats. A mistake exposes private work, so nothing builds on it before its security review.
 - Whoever writes in an automation chat directs an agent with full rights on that device.
 - "Anyone" gives strangers the same. The warning informs and does not protect.
-- Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work. The run shows it, and no spending limit stops it.
+- Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work, and each round of review costs one agent per reviewer. The run shows it, and no spending limit stops it.
 - Checks are the agent's own words. The project's test command and CI are the facts beside them.
 - Stage 13 grew with follow-up runs. If it becomes too large, they move to a stage of their own.
 - Terms of AI providers for unattended use of subscriptions were not checked.
