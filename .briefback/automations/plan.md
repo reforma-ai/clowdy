@@ -34,15 +34,16 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
 3. - [ ] Definitions, snapshots, runs, steps, attempts and the state machine
    - [ ] Manual start, run again, retry step, parallel limit, retention, admin rights
    - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
+   - [ ] Delivery as its own last action, with its own retry
 4. - [ ] Worktree per run, Script and Agent steps, context and results
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
-   - [ ] Checks in the report, screenshots in Cloud, Checks section in the PR
-   - [ ] Delivery by the last Agent step, tokens and cost with threads and sub-agents
+   - [ ] Checks in the report, screenshots on the device, Checks section in the PR
+   - [ ] Delivery by Clowdy after the steps, tokens and cost with threads and sub-agents, incomplete cost marked
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
-   - [ ] Return to an earlier Agent step in its own chat with the reason
+   - [ ] Return to an earlier Agent step in its own chat with the reason, draft PR after the third
 6. - [ ] Mockup of the additions, accepted by the user before the code
    - [ ] Entry button, runs list, run screen, form, phone layout
    - [ ] Automation chats out of the main list and search
@@ -51,8 +52,9 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
 7. - [ ] Times with a time zone, one run after missed times, offline retry
    - [ ] Ready automation: scheduled upkeep
 8. - [ ] Questions in Cloud, one inbound path, first answer wins, agent resumes
-   - [ ] Approval: approve, send back, cancel, never by an agent
-   - [ ] Automation runs in the existing "Waiting for you" list on computer and phone
+   - [ ] Approval of an exact commit with its changes shown: approve, send back, cancel
+   - [ ] Answers kept in Cloud while the device is offline
+   - [ ] Runs in "Waiting for you" from Cloud, a new list on the phone, who is called
 
 ## Milestone B: software factory
 
@@ -83,6 +85,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
     - [ ] Form drawn from the module, Who can start, a test module that needs no core change
 13. - [ ] Connection with proof of control, PR conditions, one automatic run, tags
     - [ ] The PR's own commit, trust carried by a run, replies as the Clowdy App
+    - [ ] Follow-up runs in the same chat after failed CI, a conflict or a tag
     - [ ] Ready automation: review a PR
 14. - [ ] GitLab.com and own servers by the same rules, with the ready PR review
 15. - [ ] Mention and channel message, a thread as the subject, results in the thread
@@ -116,6 +119,7 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - Stage 1 changes who can read chats. A mistake exposes private work, so nothing builds on it before its security review.
 - Whoever writes in an automation chat directs an agent with full rights on that device.
 - "Anyone" gives strangers the same. The warning informs and does not protect.
-- Returns multiply usage: one run can repeat its steps up to 3 times for each step that returns work. The run shows it, and no spending limit stops it.
-- Checks are the agent's own words. The independent check step lowers the risk of a false report and does not remove it.
+- Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work. The run shows it, and no spending limit stops it.
+- Checks are the agent's own words. The project's test command and CI are the facts beside them.
+- Stage 13 grew with follow-up runs. If it becomes too large, they move to a stage of their own.
 - Terms of AI providers for unattended use of subscriptions were not checked.

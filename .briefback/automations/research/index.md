@@ -107,3 +107,17 @@ A fresh reviewer compared the first plan with the code. Items marked * were chec
 ## Competitor study
 
 [Obvious](obvious.md), a cloud software factory, with a comparison and proposed changes to the plan.
+
+## Challenge of decisions 22 to 28
+
+A fresh agent and the coordinating chat checked the added rules on real stories. What changed in the specification:
+
+- Delivery by the last Agent step published work before a later Script ran. Delivery is now Clowdy's own action at the end.
+- "Found a problem" and "could not check" were one outcome. Only the first returns work now.
+- An approval showed only the agent's words. It now shows the changes and is tied to a commit.
+- "An agent cannot approve or merge" was not true for an agent with a full shell: today's prompts already tell agents to run `gh pr merge` (`apps/daemon/src/runs/prTriage.ts:228`). The limit is now stated.
+- The one hour limit for an offline device would have failed a run that someone had just answered.
+- The phone has no waiting list, and the computer's list needs a connected device (`packages/app/src/stores/ActivityStore.ts:174`).
+- After a daemon restart the next turn of a session has no known cost (`apps/daemon/src/engine/acp/mapper-core.ts:886`), and the total skips it (`apps/daemon/src/runs/service.ts:1934`).
+
+These were read in source. No automation exists yet, so nothing was run.
