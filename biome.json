@@ -21,7 +21,6 @@
             "!!apps/desktop/.ota-local",
             "!!apps/mobile/ios",
             "!!apps/mobile/android",
-            "!!.briefback",
             "!!.claude",
             "!!.codegraph"
         ]
@@ -38,8 +37,7 @@
             "!**/*.generated.*",
             "!packages/components/src/Loader/reforma-loader.json",
             "!packages/icons/src/figma-icons-manifest.json",
-            "!THIRD-PARTY-LICENSES.md",
-            "!.briefback/**"
+            "!THIRD-PARTY-LICENSES.md"
         ]
     },
     "javascript": {

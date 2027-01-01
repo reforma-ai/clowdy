@@ -76,7 +76,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 
 ### Set up skills and MCP servers once
 
-Keep shared skills in Clowdy and add project-specific skills where you need them. Use the same Briefback workflow with the agents you run in that Space. Built-in skills cover how agents plan, delegate, review and verify work.
+Keep shared skills in Clowdy and add project-specific skills where you need them. Built-in skills cover how agents research, plan, delegate, test, review, verify and document work across every supported provider.
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
 
@@ -182,7 +182,7 @@ The shared task board makes the task-driven process visible and editable for bot
 
 Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`. [Work on a task with an agent](./docs/tasks.md).
 
-Project documentation folders such as `.briefback`, `.clowdy`, `.specify` and `.kiro` stay visible directly in the Files panel and file search.
+Project documentation folders such as `.clowdy`, `.briefback`, `.specify` and `.kiro` stay visible directly in the Files panel and file search.
 
 ### A polished interface, down to the smallest detail
 
@@ -265,7 +265,7 @@ Here's where we want to take it:
 - **Mobile app (development preview):** Check on your agents, answer their questions and steer work from your phone. Side-by-side chat and tool panes for wide phones and foldables are awaiting integration.
 - **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
 - **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
-- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.
+- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate alongside external specification workflows.
 - **Space dashboards:** Get an overview of a project's development activity, including branches, worktrees, merges and task progress, without opening every repository or chat.
 - **Agent-powered code review:** Find open pull requests, request independent agent reviews and inspect findings alongside your code.
 - **Connected issue trackers:** Bring external work into Clowdy through integrations such as Linear, with the goal of letting issues trigger and participate in software factory workflows.
@@ -327,7 +327,7 @@ Clowdy is licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOT
 
 Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy and co-founder of Reforma.
 
-I was paying for four agent subscriptions and juggling four main projects, twelve side projects, and sometimes five worktrees in a single project. I'd switch back to a project and have to remember which agent was working on what, which checkout it was in, and whether it had the same Briefback skills and MCP setup as the others.
+I was paying for four agent subscriptions and juggling four main projects, twelve side projects, and sometimes five worktrees in a single project. I'd switch back to a project and have to remember which agent was working on what, which checkout it was in, and whether it had the same skills and MCP setup as the others.
 
 I built Clowdy to make that routine manageable. Now I work in Clowdy and keep Zed around as a backup editor.
 
