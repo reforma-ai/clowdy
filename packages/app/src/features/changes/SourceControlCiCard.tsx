@@ -7,9 +7,10 @@ import { Workflow } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { parsePullRequestUrl } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { titleWhenCut } from '../../shared/titleWhenCut';
 import { useProjectState, useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { CiBars, CiRunDetails, CiRunTitle, causeOf, ciRunSummary, progressParts } from '../ciRuns/CiRunDetails';
@@ -82,11 +83,13 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
     chatId,
     run,
     onOpen,
+    endAction,
 }: {
     projectId: ProjectId;
     chatId?: ChatId;
     run: ChatCiRun;
     onOpen?: () => void;
+    endAction?: ReactNode;
 }) {
     const [open, setOpen] = useState(() => cardViewOf(run.id).open ?? false);
     const isPullRequest = run.kind === 'checks';
@@ -106,12 +109,18 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
 
     return (
         <div role="listitem" className={styles.card} data-ci-run-card={run.id}>
-            <GridList size="sm" className={styles.headList} aria-label={run.title}>
+            <GridList
+                size="sm"
+                className={styles.headList}
+                aria-label={run.title}
+                keyboardNavigationBehavior={endAction ? 'tab' : 'arrow'}
+            >
                 <GridListItem
                     id={run.id}
                     textValue={`${run.title} ${subtitle} ${summaryText}`}
                     className={styles.row}
                     align="start"
+                    endAffix={endAction}
                     aria-label={`${m.desktop_ci_open({ title: run.title })}, ${subtitle}, ${summaryText}`}
                     icon={
                         isPullRequest ? (
@@ -132,7 +141,7 @@ export const SourceControlCiCard = observer(function SourceControlCiCard({
                             <CiRunTitle run={run}>{run.title}</CiRunTitle>
                         </Text>
                         <Text variant="xs" color="secondary" className={styles.metadata}>
-                            <span className={styles.source} title={subtitle}>
+                            <span className={styles.source} onPointerEnter={titleWhenCut(subtitle)}>
                                 {subtitle}
                             </span>
                         </Text>

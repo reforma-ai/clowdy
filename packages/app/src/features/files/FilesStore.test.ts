@@ -119,49 +119,7 @@ describe('FilesStore', () => {
         store.dispose();
     });
 
-    it('gives a folder a file manager for its documents besides the one for its files, each with its own tabs, kept between runs under its own key', async () => {
-        const storage = memory();
-        const first = new FilesStore(new FixtureTransport(), storage);
-        const files = first.managerOf(FIXTURE_PROJECT_ID, CAR_RENTAL);
-        const docs = first.managerOf(FIXTURE_PROJECT_ID, CAR_RENTAL, 'docs');
-
-        expect(docs).not.toBe(files);
-        expect(first.managerOf(FIXTURE_PROJECT_ID, CAR_RENTAL, 'docs')).toBe(docs);
-        expect(first.managerOf(FIXTURE_PROJECT_ID, CAR_RENTAL, 'files')).toBe(files);
-
-        await settle();
-        await files.open('README.md');
-        await docs.open('.clowdy/docs/decisions/pricing.md');
-        await settle();
-
-        // A tab of one is not a tab of the other, though both are the same folder on the disk.
-        expect(files.tabs.documents.map(document => document.path)).toEqual(['README.md']);
-        expect(docs.tabs.documents.map(document => document.path)).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(JSON.parse(storage.data.get(`clowdy:files:${FIXTURE_PROJECT_ID}:${FOLDER.id}`)!)).toEqual({
-            paths: ['README.md'],
-            active: 'README.md',
-        });
-        expect(JSON.parse(storage.data.get(`clowdy:docs:${FIXTURE_PROJECT_ID}:${FOLDER.id}`)!)).toEqual({
-            paths: ['.clowdy/docs/decisions/pricing.md'],
-            active: '.clowdy/docs/decisions/pricing.md',
-        });
-
-        first.dispose();
-
-        const second = new FilesStore(new FixtureTransport(), storage);
-        const reopened = await second.startedManagerOf(FIXTURE_PROJECT_ID, CAR_RENTAL, 'docs');
-
-        expect(reopened.tabs.documents.map(document => document.path)).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(
-            (await second.startedManagerOf(FIXTURE_PROJECT_ID, CAR_RENTAL)).tabs.documents.map(
-                document => document.path
-            )
-        ).toEqual(['README.md']);
-
-        second.dispose();
-    });
-
-    it('lists the folder through the provider and keeps the hidden files back until asked: the names that start with a dot, and node_modules', async () => {
+    it('lists the folder through the provider, shows visible doc dot-folders by default, and keeps other dotfiles and node_modules hidden until asked', async () => {
         const provider = new MemoryFileSystem({
             'a.ts': '',
             '.git/config': '',
@@ -170,15 +128,34 @@ describe('FilesStore', () => {
             'src/b.ts': '',
             'node_modules/x/index.js': '',
             '.clowdy/docs/a.md': '',
+            '.clowdy/.mcp.json': '',
+            '.briefback/feat/plan.md': '',
+            '.briefback/.DS_Store': '',
+            '.specify/memory/constitution.md': '',
+            '.kiro/specs/flow.md': '',
         });
         const store = new FilesStore({ fileSystem: () => provider }, memory());
         const manager = store.managerOf('p', folderPlace('f'));
 
         await settle();
 
-        expect(['a.ts', 'src', 'src/b.ts'].map(path => manager.tree.isVisible(path))).toEqual([true, true, true]);
         expect(
-            ['.git', '.DS_Store', 'src/.env', 'node_modules', '.clowdy', '.clowdy/docs/a.md'].map(path =>
+            [
+                'a.ts',
+                'src',
+                'src/b.ts',
+                '.clowdy',
+                '.clowdy/docs/a.md',
+                '.briefback',
+                '.briefback/feat/plan.md',
+                '.specify',
+                '.specify/memory/constitution.md',
+                '.kiro',
+                '.kiro/specs/flow.md',
+            ].map(path => manager.tree.isVisible(path))
+        ).toEqual([true, true, true, true, true, true, true, true, true, true, true]);
+        expect(
+            ['.git', '.DS_Store', 'src/.env', 'node_modules', '.clowdy/.mcp.json', '.briefback/.DS_Store'].map(path =>
                 manager.tree.isVisible(path)
             )
         ).toEqual([false, false, false, false, false, false]);
@@ -186,7 +163,7 @@ describe('FilesStore', () => {
         manager.tree.setShowHidden(true);
 
         expect(
-            ['.git', '.DS_Store', 'src/.env', 'node_modules', '.clowdy', '.clowdy/docs/a.md'].map(path =>
+            ['.git', '.DS_Store', 'src/.env', 'node_modules', '.clowdy/.mcp.json', '.briefback/.DS_Store'].map(path =>
                 manager.tree.isVisible(path)
             )
         ).toEqual([true, true, true, true, true, true]);
@@ -315,7 +292,6 @@ describe('FilesStore over a worktree', () => {
         expect(store.managerOf(FIXTURE_PROJECT_ID, { folder: { ...FOLDER }, workspace: { ...workspace } })).toBe(
             worktree
         );
-        expect(store.managerOf(FIXTURE_PROJECT_ID, WORKTREE, 'docs')).not.toBe(worktree);
 
         store.dispose();
     });
@@ -338,12 +314,11 @@ describe('FilesStore over a worktree', () => {
         const first = new FilesStore(transport(), storage);
         const own = first.managerOf(FIXTURE_PROJECT_ID, CAR_RENTAL);
         const worktree = first.managerOf(FIXTURE_PROJECT_ID, WORKTREE);
-        const plans = first.managerOf(FIXTURE_PROJECT_ID, WORKTREE, 'docs');
 
         await settle();
         await own.open('README.md');
         await worktree.open('src/booking/weekend.ts');
-        await plans.open('.briefback/weekend-surcharge/plan.md');
+        await worktree.open('.briefback/weekend-surcharge/plan.md');
         await settle();
 
         expect(JSON.parse(storage.data.get(`clowdy:files:${FIXTURE_PROJECT_ID}:${FOLDER.id}`)!)).toEqual({
@@ -351,14 +326,9 @@ describe('FilesStore over a worktree', () => {
             active: 'README.md',
         });
         expect(JSON.parse(storage.data.get(`clowdy:files:${FIXTURE_PROJECT_ID}:${workspace.id}`)!)).toEqual({
-            paths: ['src/booking/weekend.ts'],
-            active: 'src/booking/weekend.ts',
-        });
-        expect(JSON.parse(storage.data.get(`clowdy:docs:${FIXTURE_PROJECT_ID}:${workspace.id}`)!)).toEqual({
-            paths: ['.briefback/weekend-surcharge/plan.md'],
+            paths: ['src/booking/weekend.ts', '.briefback/weekend-surcharge/plan.md'],
             active: '.briefback/weekend-surcharge/plan.md',
         });
-        expect(storage.data.has(`clowdy:docs:${FIXTURE_PROJECT_ID}:${FOLDER.id}`)).toBe(false);
 
         first.dispose();
 
@@ -366,12 +336,7 @@ describe('FilesStore over a worktree', () => {
 
         expect(
             (await second.startedManagerOf(FIXTURE_PROJECT_ID, WORKTREE)).tabs.documents.map(document => document.path)
-        ).toEqual(['src/booking/weekend.ts']);
-        expect(
-            (await second.startedManagerOf(FIXTURE_PROJECT_ID, WORKTREE, 'docs')).tabs.documents.map(
-                document => document.path
-            )
-        ).toEqual(['.briefback/weekend-surcharge/plan.md']);
+        ).toEqual(['src/booking/weekend.ts', '.briefback/weekend-surcharge/plan.md']);
         expect(
             (await second.startedManagerOf(FIXTURE_PROJECT_ID, CAR_RENTAL)).tabs.documents.map(
                 document => document.path
@@ -402,12 +367,10 @@ describe('FilesStore limit of open places', () => {
     const files = () => ({ fileSystem: () => new MemoryFileSystem({ 'a.ts': 'one', 'b.ts': 'two' }) });
     const place = (n: number) => folderPlace(`f${n}`);
 
-    it('keeps the managers of the last places asked for, and closes the place asked for the longest ago past that, taking its Files and its Docs manager together', async () => {
+    it('keeps the managers of the last places asked for, and closes the place asked for the longest ago past that', async () => {
         const store = new FilesStore(files(), memory());
         const first = store.managerOf('p', place(1));
-        const firstDocs = store.managerOf('p', place(1), 'docs');
         const dispose = vi.spyOn(first, 'dispose');
-        const disposeDocs = vi.spyOn(firstDocs, 'dispose');
 
         for (let n = 2; n <= MAX_OPEN_PLACES; n += 1) store.managerOf('p', place(n));
 
@@ -416,7 +379,6 @@ describe('FilesStore limit of open places', () => {
         store.managerOf('p', place(MAX_OPEN_PLACES + 1));
 
         expect(dispose).toHaveBeenCalledOnce();
-        expect(disposeDocs).toHaveBeenCalledOnce();
         // A place that was closed has a new manager when it is asked for again; the others kept theirs.
         expect(store.managerOf('p', place(1))).not.toBe(first);
 

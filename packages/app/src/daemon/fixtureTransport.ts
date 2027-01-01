@@ -21,6 +21,7 @@ import {
     folderNames,
     followedPreset,
     isBusyRunStatus,
+    isCiFinished,
     isSafeRelativePath,
     isTerminalRunStatus,
     isValidComposerDraftKey,
@@ -550,6 +551,7 @@ export class FixtureTransport implements Transport {
     #chatOutputs: ChatOutput[];
     #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    readonly #ciDismissTokens = new WeakMap<ChatCiRun, string>();
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #reply: string;
@@ -2538,7 +2540,18 @@ export class FixtureTransport implements Transport {
         const runs = this.#ciRuns.filter(
             run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
         );
-        return { runs: structuredClone(runs) };
+        return {
+            runs: structuredClone(
+                runs.map(run => {
+                    if (run.settling || !isCiFinished(run.state)) return run;
+                    const token =
+                        this.#ciDismissTokens.get(run) ??
+                        `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '');
+                    this.#ciDismissTokens.set(run, token);
+                    return { ...run, dismissToken: token };
+                })
+            ),
+        };
     }
 
     async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
@@ -3309,13 +3322,22 @@ export class FixtureTransport implements Transport {
 
         const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
 
-        // Like the daemon: every folder's files (the worktree's in place of its folder's), the folder's name counting as part of the path when there are several.
+        // Like the daemon: every folder's files (the worktree's in place of its folder's), including visible doc dot-folders, the folder's name counting as part of the path when there are several.
         const names = folderNames(project.folders);
         const several = project.folders.length > 1;
         const found = project.folders.flatMap((folder, index) => {
             const root = this.#rootOf(folder, workspace);
+            const docs = Object.keys(this.#data.docs[root] ?? this.#data.docs[folder.path] ?? {}).map(
+                path => `.clowdy/docs/${path}`
+            );
+            const briefback = Object.keys(this.#data.briefback[root] ?? this.#data.briefback[folder.path] ?? {}).map(
+                path => `.briefback/${path}`
+            );
+            const paths = [
+                ...new Set([...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []), ...briefback, ...docs]),
+            ];
 
-            return (this.#data.files[root] ?? this.#data.files[folder.path] ?? []).map(path => ({
+            return paths.map(path => ({
                 folderId: folder.id,
                 path,
                 searched: several ? `${names[index]}/${path}` : path,
@@ -5311,6 +5333,28 @@ export class FixtureTransport implements Transport {
                 }
 
                 return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.dismissCi': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                const rootId = this.#rootChatId(chat.projectId, chat.id);
+                const run = this.#ciRuns.find(
+                    each =>
+                        each.id === command.ciRunId &&
+                        each.chatId === rootId &&
+                        (chat.id === rootId || each.sourceChatId === chat.id)
+                );
+                if (
+                    !run ||
+                    run.settling ||
+                    !isCiFinished(run.state) ||
+                    this.#ciDismissTokens.get(run) !== command.token
+                )
+                    return ok({ dismissed: false });
+
+                this.#ciRuns = this.#ciRuns.filter(each => each !== run);
+                this.#emit(chat.projectId, { type: 'chat.ci.changed', chatId: rootId });
+                return ok({ dismissed: true });
             }
             case 'chat.compact': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);

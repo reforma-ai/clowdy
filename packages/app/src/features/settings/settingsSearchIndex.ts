@@ -27,6 +27,8 @@ export interface SettingsSearchPageMeta {
 export interface SettingsSearchContext {
     cloudOnly?: boolean;
     compact?: boolean;
+    hasWebAuth?: boolean;
+    hasCloud?: boolean;
     hasRemoteAccess?: boolean;
     hasWorkPlace?: boolean;
     hasSshKeys?: boolean;
@@ -835,11 +837,21 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
 
     // Account
     {
+        id: 'account.cloud',
+        pageId: 'account',
+        targetId: 'account.cloud',
+        label: () => CLOUD_BACKEND_NAME,
+        description: m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere,
+        keywords: 'cloud self-hosted server sign in sign out',
+        when: context => context.hasCloud !== false,
+    },
+    {
         id: 'account.profile',
         pageId: 'account',
         targetId: 'account.profile',
         label: m.web_profile,
         keywords: 'avatar name',
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.email',
@@ -847,6 +859,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'account.email',
         label: m.web_email,
         description: m.web_your_verified_email_is_used_for_account_recovery,
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.security',
@@ -854,6 +867,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'account.security',
         label: m.web_account_and_security,
         keywords: 'email password sign in',
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.sessions',
@@ -862,6 +876,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         stack: () => [{ id: 'sessions', label: m.web_active_sessions() }],
         label: m.web_active_sessions,
         description: m.web_devices_that_can_access_your_account,
+        when: context => context.hasWebAuth !== false,
     },
 
     // Providers

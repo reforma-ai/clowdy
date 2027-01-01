@@ -1015,10 +1015,22 @@ describe('FixtureTransport', () => {
                 ).rejects.toMatchObject({ code: 'NotFound' });
                 expect(await listed()).not.toContain('.briefback/weekend-surcharge/plan.md');
 
-                expect(await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).toEqual([
-                    { folderId: FOLDER, path: 'src/booking/weekend.ts' },
-                ]);
-                expect(await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).toEqual([]);
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).map(
+                        file => file.path
+                    )
+                ).toContain('src/booking/weekend.ts');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).map(
+                        file => file.path
+                    )
+                ).toContain('.briefback/weekend-surcharge/plan.md');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).map(file => file.path)
+                ).not.toContain('src/booking/weekend.ts');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).map(file => file.path)
+                ).not.toContain('.briefback/weekend-surcharge/plan.md');
                 // What both have is in both lists.
                 expect(
                     (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'price', 40, WORKSPACE)).map(file => file.path)

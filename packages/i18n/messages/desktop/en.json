@@ -2654,6 +2654,8 @@
     "desktop_ci_after_jobs": "After {jobs}",
     "desktop_ci_why_failed": "Why {job} failed",
     "desktop_ci_open": "Open {title}",
+    "desktop_ci_dismiss": "Dismiss {title}",
+    "desktop_ci_dismiss_failed": "Couldn't dismiss the CI card",
     "desktop_ci_fix": "Fix with the agent",
     "desktop_ci_rerun": "Re-run failed",
     "desktop_ci_rerun_failed": "Couldn't start the failed jobs again",

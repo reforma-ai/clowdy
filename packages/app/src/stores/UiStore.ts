@@ -70,30 +70,21 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_S
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
-export const SIDE_PANEL_TABS = [
-    'info',
-    'files',
-    'changes',
-    'docs',
-    'terminal',
-    'tasks',
-    'browser',
-    'sideChats',
-] as const;
+export const SIDE_PANEL_TABS = ['info', 'files', 'changes', 'terminal', 'tasks', 'browser', 'sideChats'] as const;
 
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 
 /** The sizes of the side panel the corner button offers: not shown, beside the chat, and in the chat's place. */
 export type SidePanelSize = 'hide' | 'half' | 'wide';
 
-/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Docs, Changes, Tasks). */
+/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Changes, Tasks). */
 export type NoHalfReason = 'tab' | 'window';
 
 /** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
 const FULL_TABS: readonly SidePanelTab[] = [];
 
-/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
-const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
+/** The tabs that are a list beside a view (Files: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
+const TREE_TABS: readonly SidePanelTab[] = ['files', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
 export interface ProjectView {

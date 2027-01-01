@@ -90,9 +90,9 @@ describe('the side panel while the built-in browser is turned off', () => {
     it('has no Browser item in the rail, and brings it back when the browser is turned on', async () => {
         expect(railItems()).toContain('Browser');
         await act(async () => void (await store.browserSettings.setEnabled(false)));
-        expect(railItems()).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks']);
+        expect(railItems()).toEqual(['Info', 'Files', 'Changes', 'Terminal', 'Tasks']);
         await act(async () => void (await store.browserSettings.setEnabled(true)));
-        expect(railItems()).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks', 'Browser']);
+        expect(railItems()).toEqual(['Info', 'Files', 'Changes', 'Terminal', 'Tasks', 'Browser']);
     });
 
     it('shows Info in place of a Browser tab the project was left on, and does not build the browser', async () => {

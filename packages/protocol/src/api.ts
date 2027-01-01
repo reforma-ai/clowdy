@@ -216,8 +216,8 @@ export interface RunPromptSuggestion {
  *                                            for a read a removal acts on)
  * GET  /v1/projects/:id/files?query=&limit=&workspaceId= -> ProjectFileMatch[] (files of the project's folders whose path contains every word of `query`,
  *                                            the folder's name counting as part of the path when there are several; best match first,
- *                                            at most `limit` (default 40, most 100); git's tracked and unignored files, or a walk outside
- *                                            a repository; never a `.clowdy` folder). A missing main folder is `unavailable`; another is skipped.
+ *                                            at most `limit` (default 40, most 100); git's tracked and unignored files plus non-hidden files in
+ *                                            `VISIBLE_DOT_FOLDERS` even when gitignored, or a walk outside a repository). A missing main folder is `unavailable`; another is skipped.
  *                                            `workspaceId` (optional) lists the files of that worktree in place of its folder's own checkout (a file only
  *                                            the worktree has is included, one only the checkout has is not), under the folder's id and name; the other
  *                                            folders are listed as before. The errors are those of `docs`

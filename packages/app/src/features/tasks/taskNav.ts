@@ -17,7 +17,7 @@ import type { Place } from '../sidePanel/currentPlace';
 /** What `taskNav` gives: `openTask` takes no options, since `reveal` is its own. */
 export interface TaskNav extends Pick<ProjectUi, 'taskId'> {
     openTask: (taskId: TaskId | null) => void;
-    /** Opens a document of the project on the Docs tab (a path under the docs folder of `folderId`, the main folder's by default). */
+    /** Opens a document of the project on the Files tab (a path under the docs folder of `folderId`, the main folder's by default). */
     openDoc: (path: string, folderId?: FolderId | null) => void;
     /** Opens a file or folder a task points at in the side panel, or a link in the browser (`openReference`). */
     openReference: (reference: TaskReference) => Promise<boolean>;

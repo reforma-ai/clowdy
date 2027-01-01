@@ -30,10 +30,9 @@ const FILES = [
 let store: RootStore;
 
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
-const manager = (kind: 'files' | 'docs' = 'files') => filesManagerOf(store, FIXTURE_PROJECT_ID, PLACE, kind);
+const manager = () => filesManagerOf(store, FIXTURE_PROJECT_ID, PLACE);
 const open = (path: string) => openInFiles(store, FIXTURE_PROJECT_ID, PLACE, path);
-const tabs = async (kind: 'files' | 'docs' = 'files') =>
-    (await manager(kind)).tabs.documents.map(document => document.path);
+const tabs = async () => (await manager()).tabs.documents.map(document => document.path);
 
 beforeEach(async () => {
     // The tabs of a folder are kept in the browser's storage and come back with it: a test starts with none.
@@ -59,27 +58,22 @@ describe('opening a path in the Files tab', () => {
         expect(ui().sidePanelTab).toBe('files');
     });
 
-    it('shows a document on the Docs tab, in the tabs of that tab, and any other file on the Files tab, in the tabs of that one', async () => {
+    it('opens documents from .clowdy/docs and .briefback in the Files tab alongside other files', async () => {
         expect(await open('.clowdy/docs/decisions/pricing.md')).toBe(true);
 
-        expect((await manager('docs')).tabs.active?.path).toBe('.clowdy/docs/decisions/pricing.md');
+        expect((await manager()).tabs.active?.path).toBe('.clowdy/docs/decisions/pricing.md');
         expect(ui().sidePanelOpen).toBe(true);
-        expect(ui().sidePanelTab).toBe('docs');
+        expect(ui().sidePanelTab).toBe('files');
 
+        expect(await open('.briefback/weekend-pricing/plan.md')).toBe(true);
         expect(await open('README.md')).toBe(true);
         expect(ui().sidePanelTab).toBe('files');
 
-        // Each tab has its own tabs: a document is not a tab of the Files tab, and a file is not one of the Docs tab.
-        expect(await tabs('docs')).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(await tabs('files')).toEqual(['README.md']);
-    });
-
-    it('opens a plan of .briefback on the Docs tab as it does a document, in the tabs of that tab', async () => {
-        expect(await open('.briefback/weekend-pricing/plan.md')).toBe(true);
-
-        expect(ui().sidePanelTab).toBe('docs');
-        expect(await tabs('docs')).toEqual(['.briefback/weekend-pricing/plan.md']);
-        expect(await tabs('files')).toEqual([]);
+        expect(await tabs()).toEqual([
+            '.clowdy/docs/decisions/pricing.md',
+            '.briefback/weekend-pricing/plan.md',
+            'README.md',
+        ]);
     });
 
     it('shows a folder of the tree, with no tab for it, and the folder itself by showing the tab', async () => {
@@ -96,14 +90,15 @@ describe('opening a path in the Files tab', () => {
         if (treeLayout.open) treeLayout.toggle();
         treeLayout.setShowHidden(false);
         try {
-            expect(await open('.clowdy/docs')).toBe(true);
             const files = await manager();
+            await files.provider.write('.secret/notes/a.txt', 'x');
+            expect(await open('.secret/notes')).toBe(true);
             expect(treeLayout.open).toBe(true);
             expect(treeLayout.showHidden).toBe(false);
-            expect(files.tree.isVisible('.clowdy/docs')).toBe(true);
-            expect(files.revealed?.path).toBe('.clowdy/docs');
+            expect(files.tree.isVisible('.secret/notes')).toBe(true);
+            expect(files.revealed?.path).toBe('.secret/notes');
             expect(await open('src/booking')).toBe(true);
-            expect(files.tree.isVisible('.clowdy/docs')).toBe(false);
+            expect(files.tree.isVisible('.secret/notes')).toBe(false);
             expect(files.revealed?.path).toBe('src/booking');
         } finally {
             if (!treeLayout.open) treeLayout.toggle();
@@ -130,23 +125,24 @@ describe('opening a path in the Files tab', () => {
 
     it('keeps the latest folder when an earlier listing finishes late', async () => {
         const files = await manager();
+        await files.provider.write('.secret/notes/a.txt', 'x');
         const list = files.provider.list.bind(files.provider);
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
             release = resolve;
         });
         const spy = vi.spyOn(files.provider, 'list').mockImplementation(async (path, depth) => {
-            if (path === '.clowdy/docs') await gate;
+            if (path === '.secret/notes') await gate;
             return list(path, depth);
         });
         try {
-            const slow = open('.clowdy/docs');
-            await vi.waitFor(() => expect(spy).toHaveBeenCalledWith('.clowdy/docs', 1));
+            const slow = open('.secret/notes');
+            await vi.waitFor(() => expect(spy).toHaveBeenCalledWith('.secret/notes', 1));
             expect(await open('src/booking')).toBe(true);
             release();
             await slow;
             expect(files.revealed?.path).toBe('src/booking');
-            expect(files.tree.isVisible('.clowdy/docs')).toBe(false);
+            expect(files.tree.isVisible('.secret/notes')).toBe(false);
         } finally {
             release();
             spy.mockRestore();
@@ -155,15 +151,16 @@ describe('opening a path in the Files tab', () => {
 
     it('leaves the panel and hidden setting alone when a folder cannot be read', async () => {
         const files = await manager();
+        await files.provider.write('.secret/notes/a.txt', 'x');
         const list = files.provider.list.bind(files.provider);
         const spy = vi.spyOn(files.provider, 'list').mockImplementation(async (path, depth) => {
-            if (path === '.clowdy/docs') throw new Error('Permission denied');
+            if (path === '.secret/notes') throw new Error('Permission denied');
             return list(path, depth);
         });
         try {
-            expect(await open('.clowdy/docs')).toBe(false);
+            expect(await open('.secret/notes')).toBe(false);
             expect(ui().sidePanelOpen).toBe(false);
-            expect(files.tree.isVisible('.clowdy/docs')).toBe(false);
+            expect(files.tree.isVisible('.secret/notes')).toBe(false);
         } finally {
             spy.mockRestore();
         }
@@ -247,11 +244,12 @@ describe('opening a path in a worktree', () => {
     });
 
     it('clears the previous place’s temporary hidden path when navigating in another place', async () => {
-        expect(await open('.clowdy/docs')).toBe(true);
         const original = await manager();
-        expect(original.tree.isVisible('.clowdy/docs')).toBe(true);
+        await original.provider.write('.secret/notes/a.txt', 'x');
+        expect(await open('.secret/notes')).toBe(true);
+        expect(original.tree.isVisible('.secret/notes')).toBe(true);
         expect(await openInFiles(store, FIXTURE_PROJECT_ID, worktree, 'src/booking')).toBe(true);
-        expect(original.tree.isVisible('.clowdy/docs')).toBe(false);
+        expect(original.tree.isVisible('.secret/notes')).toBe(false);
     });
 
     it("opens a file that only the worktree has in the worktree's tabs, which the folder's own checkout does not have", async () => {
@@ -265,16 +263,16 @@ describe('opening a path in a worktree', () => {
         expect(ui().sidePanelTab).toBe('files');
     });
 
-    it('opens a plan that only the worktree has on the Docs tab of the worktree', async () => {
+    it('opens a plan that only the worktree has on the Files tab of the worktree', async () => {
         expect(await openInFiles(store, FIXTURE_PROJECT_ID, PLACE, '.briefback/weekend-surcharge/plan.md')).toBe(false);
         expect(await openInFiles(store, FIXTURE_PROJECT_ID, worktree, '.briefback/weekend-surcharge/plan.md')).toBe(
             true
         );
 
-        expect((await filesManagerOf(store, FIXTURE_PROJECT_ID, worktree, 'docs')).tabs.active?.path).toBe(
+        expect((await filesManagerOf(store, FIXTURE_PROJECT_ID, worktree)).tabs.active?.path).toBe(
             '.briefback/weekend-surcharge/plan.md'
         );
-        expect(ui().sidePanelTab).toBe('docs');
+        expect(ui().sidePanelTab).toBe('files');
     });
 
     it('says what a path is in the worktree', async () => {

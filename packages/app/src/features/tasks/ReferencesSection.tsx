@@ -24,7 +24,7 @@ export interface ReferencesSectionProps {
     onRetryArtifacts?: () => void;
     /** Opens a file or folder in the side panel, or a link in the browser. */
     onOpen: (reference: TaskReference) => void;
-    /** Opens a document a run produced on the Docs tab. */
+    /** Opens a document a run produced on the Files tab. */
     onOpenDoc: (path: string) => void;
     /** Takes a reference off the task. Absent when the list is only read. */
     onRemove?: (reference: TaskReference) => void;

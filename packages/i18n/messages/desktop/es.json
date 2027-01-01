@@ -2647,6 +2647,8 @@
     "desktop_ci_after_jobs": "Después de {jobs}",
     "desktop_ci_why_failed": "Por qué falló {job}",
     "desktop_ci_open": "Abrir {title}",
+    "desktop_ci_dismiss": "Ocultar {title}",
+    "desktop_ci_dismiss_failed": "No se pudo ocultar la tarjeta de CI",
     "desktop_ci_fix": "Corregir con el agente",
     "desktop_ci_rerun": "Repetir los fallidos",
     "desktop_ci_rerun_failed": "No se pudieron repetir los trabajos fallidos",

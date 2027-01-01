@@ -2,14 +2,15 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
-import { DOCS_ROOT } from './docsScope';
 import { openInFiles } from './openInFiles';
 
 import type { FolderId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
 
+const DOCS_ROOT = '.clowdy/docs';
+
 /**
- * Opens a document on the side panel's Docs tab: `path` is under the docs folder of the folder `folderId` names (the main folder when none is). The tab shows the place
+ * Opens a document on the side panel's Files tab: `path` is under `.clowdy/docs` of the folder `folderId` names (the main folder when none is). The tab shows the place
  * the window is working in, which is that folder's own checkout or the worktree of the open chat, so a document of another folder is not shown and a toast says so, as does
  * a path that is not there. Resolves whether it opened.
  */

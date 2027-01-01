@@ -257,7 +257,7 @@ describe('MobileShell', () => {
         const items = [...container.querySelectorAll('nav [data-drag-hover-key]')].map(
             item => (item as HTMLElement).dataset.dragHoverKey
         );
-        expect(items.toSorted()).toEqual(['changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
+        expect(items.toSorted()).toEqual(['changes', 'files', 'info', 'tasks', 'terminal']);
 
         await press(m.desktop_conversation_chat());
         expect(view()).toBe('chat');
@@ -271,7 +271,7 @@ describe('MobileShell', () => {
         const items = [...rail.querySelectorAll('[data-drag-hover-key]')].map(
             item => (item as HTMLElement).dataset.dragHoverKey
         );
-        expect(items.toSorted()).toEqual(['browser', 'changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
+        expect(items.toSorted()).toEqual(['browser', 'changes', 'files', 'info', 'tasks', 'terminal']);
     });
 
     it('links to About from the start of the footer while a mobile app update is available', async () => {
@@ -456,7 +456,7 @@ describe('MobileShell', () => {
         it('tracks one-finger tab swipes in the tools panel and slides into the target or back on cancel', async () => {
             const order = panelOrder.order;
             try {
-                await act(async () => panelOrder.setOrder(['info', 'changes', 'files', 'docs', 'tasks']));
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files', 'tasks']));
                 await press(m.desktop_conversation_tools());
                 await press('Info', tools());
 
@@ -513,13 +513,13 @@ describe('MobileShell', () => {
                     paint = frames.mock.lastCall![0];
                 });
                 paint!(120);
-                expect(panes()).toEqual(['docs', 'tasks']);
+                expect(panes()).toEqual(['files', 'tasks']);
                 await act(() => {
                     touch(tools(), 'touchend', 70, 200, 0);
                 });
                 expect(toolTab()).toBe('tasks');
                 expect(tabTrack().hasAttribute('data-sliding')).toBe(true);
-                expect(panes()).toEqual(['docs', 'tasks']);
+                expect(panes()).toEqual(['files', 'tasks']);
 
                 await act(async () => {
                     await new Promise(resolve => setTimeout(resolve, 260));

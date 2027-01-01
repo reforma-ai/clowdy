@@ -146,11 +146,11 @@ describe('the composer overlay', () => {
         store.ui.setWindowFitsHalf(true);
         const project = store.selectedProject!;
         const place = { folder: project.project.folders[0]! };
-        const manager = await filesStoreOf(store).startedManagerOf(project.id, place, 'docs');
+        const manager = await filesStoreOf(store).startedManagerOf(project.id, place);
         const doc = await manager.open('.clowdy/docs/decisions/pricing.md');
         doc!.setView('source');
         doc!.select({ from: { line: 2, column: 1 } });
-        ui().openSidePanelTab('docs');
+        ui().openSidePanelTab('files');
         await draw('c-2');
         const send = vi.spyOn(store, 'command');
         await act(async () =>

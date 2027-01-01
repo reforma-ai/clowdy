@@ -24,6 +24,8 @@ export interface CiWatch {
     told?: string;
     /** The result the person saw and wrote after: it is no longer shown. */
     seen?: string;
+    /** A result the person removed from the cards, independently of the agent's wait. */
+    dismissed?: string;
     /** The pull request was merged while the chat had it: the top-level chat is still to be told (`new`), or was. */
     merged?: 'new' | 'told';
     /** What the merge of the pull request started is old news to the chat: it is not shown, whatever becomes of it. */

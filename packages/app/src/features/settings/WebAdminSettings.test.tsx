@@ -1047,6 +1047,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(navText).toContain('Cloud');
         expect(navText).toContain('Account');
         expect(navText).toContain('Organization');
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(buttonNamed(container, 'Manage account')).toBeUndefined();
+        expect(
+            Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.trim() === 'Sign out')
+        ).toHaveLength(1);
         expect(container.textContent).toContain('Manage in browser');
         expect(container.textContent).toContain('Active sessions');
 
@@ -1348,5 +1353,24 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             section => section.querySelector('h2')?.textContent === m.desktop_connections_team()
         );
         expect(personalOrgSection).toBeUndefined();
+    });
+
+    it('shows Account with the Clowdy Cloud sign-in card on desktop when signed out, while omitting Organizations', async () => {
+        await createFixture(false, false);
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const navText = container.querySelector('[role="listbox"]')?.textContent ?? '';
+        expect(navText).toContain('Account');
+        expect(navText).not.toContain('Organization');
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(buttonNamed(container, m.desktop_connections_sign_in())).toBeDefined();
     });
 });

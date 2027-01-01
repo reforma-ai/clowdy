@@ -151,8 +151,8 @@ describe('Cloud section', () => {
         expect(sections).toEqual(['Design team']);
         expect(text(row('Design team'))).toContain('https://backend.example:8443');
         expect(text(row('Design team'))).toContain('Connected');
-        await press(buttonNamed(row('Design team'), 'Manage server')!);
-        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id);
+        expect(buttonNamed(row('Design team'), 'Manage server')).toBeUndefined();
+        expect(buttonNamed(row('Design team'), 'Sign out')).toBeDefined();
     });
 
     it('says Clowdy Cloud is unavailable where the app has no bridge', async () => {
@@ -162,7 +162,7 @@ describe('Cloud section', () => {
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
     });
 
-    it('renders a sign-in hero card without Manage account when signed out, and switches to account controls once signed in', async () => {
+    it('renders a sign-in hero card when signed out, and switches to account controls without Manage account once signed in', async () => {
         const bridge = mockBackends([CLOUD_OUT]);
 
         await draw(bridge);
@@ -183,7 +183,7 @@ describe('Cloud section', () => {
         expect(text(row('Clowdy Cloud'))).toContain('max@example.com');
         expect(text(row('Clowdy Cloud'))).not.toContain('cloud.clowdy.app');
         expect(row('Clowdy Cloud').querySelector('svg')).not.toBeNull();
-        expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeDefined();
+        expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();
     });
 

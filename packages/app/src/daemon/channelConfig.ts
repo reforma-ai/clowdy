@@ -18,6 +18,8 @@ export interface TransportCapabilities {
     setupRetry?: boolean;
     /** The relay on the way takes `settings.setRunConcurrency`. */
     runConcurrencySettings?: boolean;
+    /** The device accepts `chat.dismissCi`. A result token also advertises support on a direct connection. */
+    ciDismiss?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

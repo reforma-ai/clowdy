@@ -563,7 +563,9 @@ describe('WorktreeAutoUpdate', () => {
         writeFileSync(join(repo, 'README.md'), 'dirty tracked edit\n');
         writeFileSync(join(workspace.path, 'untracked.txt'), 'untracked\n');
 
-        pushToOrigin(origin, 'main', { 'upstream.txt': 'fresh\n' }, 'Upstream commit');
+        const upstreamTip = pushToOrigin(origin, 'main', { 'upstream.txt': 'fresh\n' }, 'Upstream commit');
+        const cursorBefore = h.store.headCursor();
+        const startedAt = Date.now();
 
         const updater = new WorktreeAutoUpdate(h.daemon.services);
         await updater.sweep();
@@ -572,6 +574,15 @@ describe('WorktreeAutoUpdate', () => {
         expect(existsSync(join(repo, 'upstream.txt'))).toBe(false);
         expect(git(workspace.path, 'rev-parse', 'HEAD')).toBe(wtBefore);
         expect(existsSync(join(workspace.path, 'upstream.txt'))).toBe(false);
+        expect(git(repo, 'rev-parse', 'origin/main')).toBe(upstreamTip);
+        expect(await lastFetchedAt(repo)).toBeGreaterThanOrEqual(startedAt);
+        expect(await lastFetchedAt(workspace.path)).toBe(await lastFetchedAt(repo));
+        expect(
+            h
+                .events(cursorBefore)
+                .filter(event => event.data.type === 'git.changed')
+                .map(event => event.data)
+        ).toEqual([{ type: 'git.changed', folderId: folder.id }]);
     });
 
     test('skips checkout with an active orchestrator run', async () => {
@@ -670,6 +681,30 @@ describe('WorktreeAutoUpdate', () => {
 
         await waitFor(() => git(repo, 'rev-parse', 'HEAD') === upstreamTip, 'reconfigured auto-update sweep');
         expect(readFileSync(join(repo, 'smart.txt'), 'utf8')).toBe('enabled\n');
+    });
+
+    test('keeps its timer through unchanged settings and merges both origin branches into the clean main checkout', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        writeGitAutoSync(h.store.db, false);
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const nextTip = pushToOrigin(origin, 'next', { 'from-next.txt': 'next\n' }, 'Advance next');
+        const baseTip = pushToOrigin(origin, 'main', { 'from-main.txt': 'main\n' }, 'Advance main');
+
+        const updater = new WorktreeAutoUpdate(h.daemon.services, { firstDelayMs: 80, intervalMs: 120 });
+        updater.start();
+        const resaves = setInterval(() => updater.reconfigure(), 8);
+        try {
+            await waitFor(() => {
+                const commits = git(repo, 'rev-list', 'HEAD').split('\n');
+                return commits.includes(nextTip) && commits.includes(baseTip);
+            }, 'background update to bring in both origin tips despite unchanged settings');
+        } finally {
+            clearInterval(resaves);
+            await updater.stop();
+        }
     });
 
     test('skips repositories without origin or with unreachable origin without failing other repositories', async () => {

@@ -2728,6 +2728,8 @@
     "desktop_ci_after_jobs": "После {jobs}",
     "desktop_ci_why_failed": "Почему упало {job}",
     "desktop_ci_open": "Открыть {title}",
+    "desktop_ci_dismiss": "Скрыть {title}",
+    "desktop_ci_dismiss_failed": "Не удалось скрыть карточку CI",
     "desktop_ci_fix": "Исправить с агентом",
     "desktop_ci_rerun": "Перезапустить упавшие",
     "desktop_ci_rerun_failed": "Не удалось перезапустить упавшие задания",

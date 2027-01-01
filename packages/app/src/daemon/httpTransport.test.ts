@@ -974,15 +974,20 @@ describe('HttpTransport commands', () => {
         expect(offers({ isLocal: false, backendTunnel: true })).toEqual([false, false]);
     });
 
-    it('negotiates run concurrency settings again when a relay address changes', () => {
+    it('negotiates workspace commands again when a relay address changes', () => {
         const address = { url: 'http://127.0.0.1:4311', token: 'secret' };
         const direct = new HttpTransport(address);
         const relay = new HttpTransport({ ...address, backendTunnel: true });
         try {
             expect(direct.capabilities.runConcurrencySettings).toBeUndefined();
             expect(relay.capabilities.runConcurrencySettings).toBe(false);
+            expect(direct.capabilities.ciDismiss).toBeUndefined();
+            expect(relay.capabilities.ciDismiss).toBe(false);
 
+            relay.setAddress({ ...address, workspaceRevision: 11 });
+            expect(relay.capabilities.ciDismiss).toBe(true);
             relay.setAddress({ ...address, workspaceRevision: 10 });
+            expect(relay.capabilities.ciDismiss).toBe(false);
             expect(relay.capabilities.runConcurrencySettings).toBe(true);
             relay.setAddress({ ...address, workspaceRevision: 9 });
             expect(relay.capabilities.runConcurrencySettings).toBe(false);
