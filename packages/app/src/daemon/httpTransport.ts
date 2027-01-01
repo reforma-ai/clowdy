@@ -226,6 +226,10 @@ const withRevision = (channel: ChannelConfig, revision: number | undefined): Cha
         ...(revision !== undefined && {
             setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
         }),
+        ciDismiss:
+            revision === undefined && channel.kind !== 'cloud-web'
+                ? undefined
+                : (revision ?? 0) >= workspaceCommandRevision({ type: 'chat.dismissCi' }),
         runConcurrencySettings:
             revision === undefined && channel.kind !== 'cloud-web'
                 ? undefined

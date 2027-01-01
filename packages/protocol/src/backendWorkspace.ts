@@ -174,6 +174,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'chat.setAutopilot': MEMBER_COMMAND,
     'chat.setModel': MEMBER_COMMAND,
     'chat.compact': MEMBER_COMMAND_2,
+    'chat.dismissCi': { access: 'member', since: 11 },
     'chat.setArchived': MEMBER_COMMAND,
     'chat.delete': MEMBER_COMMAND,
     'chat.send': MEMBER_COMMAND,

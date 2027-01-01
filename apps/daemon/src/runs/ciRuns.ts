@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
     clampAutopilotPolicyForLevel,
     defaultAutopilotCiWake,
@@ -298,14 +299,18 @@ const isShown = ({ snapshot, watch }: CiRunRecord, now: number): boolean =>
     !isEmpty({ snapshot, watch }) &&
     (watch.seen === undefined || watch.seen !== resultOf(snapshot));
 
-/** The CI a chat shows: what its whole thread tree follows for a top-level chat, its own for a thread. A finished one goes when the person writes. */
-export function chatCiRuns(store: Store, chatId: string, now = Date.now()): ChatCiRun[] {
-    const chat = requireChat(store, chatId);
-    const root = rootChatOf(store, chat);
-    const shown = listCiRuns(store.db, root.id).filter(
+/** The CI a chat shows: what its whole thread tree follows for a top-level chat, its own for a thread. */
+function shownCiRecords(store: Store, chatId: string, rootId: string, now: number): ShownRecord[] {
+    return listCiRuns(store.db, rootId).filter(
         (record): record is ShownRecord =>
-            isShown(record, now) && (chat.id === root.id || record.sourceChatId === chat.id)
+            record.snapshot !== undefined &&
+            (chatId === rootId || record.sourceChatId === chatId) &&
+            isShown(record, now) &&
+            (record.watch.dismissed === undefined || record.watch.dismissed !== dismissalResult(record.snapshot))
     );
+}
+
+function ciCardGroups(shown: readonly ShownRecord[]): ShownRecord[][] {
     // One commit is one card. The card of a pull request, of its merge or of a push has the runs that are followed one by one too, and that of a pull request those of a push.
     const pullRequests = shown.filter(({ watch }) => !watch.run && !watch.push);
     const commits = new Set(pullRequests.flatMap(commitsOf));
@@ -324,12 +329,47 @@ export function chatCiRuns(store: Store, chatId: string, now = Date.now()): Chat
     const singles = cards.filter(({ watch }) => watch.run);
 
     return cards.flatMap(record => {
-        if (!record.watch.run) return [toCiRun(record, record.snapshot)];
+        if (!record.watch.run) return [[record]];
 
         const ofCommit = runsOfCommit(record, singles);
 
         if (ofCommit[0] !== record) return [];
-        return [ofCommit.length > 1 ? toOneRun(ofCommit) : toCiRun(record, record.snapshot)];
+        return [ofCommit];
+    });
+}
+
+/** A successful aggregate may run again on the same commit without an attempt number. */
+function dismissalResult(snapshot: CiSnapshot): string | undefined {
+    const result = resultOf(snapshot);
+    if (result === undefined || snapshot.settling) return undefined;
+
+    const runIds = [...snapshot.runIds].sort();
+    const jobIds = snapshot.jobs.map(({ id }) => id).sort();
+    return createHash('sha256')
+        .update(JSON.stringify([result, snapshot.finishedAt, runIds, jobIds]))
+        .digest('hex');
+}
+
+/** Matches the exact finished results on the card, even if the set of workflows changes during a request. */
+function dismissTokenOf(records: readonly ShownRecord[]): string | undefined {
+    const results = records.map(({ id, snapshot }) => [id, dismissalResult(snapshot)]);
+
+    if (results.some(([, result]) => result === undefined)) return undefined;
+
+    return createHash('sha256').update(JSON.stringify(results)).digest('hex');
+}
+
+/** A finished card goes when the person writes or dismisses it. */
+export function chatCiRuns(store: Store, chatId: string, now = Date.now()): ChatCiRun[] {
+    const chat = requireChat(store, chatId);
+    const root = rootChatOf(store, chat);
+
+    return ciCardGroups(shownCiRecords(store, chat.id, root.id, now)).map(records => {
+        const first = records[0]!;
+        const run = records.length > 1 ? toOneRun(records) : toCiRun(first, first.snapshot);
+        const dismissToken = dismissTokenOf(records);
+
+        return dismissToken ? { ...run, dismissToken } : run;
     });
 }
 
@@ -746,6 +786,48 @@ export class CiRuns {
             if (watch.run && !watch.asks) deleteCiRun(store.db, record.id);
             else saveCiRun(store.db, { ...record, watch });
 
+            this.#emit(root.projectId, root.id);
+
+            return true;
+        });
+    }
+
+    /** Acknowledges this result without dropping subscriptions or the agent's wait for it. */
+    dismiss(chatId: string, id: string, token: string): boolean {
+        const { store } = this.deps;
+        const chat = requireChat(store, chatId);
+        const root = rootChatOf(store, chat);
+
+        return store.tx(() => {
+            const shown = shownCiRecords(store, chat.id, root.id, this.#now());
+            const card = ciCardGroups(shown).find(records => records[0]?.id === id);
+            if (!card || dismissTokenOf(card) !== token) return false;
+
+            // A completed workflow that was folded into this card should not take its place when it goes away.
+            const commits = new Set(card.flatMap(commitsOf));
+            const keys = runKeysOf(card);
+            const jobs = new Set(card.flatMap(({ snapshot }) => snapshot.jobs.map(job => job.id)));
+            const finishedAt = Math.max(0, ...card.map(record => record.snapshot.finishedAt ?? 0));
+            const covers = ({ snapshot, watch }: ShownRecord) => {
+                const included = watch.push
+                    ? commits.has(commitOf(watch.push.repo, watch.push.commit).toLowerCase())
+                    : watch.run &&
+                      !card[0]!.watch.run &&
+                      snapshot.runIds.length > 0 &&
+                      [...runKeysOf([{ snapshot }])].every(key => keys.has(key));
+                if (!included || (finishedAt && (snapshot.finishedAt ?? 0) > finishedAt)) return false;
+
+                // GitHub reuses workflow IDs on retry, but the jobs have new IDs.
+                return snapshot.jobs.length && jobs.size
+                    ? snapshot.jobs.every(job => jobs.has(job.id))
+                    : finishedAt > 0 && snapshot.finishedAt !== undefined;
+            };
+            for (const record of shown) {
+                const dismissed = dismissalResult(record.snapshot);
+                if (dismissed && (card.includes(record) || covers(record))) {
+                    saveCiRun(store.db, { ...record, watch: { ...record.watch, dismissed } });
+                }
+            }
             this.#emit(root.projectId, root.id);
 
             return true;

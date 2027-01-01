@@ -80,6 +80,8 @@ export interface ChatCiRun extends CiRun {
     /** The thread that follows it; absent when the chat does itself. */
     sourceChatId?: ChatId;
     kind: 'run' | 'checks';
+    /** Identifies the completed result that may be dismissed. A new attempt has a different token. */
+    dismissToken?: string;
 }
 
 /** How CI ended, for the message that tells its agent. `missing` is none: no checks started, or they can't be read any more. */
