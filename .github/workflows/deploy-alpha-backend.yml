@@ -1,18 +1,14 @@
 name: Deploy alpha backend
-# Every push to main that touches the daemon, web pages, or shared packages builds the linux-x64 server package and
-# upgrades Cloud Preview on cloud.clowdy.app over SSH.
+# Builds the linux-x64 server package from an approved Stable release (or manual dispatch on main) and upgrades
+# cloud.clowdy.app over SSH.
 
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'apps/daemon/**'
-            - 'apps/web/**'
-            - 'packages/**'
-            - 'package.json'
-            - 'bun.lock'
-            - '.github/workflows/deploy-alpha-backend.yml'
+    workflow_call:
+        inputs:
+            revision:
+                description: Approved commit to deploy
+                required: false
+                type: string
     workflow_dispatch: {}
 
 concurrency:
@@ -20,7 +16,7 @@ concurrency:
     cancel-in-progress: false
 
 permissions:
-    contents: read
+    contents: write
 
 jobs:
     deploy:
@@ -29,8 +25,9 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
-                  ref: ${{ github.sha }}
+                  ref: ${{ inputs.revision || github.sha }}
                   fetch-depth: 0
+                  persist-credentials: false
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: 24
@@ -43,8 +40,8 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
-                  # Start above the last Git-based version (530.15). Run numbers keep increasing across merges.
-                  version="531.${GITHUB_RUN_NUMBER}"
+                  # Above the 531.<run_number> series; commit count grows regardless of caller workflow.
+                  version="532.$(git rev-list --count HEAD)"
                   mkdir -p "$RUNNER_TEMP/server"
                   bun apps/daemon/scripts/server-bundle.ts "$RUNNER_TEMP/server" "$version" linux-x64
                   echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -96,3 +93,10 @@ jobs:
                       "sh -c 'd=\"\$HOME/.cache/clowdy-server-deploy\"; trap \"rm -rf \\\"\$d\\\"\" EXIT; cd \"\$d\" && \"\$HOME/.local/bin/clowdy-server\" upgrade \"$tarball\"'"
 
                   curl -fsS -H "sec-fetch-site: same-origin" "https://cloud.clowdy.app/auth/capabilities" > /dev/null
+            - name: Record deployed Cloud revision
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  gh auth setup-git
+                  git push --force origin "HEAD:refs/tags/cloud-deployed"
