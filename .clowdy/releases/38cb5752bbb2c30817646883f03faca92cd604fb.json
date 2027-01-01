@@ -1,0 +1,10 @@
+{
+    "source": "38cb5752bbb2c30817646883f03faca92cd604fb",
+    "desktop": {
+        "kind": "ota"
+    },
+    "cloud": true,
+    "android": true,
+    "ios": false,
+    "notes": "- ci(release): automate rolling stable pull request and cloud deploy (c7f78151f)\n- feat(app): show worktree setup progress on checkout overview (fd6804721)\n- fix(settings): rename language section heading to general (360ed696e)\n- fix(settings): keep select and row buttons on one line on mobile (e6a436876)\n- feat(app): open work progress card on tap on mobile and touch (5c1a253de)\n- fix(organizations): keep access dialog actions on one row on mobile (5852936d5)\n- feat(components): default mobile and touch popovers to top-center (cf99e2aff)\n- feat(app): simplify touch chat list and open pr card on tap (8790dde67)"
+}
