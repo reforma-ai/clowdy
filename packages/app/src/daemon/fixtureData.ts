@@ -116,6 +116,10 @@ export interface FixtureData {
     /** Binary file contents by folder root, merged into the folder's memory file system. */
     binaryFiles?: Record<string, Record<string, Uint8Array>>;
     /**
+     * Markdown files of each folder's `.clowdy/work`, by the folder's path, then by the path under it: active plans, research, and handoffs.
+     */
+    work?: Record<string, Record<string, string>>;
+    /**
      * Markdown files of each folder's `.clowdy/docs`, by the folder's path, then by the path under it. A folder that is not listed has no
      * docs folder yet. Keyed by folder, as on disk: a folder several projects have shares its documents with all of them. A worktree is keyed by its own
      * path as well (`FIXTURE_WORKTREE_PATH`); one that is not listed has the files of the folder it is a checkout of.
@@ -196,6 +200,16 @@ function fixtureSkills(projectId: ProjectId): FixtureSkill[] {
             'Entry skill of every chat: classify the message, plan a task graph, do the work yourself or with your own sub-agents, verify the result with commands, and report briefly.'
         ),
         skill('system', 'clowdy:chat-widgets', 'Draw a card, table, chart or simple interactive widget in an answer.'),
+        skill(
+            'system',
+            'clowdy:testing',
+            'How to write, review and refactor tests that catch real breaks and survive harmless change, and how to work test first.'
+        ),
+        skill(
+            'system',
+            'clowdy:document',
+            'How to turn finished work into lasting documentation and living domain maps under .clowdy/docs/.'
+        ),
         skill('system', 'clowdy:thread', 'Work on an assignment from a parent chat and report the result.'),
         skill(
             'user',
@@ -1681,10 +1695,12 @@ export const fixtureWorkspaceLog = (workspace: Pick<ChatWorkspace, 'branch'>, ba
  * source, then by the path under its root.
  */
 export function docsSources(files: Record<string, Record<string, string> | undefined>): DocsSource[] {
-    return DOC_SOURCES.flatMap(({ id, label, root }) => {
+    return DOC_SOURCES.flatMap(({ id, label, labelMessage, root }) => {
         const paths = Object.keys(files[id] ?? {});
 
-        return paths.length > 0 ? [{ id, label, root, nodes: docsTree(paths) }] : [];
+        return paths.length > 0
+            ? [{ id, label, ...(labelMessage && { labelMessage }), root, nodes: docsTree(paths) }]
+            : [];
     });
 }
 
@@ -4147,6 +4163,11 @@ export function createFixtureData(now = Date.now()): FixtureData {
         items,
         artifacts,
         // `car-rental-api` belongs to no project yet: add it to Car Rental to see the documents, files and remotes of two folders.
+        work: {
+            '/Users/dev/car-rental': {
+                'pricing-refresh/plan.md': '# Pricing refresh\n\nActive plan for the pricing overhaul.\n',
+            },
+        },
         docs: { '/Users/dev/car-rental': docs, '/Users/dev/car-rental-api': API_DOCS },
         briefback: { '/Users/dev/car-rental': BRIEFBACK, [FIXTURE_WORKTREE_PATH]: WORKTREE_BRIEFBACK },
         files: {
