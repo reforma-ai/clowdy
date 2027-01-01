@@ -61,6 +61,17 @@ describe('WorkspaceSetupCard', () => {
         expect(rows()[0].textContent).toBe('Fetched main2s');
         expect(rows()[2].textContent).toBe('Copied files<1s');
         expect(rows()[4].textContent).toBe('bun run build');
+
+        // Header holds the title, branch name, and Show log toggle on one row without adding a footer row.
+        const head = container.querySelector('[role="group"] > div')!;
+        expect(head.textContent).toBe(
+            `${m.desktop_worktree_step_preparing()}clowdy/ab12cd34${m.desktop_worktree_step_show_log()}`
+        );
+        await act(async () => button(m.desktop_worktree_step_show_log())!.click());
+        expect(container.querySelector('pre')?.textContent).toContain('Fetching origin/main');
+        expect(head.textContent).toBe(
+            `${m.desktop_worktree_step_preparing()}clowdy/ab12cd34${m.desktop_worktree_step_hide_log()}`
+        );
     });
 
     it('has the reason under the command that failed, the actions, and the log when asked', async () => {

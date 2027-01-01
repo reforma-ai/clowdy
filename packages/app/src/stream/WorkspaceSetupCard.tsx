@@ -136,20 +136,34 @@ function totalOf(steps: readonly WorkspaceSetupStep[]): number | undefined {
     return starts.length > 0 && ends.length > 0 ? Math.max(...ends) - Math.min(...starts) : undefined;
 }
 
+function LogToggle({ showsLog, onToggle }: { showsLog: boolean; onToggle: () => void }) {
+    return (
+        <Button variant="inline" size="sm" className={styles.logToggle} aria-expanded={showsLog} onPress={onToggle}>
+            {showsLog ? m.desktop_worktree_step_hide_log() : m.desktop_worktree_step_show_log()}
+            <ChevronDown className="chevron" aria-expanded={showsLog} aria-hidden />
+        </Button>
+    );
+}
+
 function SetupDetails({
     call,
     running,
     loose,
     actions,
     log,
+    showsLog: controlledShowsLog,
 }: {
     call: WorkspaceSetupCall;
     running: boolean;
     loose?: string;
     actions?: ReactNode;
     log: string;
+    showsLog?: boolean;
 }) {
-    const [showsLog, setShowsLog] = useState(false);
+    const [localShowsLog, setLocalShowsLog] = useState(false);
+    const hasHeaderToggle = controlledShowsLog !== undefined;
+    const showsLog = hasHeaderToggle ? controlledShowsLog : localShowsLog;
+    const showFooterLog = !hasHeaderToggle && Boolean(log);
 
     return (
         <>
@@ -161,21 +175,10 @@ function SetupDetails({
                     </Text>
                 )}
             </div>
-            {(actions || log) && (
+            {(actions || showFooterLog) && (
                 <div className={styles.foot}>
                     {actions}
-                    {log && (
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            className={styles.logToggle}
-                            aria-expanded={showsLog}
-                            onPress={() => setShowsLog(value => !value)}
-                        >
-                            {showsLog ? m.desktop_worktree_step_hide_log() : m.desktop_worktree_step_show_log()}
-                            <ChevronDown className="chevron" aria-expanded={showsLog} aria-hidden />
-                        </Button>
-                    )}
+                    {showFooterLog && <LogToggle showsLog={showsLog} onToggle={() => setLocalShowsLog(v => !v)} />}
                 </div>
             )}
             {log && showsLog && <pre className={styles.log}>{log}</pre>}
@@ -205,12 +208,12 @@ function ReadyCard({ call, branch, log }: { call: WorkspaceSetupCall; branch?: s
                 <Text weight="medium" className={styles.title}>
                     {title}
                 </Text>
+                {branch && (
+                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                        {branch}
+                    </code>
+                )}
                 <span className={styles.headMeta}>
-                    {branch && (
-                        <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
-                            {branch}
-                        </code>
-                    )}
                     {total !== undefined && (
                         <Text variant="sm" color="secondary" className={styles.time}>
                             {took(total)}
@@ -241,6 +244,7 @@ export interface WorkspaceSetupCardProps {
  * it and the whole log. Once the worktree is ready it keeps the same card, folded to its header until opened, with the log behind its toggle.
  */
 export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCardProps) {
+    const [showsLog, setShowsLog] = useState(false);
     const branch = firstString(call.input, ['branch']);
     const log = typeof call.output === 'string' ? call.output : '';
 
@@ -271,14 +275,13 @@ export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCard
                     </Text>
                 )}
                 {branch && (
-                    <span className={styles.headMeta}>
-                        <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
-                            {branch}
-                        </code>
-                    </span>
+                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                        {branch}
+                    </code>
                 )}
+                {log && <LogToggle showsLog={showsLog} onToggle={() => setShowsLog(value => !value)} />}
             </div>
-            <SetupDetails call={call} running={running} loose={loose} actions={actions} log={log} />
+            <SetupDetails call={call} running={running} loose={loose} actions={actions} log={log} showsLog={showsLog} />
         </div>
     );
 }
