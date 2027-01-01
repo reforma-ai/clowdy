@@ -142,7 +142,7 @@ function SshApproval({ request, waiting }: { request: SshApprovalRequest; waitin
                     </Button>
                     <Button
                         variant="filled"
-                        color="primary"
+                        color="contrast"
                         isPending={answering === 'allow'}
                         isDisabled={!isArmed || answering === 'deny'}
                         onPress={() => void answer(true)}
