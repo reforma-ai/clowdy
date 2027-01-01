@@ -70,9 +70,13 @@ export function AppearancePage() {
 
     return (
         <SettingsLayout.Page description={m.desktop_appearance_description()}>
-            <SettingsLayout.Section title={m.desktop_language()} searchId="appearance.language">
+            <SettingsLayout.Section title={m.desktop_general()} searchId="appearance.general">
                 <SettingsLayout.Card>
-                    <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
+                    <SettingsLayout.Row
+                        searchId="appearance.language"
+                        title={m.desktop_language()}
+                        description={m.desktop_language_description()}
+                    >
                         <Select
                             aria-label={m.desktop_language()}
                             size="sm"
