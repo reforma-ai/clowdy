@@ -11,9 +11,15 @@ import {
     parsePushChecks,
     parseWorkflowRun,
     plannedJobs,
+    restarted,
     withPlannedJobs,
 } from '../src/git/ciRuns';
+import { graphOf, workflowJobs } from '../src/git/ciWorkflows';
+import { PullRequests } from '../src/git/pullRequest';
+import { GitHubApi } from '../src/github/api';
 
+import type { CiGraphNode } from '@clowdy/protocol';
+import type { Place } from '../src/domain/places';
 import type { CiForges, GitHubActionsApi } from '../src/git/ciRuns';
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -157,6 +163,59 @@ jobs:
     test('a file that is no workflow plans nothing', () => {
         expect(plannedJobs('jobs: [')).toEqual([]);
         expect(plannedJobs('just text')).toEqual([]);
+    });
+});
+
+/** A graph as `id < needs: jobs`, a level of calls deeper with each indent. */
+const outline = (nodes: readonly CiGraphNode[] = [], indent = ''): string[] =>
+    nodes.flatMap(({ id, needs, jobIds, children }) => [
+        `${indent}${id} < ${needs.join(' ')}: ${jobIds.join(' ')}`,
+        ...outline(children, `${indent}  `),
+    ]);
+
+describe('the graph of a run', () => {
+    const graph = (source: string, names: string[]) =>
+        graphOf(
+            { jobs: workflowJobs(source) },
+            names.map(name => ({ id: name, name }))
+        );
+
+    test('has the jobs of a matrix and of a workflow elsewhere in the node that started them', () => {
+        const nodes = graph(
+            `
+jobs:
+  build: { name: 'Build \${{ matrix.os }}', strategy: { matrix: { os: [a, b] } } }
+  test: { needs: [build, gone, test], strategy: { matrix: { node: [20, 22] } } }
+  shared: { needs: test, uses: acme/ci/.github/workflows/x.yml@v1 }
+`,
+            ['Build a', 'Build b', 'test (20)', 'test (22)', 'shared / unit', 'other']
+        );
+
+        expect(outline(nodes)).toEqual([
+            'build < : Build a Build b',
+            'test < build: test (20) test (22)',
+            'shared < test: shared / unit',
+        ]);
+    });
+
+    test('leaves out a job that may be of two, and prefers the name itself to one with expressions', () => {
+        const nodes = graph(
+            `
+jobs:
+  any: { name: '\${{ matrix.name }}', strategy: { matrix: { name: [x] } } }
+  lint: {}
+  one: { name: Same }
+  two: { name: Same }
+`,
+            ['lint', 'x', 'Same']
+        );
+
+        expect(outline(nodes)).toEqual(['any < : x', 'lint < : lint', 'one < : ', 'two < : ']);
+    });
+
+    test('is not drawn from a definition that none of the jobs are of', () => {
+        expect(graph('jobs: { build: {} }', ['deploy'])).toBeUndefined();
+        expect(graph('jobs: [', ['deploy'])).toBeUndefined();
     });
 });
 
@@ -502,6 +561,7 @@ describe('CiReader', () => {
     function readerOf(answers: Record<string, unknown>, logs: Record<string, string> = {}) {
         const asked: string[] = [];
         const api: GitHubActionsApi = {
+            authority: 'one',
             call: async (method, path) => {
                 asked.push(`${method} ${path}`);
                 const body = answers[path];
@@ -573,6 +633,458 @@ describe('CiReader', () => {
 
         expect(second).toEqual(first);
         expect(asked).toEqual([`GET ${base}/actions/runs/7`, `GET ${base}/actions/runs/7/jobs?per_page=100`]);
+    });
+
+    const base = '/repos/acme/app';
+    const file = (source: string) => ({ content: Buffer.from(source).toString('base64') });
+    const link = { url: 'https://github.com/acme/app/pull/164', repo: 'acme/app', number: 164 } as never;
+    const STABLE = `
+jobs:
+  approve: {}
+  desktop-ota: { needs: approve, uses: ./.github/workflows/ota.yml }
+  desktop-shell: { needs: approve, uses: ./.github/workflows/shell.yml }
+  retain: { name: Retain releases, needs: [approve, desktop-ota, desktop-shell] }
+`;
+    const SHELL = `
+jobs:
+  decide: {}
+  macos: { needs: decide }
+  windows: { needs: decide }
+  publish: { name: Publish installers, needs: [decide, macos, windows] }
+`;
+
+    /** Two of the runs that a merge starts have jobs and a third workflow has the name of the second. */
+    function mergedPullRequest(shellState: 'IN_PROGRESS' | 'COMPLETED') {
+        const done = shellState === 'COMPLETED';
+        const check = (id: number, name: string, run: number, workflow: string, conclusion: string | null) => ({
+            __typename: 'CheckRun',
+            databaseId: id,
+            name,
+            status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+            conclusion,
+            startedAt: at(1),
+            completedAt: conclusion && at(9),
+            detailsUrl: `https://github.com/acme/app/actions/runs/${run}/job/${id}`,
+            checkSuite: {
+                status: run === 1 ? shellState : 'COMPLETED',
+                conclusion: run === 1 && !done ? null : 'SUCCESS',
+                workflowRun: {
+                    databaseId: run,
+                    url: `https://github.com/acme/app/actions/runs/${run}`,
+                    event: 'push',
+                    workflow: { databaseId: run * 10, name: workflow },
+                },
+            },
+        });
+
+        return {
+            number: 164,
+            title: 'Release',
+            url: 'https://github.com/acme/app/pull/164',
+            state: 'MERGED',
+            mergedAt: at(0),
+            headRefOid: 'head',
+            mergeCommit: {
+                oid: 'merge',
+                statusCheckRollup: {
+                    contexts: {
+                        nodes: [
+                            check(11, 'approve', 1, 'Stable', 'SUCCESS'),
+                            check(12, 'desktop-ota', 1, 'Stable', 'SKIPPED'),
+                            check(13, 'desktop-shell / decide', 1, 'Stable', 'SUCCESS'),
+                            check(14, 'desktop-shell / macos', 1, 'Stable', done ? 'SUCCESS' : null),
+                            ...(done ? [check(15, 'desktop-shell / Publish installers', 1, 'Stable', 'SUCCESS')] : []),
+                            check(21, 'publish', 2, 'Canary', 'SUCCESS'),
+                            check(31, 'publish', 3, 'Canary', 'SUCCESS'),
+                            { __typename: 'StatusContext', context: 'preview', state: 'SUCCESS', createdAt: at(2) },
+                        ],
+                    },
+                },
+            },
+        };
+    }
+
+    const runAt = (id: number, path: string) => ({ id, path: `.github/workflows/${path}`, head_sha: 'merge' });
+
+    test('tells the runs of a merge apart and keeps their graphs from the first job to the last', async () => {
+        const graphqlAnswer = (state: 'IN_PROGRESS' | 'COMPLETED') => ({
+            data: { repository: { pullRequest: mergedPullRequest(state) } },
+        });
+        const answers: Record<string, unknown> = {
+            '/graphql': graphqlAnswer('IN_PROGRESS'),
+            [`${base}/actions/runs/1`]: runAt(1, 'stable.yml'),
+            [`${base}/actions/runs/2`]: runAt(2, 'canary.yml'),
+            [`${base}/actions/runs/3`]: runAt(3, 'gone.yml'),
+            [`${base}/contents/.github/workflows/stable.yml?ref=merge`]: file(STABLE),
+            [`${base}/contents/.github/workflows/shell.yml?ref=merge`]: file(SHELL),
+            [`${base}/contents/.github/workflows/ota.yml?ref=merge`]: file('jobs: { publish: {} }'),
+            [`${base}/contents/.github/workflows/canary.yml?ref=merge`]: file('jobs: { publish: {} }'),
+        };
+        const { reader, asked } = readerOf(answers);
+        const first = await reader.readChecks(undefined, link);
+
+        expect(first.workflows?.map(({ id, name, state, jobIds }) => [id, name, state, jobIds.join()])).toEqual([
+            ['1', 'Stable', 'running', '11,12,13,14'],
+            ['2', 'Canary', 'passed', '21'],
+            ['3', 'Canary', 'passed', '31'],
+        ]);
+        expect(first.workflows?.[0]?.url).toBe('https://github.com/acme/app/actions/runs/1');
+        expect(first.jobs.map(({ id }) => id)).toEqual(['11', '12', '13', '14', '21', '31', 'status:preview']);
+        expect(first.jobs[2]?.name).toBe('Stable / desktop-shell / decide');
+        expect(outline(first.workflows?.[0]?.graph)).toEqual([
+            'approve < : 11',
+            'desktop-ota < approve: 12',
+            '  desktop-ota/publish < : ',
+            'desktop-shell < approve: 13 14',
+            '  desktop-shell/decide < : 13',
+            '  desktop-shell/macos < desktop-shell/decide: 14',
+            '  desktop-shell/windows < desktop-shell/decide: ',
+            '  desktop-shell/publish < desktop-shell/decide desktop-shell/macos desktop-shell/windows: ',
+            'retain < approve desktop-ota desktop-shell: ',
+        ]);
+        // The file of this one is missing.
+        expect(first.workflows?.[2]).not.toHaveProperty('graph');
+        expect(ciRunOf(first).workflows).toEqual(first.workflows);
+        expect(ciRunOf(first)).not.toHaveProperty('definitions');
+
+        // Only the checks are asked for again, also for the file that is missing.
+        asked.length = 0;
+        answers['/graphql'] = graphqlAnswer('COMPLETED');
+        const last = await reader.readChecks(undefined, link, first);
+
+        expect(asked).toEqual(['POST /graphql']);
+        expect(last.state).toBe('passed');
+        expect(last.workflows?.[0]).toMatchObject({ state: 'passed', jobIds: ['11', '12', '13', '14', '15'] });
+        expect(outline(last.workflows?.[0]?.graph)[7]).toEndWith(': 15');
+        expect(await reader.readChecks(undefined, link, last)).toEqual(last);
+
+        // What was stored has the definitions: nothing but the missing one is looked for after a restart.
+        const restartedReader = readerOf({ '/graphql': graphqlAnswer('COMPLETED') });
+        const stored = JSON.parse(JSON.stringify(last));
+
+        expect((await restartedReader.reader.readChecks(undefined, link, stored)).workflows).toEqual(last.workflows);
+        expect(restartedReader.asked).toEqual(['POST /graphql', `GET ${base}/actions/runs/3`]);
+    });
+
+    describe('a run that a newer one of its workflow took checks from', () => {
+        const check = (id: number, name: string, run: number, conclusion: string, suite: string, second: number) => ({
+            __typename: 'CheckRun',
+            databaseId: id,
+            name,
+            status: 'COMPLETED',
+            conclusion,
+            startedAt: at(second),
+            completedAt: at(second + 1),
+            checkSuite: {
+                status: 'COMPLETED',
+                conclusion: suite,
+                workflowRun: { databaseId: run, event: 'push', workflow: { databaseId: 1, name: 'CI' } },
+            },
+        });
+        const read = (nodes: unknown[]) =>
+            parsePullRequestChecks({
+                number: 12,
+                url: 'https://github.com/acme/app/pull/12',
+                state: 'OPEN',
+                commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] },
+            });
+
+        test('has the state of the checks it has left, in whatever order they are listed', () => {
+            const nodes = [
+                check(1, 'build', 100, 'FAILURE', 'FAILURE', 1),
+                check(2, 'lint', 100, 'SUCCESS', 'FAILURE', 1),
+                check(3, 'build', 200, 'SUCCESS', 'SUCCESS', 9),
+            ];
+
+            for (const listed of [nodes, [...nodes].reverse()]) {
+                const snapshot = read(listed);
+                const states = snapshot?.workflows?.map(({ id, state, jobIds }) => [id, state, jobIds.join()]).sort();
+
+                expect(snapshot).toMatchObject({ state: 'passed', failedRunIds: [] });
+                expect(states).toEqual([
+                    ['100', 'passed', '2'],
+                    ['200', 'passed', '3'],
+                ]);
+            }
+        });
+
+        test('keeps the state GitHub gives when it lost none, also when its own check ran again', () => {
+            const snapshot = read([
+                check(1, 'build', 100, 'FAILURE', 'FAILURE', 1),
+                check(2, 'build', 100, 'SUCCESS', 'FAILURE', 9),
+            ]);
+
+            expect(snapshot?.workflows).toMatchObject([{ id: '100', state: 'failed', jobIds: ['2'] }]);
+        });
+    });
+
+    describe('the definition of a run', () => {
+        const contents = (commit: string) => `${base}/contents/.github/workflows/release.yml?ref=${commit}`;
+        const jobsPath = `${base}/actions/runs/7/jobs?per_page=100`;
+        const jobs = { jobs: [rawJob(1, 'build', 'completed', 'success')] };
+        const ended = (over: Record<string, unknown> = {}) =>
+            rawRun({ status: 'completed', conclusion: 'success', created_at: at(10), event: 'push', ...over });
+
+        /** A reader whose answers depend on the credential in use. */
+        function readerWith(answer: (path: string, authority: string) => unknown) {
+            const asked: string[] = [];
+            const forges: CiForges = {
+                withActionsApi: (place, _repo, run) => {
+                    const authority = place?.path ?? 'one';
+
+                    return run({
+                        authority,
+                        call: async (_method, path) => {
+                            asked.push(path);
+                            const body = await answer(path, authority);
+
+                            return { status: body === undefined ? 404 : 200, body, rateLimited: false };
+                        },
+                        text: async () => undefined,
+                    });
+                },
+                pullRequestRepo: async () => repo,
+                gitLabCi: async () => undefined,
+            };
+
+            return { reader: new CiReader(forges), asked };
+        }
+
+        test('does not hold up the checks, and is there for a later reading', async () => {
+            const slow = Promise.withResolvers<void>();
+            const { reader } = readerWith(async path => {
+                if (path === '/graphql') {
+                    return { data: { repository: { pullRequest: mergedPullRequest('COMPLETED') } } };
+                }
+                await slow.promise;
+                if (path === `${base}/actions/runs/2`) return runAt(2, 'canary.yml');
+                return path.includes('canary.yml') ? file('jobs: { publish: {} }') : undefined;
+            });
+            const started = performance.now();
+            const first = await reader.readChecks(undefined, link);
+
+            expect(performance.now() - started).toBeLessThan(2000);
+            expect(first).toMatchObject({ state: 'passed', graphPending: true });
+            expect(first.jobs).toHaveLength(8);
+            expect(first.workflows?.[1]).not.toHaveProperty('graph');
+            expect(ciRunOf(first)).not.toHaveProperty('graphPending');
+
+            slow.resolve();
+            await Bun.sleep(5);
+            const next = await reader.readChecks(undefined, link, first);
+
+            expect(outline(next.workflows?.[1]?.graph)).toEqual(['publish < : 21']);
+        });
+
+        test('is read to its end with the GitHub App in an authorization of its own', async () => {
+            const slow = Promise.withResolvers<void>();
+            const ended = Promise.withResolvers<void>();
+            const answers: Record<string, unknown> = {
+                '/graphql': { data: { repository: { pullRequest: mergedPullRequest('COMPLETED') } } },
+                [`${base}/actions/runs/1`]: runAt(1, 'stable.yml'),
+                [`${base}/actions/runs/2`]: runAt(2, 'canary.yml'),
+                [`${base}/actions/runs/3`]: runAt(3, 'canary.yml'),
+                [`${base}/contents/.github/workflows/stable.yml?ref=merge`]: file(STABLE),
+                [`${base}/contents/.github/workflows/shell.yml?ref=merge`]: file(SHELL),
+                [`${base}/contents/.github/workflows/ota.yml?ref=merge`]: file('jobs: { publish: {} }'),
+                [`${base}/contents/.github/workflows/canary.yml?ref=merge`]: file('jobs: { publish: {} }'),
+            };
+            const asked: string[] = [];
+            let scopes = 0;
+            let unauthorized = 0;
+            const reader = new CiReader(
+                new PullRequests({
+                    github: {
+                        withRepositoryToken: async (
+                            _owner: string,
+                            _name: string,
+                            use: (token: string) => Promise<unknown>
+                        ) => {
+                            scopes++;
+                            try {
+                                return await use('token');
+                            } finally {
+                                if (--scopes === 0) ended.resolve();
+                            }
+                        },
+                    } as never,
+                    fetch: (async (address: string) => {
+                        const { pathname, search } = new URL(address);
+
+                        if (scopes === 0) unauthorized++;
+                        asked.push(pathname + search);
+                        // The first request of the definitions outlasts the wait, and all the others come after it.
+                        if (pathname !== '/graphql') await slow.promise;
+                        const body = answers[pathname + search];
+
+                        return Response.json(body ?? {}, { status: body ? 200 : 404 });
+                    }) as never,
+                })
+            );
+            const first = await reader.readChecks(undefined, link);
+
+            expect(first).toMatchObject({ state: 'passed', graphPending: true });
+            expect(first.jobs).toHaveLength(8);
+            // Well past the wait, the checks gave their authorization back and the definitions hold theirs.
+            await Bun.sleep(100);
+            expect(scopes).toBe(1);
+            expect(asked.filter(path => path.includes('/contents/'))).toEqual([]);
+
+            slow.resolve();
+            await ended.promise;
+            expect(scopes).toBe(0);
+            expect(asked.filter(path => path.includes('/contents/'))).toHaveLength(4);
+
+            asked.length = 0;
+            const next = await reader.readChecks(undefined, link, first);
+
+            expect(asked).toEqual(['/graphql']);
+            expect(next).not.toHaveProperty('graphPending');
+            expect(next.workflows?.every(({ graph }) => graph)).toBe(true);
+            expect(outline(next.workflows?.[0]?.graph)).toContain(
+                '  desktop-shell/publish < desktop-shell/decide desktop-shell/macos desktop-shell/windows: 15'
+            );
+            expect(unauthorized).toBe(0);
+        });
+
+        test('that one credential cannot see is still read with another, also while the first one waits', async () => {
+            const slow = Promise.withResolvers<void>();
+            const { reader, asked } = readerWith(async (path, authority) => {
+                if (path === `${base}/actions/runs/7`) return ended();
+                if (path === jobsPath) return jobs;
+                if (authority === 'slow') await slow.promise;
+                return authority === 'two' ? file('jobs: { build: {} }') : undefined;
+            });
+            const first = await reader.readRun(undefined, repo, 7);
+
+            expect(first).toMatchObject({ state: 'passed', graphPending: true });
+
+            // The same credential is not asked again right away.
+            asked.length = 0;
+            await reader.readRun(undefined, repo, 7, first);
+            expect(asked).not.toContain(contents('abc'));
+
+            const waiting = reader.readRun({ path: 'slow' } as Place, repo, 7, first);
+            const second = await reader.readRun({ path: 'two' } as Place, repo, 7, first);
+
+            expect(second).not.toHaveProperty('graphPending');
+            expect(outline(second.workflows?.[0]?.graph)).toEqual(['build < : 1']);
+
+            slow.resolve();
+            expect(await waiting).toMatchObject({ graphPending: true });
+        });
+
+        const MERGE = 'f'.repeat(40);
+        const named = (path: string, ref: string) => ({ referenced_workflows: [{ path, sha: MERGE, ref }] });
+        const ofPullRequest = { event: 'pull_request', pull_requests: [{ number: 12 }] };
+        const read = async (over: Record<string, unknown>, merge?: { date: string; head: string }) => {
+            const { reader, asked } = readerWith(
+                path =>
+                    ({
+                        [`${base}/actions/runs/7`]: ended(over),
+                        [jobsPath]: jobs,
+                        [`${base}/git/ref/pull/12/merge`]: merge && { object: { sha: MERGE } },
+                        [`${base}/git/commits/${MERGE}`]: merge && {
+                            committer: { date: merge.date },
+                            parents: [{ sha: 'base' }, { sha: merge.head }],
+                        },
+                        [contents('abc')]: file('jobs: { build: { needs: head }, head: {} }'),
+                        [contents(MERGE)]: file('jobs: { build: { needs: merged }, merged: {} }'),
+                    })[path]
+            );
+            const run = await reader.readRun(undefined, repo, 7);
+
+            return { needs: run.workflows?.[0]?.graph?.[0]?.needs, pending: run.graphPending, asked };
+        };
+
+        test('of a pull request is the one of the merge that GitHub made to test it', async () => {
+            // GitHub names it for a workflow that the run calls.
+            const own = `acme/app/.github/workflows/x.yml@${MERGE}`;
+            expect(await read({ ...ofPullRequest, ...named(own, 'refs/pull/12/merge') })).toMatchObject({
+                needs: ['merged'],
+            });
+            // Or it is the current one, older than the run.
+            expect(await read(ofPullRequest, { date: at(8), head: 'abc' })).toMatchObject({ needs: ['merged'] });
+        });
+
+        test('is left out when nobody can tell of which commit it is', async () => {
+            const unknown = { needs: undefined, pending: undefined };
+
+            // It was made again after the run, or for another commit.
+            expect(await read(ofPullRequest, { date: at(11), head: 'abc' })).toMatchObject(unknown);
+            expect(await read(ofPullRequest, { date: at(8), head: 'def' })).toMatchObject(unknown);
+            // The pull request is of a fork, and what is named is not of this repository.
+            const other = named(`acme/ci/.github/workflows/x.yml@${MERGE}`, 'refs/pull/12/merge');
+            expect(await read({ event: 'pull_request', pull_requests: [], ...other })).toMatchObject(unknown);
+
+            const target = await read({ event: 'pull_request_target' });
+            expect(target).toMatchObject(unknown);
+            expect(target.asked).not.toContain(contents('abc'));
+        });
+    });
+
+    test('tells one GitHub App credential from another without giving it away', async () => {
+        const authorityOf = (token: string) =>
+            new GitHubApi({
+                tokens: {
+                    withRepositoryToken: (_owner: string, _name: string, run: (token: string) => unknown) => run(token),
+                } as never,
+            }).repository('acme', 'app', async (_call, authority) => authority);
+
+        expect(await authorityOf('secret-1')).toBe(await authorityOf('secret-1'));
+        expect(await authorityOf('secret-1')).not.toBe(await authorityOf('secret-2'));
+        expect(await authorityOf('secret-1')).not.toContain('secret');
+    });
+
+    test('tells the runs of a push apart', async () => {
+        const { mergeCommit } = mergedPullRequest('COMPLETED');
+        const object = { ...mergeCommit, url: 'https://github.com/acme/app/commit/merge' };
+        const { reader } = readerOf({
+            '/graphql': { data: { repository: { object } } },
+            [`${base}/actions/runs/2`]: runAt(2, 'canary.yml'),
+            [`${base}/contents/.github/workflows/canary.yml?ref=merge`]: file('jobs: { publish: {} }'),
+        });
+        const push = await reader.readPush(undefined, repo, { commit: 'merge', branch: 'main', at: 0 });
+
+        expect(push.workflows?.map(({ id, graph }) => [id, outline(graph)])).toEqual([
+            ['1', []],
+            ['2', ['publish < : 21']],
+            ['3', []],
+        ]);
+    });
+
+    test('draws a followed run that waits, with a called file that is missing, and again once it ended', async () => {
+        const answers: Record<string, unknown> = {
+            [`${base}/actions/runs/7`]: rawRun(),
+            [`${base}/actions/runs/7/jobs?per_page=100`]: { jobs: [rawJob(1, 'approve', 'in_progress')] },
+            [`${base}/contents/.github/workflows/release.yml?ref=abc`]: file(STABLE),
+        };
+        const { reader } = readerOf(answers);
+        const first = await reader.readRun(undefined, repo, 7);
+
+        expect(first.workflows?.[0]?.jobIds).toEqual(first.jobs.map(({ id }) => id));
+        expect(outline(first.workflows?.[0]?.graph)).toEqual([
+            'approve < : 1',
+            'desktop-ota < approve: planned:desktop-ota',
+            'desktop-shell < approve: planned:desktop-shell',
+            'retain < approve desktop-ota desktop-shell: planned:retain',
+        ]);
+
+        answers[`${base}/actions/runs/7`] = rawRun({ status: 'completed', conclusion: 'failure' });
+        answers[`${base}/actions/runs/7/jobs?per_page=100`] = {
+            jobs: [
+                rawJob(1, 'approve', 'completed', 'success'),
+                rawJob(2, 'desktop-shell / macos', 'completed', 'failure'),
+            ],
+        };
+        const last = await reader.readRun(undefined, repo, 7, first);
+
+        expect(last.workflows?.[0]).toMatchObject({ id: '7', name: 'Release', state: 'failed', jobIds: ['1', '2'] });
+        expect(outline(last.workflows?.[0]?.graph)[2]).toBe('desktop-shell < approve: 2');
+
+        const again = restarted(last, 5);
+
+        expect(again.workflows?.[0]).toEqual({ ...last.workflows![0]!, state: 'running' });
     });
 
     test('says why failed jobs could not be started again', async () => {

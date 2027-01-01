@@ -757,6 +757,130 @@ describe('CiRuns', () => {
             expect(shown(chat)).toMatchObject([{ state: 'running' }]);
         });
 
+        test('runs of one commit keep their workflows and graphs on the card they share', async () => {
+            const chat = chatWith();
+            const other = RUN_URL.replace('7', '8');
+            // One that was stored before its workflows were.
+            run = snapshot('running', { title: 'CI' });
+            await ci.follow(chat.id, RUN_URL);
+            run = snapshot('running', {
+                title: 'CI',
+                url: other,
+                runIds: [8],
+                workflows: [
+                    {
+                        id: '8',
+                        name: 'CI',
+                        state: 'running',
+                        url: other,
+                        jobIds: ['1'],
+                        graph: [
+                            {
+                                id: 'shell',
+                                name: 'shell',
+                                needs: [],
+                                jobIds: ['1'],
+                                children: [{ id: 'shell/macos', name: 'macos', needs: [], jobIds: ['1'] }],
+                            },
+                        ],
+                    },
+                ],
+            });
+            await ci.follow(chat.id, other);
+
+            const [card] = shown(chat);
+            const [first, second] = card!.jobs.map(({ id }) => id);
+
+            expect(first).not.toBe(second);
+            expect(card!.workflows).toEqual([
+                { id: '7', name: 'CI', state: 'running', url: RUN_URL, jobIds: [first!] },
+                {
+                    id: '8',
+                    name: 'CI',
+                    state: 'running',
+                    url: other,
+                    jobIds: [second!],
+                    graph: [
+                        {
+                            id: 'shell',
+                            name: 'shell',
+                            needs: [],
+                            jobIds: [second!],
+                            children: [{ id: 'shell/macos', name: 'macos', needs: [], jobIds: [second!] }],
+                        },
+                    ],
+                },
+            ]);
+        });
+
+        describe('whose graph was not there when it ended', () => {
+            const workflow = { id: '7', name: 'Release', state: 'passed' as const, jobIds: ['1'] };
+            const graph = [{ id: 'build', name: 'build', needs: [], jobIds: ['1'] }];
+            const pending = () => snapshot('passed', { workflows: [workflow], graphPending: true });
+            const follows = async () => {
+                const chat = chatWith();
+                await ci.follow(chat.id, RUN_URL);
+                run = pending();
+                await pass(15_000);
+                await waitFor(() => wakes.length === 1, 'the agent is told');
+                await rests(chat);
+
+                return chat;
+            };
+
+            test('gets it from a later reading, and the agent is not woken again', async () => {
+                const chat = await follows();
+                const { changedAt } = listCiRuns(h.store.db, chat.id)[0]!.watch;
+                expect(shown(chat)[0]?.workflows).toEqual([workflow]);
+
+                run = snapshot('passed', { workflows: [{ ...workflow, graph }] });
+                await pass(15_000);
+                expect(shown(chat)[0]?.workflows).toEqual([{ ...workflow, graph }]);
+                expect(listCiRuns(h.store.db, chat.id)[0]!.watch.changedAt).toBe(changedAt);
+
+                const before = reads;
+                await pass(5 * 60_000);
+                await pass(60_000);
+                expect(reads).toBe(before);
+                expect(wakes).toHaveLength(1);
+            });
+
+            test('is read a few times more and then left alone', async () => {
+                await follows();
+                const before = reads;
+
+                for (let minute = 0; minute < 30; minute++) await pass(60_000);
+
+                expect(reads - before).toBeGreaterThan(0);
+                expect(reads - before).toBeLessThanOrEqual(3);
+                expect(wakes).toHaveLength(1);
+            });
+
+            test('stays as it ended when somebody started it again meanwhile', async () => {
+                const chat = await follows();
+                run = snapshot('running', { attempt: 2 });
+                const before = reads;
+
+                for (let minute = 0; minute < 5; minute++) await pass(60_000);
+
+                expect(reads - before).toBe(1);
+                expect(shown(chat)).toMatchObject([{ state: 'passed' }]);
+            });
+
+            test('is not read again when its definition is of no use', async () => {
+                const chat = chatWith();
+                await ci.follow(chat.id, RUN_URL);
+                run = snapshot('passed', { workflows: [workflow] });
+                await pass(15_000);
+                const before = reads;
+
+                for (let minute = 0; minute < 5; minute++) await pass(60_000);
+
+                expect(reads).toBe(before);
+                expect(shown(chat)).toHaveLength(1);
+            });
+        });
+
         test('runs of other commits have a card each', async () => {
             const chat = chatWith();
             await ci.follow(chat.id, RUN_URL);

@@ -180,7 +180,9 @@ type Found = { signedIn: false } | { signedIn: true; defaultBranch?: string; pul
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** What is known about reaching a host: `gh` and its path, or why not. */
-export type Access = { kind: 'ready'; gh: string } | { kind: Exclude<GitHubAccess, 'ready' | 'no_remote'> };
+export type Access =
+    /** `account` is a digest that tells the signed-in account from another. */
+    { kind: 'ready'; gh: string; account: string } | { kind: Exclude<GitHubAccess, 'ready' | 'no_remote'> };
 
 export interface PullRequestsOptions {
     /** The environment `gh` runs in, and the `PATH` it is looked for on: the daemon's own, which already has the login shell's `PATH`. Read at each call. */
@@ -330,7 +332,7 @@ export class PullRequests implements CiForges {
     readonly #env: () => Env;
     readonly #fallbackPaths?: readonly string[];
     readonly #presence: TtlCache<string | undefined>;
-    readonly #logins: TtlCache<boolean>;
+    readonly #logins: TtlCache<string | undefined>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
     readonly #forgeBranches: ForgeBranchReads;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
@@ -909,7 +911,7 @@ export class PullRequests implements CiForges {
 
     /**
      * Whether `gh` is signed in for the host, by the exit code of `gh auth status --hostname`: a token is never asked for, and what it prints is read only to tell a `gh` that
-     * lacks `--active`. The command fails when any account of the host has a bad token, so it is asked of the active account alone, the one `gh api` uses; a `gh` too old to
+     * lacks `--active` and one account from another. The command fails when any account of the host has a bad token, so it is asked of the active account alone, the one `gh api` uses; a `gh` too old to
      * have the flag says so and is asked without it.
      */
     async #accessTo(host: string): Promise<Access> {
@@ -917,7 +919,7 @@ export class PullRequests implements CiForges {
 
         if (gh === undefined) return { kind: 'no_gh' };
 
-        const signedIn = await this.#logins.get(host, async () => {
+        const account = await this.#logins.get(host, async () => {
             let run = await this.#run(gh, ['auth', 'status', '--hostname', host, '--active'], LOGIN_TIMEOUT_MS);
 
             if (run.code !== 0 && /unknown flag/i.test(run.stderr))
@@ -927,10 +929,12 @@ export class PullRequests implements CiForges {
 
             if (failed) throw failed;
 
-            return { value: run.code === 0, keepMs: run.code === 0 ? ACCESS_TTL_MS : ACCESS_MISS_TTL_MS };
+            return run.code === 0
+                ? { value: `gh:${Bun.hash(run.stdout + run.stderr).toString(36)}`, keepMs: ACCESS_TTL_MS }
+                : { value: undefined, keepMs: ACCESS_MISS_TTL_MS };
         });
 
-        return signedIn ? { kind: 'ready', gh } : { kind: 'not_signed_in' };
+        return account !== undefined ? { kind: 'ready', gh, account } : { kind: 'not_signed_in' };
     }
 
     /**
@@ -1137,6 +1141,7 @@ export class PullRequests implements CiForges {
         };
 
         return run({
+            authority: access.account,
             call: async (method, path, body) => {
                 const result = await ask(
                     ['--method', method, path.slice(1), ...(body ? ['--input', '-'] : [])],

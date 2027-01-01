@@ -44,6 +44,12 @@ export interface GitHubResponse {
     etag?: string;
 }
 
+const AUTHORITY_KEY = crypto.getRandomValues(new Uint8Array(32));
+
+/** Tells one credential from another while the daemon runs, without giving anything of it away. */
+const authorityOf = (token: string): string =>
+    new Bun.CryptoHasher('sha256', AUTHORITY_KEY).update(token).digest('hex');
+
 /** A request on the API with the token of the callback it was given to. `path` starts with `/` and is resolved against `GITHUB_API_ORIGIN` only. */
 export type GitHubCall = (
     method: 'GET' | 'POST' | 'PUT',
@@ -90,12 +96,12 @@ export class GitHubApi {
 
     /**
      * Runs `run` with calls authorized for `owner/name`, after the connection checked that the repository is granted to the app. Fails with `gitHubAccessError` (`conflict` with
-     * `GitHubAccessDetails` when no account is connected or the repository is not granted, `unavailable` when GitHub cannot be asked).
+     * `GitHubAccessDetails` when no account is connected or the repository is not granted, `unavailable` when GitHub cannot be asked). `authority` tells the credential from others.
      */
     repository<T>(
         owner: string,
         name: string,
-        run: (call: GitHubCall) => Promise<T>,
+        run: (call: GitHubCall, authority: string) => Promise<T>,
         signal?: AbortSignal
     ): Promise<T> {
         if (!LOGIN.test(owner) || !REPOSITORY_NAME.test(name) || name === '.' || name === '..')
@@ -120,7 +126,7 @@ export class GitHubApi {
                                 )
                                     this.#tokens.invalidateRepositoryGrant?.(owner, name);
                                 return response;
-                            }),
+                            }, authorityOf(token)),
                         signal
                     )
                 ),
