@@ -627,18 +627,21 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
         await act(async () => rows[0]!.click());
         await act(async () => rows[1]!.click());
 
-        const triggers = [...container.querySelectorAll<HTMLButtonElement>('[data-question-note-tray] button')];
-        expect(triggers).toHaveLength(2);
-        await act(async () => triggers[0]!.click());
+        const trays = [...container.querySelectorAll<HTMLElement>('[data-question-note-tray]')];
+        expect(trays).toHaveLength(2);
+        // Attach button stays hidden while the inline note is empty.
+        expect(container.querySelectorAll('[data-question-note-tray] button')).toHaveLength(0);
 
-        const noteEditor = container.querySelector<HTMLElement>('[data-question-note-tray] [contenteditable="true"]') as
+        const noteEditor = trays[0]!.querySelector<HTMLElement>('[contenteditable="true"]') as
             | (HTMLElement & { editor: Editor })
             | null;
         expect(noteEditor).not.toBeNull();
         await act(() => {
             noteEditor!.editor.commands.insertContent('Caveat for Q1');
         });
-        const fileInput = container.querySelector<HTMLInputElement>('[data-question-note-tray] input[type="file"]')!;
+        expect(trays[0]!.querySelectorAll('button')).toHaveLength(1);
+        expect(trays[1]!.querySelectorAll('button')).toHaveLength(0);
+        const fileInput = trays[0]!.querySelector<HTMLInputElement>('input[type="file"]')!;
         Object.defineProperty(fileInput, 'files', { value: [text('q1-note.txt')], configurable: true });
         await act(async () => {
             fileInput.dispatchEvent(new Event('change', { bubbles: true }));

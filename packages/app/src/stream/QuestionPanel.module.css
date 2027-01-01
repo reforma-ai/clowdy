@@ -65,23 +65,34 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.noteTrayTrigger {
-    --clowdy-button-justify: flex-start;
-    --clowdy-button-border-width: 0px;
+.noteTray:not([data-answered]) {
+    cursor: text;
+}
 
-    justify-content: flex-start;
-    width: 100%;
-    height: auto;
-    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
+.noteTrayInput {
+    display: flex;
+    align-items: flex-start;
     gap: var(--spacing-sm);
-    border-radius: 0 0 calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor))
-        calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
+    min-width: 0;
+}
+
+.noteTrayIcon {
+    flex-shrink: 0;
+    margin-block-start: var(--spacing-xxs);
     color: var(--color-secondary-muted-text);
 }
 
-.noteTrayTrigger:hover {
-    color: var(--color-text);
-    background-color: var(--color-secondary-muted-light);
+.noteTrayField {
+    flex: 1;
+    min-width: 0;
+}
+
+.noteTrayField .plain {
+    --clowdy-textarea-border-width: 0px;
+
+    display: flex;
+    width: 100%;
 }
 
 .noteTrayBody {
@@ -92,30 +103,10 @@
     min-width: 0;
 }
 
-.noteTrayHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-    min-height: var(--leading-sm);
-}
-
 .noteTrayTitle {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-sm);
-}
-
-.noteTrayClose {
-    margin-block: calc((var(--leading-sm) - var(--spacing-24)) / 2);
-    margin-inline-end: calc(-1 * var(--spacing-xs));
-}
-
-.noteTrayBody .plain {
-    --clowdy-textarea-border-width: 0px;
-
-    display: flex;
-    width: 100%;
 }
 
 .noteTrayAnsweredText {

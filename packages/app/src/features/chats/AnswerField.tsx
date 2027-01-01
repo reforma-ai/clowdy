@@ -6,7 +6,7 @@ import { Clip } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef } from 'react';
 
 import styles from './AnswerField.module.css';
-import { draftOf, messageOf, saveDraft, useDraftDoc } from './composerDrafts';
+import { draftOf, hasDraftWords, messageOf, saveDraft, useDraftDoc } from './composerDrafts';
 import { draftImageGallery } from './composerFiles';
 import { serializeMention } from './composerMentions';
 import { flushComposerDraft, setComposerDraftFocused } from './draftSync';
@@ -44,6 +44,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
     const isNote = controls.variant === 'note';
     const isSubnote = controls.variant === 'subnote';
     const held = attach.files.length;
+    const showAttach = controls.selected && (!isSubnote || hasDraftWords(doc) || held > 0);
     const gallery = draftImageGallery(attach.files);
 
     // A file put in the answer (dropped on the chat, say) makes it the answer that is given: the files go with the person's own words only.
@@ -123,7 +124,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
                 onPasteFiles={paste}
             />
 
-            {controls.selected && (
+            {showAttach && (
                 <Button
                     className={styles.attach}
                     variant="filling"

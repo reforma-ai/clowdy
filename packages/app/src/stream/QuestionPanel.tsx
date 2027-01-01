@@ -13,7 +13,6 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import {
     CircleCheck,
-    Close,
     Message,
     Plus,
     ChevronDown as StepChevronDown,
@@ -220,10 +219,6 @@ function QuestionOptionsCard({
     onSelectionChange,
     own,
     questionNote,
-    noteOpen = false,
-    noteAutoFocus = false,
-    onOpenNote,
-    onCloseNote,
     onInteract,
     answered = false,
     answeredText = '',
@@ -236,10 +231,6 @@ function QuestionOptionsCard({
     onSelectionChange: (ids: string[]) => void;
     own?: OwnAnswer;
     questionNote?: OwnAnswer;
-    noteOpen?: boolean;
-    noteAutoFocus?: boolean;
-    onOpenNote?: () => void;
-    onCloseNote?: () => void;
     onInteract?: () => void;
     answered?: boolean;
     answeredText?: string;
@@ -257,7 +248,6 @@ function QuestionOptionsCard({
             ? m.desktop_question_note_on_option({ number: pickedOptionIndex + 1 })
             : m.desktop_question_note_label();
     const showActiveNoteTray = !answered && questionNote !== undefined && (hasPresetSelection || !questionNote.empty);
-    const isNoteTrayExpanded = showActiveNoteTray && (noteOpen || !questionNote.empty);
     const showAnsweredNoteTray =
         answered &&
         answeredNote !== undefined &&
@@ -508,48 +498,21 @@ function QuestionOptionsCard({
                     <div
                         className={styles.noteTray}
                         data-question-note-tray=""
-                        data-expanded={isNoteTrayExpanded ? '' : undefined}
+                        onClick={event => {
+                            const target = event.target as Element;
+                            if (target.closest('textarea, [contenteditable], button, a, input, [role="button"]'))
+                                return;
+                            questionNote.focus();
+                        }}
                     >
-                        {isNoteTrayExpanded ? (
-                            <div
-                                className={styles.noteTrayBody}
-                                onClick={event => {
-                                    const target = event.target as Element;
-                                    if (
-                                        target.closest('textarea, [contenteditable], button, a, input, [role="button"]')
-                                    )
-                                        return;
-                                    questionNote.focus();
-                                }}
-                            >
-                                <div className={styles.noteTrayHeader}>
-                                    <Text variant="sm" color="secondary" className={styles.noteTrayTitle}>
-                                        <Message aria-hidden />
-                                        {noteHeading}
-                                    </Text>
-                                    <Button
-                                        type="button"
-                                        variant="filling"
-                                        color="secondary"
-                                        size="xs"
-                                        iconOnly
-                                        className={styles.noteTrayClose}
-                                        aria-label={m.desktop_question_remove_note()}
-                                        tooltip={m.desktop_question_remove_note()}
-                                        onPress={() => {
-                                            onInteract?.();
-                                            onCloseNote?.();
-                                        }}
-                                    >
-                                        <Close />
-                                    </Button>
-                                </div>
+                        <div className={styles.noteTrayInput}>
+                            <Message className={styles.noteTrayIcon} aria-hidden />
+                            <div className={styles.noteTrayField}>
                                 {questionNote.render({
                                     selected: true,
                                     variant: 'subnote',
                                     label: noteHeading,
-                                    placeholder: m.desktop_question_note_placeholder(),
-                                    autoFocus: noteAutoFocus,
+                                    placeholder: m.desktop_question_add_note_to_choice(),
                                     onFocus: () => onInteract?.(),
                                     onSubmit: () => {
                                         const form = document.activeElement?.closest('form');
@@ -557,22 +520,7 @@ function QuestionOptionsCard({
                                     },
                                 })}
                             </div>
-                        ) : (
-                            <Button
-                                type="button"
-                                variant="transparent"
-                                color="secondary"
-                                size="sm"
-                                className={styles.noteTrayTrigger}
-                                onPress={() => {
-                                    onInteract?.();
-                                    onOpenNote?.();
-                                }}
-                            >
-                                <Message aria-hidden />
-                                {m.desktop_question_add_note_to_choice()}
-                            </Button>
-                        )}
+                        </div>
                     </div>
                 )}
 
@@ -671,8 +619,6 @@ export function QuestionPanel({
         () => draft?.customByQuestion ?? {}
     );
     const [noteByQuestion, setNoteByQuestion] = useState<Record<string, string>>(() => draft?.noteByQuestion ?? {});
-    const [openNoteByQuestion, setOpenNoteByQuestion] = useState<Record<string, boolean>>({});
-    const [focusSubNoteId, setFocusSubNoteId] = useState<string>();
     const [sendRefused, setSendRefused] = useState(false);
     const isPending = useSyncExternalStore(subscribeQuestionPending, () => isQuestionPending(question.questionId));
     const [noteOpen, setNoteOpen] = useState(false);
@@ -878,7 +824,7 @@ export function QuestionPanel({
                     className={styles.plain}
                     textareaClassName={styles.field}
                     aria-label={controls.label ?? m.desktop_question_note_label()}
-                    placeholder={controls.placeholder ?? m.desktop_question_note_placeholder()}
+                    placeholder={controls.placeholder ?? m.desktop_question_add_note_to_choice()}
                     autoFocus={controls.autoFocus}
                     ref={element => {
                         subNoteFieldRefs.current[q.id] = element;
@@ -1193,17 +1139,6 @@ export function QuestionPanel({
                                 }}
                                 own={wrappedOwn}
                                 questionNote={wrappedSubNote}
-                                noteOpen={Boolean(openNoteByQuestion[q.id])}
-                                noteAutoFocus={focusSubNoteId === q.id}
-                                onOpenNote={() => {
-                                    setOpenNoteByQuestion(prev => ({ ...prev, [q.id]: true }));
-                                    setFocusSubNoteId(q.id);
-                                }}
-                                onCloseNote={() => {
-                                    rawSubNote?.clear();
-                                    setOpenNoteByQuestion(prev => ({ ...prev, [q.id]: false }));
-                                    setFocusSubNoteId(current => (current === q.id ? undefined : current));
-                                }}
                                 onInteract={cancelTimeout}
                             />
                             <Show when={isOpen}>
