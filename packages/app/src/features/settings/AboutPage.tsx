@@ -16,7 +16,7 @@ import { LinkButton } from '../../shared/LinkButton';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
 import { devicePreferences, switchAppChannel } from '../../stores/devicePreferences';
-import { MobileAppUpdateRow, useMobileAppUpdates } from './MobileAppUpdates';
+import { MobileAppUpdateRow, useMobileAppUpdates, useMobileWebOta, WebOtaUpdateRow } from './MobileAppUpdates';
 
 import type { ReleaseChannel } from '@clowdy/protocol';
 import type { UpdateStatus } from '../../bridge/bridge';
@@ -82,12 +82,23 @@ const UpdatesSection = observer(function UpdatesSection() {
     const [checking, setChecking] = useState(false);
     const mobile = useMobileAppUpdates();
     const mobileVersion = useMobileAppVersion();
-    const installedVersion = update ? appText(update) : (mobileVersion ?? mobile?.installedVersion);
+    const webOta = useMobileWebOta();
+    const installedVersion = update
+        ? appText(update)
+        : webOta?.shellVersion
+          ? // An Android update is named by the version of its APK, so that is the one to compare with.
+            appText({ shell: mobile?.installedVersion ?? webOta.shellVersion, bundle: webOta.activeVersion ?? 0 })
+          : (mobileVersion ?? mobile?.installedVersion);
     const hasDesktopChannel = Boolean(update?.channel && window.desktop?.setReleaseChannel);
     const hasManagedSession = root.ownSessions.some(session => !(window.desktop && session === root.primarySession));
-    const showReleaseChannel = hasDesktopChannel || devicePreferences.isShared || hasManagedSession;
+    /** The bundles of this phone follow the channel too, also without an account or a server. */
+    const channelOta = webOta?.canSelectDev ? webOta : undefined;
+    const showReleaseChannel =
+        hasDesktopChannel || Boolean(channelOta) || devicePreferences.isShared || hasManagedSession;
     const selectedChannel: ReleaseChannel =
-        (hasDesktopChannel ? update?.channel : undefined) ?? devicePreferences.values.releaseChannel ?? 'stable';
+        (hasDesktopChannel ? update?.channel : channelOta?.channel) ??
+        devicePreferences.values.releaseChannel ??
+        'stable';
 
     /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
     function chooseChannel(channel: ReleaseChannel) {
@@ -98,9 +109,11 @@ const UpdatesSection = observer(function UpdatesSection() {
             );
             return;
         }
-        void devicePreferences
-            .chooseForAll(root, 'releaseChannel', channel)
-            .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
+        // The phone first: the account's choice then finds it on that channel already.
+        void Promise.all([
+            channelOta?.setChannel(channel),
+            devicePreferences.chooseForAll(root, 'releaseChannel', channel),
+        ]).catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
     }
 
     async function check() {
@@ -178,7 +191,11 @@ const UpdatesSection = observer(function UpdatesSection() {
                         </Text>
                     </SettingsLayout.Row>
                 )}
-                {mobile && <MobileAppUpdateRow updates={mobile} />}
+                {webOta ? (
+                    <WebOtaUpdateRow webOta={webOta} app={mobile} />
+                ) : (
+                    mobile && <MobileAppUpdateRow updates={mobile} />
+                )}
                 {update?.ready != null && (
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_update_ready()}
@@ -223,7 +240,7 @@ function useMobileAppVersion(): string | undefined {
     return version;
 }
 
-function appText({ shell, bundle, devRevision }: UpdateStatus): string {
+function appText({ shell, bundle, devRevision }: Pick<UpdateStatus, 'shell' | 'bundle' | 'devRevision'>): string {
     if (bundle > 0) return `${shell} (${m.desktop_settings_about_bundle({ version: bundle })})`;
     if (devRevision) return `${shell} (${m.desktop_settings_about_dev_revision({ revision: devRevision })})`;
     if (devRevision === null) return `${shell} (${m.desktop_settings_about_development_build()})`;

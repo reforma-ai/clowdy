@@ -252,6 +252,9 @@ describe('check', () => {
             rejected: [],
             proven: [],
             shell: null,
+            leftFeed: null,
+            tooOld: null,
+            belowOwn: null,
         });
         expect(await readFile(path.join(app.updates, 'bundles/101/renderer/index.html'), 'utf8')).toBe('page 101');
         expect(JSON.parse(await readFile(path.join(app.updates, 'bundles/101', MANIFEST_FILE), 'utf8'))).toHaveProperty(
@@ -608,6 +611,9 @@ describe('trial', () => {
             rejected: [102],
             proven: [],
             shell: null,
+            leftFeed: null,
+            tooOld: null,
+            belowOwn: null,
         });
 
         const back = await app.launch();
@@ -636,6 +642,9 @@ describe('trial', () => {
             rejected: [101],
             proven: [],
             shell: null,
+            leftFeed: null,
+            tooOld: null,
+            belowOwn: null,
         });
         expect((await app.launch()).bundle).toBe(app.own);
     });
@@ -1162,22 +1171,232 @@ test('restart relaunches only into an installed bundle', async () => {
 describe('channel changes', () => {
     const DEV = 'https://feed.test/ota-dev';
     const dev = { publicKey: stranger.publicKey, feed: DEV, bootstrapFeed: '' };
-    test('retains newer Dev across Stable selection and relaunch until compatible Stable supersedes it', async () => {
-        const app = machine();
-        app.publish(400, { source: DEV, key: stranger.privateKey });
-        const first = await app.launch(dev);
-        await first.ota.bootstrap(() => undefined);
+    const stable = { publicKey: release.publicKey, feed: FEED };
+
+    /** Runs a confirmed Nightly `version`, as after an ordinary update. */
+    async function onNightly(app: Machine, version: number) {
+        app.publish(version, { source: DEV, key: stranger.privateKey });
+        await (await app.launch(dev)).ota.check();
         const running = await app.launch(dev);
         await running.ota.ready();
-        await running.ota.setChannel({ publicKey: release.publicKey, feed: FEED });
-        app.publish(300);
-        expect(await running.ota.check()).toBeNull();
-        expect((await app.launch()).bundle.version).toBe(400);
-        app.publish(500, { minShell: '99.0.0' });
-        expect(await running.ota.check()).toBeNull();
-        app.publish(501);
-        expect(await running.ota.check()).toBe(501);
-        expect((await app.launch()).bundle.version).toBe(501);
+        expect(running.bundle.version).toBe(version);
+        return running;
+    }
+
+    test('goes from Nightly to an older Stable across a restart, and only forward from there', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        app.publish(150);
+
+        await ota.setChannel(stable);
+        await expect(ota.check()).resolves.toBe(150);
+        expect(ota.pending()).toBe(150);
+        // It waits for the restart; nothing is installed twice.
+        await expect(ota.check()).resolves.toBeNull();
+
+        const next = await app.launch();
+        expect(next.bundle.version).toBe(150);
+        await next.ota.ready();
+        app.publish(140);
+        await expect(next.ota.check()).resolves.toBeNull();
+        app.publish(160);
+        await expect(next.ota.check()).resolves.toBe(160);
+        expect((await app.launch()).bundle.version).toBe(160);
+    });
+
+    test('goes back after a restart when the switch was made offline', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        await ota.setChannel(stable);
+
+        const next = await app.launch();
+        expect(next.bundle.version).toBe(200);
+        app.publish(150);
+        await expect(next.ota.check()).resolves.toBe(150);
+    });
+
+    test('refuses an older bundle of the same channel, also after a switch there and back', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        app.publish(190, { source: DEV, key: stranger.privateKey });
+        await expect(ota.check()).resolves.toBeNull();
+
+        await ota.setChannel(stable);
+        await ota.setChannel(dev);
+        await expect(ota.check()).resolves.toBeNull();
+        expect((await app.launch(dev)).bundle.version).toBe(200);
+    });
+
+    test('refuses an older Stable that speaks another protocol, needs a newer shell or was rejected', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        await ota.setChannel(stable);
+
+        app.publish(150, { protocol: PROTOCOL + 1 });
+        await expect(ota.check()).resolves.toBeNull();
+        app.publish(150, { minShell: '99.0.0' });
+        await expect(ota.check()).resolves.toBeNull();
+        await writeFile(
+            path.join(app.updates, 'state.json'),
+            JSON.stringify({ ...(await app.state()), rejected: [150] })
+        );
+        app.publish(150);
+        await expect(ota.check()).resolves.toBeNull();
+        expect((await app.launch()).bundle.version).toBe(200);
+
+        // The switch still waits for the first Stable that this shell can run.
+        app.publish(151);
+        await expect(ota.check()).resolves.toBe(151);
+    });
+
+    test('an older Stable that does not start goes back to Nightly and is not installed again', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        app.publish(150);
+        await ota.setChannel(stable);
+        await ota.check();
+
+        const trial = await app.launch();
+        expect(trial.bundle.version).toBe(150);
+        trial.ota.watchReady();
+        await vi.waitFor(() => expect(app.relaunch).toHaveBeenCalledOnce());
+
+        const back = await app.launch();
+        expect(back.bundle.version).toBe(200);
+        await back.ota.ready();
+        await expect(back.ota.check()).resolves.toBeNull();
+        app.publish(151);
+        await expect(back.ota.check()).resolves.toBe(151);
+    });
+
+    test('an older Stable whose daemon does not start goes back to Nightly', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        app.publish(150);
+        await ota.setChannel(stable);
+        await ota.check();
+
+        await expect((await app.launch()).ota.daemonFailed()).resolves.toBe(true);
+        expect(await app.state()).toMatchObject({ current: 200, tooOld: 150, rejected: [] });
+        expect((await app.launch()).bundle.version).toBe(200);
+    });
+
+    /** Stable 150 worked, Nightly 200 came and migrated the database, and the user went back to Stable 150. */
+    async function roundTrip() {
+        const app = machine();
+        const first = await installAndConfirm(app, 150);
+        await first.ota.daemonUp(150);
+        app.publish(200, { source: DEV, key: stranger.privateKey });
+        await first.ota.setChannel(dev);
+        await expect(first.ota.check()).resolves.toBe(200);
+        const nightly = await app.launch(dev);
+        await nightly.ota.ready();
+        await nightly.ota.daemonUp(200);
+        expect(await app.state()).toMatchObject({ current: 200, proven: [150, 200], leftFeed: null });
+
+        await nightly.ota.setChannel(stable);
+        await expect(nightly.ota.check()).resolves.toBe(150);
+        expect(await app.state()).toMatchObject({ current: 150, previous: 200, proven: [200] });
+        const older = await app.launch();
+        expect(older.bundle.version).toBe(150);
+        await older.ota.ready();
+        await older.ota.check();
+        return { app, older };
+    }
+
+    test('returns to Nightly when a Stable that worked before cannot open the migrated database', async () => {
+        const { app } = await roundTrip();
+
+        // The computer restarts, and with it goes Nightly's daemon, which had kept running.
+        await expect((await app.launch()).ota.daemonFailed()).resolves.toBe(true);
+        expect(app.relaunch).toHaveBeenCalledOnce();
+        expect(await app.state()).toMatchObject({ current: 200, tooOld: 150, rejected: [] });
+
+        // It stays there, however often it starts and checks.
+        for (let launch = 0; launch < 3; launch++) {
+            const { ota, bundle } = await app.launch();
+            expect(bundle.version).toBe(200);
+            await ota.ready();
+            await expect(ota.check()).resolves.toBeNull();
+            await expect(ota.daemonFailed()).resolves.toBe(false);
+        }
+        expect(app.relaunch).toHaveBeenCalledOnce();
+
+        // The next Stable gets one try, also when it is older than Nightly.
+        app.publish(160);
+        await expect((await app.launch()).ota.check()).resolves.toBe(160);
+        await (await app.launch()).ota.daemonFailed();
+        const back = await app.launch();
+        expect(back.bundle.version).toBe(200);
+        await back.ota.ready();
+        await expect(back.ota.check()).resolves.toBeNull();
+
+        // Asked for again, it is tried again.
+        await back.ota.setChannel(dev);
+        await back.ota.setChannel(stable);
+        await expect(back.ota.check()).resolves.toBe(160);
+    });
+
+    test('stays on a Stable whose daemon came up after the switch, and only moves forward', async () => {
+        const { app, older } = await roundTrip();
+        app.publish(140);
+        await expect(older.ota.check()).resolves.toBeNull();
+        await older.ota.daemonUp(150);
+        expect(await app.state()).toMatchObject({ current: 150, leftFeed: null });
+        await expect((await app.launch()).ota.daemonFailed()).resolves.toBe(false);
+
+        app.publish(160);
+        await expect(older.ota.check()).resolves.toBe(160);
+        expect(await app.state()).toMatchObject({ current: 160, previous: 150 });
+    });
+
+    test('returns to Nightly also when the next Stable already waits for a restart', async () => {
+        const { app, older } = await roundTrip();
+        app.publish(160);
+        await expect(older.ota.check()).resolves.toBe(160);
+        await expect(older.ota.daemonFailed()).resolves.toBe(true);
+        expect(await app.state()).toMatchObject({ current: 200, tooOld: 150, rejected: [] });
+        expect((await app.launch()).bundle.version).toBe(200);
+    });
+
+    test('takes Nightly again from a Stable whose daemon has not come up', async () => {
+        const { app, older } = await roundTrip();
+        await older.ota.setChannel(dev);
+        await expect(older.ota.check()).resolves.toBe(200);
+        expect(await app.state()).toMatchObject({ current: 200, previous: 150, leftFeed: null });
+        expect((await app.launch(dev)).bundle.version).toBe(200);
+    });
+
+    test('keeps Nightly to go back to until the daemon of an older Stable has come up', async () => {
+        const app = machine();
+        const { ota } = await onNightly(app, 200);
+        await ota.daemonUp(200);
+        app.publish(150);
+        await ota.setChannel(stable);
+        await ota.check();
+        const older = await app.launch();
+        await older.ota.ready();
+        // The check that `ready()` lets through.
+        await older.ota.check();
+
+        // Nightly's daemon still runs, so nothing shows yet that Stable's can open the database.
+        app.publish(160);
+        await expect(older.ota.check()).resolves.toBe(160);
+        expect(await app.state()).toMatchObject({ current: 160, previous: 200 });
+        await (await app.launch()).ota.daemonFailed();
+        expect((await app.launch()).bundle.version).toBe(200);
+    });
+
+    test("an older Stable runs over the app's own copy, until a newer shell brings its own", async () => {
+        const app = machine({ ownVersion: 180 });
+        const { ota } = await onNightly(app, 200);
+        app.publish(150);
+        await ota.setChannel(stable);
+        await ota.check();
+        expect((await app.launch()).bundle.version).toBe(150);
+
+        const newerShell = machine({ ownVersion: 210 });
+        expect((await newerShell.launch()).bundle).toBe(newerShell.own);
     });
 
     test('takes the bundle of its own shell release on Dev while the Dev feed is behind', async () => {
@@ -1197,16 +1416,25 @@ describe('channel changes', () => {
         expect((await app.launch(behind)).bundle.version).toBe(300);
     });
 
-    test('does not reuse a different channel cache entry with the same version', async () => {
+    test('downloads its own bundle over the one another channel cached with the same version', async () => {
         const app = machine();
         app.publish(300, { source: DEV, key: stranger.privateKey });
         const running = await app.launch(dev);
         await running.ota.check();
-        await running.ota.setChannel({ publicKey: release.publicKey, feed: FEED });
+        const manifest = () => readFile(path.join(app.updates, 'bundles/300', MANIFEST_FILE), 'utf8');
+        const cached = await manifest();
+
+        await running.ota.setChannel(stable);
         app.publish(300);
-        await expect(running.ota.check()).rejects.toThrow();
+        app.setDaemonVersion(300);
+        await expect(running.ota.check()).rejects.toThrow('A different trusted bundle already uses this version');
+        expect(await manifest()).toBe(cached);
         expect((await app.launch()).bundle.version).toBe(100);
-        expect(running.ota.pending()).toBeNull();
+
+        app.setDaemonVersion(undefined);
+        await expect(running.ota.check()).resolves.toBe(300);
+        expect(await manifest()).not.toBe(cached);
+        expect((await app.launch()).bundle.version).toBe(300);
     });
 
     test('verifies Dev downloads only with Dev key while trusting Stable cached bundles', async () => {

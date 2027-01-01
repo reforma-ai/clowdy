@@ -16,7 +16,7 @@ import { nameOf } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 
 import type { DesktopBridge, UpdateStatus } from '../../bridge/bridge';
-import type { MobileAppUpdates, MobilePlatformHooks } from '../../platform/mobileHooks';
+import type { MobileAppUpdates, MobilePlatformHooks, MobileWebOta } from '../../platform/mobileHooks';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -100,6 +100,34 @@ function fakeDesktop(status: UpdateStatus) {
         change: (next: UpdateStatus) => act(async () => listener?.(next)),
         daemonReplaced: () => act(async () => daemonChange?.({ url: 'http://localhost:5273', token: 'token' })),
     };
+}
+
+/** A phone whose shell 0.2.0 runs Nightly bundle 6765, with `state` over it. */
+function fakeWebOta(state: Partial<MobileWebOta> = {}) {
+    const webOta = observable(
+        {
+            enabled: true,
+            channel: 'dev',
+            canSelectDev: true,
+            shellVersion: '0.2.0',
+            activeVersion: 6765,
+            activeChannel: 'dev',
+            usingOta: true,
+            checking: false,
+            ready: null,
+            shellUpdateRequired: null,
+            lastError: null,
+            refreshState: vi.fn(async () => undefined),
+            confirmBoot: vi.fn(async () => undefined),
+            check: vi.fn(async () => undefined),
+            setChannel: vi.fn(async channel => runInAction(() => void Object.assign(webOta, { channel }))),
+            applyUpdate: vi.fn(async () => undefined),
+            ...state,
+        } as MobileWebOta,
+        {},
+        { deep: false }
+    );
+    return webOta;
 }
 
 function fakeMobileUpdates(updates: MobileAppUpdates) {
@@ -299,6 +327,76 @@ describe('AboutPage', () => {
         expect(updates().textContent).toContain('0.1.8');
         expect(updates().textContent).not.toContain(m.desktop_settings_about_daemon());
         expect(button(m.main_check_for_updates())).toBeUndefined();
+    });
+
+    it('switches the phone to Stable without an account or a server, and offers the reload', async () => {
+        const webOta = fakeWebOta();
+        await drawCloudSettings({ getAppVersion: async () => '0.1.99', webOta });
+        await act(async () => aboutOption()!.click());
+
+        expect(updates().textContent).toContain(`0.2.0 (${m.desktop_settings_about_bundle({ version: 6765 })})`);
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_current());
+        expect(webOta.check).toHaveBeenCalledOnce();
+
+        const trigger = container.querySelector<HTMLElement>(
+            '[aria-label="Release channel"] button, button[aria-label="Release channel"]'
+        )!;
+        expect(trigger.textContent).toContain('Nightly');
+        await act(async () => trigger.click());
+        const stable = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            option => option.textContent === 'Stable'
+        )!;
+        await act(async () => stable.click());
+        expect(webOta.setChannel).toHaveBeenCalledExactlyOnceWith('stable');
+        expect(devicePreferences.values.releaseChannel).toBe('stable');
+        expect(trigger.textContent).toContain('Stable');
+
+        await act(async () =>
+            runInAction(() => void Object.assign(webOta, { ready: { channel: 'stable', version: 6700 } }))
+        );
+        expect(updates().textContent).toContain(m.desktop_settings_copy_update_ready());
+        expect(button(m.main_check_for_updates())).toBeUndefined();
+        await press(m.desktop_settings_mobile_update_reload());
+        expect(webOta.applyUpdate).toHaveBeenCalledOnce();
+    });
+
+    it('checks the interface and the Android app with one button', async () => {
+        const webOta = fakeWebOta({ lastError: 'offline' });
+        const check = vi.fn(async () => null);
+        stopMobileUpdates = registerMobilePlatformHooks({
+            webOta,
+            appUpdates: { getVersion: async () => '0.2.0', check },
+        });
+        await draw();
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_check_failed());
+        await press(m.main_check_for_updates());
+        expect([check, webOta.check].map(mock => vi.mocked(mock).mock.calls.length)).toEqual([2, 2]);
+
+        await act(async () => runInAction(() => void Object.assign(webOta, { lastError: null, checking: true })));
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_checking());
+        expect(button(m.main_check_for_updates())?.hasAttribute('data-pending')).toBe(true);
+    });
+
+    it('asks for a newer app when the newest interface needs one', async () => {
+        const webOta = fakeWebOta({ shellUpdateRequired: { channel: 'dev', version: 6800, minShell: '0.3.0' } });
+        stopMobileUpdates = registerMobilePlatformHooks({ webOta });
+        await draw();
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_shell_required());
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_shell_required_ios());
+    });
+
+    it('offers the APK that the newest interface needs on Android', async () => {
+        const install = vi.fn(async () => 'installer' as const);
+        stopMobileUpdates = registerMobilePlatformHooks({
+            webOta: fakeWebOta({ shellUpdateRequired: { channel: 'dev', version: 6800, minShell: '0.3.0' } }),
+            appUpdates: { getVersion: async () => '0.2.349', check: async () => ({ version: '0.2.350', install }) },
+        });
+        await draw();
+        expect(updates().textContent).toContain(`0.2.349 (${m.desktop_settings_about_bundle({ version: 6765 })})`);
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_available({ version: '0.2.350' }));
+        expect(updates().textContent).not.toContain(m.desktop_settings_mobile_update_shell_required());
+        await press(m.desktop_settings_mobile_update_install());
+        expect(install).toHaveBeenCalledOnce();
     });
 
     it('keeps the native About page out of browser settings when unauthenticated with no devices', async () => {
