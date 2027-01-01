@@ -142,11 +142,32 @@ export function OptionPreviewDialog({
     forceHtml?: boolean;
 }) {
     const index = options.findIndex(option => option.id === openId);
+    const requested = options[index];
     const isOpen = index >= 0;
+    const [visibleId, setVisibleId] = useState<string>();
+    const visible = options.find(option => option.id === visibleId);
+    // An HTML preview only knows its height after the frame loads. Keep it out of the dialog layout until then.
+    const pending =
+        requested &&
+        visible &&
+        requested.id !== visible.id &&
+        (forceHtml || extractHtmlPreview(requested.preview) !== undefined)
+            ? requested
+            : undefined;
     // The dialog keeps its content while it goes away.
     const last = useRef(options[0]);
-    if (isOpen) last.current = options[index];
-    const option = last.current;
+    const option = (pending ? visible : requested) ?? last.current;
+    if (isOpen) last.current = option;
+    const nextVisibleId = isOpen ? option?.id : undefined;
+    if (visibleId !== nextVisibleId) setVisibleId(nextVisibleId);
+
+    const mockup = useRef<HTMLDivElement>(null);
+    const pendingId = pending?.id;
+    const showPending = useCallback(() => {
+        const container = mockup.current;
+        if (container?.contains(document.activeElement)) container.focus({ preventScroll: true });
+        setVisibleId(pendingId);
+    }, [pendingId]);
 
     const step = (by: number) => onOpenChange(options[(index + by + options.length) % options.length]?.id);
     const stepRef = useRef(step);
@@ -240,19 +261,51 @@ export function OptionPreviewDialog({
                     )
                 }
             >
-                <div tabIndex={-1} className={styles.mockup} data-slot="option-preview-large">
-                    <LargePreview key={option.id} option={option} forceHtml={forceHtml} />
+                <div ref={mockup} tabIndex={-1} className={styles.mockup} data-slot="option-preview-large">
+                    {(pending ? [option, pending] : [option]).map(preview => {
+                        const preparing = preview === pending;
+                        return (
+                            <div key={preview.id} data-pending={preparing || undefined} inert={preparing}>
+                                <LargePreview
+                                    option={preview}
+                                    forceHtml={forceHtml}
+                                    dialogKeys={!preparing}
+                                    onReady={preparing ? showPending : undefined}
+                                />
+                            </div>
+                        );
+                    })}
                 </div>
             </DialogLayout>
         </Dialog>
     );
 }
 
-function LargePreview({ option, forceHtml = false }: { option: PreviewedOption; forceHtml?: boolean }) {
+function LargePreview({
+    option,
+    forceHtml,
+    dialogKeys,
+    onReady,
+}: {
+    option: PreviewedOption;
+    forceHtml: boolean;
+    dialogKeys: boolean;
+    onReady?: () => void;
+}) {
     const [viewport] = useState(() => Math.round(window.innerHeight * LARGE_SHARE));
     const html = forceHtml ? option.preview : extractHtmlPreview(option.preview);
 
-    if (html !== undefined) return <LiveMockup label={option.label} preview={html} viewport={viewport} dialogKeys />;
+    if (html !== undefined) {
+        return (
+            <LiveMockup
+                label={option.label}
+                preview={html}
+                viewport={viewport}
+                dialogKeys={dialogKeys}
+                onReady={onReady}
+            />
+        );
+    }
 
     return (
         <div className={styles.large} style={{ maxHeight: viewport }}>
@@ -274,6 +327,7 @@ export function LiveMockup({
     initialHeight,
     dialogKeys = false,
     className,
+    onReady,
 }: {
     label: string;
     preview: string;
@@ -281,6 +335,7 @@ export function LiveMockup({
     initialHeight?: number;
     dialogKeys?: boolean;
     className?: string;
+    onReady?: () => void;
 }) {
     const frame = useRef<HTMLIFrameElement>(null);
     const modal = use(ModalContext)?.modal;
@@ -345,6 +400,7 @@ export function LiveMockup({
             if (typeof previewHeight === 'number') {
                 setHeight(Math.min(Math.max(previewHeight, 0), viewport));
                 syncDrawerPull();
+                onReady?.();
             }
             // The frame is inside the dialog, which listens for its keys there.
             if (dialogKeys && previewKey && DIALOG_KEYS.includes(previewKey)) {
@@ -393,7 +449,7 @@ export function LiveMockup({
                 resetDrawerDrag(modal);
             }
         };
-    }, [viewport, dialogKeys, modal, canPullDrawer, syncDrawerPull]);
+    }, [viewport, dialogKeys, modal, canPullDrawer, syncDrawerPull, onReady]);
 
     if (page === undefined) return null;
 

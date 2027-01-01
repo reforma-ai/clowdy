@@ -87,6 +87,51 @@ describe('the previews of a question', () => {
         expect(onAnswer).not.toHaveBeenCalled();
     });
 
+    it('keeps the current mockup and its controls visible until the next mockup is measured', async () => {
+        const options = [
+            { id: 'top', label: 'At the top', preview: '<div>top</div>' },
+            { id: 'side', label: 'At the side', preview: '<div>side</div>' },
+        ];
+        await act(async () => root.render(<QuestionPanel question={question({ options })} onAnswer={vi.fn()} />));
+        await openLarge(0);
+
+        const modal = dialog()!;
+        const current = modal.querySelector('iframe')!;
+        const step = (where: string) =>
+            act(async () => modal.querySelector<HTMLButtonElement>(`[aria-label="${where} option"]`)!.click());
+        const measure = (source: Window, previewHeight: number) =>
+            act(async () => window.dispatchEvent(new MessageEvent('message', { data: { previewHeight }, source })));
+        await measure(current.contentWindow!, 120);
+        await step('Next');
+
+        const abandoned = modal.querySelector<HTMLIFrameElement>('iframe[title="Preview of At the side"]')!;
+        expect(abandoned.closest('[inert]')).not.toBeNull();
+        expect(current.closest('[inert]')).toBeNull();
+        expect(current.style.height).toBe('120px');
+        expect(modal.querySelector('h2')?.textContent).toBe('At the top');
+        expect(modal.textContent).toContain('Option 1 of 2');
+
+        await step('Previous');
+        expect([...modal.querySelectorAll('iframe')]).toEqual([current]);
+        await step('Next');
+        const pending = modal.querySelector<HTMLIFrameElement>('iframe[title="Preview of At the side"]')!;
+        expect(pending).not.toBe(abandoned);
+        expect(modal.querySelector('h2')?.textContent).toBe('At the top');
+
+        await measure(pending.contentWindow!, 240);
+        expect([...modal.querySelectorAll('iframe')]).toEqual([pending]);
+        expect(pending.closest('[inert]')).toBeNull();
+        expect(pending.style.height).toBe('240px');
+        expect(modal.querySelector('h2')?.textContent).toBe('At the side');
+        expect(modal.textContent).toContain('Option 2 of 2');
+
+        const choose = [...modal.querySelectorAll('button')].find(
+            button => button.textContent === 'Choose this option'
+        )!;
+        await act(async () => choose.click());
+        expect(row('side').getAttribute('data-selected')).toBe('true');
+    });
+
     it('come back with the other options of an answered question, to look at only', async () => {
         await act(async () => root.render(<AnsweredQuestion question={question({ answer: 'At the top' })} />));
         expect(cards()).toHaveLength(0);
