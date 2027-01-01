@@ -306,6 +306,10 @@ Clowdy does not collect product analytics or route prompts through its own AI se
 
 Remote Linux execution and self-hosted collaboration are available in preview. See the [Linux installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md) for setup.
 
+**Can I start a chat from a script?**
+
+The local CLI preview can start a chat with the app window closed and return the reply as JSON or stream events as JSON Lines. The [local CLI guide](./docs/local-cli.md) covers installation, script examples, and using the event stream for evaluations.
+
 **Is Clowdy open source? Can I contribute?**
 
 Yes. The code is licensed under Apache 2.0. Explore the [development guide](./DEVELOPING.md), report issues or submit contributions on GitHub.
