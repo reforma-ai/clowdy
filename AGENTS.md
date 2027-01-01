@@ -1,6 +1,6 @@
 # Clowdy monorepo
 
-Follow @BRIEFBACK.md for delivery and @GITFLOW.md for Git.
+Follow @GITFLOW.md for Git. Keep active feature research, plans, and handoffs under `.clowdy/work/<slug>/`, and durable docs or domain maps under `.clowdy/docs/`.
 
 For a multi-stage delivery plan, track the feature or epic in Clowdy and create or reuse one child task per planned stage. Record the keys in the plan, reference the plan from the tasks, and link the tasks to the coordinating and working chats before implementation. Keep these links current as the plan changes.
 

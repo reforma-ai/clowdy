@@ -14,7 +14,6 @@ import { SkillsSection } from './SkillsSection';
 import type { SkillCatalog } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
-vi.mock('./RecommendedSkill', () => ({ RecommendedSkill: () => null }));
 vi.mock('@clowdy/components/Select', async () => {
     const { createElement } = await import('react');
     return {

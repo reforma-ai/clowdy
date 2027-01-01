@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-01
 
+- Built-in system skills now include structured research, design-tree grill rounds, staged planning, code review, and handoff directly inside `clowdy:orchestrate` (storing active work in `.clowdy/work/` and durable docs and domain maps in `.clowdy/docs/`), plus toggleable `clowdy:testing` (test quality, boundary mocking, and TDD) and `clowdy:document` (Diátaxis documentation and living domain maps) skills in Settings → Skills. The external Briefback installer card and endpoints have been removed while keeping passive `.briefback/` folder visibility alongside other specification formats (awaiting integration).
 - Remove the separate Docs panel tab, Quick Search Docs tab (`Cmd+Shift+D`) and `@` Documents group. Top-level doc dot-folders (`.briefback`, `.clowdy`, `.specify`, `.kiro`) now stay visible in the Files tree and appear directly in Files search and `@` mentions (awaiting integration).
 - Start a new chat from a local shell and receive the result as JSON or stream its events as JSON Lines. **Settings → About → Install CLI** adds the command to PATH on macOS and Windows, where it can start the daemon after a reboot without opening a window (awaiting integration and desktop host verification, needs a new desktop installer).
 - Run a Clowdy chat in the background from the local CLI, check its status, collect its reply from another process, and continue the same chat with a follow-up (awaiting integration).

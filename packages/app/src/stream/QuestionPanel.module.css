@@ -65,61 +65,57 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.noteTrayTrigger {
-    --clowdy-button-justify: flex-start;
-
-    justify-content: flex-start;
-    width: 100%;
-    height: auto;
-    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
-    gap: var(--spacing-sm);
-    border-radius: 0 0 calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor))
-        calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
-    color: var(--color-secondary-muted-text);
+.noteTray:not([data-answered]) {
+    cursor: text;
 }
 
-.noteTrayTrigger:hover {
-    color: var(--color-text);
-    background-color: var(--color-secondary-muted-light);
-}
-
-.noteTrayBody {
+.noteTrayInput {
     display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xs);
-    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
     min-width: 0;
 }
 
-.noteTrayHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-    min-height: var(--leading-xl);
+.noteTrayIcon {
+    flex-shrink: 0;
+    margin-block-start: var(--spacing-xxs);
+    color: var(--color-secondary-muted-text);
 }
 
-.noteTrayTitle {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    font-weight: 500;
+.noteTrayField {
+    flex: 1;
+    min-width: 0;
 }
 
-.noteTrayClose {
-    margin-inline-end: calc(-1 * var(--spacing-xxs));
-}
-
-.noteTrayBody .plain {
+.noteTrayField .plain {
     --clowdy-textarea-border-width: 0px;
 
     display: flex;
     width: 100%;
 }
 
+.noteTrayBody {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
+    min-width: 0;
+}
+
+.noteTrayTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
 .noteTrayAnsweredText {
     min-width: 0;
     color: var(--color-text);
+}
+
+.noteTrayAnsweredText > div {
+    line-height: var(--leading-md);
 }
 
 .card:focus {

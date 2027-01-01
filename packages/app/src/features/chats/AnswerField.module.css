@@ -36,5 +36,5 @@
 }
 
 .field[data-subnote] .attach {
-    inset-inline-end: calc(-1 * var(--spacing-xxs));
+    inset-inline-end: calc((var(--leading-md) - var(--leading-xl)) / 2);
 }

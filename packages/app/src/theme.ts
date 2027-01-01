@@ -26,17 +26,13 @@ import {
     sanitizeConfig,
     sanitizeCustomThemes,
     sanitizeSelection,
-    sanitizeWindowTranslucency,
     type ThemeMode,
-    type WindowTranslucencyOverrides,
 } from './colorScheme';
 import { followPreferences, preferenceWritten } from './stores/followedPreferences';
 
 const THEME_KEY = 'clowdy:theme';
 /** Device-local active Light/Dark preset or custom theme IDs. */
 const COLOR_SCHEME_KEY = 'clowdy:color-scheme';
-/** Device-local manual window translucency overrides (`0..100` per mode). */
-const WINDOW_TRANSLUCENCY_KEY = 'clowdy:window-translucency';
 /** Account-synced library of named custom themes available on every device of the person. */
 const CUSTOM_THEMES_KEY = 'clowdy:custom-themes';
 const COLOR_SCHEME_STYLE_ID = 'clowdy-color-scheme';
@@ -53,7 +49,6 @@ export interface SystemBarTheme {
 let theme: Theme = 'system';
 let customThemes: SavedCustomThemes = {};
 let selection: ActiveColorSchemeSelection = defaultSelection();
-let windowTranslucency: WindowTranslucencyOverrides = {};
 let snapshot: ColorSchemeState = { selection, customThemes };
 let activePreview: ColorSchemePreviewOverride | null = null;
 let storageBound = false;
@@ -64,31 +59,8 @@ function rebuildSnapshot(): void {
     snapshot = { selection, customThemes };
 }
 
-function readStoredWindowTranslucency(): WindowTranslucencyOverrides {
-    try {
-        const raw = localStorage.getItem(WINDOW_TRANSLUCENCY_KEY);
-        if (!raw) return {};
-
-        return sanitizeWindowTranslucency(JSON.parse(raw));
-    } catch {
-        return {};
-    }
-}
-
-function persistWindowTranslucency(next: WindowTranslucencyOverrides): void {
-    try {
-        if (next.light === undefined && next.dark === undefined) {
-            localStorage.removeItem(WINDOW_TRANSLUCENCY_KEY);
-        } else {
-            localStorage.setItem(WINDOW_TRANSLUCENCY_KEY, JSON.stringify(next));
-        }
-    } catch {
-        // The choice still applies for this session.
-    }
-}
-
 function applyWindowMaterialTint(doc: Document, mode: ThemeMode): void {
-    const translucency = resolveWindowTranslucency(snapshot, mode, windowTranslucency, activePreview);
+    const translucency = resolveWindowTranslucency(snapshot, mode, activePreview);
     const baseDefault = mode === 'dark' ? DEFAULT_DARK_TRANSLUCENCY : DEFAULT_LIGHT_TRANSLUCENCY;
     if (translucency === baseDefault) {
         doc.documentElement.style.removeProperty(WINDOW_MATERIAL_TINT_VAR);
@@ -262,34 +234,8 @@ export function useColorSchemeState(): ColorSchemeState {
     return useSyncExternalStore(onThemeChange, getColorSchemeState, getColorSchemeState);
 }
 
-export function getWindowTranslucencyOverrides(): WindowTranslucencyOverrides {
-    return windowTranslucency;
-}
-
-export function useWindowTranslucencyOverrides(): WindowTranslucencyOverrides {
-    return useSyncExternalStore(onThemeChange, getWindowTranslucencyOverrides, getWindowTranslucencyOverrides);
-}
-
 export function getEffectiveWindowTranslucency(mode: ThemeMode = getResolvedThemeMode()): number {
-    return resolveWindowTranslucency(snapshot, mode, windowTranslucency, activePreview);
-}
-
-/** Sets a manual device-local window translucency override (`0..100`) for one mode. */
-export function setModeWindowTranslucency(mode: ThemeMode, value: number): void {
-    const clamped = Math.round(Math.min(100, Math.max(0, value)));
-    windowTranslucency = { ...windowTranslucency, [mode]: clamped };
-    persistWindowTranslucency(windowTranslucency);
-    apply();
-}
-
-/** Clears the manual window translucency override for one mode so it follows the active theme's auto value. */
-export function resetModeWindowTranslucency(mode: ThemeMode): void {
-    if (windowTranslucency[mode] === undefined) return;
-    const next: WindowTranslucencyOverrides = { ...windowTranslucency };
-    delete next[mode];
-    windowTranslucency = next;
-    persistWindowTranslucency(windowTranslucency);
-    apply();
+    return resolveWindowTranslucency(snapshot, mode, activePreview);
 }
 
 /** Returns the Shiki syntax theme matching the currently active mode and color scheme preset. */
@@ -382,7 +328,6 @@ function reloadFromStorage(): void {
         persistSelection(storedSelection);
     }
     selection = storedSelection;
-    windowTranslucency = readStoredWindowTranslucency();
     rebuildSnapshot();
 }
 
@@ -394,11 +339,7 @@ function handleStorage(event: StorageEvent): void {
     } else if (event.key === THEME_KEY) {
         theme = readStoredTheme();
         apply();
-    } else if (
-        event.key === COLOR_SCHEME_KEY ||
-        event.key === CUSTOM_THEMES_KEY ||
-        event.key === WINDOW_TRANSLUCENCY_KEY
-    ) {
+    } else if (event.key === COLOR_SCHEME_KEY || event.key === CUSTOM_THEMES_KEY) {
         reloadFromStorage();
         apply();
     }

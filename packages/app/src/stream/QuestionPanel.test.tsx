@@ -153,18 +153,19 @@ describe('QuestionPanel', () => {
         ).toBeUndefined();
         expect(container.querySelector('[data-question-note-tray]')).toBeNull();
 
-        // Picking Option 1 reveals the separated footer tray with its collapsed trigger.
+        // Picking Option 1 reveals the separated footer tray with its inline placeholder field.
         await act(async () => row('Admins only')!.click());
-        const trigger = container.querySelector<HTMLButtonElement>('[data-question-note-tray] button');
-        expect(trigger?.textContent).toBe(m.desktop_question_add_note_to_choice());
+        const initialTextarea = container.querySelector<HTMLTextAreaElement>(
+            `[data-question-note-tray] textarea[aria-label="${m.desktop_question_note_on_option({ number: 1 })}"]`
+        );
+        expect(initialTextarea?.placeholder).toBe(m.desktop_question_add_note_to_choice());
 
         // Switching to Other while the note is still empty hides the tray cleanly.
         await act(async () => own().click());
         expect(container.querySelector('[data-question-note-tray]')).toBeNull();
 
-        // Picking Option 1 reveals the tray again; clicking opens the note labeled for option 1.
+        // Picking Option 1 reveals the tray again, labeled for option 1.
         await act(async () => row('Admins only')!.click());
-        await act(async () => container.querySelector<HTMLButtonElement>('[data-question-note-tray] button')!.click());
         const noteTextarea = container.querySelector<HTMLTextAreaElement>(
             `[data-question-note-tray] textarea[aria-label="${m.desktop_question_note_on_option({ number: 1 })}"]`
         );
@@ -200,7 +201,7 @@ describe('QuestionPanel', () => {
         });
     });
 
-    it('clears and collapses a per-question note when the remove button is pressed', async () => {
+    it('omits a per-question note when its inline text is cleared back to empty', async () => {
         const onAnswer = vi.fn();
         await act(async () =>
             root.render(
@@ -222,7 +223,6 @@ describe('QuestionPanel', () => {
         );
 
         await act(async () => row('Admins only')!.click());
-        await act(async () => container.querySelector<HTMLButtonElement>('[data-question-note-tray] button')!.click());
         const noteTextarea = container.querySelector<HTMLTextAreaElement>('[data-question-note-tray] textarea')!;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
@@ -231,13 +231,11 @@ describe('QuestionPanel', () => {
             );
             noteTextarea.dispatchEvent(new Event('input', { bubbles: true }));
         });
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(noteTextarea, '');
+            noteTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
 
-        const removeBtn = container.querySelector<HTMLButtonElement>(
-            `[data-question-note-tray] button[aria-label="${m.desktop_question_remove_note()}"]`
-        );
-        await act(async () => removeBtn!.click());
-
-        expect(container.querySelector('[data-question-note-tray] textarea')).toBeNull();
         await act(async () => send()!.click());
         expect(onAnswer).toHaveBeenCalledWith('Admins only');
     });
