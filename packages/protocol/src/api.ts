@@ -47,7 +47,7 @@ export interface ServerAutoUpdateSettings {
     enabled: boolean;
 }
 
-/** Nightly is `dev` everywhere but in the interface. */
+/** Canary is `dev` everywhere but in the interface. */
 export const RELEASE_CHANNELS = ['stable', 'dev'] as const;
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 

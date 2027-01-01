@@ -1029,6 +1029,35 @@ export class ActivityStore {
         return spaces;
     }
 
+    /** Whether a daemon currently has any non-archived running or working chat (optionally scoped to one Space). */
+    hasWorkingChatsOnDevice(daemonId: string, projectId?: ProjectId): boolean {
+        const source = this.#sources.get(daemonId);
+        if (!source) return false;
+        const matchesProject = (chatProjectId: ProjectId) =>
+            projectId === undefined || chatProjectId === projectId || this.#uiProjectId(chatProjectId) === projectId;
+        const byRoot = new Map<string, ActivityChat>();
+        for (const chatId of source.chats) {
+            const chat = this.chats.get(chatId);
+            if (!chat) continue;
+            if (chat.orchestratorRunId) byRoot.set(chat.orchestratorRunId, chat);
+            if (chat.archivedAt !== undefined || !matchesProject(chat.projectId)) continue;
+            if (chat.workPending === true) return true;
+            const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
+            if (run && run.archivedAt === undefined && !isTerminalRunStatus(run.status)) return true;
+        }
+        for (const runId of source.runs) {
+            const run = this.runs.get(runId);
+            if (!run || run.archivedAt !== undefined || isTerminalRunStatus(run.status)) continue;
+            const chat = byRoot.get(run.rootRunId);
+            if (chat) {
+                if (chat.archivedAt !== undefined || !matchesProject(chat.projectId)) continue;
+                return true;
+            }
+            if (projectId === undefined) return true;
+        }
+        return false;
+    }
+
     /** The same counts used by the window-wide activity indicator, scoped to one space. */
     countsForSpace(space: SpaceActivity) {
         const entries = space.entries;

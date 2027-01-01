@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { Modal } from '@clowdy/components/Modal';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -8,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { diagramStylePreference } from '../chats/diagramStylePreference';
+import { INFO_PANEL_BLOCKS, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { AppearancePage } from './AppearancePage';
+import { named } from './accessibleName';
 
 const theme = vi.hoisted(() => ({ current: 'system', set: vi.fn() }));
 
@@ -37,6 +40,8 @@ const Settings = observer(AppearancePage);
 const card = (label: string) => container.querySelector<HTMLElement>(`[role="button"][aria-label="${label}"]`)!;
 
 beforeEach(() => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     localStorage.removeItem('clowdy:mascot-appearance');
     localStorage.removeItem('clowdy:side-panel-memory');
     localStorage.removeItem('clowdy:color-scheme');
@@ -44,6 +49,8 @@ beforeEach(() => {
     localStorage.removeItem('clowdy:window-translucency');
     window.desktop = undefined;
     initTheme();
+    alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
     panelMemory.setMode('place');
     theme.current = 'system';
     theme.set.mockClear();
@@ -55,9 +62,13 @@ beforeEach(() => {
     act(() => root.render(<Settings />));
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     act(() => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
+    alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
     railLabels.setShown(true);
     spaceSwitcher.setMode('selector');
     panelMemory.setMode('place');
@@ -83,13 +94,65 @@ describe('AppearancePage', () => {
     it('places the always-show-info switch in the side panel section and saves changes', () => {
         const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
         const section = heading.closest('section')!;
-        const toggle = section.querySelector<HTMLInputElement>('[role="switch"]')!;
+        const toggle = named<HTMLInputElement>(section, 'input', 'Always show chat info')!;
         expect(toggle).not.toBeNull();
         expect(toggle.checked).toBe(true);
         act(() => toggle.click());
         expect(alwaysShowInfo.enabled).toBe(false);
         expect(localStorage.getItem('clowdy:always-show-chat-info')).toBe('false');
         alwaysShowInfo.setEnabled(true);
+    });
+
+    it('opens the Info panel sections dialog from the Info row in Side panel', async () => {
+        const infoRow = container.querySelector('[data-settings-search-id="appearance.info-panel-sections"]')!;
+        expect(infoRow).not.toBeNull();
+        // While Always show chat info is on, the Info row stays full contrast (not data-dimmed) so Configure remains clear.
+        expect(infoRow.closest('[role="listitem"]')?.hasAttribute('data-dimmed')).toBe(false);
+
+        const configureButton = infoRow.querySelector<HTMLButtonElement>('button[aria-label="Info panel sections"]')!;
+        expect(configureButton.textContent).toBe('Configure');
+        await act(async () => configureButton.click());
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+
+        const contextSwitch = named<HTMLInputElement>(dialog, 'input', 'Context usage')!;
+        expect(contextSwitch.checked).toBe(true);
+        act(() => contextSwitch.click());
+        expect(infoPanelPreferences.isShown('context')).toBe(false);
+        expect(contextSwitch.checked).toBe(false);
+
+        const sortable = dialog.querySelector('[aria-label="Info panel sections"]')!;
+        const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
+        expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
+
+        const lastRunSwitch = named<HTMLInputElement>(sortable, 'input', 'Last run')!;
+        expect(lastRunSwitch.checked).toBe(false);
+        act(() => lastRunSwitch.click());
+        expect(infoPanelPreferences.isShown('lastRun')).toBe(true);
+
+        const changesHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')!;
+        act(() => {
+            changesHandle.focus();
+            changesHandle.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            );
+        });
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['commands', 'changes']);
+
+        const resetButton = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Reset'
+        )!;
+        await act(async () => resetButton.click());
+        expect(infoPanelPreferences.isShown('context')).toBe(true);
+        expect(infoPanelPreferences.isShown('lastRun')).toBe(false);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'commands']);
+
+        const doneButton = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Done'
+        )!;
+        await act(async () => doneButton.click());
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     });
 
     it('lets you choose where the right panel tab is remembered and persists the choice', async () => {

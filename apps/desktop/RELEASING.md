@@ -50,13 +50,13 @@ Then move `ota-private.pem` into your password manager and delete the file. The 
 
 ## 3. Prepare a Stable release
 
-**Prepare Stable release** runs automatically on `main` whenever **Release Nightly desktop and Linux** or **Release Stable** succeeds, and maintains one rolling PR on `stable-release/pending` for the latest successful Desktop Nightly. While a **Release Stable** run is in progress, automatic preparation skips so no duplicate PR opens prematurely. Once **Release Stable** succeeds, it refreshes the rolling PR (or closes stale release PRs when no unpublished changes remain).
+**Prepare Stable release** runs automatically on `main` whenever **Release Canary desktop and Linux** or **Release Stable** succeeds, and maintains one rolling PR on `stable-release/pending` for the latest successful Desktop Canary. While a **Release Stable** run is in progress, automatic preparation skips so no duplicate PR opens prematurely. Once **Release Stable** succeeds, it refreshes the rolling PR (or closes stale release PRs when no unpublished changes remain).
 
-You can still run **Actions → Prepare Stable release → Run workflow** on `main` manually. Leave **revision** empty for the latest successful Desktop Nightly or enter the full SHA of another tested `main` commit (the next automatic run updates the same rolling PR once a newer Nightly succeeds). Open the rolling PR, review its targets, then merge it with a merge commit. The PR pins the release even if a later feature lands on `main` while it is open. If the tested revision predates a newly published shell, test a newer revision before preparing the next Stable release. Stable publishes and deploys `cloud.clowdy.app` only when the release changeset reaches `main` through a merge.
+You can still run **Actions → Prepare Stable release → Run workflow** on `main` manually. Leave **revision** empty for the latest successful Desktop Canary or enter the full SHA of another tested `main` commit (the next automatic run updates the same rolling PR once a newer Canary succeeds). Open the rolling PR, review its targets, then merge it with a merge commit. The PR pins the release even if a later feature lands on `main` while it is open. If the tested revision predates a newly published shell, test a newer revision before preparing the next Stable release. Stable publishes and deploys `cloud.clowdy.app` only when the release changeset reaches `main` through a merge.
 
 For the preparation workflow to open a PR, allow GitHub Actions to create PRs in the repository's Actions settings. Alternatively supply a repository secret named `CLOWDY_RELEASE_PR_TOKEN` with access to create a branch and open a PR. Existing release environments continue to supply artifact signing credentials.
 
-The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR also lists any Android or iOS releases. Use **Re-run failed jobs** on **Release Stable** to retry the same approval while the three-day build artifacts are available. GitHub reuses successful jobs. For a source or test fix, prepare a new Stable release from the fixed revision.
+The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR lists Mobile Web OTA independently from Android shell and iOS shell releases. Mobile web changes publish to `mobile-ota`, while native input changes select shell builds separately. The planner compares native inputs with each published platform receipt and includes a patch bump in `apps/mobile/package.json` when required. A shared mobile shell version bump rebuilds every enabled platform so both meet the new OTA minimum. See [Mobile releases](../mobile/RELEASING.md). Use **Re-run failed jobs** on **Release Stable** to retry the same approval while the three-day build artifacts are available. GitHub reuses successful jobs. For a source or test fix, prepare a new Stable release from the fixed revision.
 
 The shell run starts unsigned bootstrap preparation alongside native packaging and tests. The publication job uses all three artifacts and runs after both platform tests pass. It signs and verifies the bootstrap before making the installers public. Keep each `v<version>` release's `manifest.json` and bundle archive so that shell has its own fallback. A separate job then publishes the same signed bundle to Stable OTA. If the OTA publication fails, retry that job from the same approval.
 
@@ -154,21 +154,21 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 ## Release retention
 
 A successful Stable desktop release cleans older shell releases and Stable
-OTA assets. A successful Nightly publication cleans older Nightly desktop and
-Linux assets. Android prunes its APKs separately after advancing discovery.
+OTA assets. A successful Canary publication cleans older Canary desktop and
+Linux assets. Mobile publishers handle their own retention. Android prunes its APKs after advancing discovery, and `mobile-ota` and `mobile-ota-dev` each keep the current and one previous ZIP. Desktop retention never changes these mobile feeds.
 The policy keeps the announced version, the previous available version and any
 Linux mirrors required by retained Stable OTA archives. It preserves the Git
 tags, the moving release feeds and assets still being published. Saved links or
 pinned installs for older archived versions can expire.
 
-## Nightly publication
+## Canary publication
 
-The app shows this channel as **Nightly**. Its ID, workflow and assets keep the name `dev`.
+The app shows this channel as **Canary**. Its ID, workflow and assets keep the name `dev`.
 
-**Release Nightly desktop and Linux** runs on each push to `main` and by manual dispatch on
+**Release Canary desktop and Linux** runs on each push to `main` and by manual dispatch on
 `main`. Both releases use the triggering revision, and unchanged release inputs
-can reuse the last published build. Desktop Nightly uses the compatible published shell and
-Linux Nightly publishes independently. Cloud (`cloud.clowdy.app`) deploys on approved Stable releases.
+can reuse the last published build. Desktop Canary uses the compatible published shell and
+Linux Canary publishes independently. **Release Canary mobile** separately publishes changed web bundles to `mobile-ota-dev`, without building native mobile shells. It reuses the Dev OTA keys in `desktop-release`. Stable mobile web bundles use `mobile-ota` and the Stable keys. Both channels run inside the unified `app.clowdy.mobile` shell. Cloud (`cloud.clowdy.app`) deploys on approved Stable releases.
 
 Configure the `desktop-release` environment to allow the default branch for the
 push and manual jobs. Set variable
@@ -193,10 +193,10 @@ shell gate skips OTA. The current announcement is verified with the Dev key;
 equal or newer versions are retained, and equal-version protocol conflicts fail.
 A missing announcement requires retry, even with complete immutable assets.
 After successful publication, the retention step keeps the active and previous
-version for each Nightly feed. Release retries accept byte-identical existing assets
+version for each Canary feed. Release retries accept byte-identical existing assets
 and complete interrupted uploads.
 
-While the shell gate skips OTA, `ota-dev` keeps its last bundle. A Nightly app that gets a newer
+While the shell gate skips OTA, `ota-dev` keeps its last bundle. A Canary app that gets a newer
 shell takes the bundle of that shell's own release, checked with the Stable key, and returns to
 `ota-dev` once a newer compatible bundle is there.
 
@@ -209,7 +209,7 @@ After rotating a key, publish both channels: a server that changes channel needs
 package with the new key.
 
 The Linux server tab in Cloud & Devices uses the desktop's release channel for
-new installations: `install.sh`, with `--channel dev` for Nightly. GitHub Pages
+new installations: `install.sh`, with `--channel dev` for Canary. GitHub Pages
 publishes the script with the repository's Dev public key embedded, and the run
 fails when the key is not set. Run the Pages workflow once after rotating the key.
 Pages also serves `install-dev.sh`, the address older apps show. A change of the

@@ -15,6 +15,8 @@ import {
     getMobilePlatformHooks,
     registerMobilePlatformHooks,
 } from '@clowdy/app/platform/mobileHooks';
+import { accountPreferences } from '@clowdy/app/stores/accountPreferences';
+import { devicePreferences } from '@clowdy/app/stores/devicePreferences';
 import { onSystemBarThemeChange } from '@clowdy/app/theme';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
@@ -24,6 +26,7 @@ import { androidUpdates } from './androidUpdates';
 import { bytesToBase64 } from './base64';
 import { ClowdyNative, isNativeMobile } from './clowdyNative';
 import { mobileBackends } from './mobileBackends';
+import { mobileOta } from './mobileOta';
 import { isSshApproval, MobilePushController } from './mobilePush';
 import { mobileSshKeys } from './mobileSshKeys';
 
@@ -36,7 +39,7 @@ let activeRoot: RootStore | undefined;
 let pushController: MobilePushController | undefined;
 const appActiveState = observable.box(true);
 let notificationId = Math.floor(Date.now() % 2_000_000_000);
-let nextAndroidUpdateCheck = 0;
+const nextUpdateCheck = { app: 0, web: 0 };
 
 /** False when the user dismissed the sheet. */
 async function share(options: ShareOptions): Promise<boolean> {
@@ -66,7 +69,8 @@ export function onNotificationClick(listener: (target: NotificationTarget) => vo
 
 export function attachMobileRoot(root: RootStore): () => void {
     activeRoot = root;
-    checkAndroidUpdate();
+    checkForUpdates();
+    const stopChannel = followAccountChannel();
     const stopChatWatch = pushController
         ? reaction(
               () => {
@@ -91,18 +95,44 @@ export function attachMobileRoot(root: RootStore): () => void {
         : undefined;
     return () => {
         stopChatWatch?.();
+        stopChannel?.();
         if (activeRoot === root) activeRoot = undefined;
     };
 }
 
-function checkAndroidUpdate() {
-    const updates = getMobilePlatformHooks().appUpdates;
-    if (!activeRoot || !updates || Date.now() < nextAndroidUpdateCheck) return;
+/** Follows the release channel that another device of the account chose. It only reads the account, so a choice made here does not come back. */
+function followAccountChannel(): (() => void) | undefined {
+    const { webOta } = getMobilePlatformHooks();
+    if (!webOta) return undefined;
 
-    nextAndroidUpdateCheck = Date.now() + 6 * 60 * 60 * 1000;
+    return reaction(
+        () =>
+            webOta.canSelectDev &&
+            devicePreferences.isShared &&
+            // A choice the account did not take stays on the device that made it.
+            !accountPreferences.isHeld('devices-release-channel')
+                ? devicePreferences.values.releaseChannel
+                : undefined,
+        channel => {
+            if (channel && channel !== webOta.channel) void webOta.setChannel(channel).catch(() => undefined);
+        },
+        { fireImmediately: true }
+    );
+}
+
+function checkForUpdates() {
+    const { appUpdates, webOta } = getMobilePlatformHooks();
+    checkQuietly('app', appUpdates);
+    checkQuietly('web', webOta);
+}
+
+function checkQuietly(kind: keyof typeof nextUpdateCheck, updates: { check(): Promise<unknown> } | undefined) {
+    if (!activeRoot || !updates || Date.now() < nextUpdateCheck[kind]) return;
+
+    nextUpdateCheck[kind] = Date.now() + 6 * 60 * 60 * 1000;
     void updates.check().catch(() => {
         // A foreground check is quiet offline. A later resume can retry sooner after a failed request.
-        nextAndroidUpdateCheck = Date.now() + 5 * 60 * 1000;
+        nextUpdateCheck[kind] = Date.now() + 5 * 60 * 1000;
     });
 }
 
@@ -183,6 +213,7 @@ export function installPlatformBridge(): () => void {
         registerMobilePlatformHooks({
             previewFramePath: '/preview-frame.html',
             ...(android && { appUpdates: androidUpdates }),
+            ...(native && { webOta: mobileOta }),
             ...(native && {
                 getAppVersion: async () => (await App.getInfo()).version,
                 openExternalUrl: async (url: string) => {
@@ -287,7 +318,7 @@ export function installPlatformBridge(): () => void {
                 if (isActive) {
                     activeRoot?.wake('resume');
                     mobileBackends.wakeSignInPoll();
-                    checkAndroidUpdate();
+                    checkForUpdates();
                     void push?.onResume();
                 }
             })

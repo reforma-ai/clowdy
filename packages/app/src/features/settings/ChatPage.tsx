@@ -25,7 +25,6 @@ import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { ChatWidgetsRow } from './ChatWidgetsRow';
-import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { ImageGenerationRows } from './providers/ImageGenerationRows';
@@ -89,6 +88,14 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
         get description() {
             return m.desktop_settings_chat_show_ci_desc();
+        },
+    },
+    lastRun: {
+        get title() {
+            return m.desktop_settings_chat_show_last_run();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_last_run_desc();
         },
     },
 };
@@ -233,8 +240,6 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-
-            <InfoPanelSettings />
 
             <NewChatChoices
                 engine={newChatDefaults.engine ?? LAST_USED}

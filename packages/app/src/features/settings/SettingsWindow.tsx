@@ -32,6 +32,7 @@ import { type SettingsPage, useRootStore } from '../../stores';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { MachinesPage } from '../backends';
 import { backends } from '../backends/backendsStore';
+import { deviceChoices } from '../backends/useDevice';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
 import { notificationPreferences } from '../notifications/notificationPreferences';
@@ -392,18 +393,19 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const hasReleaseChannel =
         Boolean(window.desktop?.setReleaseChannel) || devicePreferences.isShared || hasManagedSession;
     const hasSshKeys = Boolean(sshKeySharing.bridge);
+    const hasDevices = deviceChoices(root, ui.settingsDaemonId).devices.length > 0;
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
                 if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) {
-                    if (candidate.id === 'security') return hasSshKeys;
+                    if (candidate.id === 'security') return hasSshKeys || hasDevices;
                     return candidate.id === 'about' && (hasAppVersion || hasReleaseChannel);
                 }
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel, hasSshKeys]
+        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel, hasSshKeys, hasDevices]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);

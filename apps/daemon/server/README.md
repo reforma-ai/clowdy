@@ -105,7 +105,7 @@ New managed execution devices installed from an official release update automati
 
 The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
 
-On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Nightly they come from the server announcement published when relevant changes land on `main`. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
+On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Canary they come from the server announcement published when relevant changes land on `main`. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
 
 Manual updates requested from the app and automatic checks prepare one verified archive while chats run, then wait for the first safe idle window. Closing the app does not cancel the request. Waiting does not block new runs or hold the installation lock. Queued and waiting runs, queued and active workflows, pending Autopilot turns, and Git writes all postpone activation. The installer reserves admission only when that work is idle, then uses the manual upgrade's database backup, restart, and health checks.
 

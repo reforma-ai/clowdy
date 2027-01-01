@@ -55,6 +55,11 @@ export interface RunningBundle {
  * `announceOnLaunch`: `current` was installed in the background and needs a confirmation when it first runs.
  * `proven`: bundles whose daemon came up healthy once, so a later failure of theirs is no reason to go back.
  * `shell`: the shell version whose first launch has had its catch-up.
+ * `leftFeed`: the feed the channel was switched away from, until a bundle of the new one is newer, or is older and both
+ * its page and its daemon have come up. While it is set, the new feed may also bring an older bundle.
+ * `tooOld`: the newest older bundle whose daemon could not start after a switch, most likely on a database that the newer
+ * one migrated. It is not rejected, as it may work another time, but only a newer one is tried until the next switch.
+ * `belowOwn`: the version of the app's own copy that a switch went below; bundles older than that copy still run over it.
  */
 interface OtaState {
     current: number | null;
@@ -64,6 +69,9 @@ interface OtaState {
     rejected: number[];
     proven: number[];
     shell: string | null;
+    leftFeed: string | null;
+    tooOld: number | null;
+    belowOwn: number | null;
 }
 
 const NO_STATE: OtaState = {
@@ -74,6 +82,9 @@ const NO_STATE: OtaState = {
     rejected: [],
     proven: [],
     shell: null,
+    leftFeed: null,
+    tooOld: null,
+    belowOwn: null,
 };
 
 /** A launch waiting for a bundle: its progress, 0 to 1 once the download begins, and how long it waits. */
@@ -167,8 +178,12 @@ export function createOta(options: OtaOptions) {
 
         const state = await readState();
 
+        // A newer shell's own copy wins again.
+        const belowOwn = state.belowOwn === own.version;
+
         for (const version of [state.current, state.previous]) {
-            if (version === null || version <= own.version || state.rejected.includes(version)) continue;
+            if (version === null || state.rejected.includes(version)) continue;
+            if (version <= own.version && !belowOwn) continue;
 
             const manifest = await installed(version);
 
@@ -211,10 +226,18 @@ export function createOta(options: OtaOptions) {
             if (state.current !== running.version) return state;
 
             announce = state.announceOnLaunch;
-            return { ...state, unconfirmed: false, announceOnLaunch: false };
+            return settleSwitch({ ...state, unconfirmed: false, announceOnLaunch: false });
         });
         check().catch((error: unknown) => log(`The update check failed: ${errorText(error)}`));
         return announce;
+    }
+
+    /** Once the page and the daemon of an older bundle have come up, its channel only moves forward. */
+    function settleSwitch(state: OtaState): OtaState {
+        const isOlder = running.version < (state.previous ?? own.version);
+        const works = !state.unconfirmed && state.current === running.version && state.proven.includes(running.version);
+
+        return isOlder && works ? { ...state, leftFeed: null } : state;
     }
 
     async function rollBack(): Promise<void> {
@@ -247,6 +270,33 @@ export function createOta(options: OtaOptions) {
         });
     }
 
+    /**
+     * The daemon of an older bundle could not start: back to the newer one it replaced, which the switch has kept. An
+     * update may already wait in `current`, so that is not asked. Resolves false when the running bundle is no older one.
+     */
+    async function returnToNewer(): Promise<boolean> {
+        let returned = false;
+        await changeState(state => {
+            const { previous } = state;
+            if (previous === null || previous <= running.version || state.rejected.includes(running.version))
+                return state;
+
+            log(`Bundle ${running.version} could not start its daemon; going back to the newer ${previous}.`);
+            returned = true;
+
+            return {
+                ...state,
+                current: previous,
+                previous: null,
+                unconfirmed: true,
+                announceOnLaunch: false,
+                tooOld: running.version,
+            };
+        });
+
+        return returned;
+    }
+
     /** A daemon came up healthy reporting `version`: when that is the running bundle, its daemon is proven. */
     async function daemonUp(version: number | undefined): Promise<void> {
         if (!running.dir || version !== running.version) return;
@@ -254,13 +304,13 @@ export function createOta(options: OtaOptions) {
         await changeState(state =>
             state.proven.includes(version)
                 ? state
-                : { ...state, proven: [...state.proven, version].slice(-PROVEN_KEPT) }
+                : settleSwitch({ ...state, proven: [...state.proven, version].slice(-PROVEN_KEPT) })
         );
     }
 
     /**
      * The running bundle's daemon could not start, and none runs. On the first start of an installed bundle's daemon that
-     * rejects the bundle: the database it migrated in this launch comes back from the backup the migration wrote, and the
+     * rejects the bundle, or only leaves it when a switch of the channel went back to it: the database it migrated in this launch comes back from the backup the migration wrote, and the
      * app relaunches on the previous bundle. Resolves true when it relaunches. A bundle whose daemon came up healthy once
      * fixes forward instead.
      */
@@ -287,7 +337,7 @@ export function createOta(options: OtaOptions) {
                 if (restored) log(`Put back ${restored}, which the daemon of bundle ${running.version} migrated.`);
             }
 
-            await reject('could not start its daemon');
+            if (!(await returnToNewer())) await reject('could not start its daemon');
             options.relaunch();
 
             return true;
@@ -297,7 +347,8 @@ export function createOta(options: OtaOptions) {
     }
 
     /**
-     * Installs the published bundle when it is newer and this shell can run it, for the next launch. Resolves to its
+     * Installs the published bundle when it is newer, or any other one after a switch of the channel, and this shell can
+     * run it, for the next launch. Resolves to its
      * version, or null when there is nothing to install (or the running bundle is on trial). Rejects when the feed or
      * the download fails; what is installed stays.
      */
@@ -430,13 +481,20 @@ export function createOta(options: OtaOptions) {
         const manifest = openManifest(signed, key);
         const state = await readState();
 
-        if (
-            manifest.version <= Math.max(running.version, installedVersion ?? 0) ||
-            state.rejected.includes(manifest.version) ||
-            !compatible(manifest)
-        ) {
-            return null;
-        }
+        // What the next launch runs: after a switch it can be older than the running bundle.
+        const next = installedVersion ?? running.version;
+        // Only the channel's feed goes back: the bootstrap is the same on every channel.
+        const allowDowngrade =
+            state.leftFeed !== null &&
+            source === feed &&
+            manifest.version > (state.tooOld ?? 0) &&
+            // It has gone back already: from the older bundle on, only forward.
+            (state.current !== running.version || state.previous === null || state.previous < running.version);
+        const wanted =
+            manifest.version !== running.version &&
+            (manifest.version > next || (allowDowngrade && manifest.version !== next));
+
+        if (!wanted || state.rejected.includes(manifest.version) || !compatible(manifest)) return null;
 
         return { source, signed, manifest };
     }
@@ -445,31 +503,54 @@ export function createOta(options: OtaOptions) {
         { source, signed, manifest }: { source: string; signed: string; manifest: BundleManifest },
         waiting: Waiting
     ): Promise<void> {
-        const previous = running.dir ? running.version : null;
-
         // The state switches in the same turn as the install, so a prune never sees the new folder without the state that keeps it.
         await exclusive(async () => {
             await install(manifest, signed, source, waiting);
-            await changeState(state => ({
-                ...state,
-                current: manifest.version,
-                previous,
-                unconfirmed: true,
-                announceOnLaunch: waiting.announceOnLaunch === true,
-                shell: waiting.shellVersion ?? state.shell,
-            }));
+            await changeState(state => {
+                const previous = fallback(state, manifest.version);
+                const isOlder = manifest.version < (previous ?? own.version);
+
+                return {
+                    ...state,
+                    current: manifest.version,
+                    previous,
+                    unconfirmed: true,
+                    announceOnLaunch: waiting.announceOnLaunch === true,
+                    // Its daemon came up before the newer one could migrate the database, so it has to prove itself again.
+                    proven: isOlder ? state.proven.filter(version => version !== manifest.version) : state.proven,
+                    shell: waiting.shellVersion ?? state.shell,
+                    // When an older bundle fails, the channel's next one may be older too.
+                    leftFeed: isOlder ? state.leftFeed : null,
+                    belowOwn: manifest.version <= own.version ? own.version : state.belowOwn,
+                };
+            });
         });
         await prune();
+    }
+
+    /**
+     * What to go back to when the next bundle fails: the running one. After a switch to an older bundle the newer daemon
+     * stays and may have moved the database past what the older ones open, so the newer bundle is kept until the older
+     * one's daemon has come up.
+     */
+    function fallback({ previous, proven }: OtaState, next: number): number | null {
+        if (!running.dir) return null;
+
+        const keepsNewer =
+            previous !== null && previous > running.version && previous !== next && !proven.includes(running.version);
+
+        return keepsNewer ? previous : running.version;
     }
 
     async function install(manifest: BundleManifest, signed: string, source: string, waiting: Waiting): Promise<void> {
         const target = path.join(bundles, String(manifest.version));
 
-        // Installed by a run that ended before it wrote `state.json`.
+        // Installed by a run that ended before it wrote `state.json`, or kept from before a switch of the channel.
         if (await installed(manifest.version)) {
-            if ((await readFile(path.join(target, MANIFEST_FILE), 'utf8')) !== signed)
+            if ((await readFile(path.join(target, MANIFEST_FILE), 'utf8')) === signed) return;
+            // Both channels can publish one version. The other channel's copy is replaced, unless something runs from it.
+            if (manifest.version === running.version || manifest.version === (await options.daemonVersion()))
                 throw new Error('A different trusted bundle already uses this version');
-            return;
         }
 
         const { name, sha256: archiveHash, size } = manifest.archive;
@@ -644,6 +725,9 @@ export function createOta(options: OtaOptions) {
                 rejected: Array.isArray(state.rejected) ? state.rejected.filter(Number.isSafeInteger) : [],
                 proven: Array.isArray(state.proven) ? state.proven.filter(Number.isSafeInteger) : [],
                 shell: typeof state.shell === 'string' ? state.shell : null,
+                leftFeed: typeof state.leftFeed === 'string' ? state.leftFeed : null,
+                tooOld: version(state.tooOld),
+                belowOwn: version(state.belowOwn),
             };
         } catch {
             return NO_STATE;
@@ -678,9 +762,18 @@ export function createOta(options: OtaOptions) {
         async setChannel(config: { publicKey: string; feed: string }): Promise<void> {
             generation++;
             await checking?.catch(() => undefined);
+            const left = feed;
             publicKey = config.publicKey;
             feed = config.feed;
             installedVersion = null;
+            if (left !== feed) {
+                // Back on the channel the running bundle came from, there is nothing to go back to.
+                await changeState(state => ({
+                    ...state,
+                    leftFeed: state.leftFeed === feed ? null : (state.leftFeed ?? left),
+                    tooOld: null,
+                }));
+            }
             if (!onTrial) {
                 await changeState(state =>
                     state.current === running.version || state.current === null

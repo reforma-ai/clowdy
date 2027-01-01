@@ -1,4 +1,4 @@
-name: Release Nightly desktop and Linux
+name: Release Canary desktop and Linux
 
 on:
     push:
@@ -38,7 +38,7 @@ jobs:
                   bun-version-file: package.json
             - run: bun install --frozen-lockfile
             - id: revision
-              name: Check for unpublished Nightly inputs
+              name: Check for unpublished Canary inputs
               run: bun apps/desktop/scripts/publish-ota.ts --check-dev
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -69,11 +69,11 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
                   CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
-            - name: Prune superseded Nightly versions
+            - name: Prune superseded Canary versions
               if: steps.publish.outcome == 'success'
-              # A published Nightly stays eligible for Stable promotion if cleanup fails.
+              # A published Canary stays eligible for Stable promotion if cleanup fails.
               continue-on-error: true
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
-              run: bun apps/desktop/scripts/release-retention.ts nightly --apply
+              run: bun apps/desktop/scripts/release-retention.ts canary --apply

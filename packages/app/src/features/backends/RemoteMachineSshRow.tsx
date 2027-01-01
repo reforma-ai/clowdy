@@ -59,6 +59,7 @@ export interface RemoteMachineSshRowProps {
     sharedWithLabel?: string;
     onShareOrganizations?: () => void;
     trailingActions?: ReactNode;
+    accountMenuItem?: ReactNode;
     cloudUpdate?: ServerUpdateRequest;
     cloudAutoUpdate?: ServerAutoUpdateRequest;
     cloudAutoUpdateKey?: string;
@@ -228,6 +229,7 @@ export function RemoteMachineSshRow({
     sharedWithLabel,
     onShareOrganizations,
     trailingActions,
+    accountMenuItem,
     cloudAutoUpdate,
     cloudUpdate,
     cloudAutoUpdateKey,
@@ -585,6 +587,12 @@ export function RemoteMachineSshRow({
     const autoUpdate = sshAutoUpdate
         ? (enabled?: boolean) => bridge.serverAutoUpdate(environment.id, enabled)
         : cloudAutoUpdate;
+    const showLegacyUpdate =
+        !managedUpdate && environment.transport !== 'direct' && status.state === 'connected' && !isUpdating;
+    const showAutoUpdate = Boolean(autoUpdate && !isInstalling && !isUpdating && !isUninstalling);
+    const hasTopMenuActions = Boolean(
+        status.state === 'idle' || canRetry || (live && !waiting) || showLegacyUpdate || managedUpdate || showAutoUpdate
+    );
 
     return (
         <SettingsLayout.Card
@@ -652,7 +660,7 @@ export function RemoteMachineSshRow({
                         >
                             <More size={14} aria-hidden />
                         </Button>
-                        <Popover placement="bottom end" width={220}>
+                        <Popover placement="bottom end">
                             <Menu
                                 aria-label={`${displayName} actions`}
                                 size="md"
@@ -662,7 +670,7 @@ export function RemoteMachineSshRow({
                                     else if (key === 'disconnect') {
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
-                                    else if (key === 'auto-update') return;
+                                    else if (key === 'auto-update' || key === 'use-on-account') return;
                                     else if (key === 'organizations') onShareOrganizations?.();
                                     else if (key === 'rename') rename();
                                     else if (key === 'edit') {
@@ -711,28 +719,25 @@ export function RemoteMachineSshRow({
                                         isDisabled={running === 'disconnect'}
                                     />
                                 )}
-                                {!managedUpdate &&
-                                    environment.transport !== 'direct' &&
-                                    status.state === 'connected' &&
-                                    !isUpdating && (
-                                        <MenuItem
-                                            id="update"
-                                            text={
-                                                updateCheck?.available
-                                                    ? m.desktop_connections_update_server()
-                                                    : m.desktop_connections_check_for_server_updates()
-                                            }
-                                            icon={<Refresh />}
-                                            isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
-                                        />
-                                    )}
+                                {showLegacyUpdate && (
+                                    <MenuItem
+                                        id="update"
+                                        text={
+                                            updateCheck?.available
+                                                ? m.desktop_connections_update_server()
+                                                : m.desktop_connections_check_for_server_updates()
+                                        }
+                                        icon={<Refresh />}
+                                        isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                    />
+                                )}
                                 {managedUpdate && (
                                     <ServerUpdateMenuSection
                                         targetKey={`device:${environment.id}:${status.state}`}
                                         request={managedUpdate}
                                     />
                                 )}
-                                {autoUpdate && !isInstalling && !isUpdating && !isUninstalling && (
+                                {showAutoUpdate && autoUpdate && (
                                     <ServerAutoUpdateMenuSection
                                         targetKey={
                                             sshAutoUpdate
@@ -742,6 +747,8 @@ export function RemoteMachineSshRow({
                                         request={autoUpdate}
                                     />
                                 )}
+                                {hasTopMenuActions && accountMenuItem && <MenuSeparator />}
+                                {accountMenuItem}
                                 {onShareOrganizations && (
                                     <MenuItem
                                         id="organizations"

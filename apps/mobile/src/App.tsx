@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 
 import { isNativeMobile } from './native/clowdyNative';
 import { mobileBackends } from './native/mobileBackends';
+import { mobileOta } from './native/mobileOta';
 import { mobileSshKeys } from './native/mobileSshKeys';
 import { nativeFetch } from './native/nativeFetch';
 import { NativeWebSocket } from './native/nativeWebSocket';
@@ -22,6 +23,10 @@ import type { RootStore } from '@clowdy/app/stores';
 export function App() {
     const [root, setRoot] = useState<RootStore | null>(null);
     const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        // React runs, so the bundle works. It never waits for the network: an app opened offline must not be rolled back.
+        if (isNativeMobile()) void mobileOta.confirmBoot().catch(() => undefined);
+    }, []);
     useEffect(() => {
         let active = true;
         let dispose: (() => void) | undefined;

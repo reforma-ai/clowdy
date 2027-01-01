@@ -796,7 +796,7 @@ function start(): void {
             trustedPublicKeys: [stableRelease.otaPublicKey, devRelease.otaPublicKey].filter(Boolean),
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
-            // The Nightly feed can stay behind a new shell, whose own release then has the only bundle made for it.
+            // The Canary feed can stay behind a new shell, whose own release then has the only bundle made for it.
             bootstrapFeed: stableRelease.repo
                 ? `https://github.com/${stableRelease.repo}/releases/download/v${app.getVersion()}`
                 : '',
@@ -1181,7 +1181,7 @@ function start(): void {
             checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
             setReleaseChannel: channel => {
-                if (!canSelectDev) throw new Error('The Nightly release channel is unavailable in this build');
+                if (!canSelectDev) throw new Error('The Canary release channel is unavailable in this build');
                 const change = channelChange
                     .catch(() => undefined)
                     .then(async () => {

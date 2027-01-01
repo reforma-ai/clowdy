@@ -2347,12 +2347,15 @@ export class UiStore {
     }
 
     /** Opens Settings, on `page` when given and else on the page last shown. */
-    openSettings(page?: SettingsPage): void {
+    openSettings(page?: SettingsPage, targetId?: string): void {
         if (!this.settingsOpen || page === 'organization') this.settingsOrganizationId = null;
         this.settingsOpen = true;
         this.settingsPageShown = page !== undefined;
 
         if (page) this.settingsPage = page;
+        if (page && targetId) {
+            this.settingsJumpRequest = { pageId: page, targetId, token: ++this.#settingsJumpSeq };
+        }
     }
 
     /** Opens Settings > Organization (or Spaces when a Space deep link is targeted) for a specific Organization. */

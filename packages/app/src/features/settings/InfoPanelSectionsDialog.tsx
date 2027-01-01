@@ -7,12 +7,10 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
 
 import { type InfoPanelSection, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { INFO_PANEL_SECTION_META } from '../chats/infoPanelSections';
-import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
-import styles from './InfoPanelSettings.module.css';
+import styles from './InfoPanelSectionsDialog.module.css';
 
 const InfoPanelSectionRow = observer(function InfoPanelSectionRow({ section }: { section: InfoPanelSection }) {
     const meta = INFO_PANEL_SECTION_META[section];
@@ -82,49 +80,28 @@ const InfoPanelSectionsDialogBody = observer(function InfoPanelSectionsDialogBod
     );
 });
 
-/** Settings > Chat > Info panel: default display toggle plus a dialog for per-section visibility and order. */
-export const InfoPanelSettings = observer(function InfoPanelSettings() {
-    const alwaysShow = alwaysShowInfo.enabled;
-    const [open, setOpen] = useState(false);
-
+/** Modal dialog for toggling and reordering sections inside the chat Info panel. */
+export function InfoPanelSectionsDialog({
+    isOpen,
+    onOpenChange,
+}: {
+    isOpen: boolean;
+    onOpenChange: (open: boolean) => void;
+}) {
     return (
-        <SettingsLayout.Section title={m.desktop_settings_info_panel()} searchId="chat.info-panel">
-            <SettingsLayout.Card divided>
-                <SettingsLayout.Row
-                    title={m.desktop_settings_copy_always_show_chat_info()}
-                    description={m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open()}
-                >
-                    <Switch
-                        aria-label={m.desktop_settings_copy_always_show_chat_info()}
-                        size="sm"
-                        isSelected={alwaysShow}
-                        onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
-                    />
-                </SettingsLayout.Row>
-                <SettingsLayout.Row
-                    searchId="chat.info-panel-sections"
-                    title={m.desktop_settings_info_panel_order()}
-                    description={m.desktop_settings_info_panel_hint()}
-                >
-                    <Button size="sm" onPress={() => setOpen(true)}>
-                        {m.desktop_settings_copy_edit()}
-                    </Button>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-            <Dialog
-                name="info-panel-sections"
-                class={styles.dialogWindow}
-                width={560}
-                isOpen={open}
-                onOpenChange={setOpen}
-                shadow
-                closeButton
-                closeOnEscape
-                clickOut
-                handle={false}
-            >
-                <InfoPanelSectionsDialogBody onClose={() => setOpen(false)} />
-            </Dialog>
-        </SettingsLayout.Section>
+        <Dialog
+            name="info-panel-sections"
+            class={styles.dialogWindow}
+            width={560}
+            isOpen={isOpen}
+            onOpenChange={onOpenChange}
+            shadow
+            closeButton
+            closeOnEscape
+            clickOut
+            handle={false}
+        >
+            <InfoPanelSectionsDialogBody onClose={() => onOpenChange(false)} />
+        </Dialog>
     );
-});
+}

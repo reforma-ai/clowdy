@@ -194,6 +194,7 @@ function RunPlate({
 }) {
     return (
         <ComposerBanner
+            bannerBlock="lastRun"
             role="group"
             className={styles.streamCard}
             aria-label={m.desktop_conversation_changes_from_the_last_run()}

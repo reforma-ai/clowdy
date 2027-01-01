@@ -33,8 +33,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused. Rows are told whose binding they show.',
     ],
     'features/agents/DeviceMenu.tsx': [
-        8,
-        'This computer has settings pages of its own, and pausing the other devices leaves it on.',
+        9,
+        'This computer has settings pages of its own, no sidebar header on desktop, and pausing the other devices leaves it on.',
     ],
     'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
     'features/agents/DraftMachineSelect.tsx': [

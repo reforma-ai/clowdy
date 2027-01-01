@@ -20,6 +20,14 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ClowdyBundledWebVersion</key>
+	<integer>0</integer>
+	<key>ClowdyShellVersion</key>
+	<string>0.2.0</string>
+	<key>ClowdyOtaPublicKey</key>
+	<string></string>
+	<key>ClowdyDevOtaPublicKey</key>
+	<string></string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

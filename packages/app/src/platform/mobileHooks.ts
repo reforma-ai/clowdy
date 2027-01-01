@@ -3,6 +3,7 @@ import { registerExternalLinkOpener } from '@clowdy/lib/externalLink';
 import { type HapticStyle, registerHaptics } from '@clowdy/lib/haptics';
 import { PREVIEW_FRAME_PATH } from '@clowdy/protocol/previewFrame';
 
+import type { ReleaseChannel } from '@clowdy/protocol';
 import type { DesktopNotification } from '../bridge/bridge';
 
 export { writeClipboardText } from '@clowdy/lib/clipboard';
@@ -21,6 +22,36 @@ export interface MobileAppUpdates {
     readonly availableVersion?: string;
     getVersion(): Promise<string | null>;
     check(): Promise<MobileAppUpdate | null>;
+}
+
+/** Updates of the interface inside the installed app, without the store or an APK. Its state is observable. */
+export interface MobileWebOta {
+    /** False in a build without an update key, and until the shell has answered. */
+    readonly enabled: boolean;
+    readonly channel: ReleaseChannel;
+    readonly canSelectDev: boolean;
+    /** The version of the installed app itself; empty until the shell has answered. */
+    readonly shellVersion: string;
+    /** The downloaded bundle that runs, or null for the interface the app was installed with. */
+    readonly activeVersion: number | null;
+    readonly activeChannel: ReleaseChannel | null;
+    readonly usingOta: boolean;
+    readonly checking: boolean;
+    /** A downloaded bundle that runs after a reload or the next launch. */
+    readonly ready: { channel: ReleaseChannel; version: number } | null;
+    /** The newest bundle of the channel needs a newer installed app. */
+    readonly shellUpdateRequired: { channel: ReleaseChannel; version: number; minShell: string } | null;
+    /** Why the last check failed. */
+    readonly lastError: string | null;
+    refreshState(): Promise<void>;
+    /** Tells the shell that the running bundle works. Without it the shell goes back to the one before. */
+    confirmBoot(): Promise<void>;
+    /** Looks for a bundle and downloads it. Rejects when that fails. */
+    check(options?: { allowDowngrade?: boolean }): Promise<void>;
+    /** Keeps the channel, then takes its bundle, also an older one. Rejects when the channel could not be kept. */
+    setChannel(channel: ReleaseChannel): Promise<void>;
+    /** Reloads the app into the bundle that is ready. */
+    applyUpdate(): Promise<void>;
 }
 
 export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
@@ -57,7 +88,9 @@ export interface MobilePlatformHooks {
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;
     getAppVersion?: () => Promise<string>;
+    /** Updates of the installed app itself, where the app installs them (Android). */
     appUpdates?: MobileAppUpdates;
+    webOta?: MobileWebOta;
 }
 
 let hooks: MobilePlatformHooks = {};

@@ -2,6 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
     chatIdFromReadTargetKey,
+    isTerminalRunStatus,
     MAX_CHAT_READ_ENTRIES,
     mainFolder,
     NO_PROJECT_ICON,
@@ -22,7 +23,7 @@ import {
     type Transport,
     TransportError,
 } from '../daemon/transport';
-import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
+import { chatOfRun, isActiveThread, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { samePath } from '../features/agents/workspaceChoice';
 import { worktreeNameScope } from '../features/agents/worktreeCards';
 import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
@@ -82,6 +83,7 @@ import {
 import { devicePreferences } from './devicePreferences';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
+import { HiddenDevicesStore } from './hiddenDevices';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
 import { LastChatPlacesStore, lastChatWorkspaceOf } from './lastChatPlaces';
 import { LastDevicesStore } from './lastDevices';
@@ -470,6 +472,22 @@ export interface RootStoreOptions {
     webAuth?: WebAuthBridge;
 }
 
+/** Whether a loaded `ProjectState` currently has any non-archived running or working chat. */
+export function hasWorkingChatsInProjectState(state: ProjectState | undefined): boolean {
+    if (!state) return false;
+    for (const chat of state.chats.values()) {
+        if (chat.archivedAt !== undefined) continue;
+        if (chat.workPending === true || isActiveThread(chat, state.runs)) return true;
+    }
+    for (const run of state.runs.values()) {
+        if (run.archivedAt !== undefined || isTerminalRunStatus(run.status)) continue;
+        const chat = run.chatId ? state.chats.get(run.chatId) : undefined;
+        if (chat && chat.archivedAt !== undefined) continue;
+        return true;
+    }
+    return false;
+}
+
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
 export class RootStore {
     remoteDevicesPaused: boolean;
@@ -530,6 +548,7 @@ export class RootStore {
     #sharedReads = new Map<string, SharedConnectionRead>();
     /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
+    readonly #hiddenDevices: HiddenDevicesStore;
     readonly #hiddenFolders: HiddenFoldersStore;
     readonly #lastChatPlaces: LastChatPlacesStore;
     readonly #lastDevices: LastDevicesStore;
@@ -877,6 +896,33 @@ export class RootStore {
             return toKeyList([LOCAL_DAEMON_ID, this.daemons.primaryId]);
         }
         return toKeyList(this.deviceOrderKeys({ daemonId }));
+    }
+
+    isDeviceHidden(projectId: ProjectId, daemonId: string): boolean {
+        return this.#hiddenDevices.isHidden(this.#spaceKeysOf(projectId), this.#deviceKeysOf(daemonId));
+    }
+
+    setDeviceHidden(projectId: ProjectId, daemonId: string, hidden: boolean): void {
+        this.#hiddenDevices.setHidden(this.#spaceKeysOf(projectId), this.#deviceKeysOf(daemonId), hidden);
+    }
+
+    /** Whether a daemon currently has any non-archived running or working chat (optionally scoped to one Space). */
+    hasWorkingChatsOnDevice(daemonId: string, projectId?: ProjectId): boolean {
+        const entry = this.daemons.entryOf(daemonId);
+        if (entry && entry.status !== 'connected') return false;
+        if (this.activity.hasWorkingChatsOnDevice(daemonId, projectId)) return true;
+        const session = this.daemons.sessions.get(daemonId) ?? this.enrolled.get(daemonId);
+        if (!session || session.phase !== 'ready') return false;
+        if (projectId !== undefined) {
+            const direct = session.states.get(projectId);
+            if (hasWorkingChatsInProjectState(direct)) return true;
+            const binding = this.projectBindings(projectId).find(item => item.daemonId === daemonId);
+            return hasWorkingChatsInProjectState(binding?.state);
+        }
+        for (const state of session.states.values()) {
+            if (hasWorkingChatsInProjectState(state)) return true;
+        }
+        return false;
     }
 
     isFolderHidden(
@@ -1916,6 +1962,7 @@ export class RootStore {
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#readHiddenSpaces();
+        this.#hiddenDevices = new HiddenDevicesStore(storage);
         this.#hiddenFolders = new HiddenFoldersStore(storage);
         this.#lastChatPlaces = new LastChatPlacesStore(storage);
         this.#lastDevices = new LastDevicesStore(storage);
@@ -3827,21 +3874,26 @@ export class RootStore {
         );
     }
 
-    /** Where the Space is shown when nothing says on which device, such as a draft without one: a device that has it loaded, then the first that has it, also while that is offline. */
+    /** Where the Space is shown when nothing says on which device, such as a draft without one: a visible device that has it loaded, then the first that has it, also while that is offline. */
     defaultPlaceBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
         const bindings = this.projectBindings(uiProjectId).filter(({ daemonId }) => !this.isRemovedDevice(daemonId));
-        return bindings.find(({ state }) => state?.status === 'ready') ?? bindings[0];
+        const visible = bindings.filter(({ daemonId }) => !this.isDeviceHidden(uiProjectId, daemonId));
+        const pool = visible.length > 0 ? visible : bindings;
+        return pool.find(({ state }) => state?.status === 'ready') ?? pool[0];
     }
 
-    /** Where a new chat starts when no place is open and there is no chat to show: the device used last, then one that has files of the Space, then the default one. */
+    /** Where a new chat starts when no place is open and there is no chat to show: the device used last (unless hidden), then one that has files of the Space, then the default one. */
     newChatBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
+        const last = this.lastSpaceDevice(uiProjectId);
+        const preferredLast = last && !this.isDeviceHidden(uiProjectId, last.daemonId) ? last : undefined;
         return (
-            this.lastSpaceDevice(uiProjectId) ??
+            preferredLast ??
             this.projectBindings(uiProjectId).find(
                 binding =>
                     binding.status === 'connected' &&
                     binding.state?.status === 'ready' &&
                     !this.isRemovedDevice(binding.daemonId) &&
+                    !this.isDeviceHidden(uiProjectId, binding.daemonId) &&
                     hasFolderFiles(binding)
             ) ??
             this.defaultPlaceBinding(uiProjectId)

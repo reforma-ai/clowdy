@@ -17,11 +17,24 @@ final class CustomBridgeViewController: CAPBridgeViewController {
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ClowdyNativePlugin())
+        bridge?.registerPluginInstance(ClowdyWebOtaPlugin())
         webView?.allowsBackForwardNavigationGestures = false
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.scrollView.bounces = false
         webView?.isOpaque = false
         applySurface()
+    }
+
+    /// Capacitor calls this from `loadView`, before the first page load in `viewDidLoad`. The bridge's own setter only
+    /// changes the path, while the controller's `setServerBasePath(path:)` would load the page a second time.
+    /// `super` is left out: it restores Capacitor's persisted path, and `WebOtaManager` decides that here.
+    override func updateAppLocationIfNeeded() {
+        let manager = WebOtaManager.shared
+        if let path = manager.prepareOnStartup(
+            shellVersion: manager.shellVersion, bundleVersion: manager.bundleVersion)
+        {
+            bridge?.setServerBasePath(path)
+        }
     }
 
     private func applySurface() {

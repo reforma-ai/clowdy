@@ -27,6 +27,8 @@ export type SortableListDragHandleVariant = 'plain' | 'surface';
 export interface SortableListDragHandleOptions {
     /** Disables sorting this item and hides its grip. */
     disabled?: boolean;
+    /** Dims the row and marks it `aria-disabled` while sorting is disabled (defaults to `disabled`). Set `false` when the row still holds active controls. */
+    dimmed?: boolean;
     alignment?: SortableListDragHandleAlignment;
     edgeOffset?: SortableListDragHandleEdgeOffset;
     variant?: SortableListDragHandleVariant;
@@ -427,6 +429,7 @@ function SortableItem<T>({
     const context = itemContext(node);
     const {
         disabled = false,
+        dimmed = disabled,
         alignment = 'center',
         edgeOffset = 'none',
         variant = 'plain',
@@ -470,6 +473,7 @@ function SortableItem<T>({
             role="listitem"
             className={styles.item}
             aria-disabled={disabled || undefined}
+            data-dimmed={dimmed || undefined}
             data-level={node.level}
             data-dragging={isDragging || undefined}
             data-drop-target={isDropTarget || undefined}
