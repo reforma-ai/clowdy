@@ -8,7 +8,7 @@ import { Close } from '@clowdy/icons/12';
 import { CircleWarning } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
@@ -61,6 +61,7 @@ export function PullRequestChip({
     triagePausedReason,
     onOpen,
     onUnlink,
+    endAction,
 }: {
     projectId: ProjectId;
     chatId?: ChatId;
@@ -73,6 +74,7 @@ export function PullRequestChip({
     triagePausedReason?: string;
     onOpen?: () => void;
     onUnlink?: () => void;
+    endAction?: ReactNode;
 }) {
     const [checksOpen, setChecksOpen] = useState(false);
     const words = forgeWords(provider);
@@ -93,7 +95,12 @@ export function PullRequestChip({
 
     return (
         <div role="listitem" className={styles.card} data-pull-request-card={pr.url} data-stale={stale || undefined}>
-            <GridList size="sm" className={styles.headList} aria-label={pr.title || number}>
+            <GridList
+                size="sm"
+                className={styles.headList}
+                aria-label={pr.title || number}
+                keyboardNavigationBehavior={endAction || onUnlink ? 'tab' : 'arrow'}
+            >
                 <GridListItem
                     id={pr.url}
                     textValue={`${pr.title} ${number}${sourceLabel ? ` ${sourceLabel}` : ''}`}
@@ -113,7 +120,8 @@ export function PullRequestChip({
                         onOpen?.();
                     }}
                     endAffix={
-                        onUnlink ? (
+                        endAction ??
+                        (onUnlink ? (
                             <RowControls className={styles.controls}>
                                 <RowActionButton
                                     icon={<Close size={12} aria-hidden="true" />}
@@ -121,7 +129,7 @@ export function PullRequestChip({
                                     onPress={onUnlink}
                                 />
                             </RowControls>
-                        ) : undefined
+                        ) : undefined)
                     }
                 >
                     <Text slot="label" className={styles.copy}>

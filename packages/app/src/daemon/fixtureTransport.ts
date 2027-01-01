@@ -21,6 +21,7 @@ import {
     folderNames,
     followedPreset,
     isBusyRunStatus,
+    isCiFinished,
     isSafeRelativePath,
     isTerminalRunStatus,
     isValidComposerDraftKey,
@@ -532,6 +533,7 @@ export class FixtureTransport implements Transport {
     #chatOutputs: ChatOutput[];
     #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    readonly #ciDismissTokens = new WeakMap<ChatCiRun, string>();
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
@@ -2510,7 +2512,18 @@ export class FixtureTransport implements Transport {
         const runs = this.#ciRuns.filter(
             run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
         );
-        return { runs: structuredClone(runs) };
+        return {
+            runs: structuredClone(
+                runs.map(run => {
+                    if (run.settling || !isCiFinished(run.state)) return run;
+                    const token =
+                        this.#ciDismissTokens.get(run) ??
+                        `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '');
+                    this.#ciDismissTokens.set(run, token);
+                    return { ...run, dismissToken: token };
+                })
+            ),
+        };
     }
 
     async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
@@ -5292,6 +5305,28 @@ export class FixtureTransport implements Transport {
                 }
 
                 return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.dismissCi': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                const rootId = this.#rootChatId(chat.projectId, chat.id);
+                const run = this.#ciRuns.find(
+                    each =>
+                        each.id === command.ciRunId &&
+                        each.chatId === rootId &&
+                        (chat.id === rootId || each.sourceChatId === chat.id)
+                );
+                if (
+                    !run ||
+                    run.settling ||
+                    !isCiFinished(run.state) ||
+                    this.#ciDismissTokens.get(run) !== command.token
+                )
+                    return ok({ dismissed: false });
+
+                this.#ciRuns = this.#ciRuns.filter(each => each !== run);
+                this.#emit(chat.projectId, { type: 'chat.ci.changed', chatId: rootId });
+                return ok({ dismissed: true });
             }
             case 'chat.compact': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
