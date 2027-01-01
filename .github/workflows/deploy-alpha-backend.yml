@@ -1,4 +1,4 @@
-name: Deploy alpha backend
+name: Deploy Cloud
 # Builds the linux-x64 server package from an approved Stable release (or manual dispatch on main) and upgrades
 # cloud.clowdy.app over SSH.
 
