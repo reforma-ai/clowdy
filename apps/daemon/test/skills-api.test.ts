@@ -228,6 +228,8 @@ describe('skills.setEnabled', () => {
             );
 
         for (const name of ['testing', 'document']) {
+            expect(mentions(name).length).toBeGreaterThan(0);
+
             h.ok('skills.setEnabled', { name: `clowdy:${name}`, enabled: false });
 
             expect(readdirSync(skills())).toEqual(all.filter(skill => skill !== name));
@@ -238,7 +240,15 @@ describe('skills.setEnabled', () => {
 
             h.ok('skills.setEnabled', { name: `clowdy:${name}`, enabled: true });
             expect(h.config.systemSkillsDir).toBe(original);
+            expect(mentions(name).length).toBeGreaterThan(0);
         }
+    });
+
+    test('retired briefback installer routes return 404 for older clients', async () => {
+        const h = await start();
+
+        expect((await h.fetch('/v1/skills/briefback')).status).toBe(404);
+        expect((await h.fetch('/v1/skills/briefback/update?fingerprint=old')).status).toBe(404);
     });
 
     test('switches a user skill off and on, keeps it in skills.json, and the catalog follows', async () => {

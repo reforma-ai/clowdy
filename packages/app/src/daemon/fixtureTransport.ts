@@ -3274,8 +3274,9 @@ export class FixtureTransport implements Transport {
             return {
                 folderId: folder.id,
                 sources: docsSources({
-                    briefback: this.#data.briefback[root] ?? this.#data.briefback[folder.path],
+                    work: this.#data.work?.[root] ?? this.#data.work?.[folder.path],
                     documents: this.#data.docs[root] ?? this.#data.docs[folder.path],
+                    briefback: this.#data.briefback[root] ?? this.#data.briefback[folder.path],
                 }),
             };
         });
@@ -3299,6 +3300,9 @@ export class FixtureTransport implements Transport {
         const several = project.folders.length > 1;
         const found = project.folders.flatMap((folder, index) => {
             const root = this.#rootOf(folder, workspace);
+            const work = Object.keys(this.#data.work?.[root] ?? this.#data.work?.[folder.path] ?? {}).map(
+                path => `.clowdy/work/${path}`
+            );
             const docs = Object.keys(this.#data.docs[root] ?? this.#data.docs[folder.path] ?? {}).map(
                 path => `.clowdy/docs/${path}`
             );
@@ -3306,7 +3310,12 @@ export class FixtureTransport implements Transport {
                 path => `.briefback/${path}`
             );
             const paths = [
-                ...new Set([...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []), ...briefback, ...docs]),
+                ...new Set([
+                    ...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
+                    ...work,
+                    ...docs,
+                    ...briefback,
+                ]),
             ];
 
             return paths.map(path => ({
@@ -3395,11 +3404,12 @@ export class FixtureTransport implements Transport {
         let fileSystem = this.#fileSystems.get(key);
 
         if (!fileSystem) {
-            // The folder's documents are files like the others, below the roots of their sources: `.clowdy/docs`, `.briefback`.
+            // The folder's documents are files like the others, below the roots of their sources: `.clowdy/work`, `.clowdy/docs`, `.briefback`.
             const below = (root: string, files: Record<string, string> | undefined) =>
                 Object.entries(files ?? {}).map(([path, text]) => [`${root}/${path}`, text] as const);
             const root = this.#rootOf(folder, workspace);
             const documents = Object.fromEntries([
+                ...below('.clowdy/work', this.#data.work?.[root] ?? this.#data.work?.[folder.path]),
                 ...below('.clowdy/docs', this.#data.docs[root] ?? this.#data.docs[folder.path]),
                 ...below('.briefback', this.#data.briefback[root] ?? this.#data.briefback[folder.path]),
             ]);
