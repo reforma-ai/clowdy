@@ -78,3 +78,13 @@ The user supplied a draft ("Workflows & Automations") and asked for it to be cha
 - GitLab: [`GET /projects/:id/members/all/:user_id`](https://docs.gitlab.com/api/project_members/) includes inherited members. Developer is `30`, Maintainer `40`, Owner `50`.
 - Slack: the [user object](https://docs.slack.dev/reference/objects/user-object) marks guests (`is_restricted`, `is_ultra_restricted`) and names the person's workspace (`team_id`). `is_stranger` alone is not enough: it is false for outside people in a shared channel.
 - A chat already has a work mode policy to reuse: `AutopilotPolicy` in `packages/protocol/src/domain.ts` covers level, permissions, questions, tests, reviews and delivery.
+
+## Can a run be limited to reading and commenting?
+
+Not reliably today. Source reading only.
+
+- The daemon has no isolation: no container and no operating system sandbox of its own.
+- Claude Code: a role can really remove the shell, file edits, web and sub-agents from a session (`CLAUDE_NATIVE_TOOL_CATEGORIES`, `packages/protocol/src/commands.ts`). Reading files stays, and the code comments say this is no sandbox.
+- Codex: its own read-only mode exists (`apps/daemon/src/providers/codex/index.ts`). Other agents have no channel Clowdy can check.
+- Even a read-only agent can read a secret on the device and put it in a public comment. Real protection needs isolation: a container or a separate machine without secrets.
+- "Team" is a check of the author, not of the content: an author who can push is trusted. Bots such as Dependabot are not people with access and need to be named explicitly.

@@ -22,10 +22,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 16 | By default an unattended agent may do anything the device's user can, like a Script step | Questions of substance still go through "needs a person" |
 | 17 | The trigger setting "Who can start" offers the team, chosen people, or anyone. The team means people who can already push to the repository, or full members of the Slack workspace (no guests, no outside people). It covers the PR author and the person who tags the agent | Proposed default: the team. For an outsider's PR a team member tags the agent or presses the button. "Anyone" needs a clear warning: a Script that runs tests executes the outsider's code on the device, and nothing isolates it |
 | 18 | The automation shows its work settings open in its own form, with no Safe or Full switch: whether the agent asks about important decisions, tests, reviews, and where the result goes. For the agent this is a separate "automation" mode with its own instructions | Reuse the existing policy fields underneath. Questions never answer themselves on a timer |
+| 19 | The screens in `mockup.html` are accepted as concepts | The entry point was unclear to the user and is still open |
 
 ## Still open
 
 - The entity name. "Workflow" is taken by agent-authored workflows, so "Automation" is proposed and the user already uses that word
-- The layout in `mockup.html`: a row in the Space sidebar opens the section in the main area. Waiting for the user's verdict
+- The entry point. Proposed: an Automations row under New chat in the Space sidebar, which opens the section in place of the chat. The count is the runs waiting for a person
 - Defaults for an offline device. The draft already settles the behavior: retry, then fail with the reason
-- Whether a run on an outsider's content gets narrower permissions than decision 16
+- Outsiders' PRs. A "read and comment only" agent was proposed and is withdrawn: it cannot be enforced today (see research). Proposed instead: no automatic start for outsiders and no "anyone" option until runs can be isolated, which would change decision 17. A team member's tag or button starts the run with full permissions after a warning
