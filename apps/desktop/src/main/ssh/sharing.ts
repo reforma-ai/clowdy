@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+    encodeOpenSshPublicKey,
     encodeSshAgentKeys,
     MAX_SSH_RELAY_CONNECTIONS,
     SSH_AGENT,
@@ -31,6 +32,15 @@ const RETRY_MAX_MS = 30_000;
 const STABLE_MS = 5_000;
 
 type OpenMessage = Extract<SshRelayDeviceMessage, { type: 'open' }>;
+
+/** An agent can list a key under a name that fits no such line, and that key must not take the whole list away. */
+function publicKeyLine(blob: Uint8Array, name: string): string | undefined {
+    try {
+        return encodeOpenSshPublicKey(blob, name);
+    } catch {
+        return undefined;
+    }
+}
 
 /** One `ssh` or `git` on a device. */
 interface Client {
@@ -101,12 +111,13 @@ export class SshKeySharing {
             supported: true,
             enabled,
             readyDevices: backends.sshRelayTargets().map(target => target.daemonId),
-            keys: keys.map(({ fingerprint, name, type, source }) => ({
+            keys: keys.map(({ fingerprint, name, type, source, blob }) => ({
                 fingerprint,
                 name,
                 type,
                 source,
                 shared: !hiddenKeys.includes(fingerprint),
+                publicKey: publicKeyLine(blob, name),
             })),
             rules: rules.map(({ id, allow, host, subject }) => ({
                 id,
@@ -133,7 +144,8 @@ export class SshKeySharing {
             // A request already on the screen is for a key the user has just taken back.
             if (!update.shared) this.#refuse(waiting => waiting.subject.key === update.fingerprint);
         } else if (update.type === 'touchId') store.save({ touchId: update.enabled });
-        else store.save({ rules: rules.filter(rule => rule.id !== update.rule) });
+        else if (update.type === 'forget') store.save({ rules: rules.filter(rule => rule.id !== update.rule) });
+        // The keys of a Mac belong to other apps, so there is nothing to create or delete.
         const state = await this.state();
         this.#deps.changed(state);
         return state;

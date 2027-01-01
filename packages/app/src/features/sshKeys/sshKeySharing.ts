@@ -1,4 +1,4 @@
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
 import type {
     SshApprovalAnswer,
@@ -8,14 +8,14 @@ import type {
     SshSharingUpdate,
 } from '../../bridge/sshKeys';
 
-/** What the window knows of the SSH keys this Mac lends to its devices. The main process keeps the settings and decides. */
+/** What the window knows of the SSH keys this Mac or phone lends to the user's devices. What is behind the bridge keeps the settings and decides. */
 export class SshKeySharingStore {
     bridge: SshKeysBridge | undefined;
     state: SshSharingState | undefined;
     requests: SshApprovalRequest[] = [];
 
     constructor() {
-        makeAutoObservable(this, { bridge: false });
+        makeAutoObservable(this, { bridge: observableRef });
     }
 
     start(bridge: SshKeysBridge | undefined): () => void {
