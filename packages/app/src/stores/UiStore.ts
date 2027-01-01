@@ -644,6 +644,16 @@ export class ProjectUi {
         this.#defaultDaemonId = () =>
             newChatDraftSync?.deviceForProject?.(projectId) ?? newChatDraftSync?.resolveTarget(projectId)?.daemonId;
         this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
+        this.newChatDrafts.setLifecycleHooks({
+            onRekeyed: (oldId, newId) => this.#handleDraftRekeyed(oldId, newId),
+            onRemoteDeleted: draftId => {
+                if (this.draft && this.draftId === draftId) {
+                    this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId, {
+                        automaticWorkspace: this.draftWorkspaceAutomatic,
+                    });
+                }
+            },
+        });
         this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
         const completionKey = completionsKey(projectId);
@@ -1761,6 +1771,36 @@ export class ProjectUi {
 
         if (folded === this.#agentsFoldedByDefault) this.#agentsFoldedByChat.delete(chatId);
         else this.#agentsFoldedByChat.set(chatId, folded);
+    }
+
+    /** Replaces a bound new-chat draft's ID with a fresh UUID while keeping its content and open selection. */
+    rekeyNewChatDraft(draftId: string) {
+        return this.newChatDrafts.rekey(draftId);
+    }
+
+    #handleDraftRekeyed(oldId: string, newId: string): void {
+        if (this.draftId === oldId) {
+            this.draftId = newId;
+        }
+        const pending = this.pendingByDraft.get(oldId);
+        if (pending) {
+            this.pendingByDraft.delete(oldId);
+            this.pendingByDraft.set(newId, pending);
+        }
+        const fromKey = `draft:${oldId}`;
+        const toKey = `draft:${newId}`;
+        const saved = this.#chatPanels.get(fromKey);
+        if (saved) {
+            this.#chatPanels.delete(fromKey);
+            if (!this.#chatPanels.has(toKey)) {
+                this.#setBoundedPanel(
+                    this.#chatPanels,
+                    toKey,
+                    { open: saved.open, tab: saved.tab, expandedTabs: { ...saved.expandedTabs } },
+                    SIDE_PANEL_CHATS_LIMIT
+                );
+            }
+        }
     }
 
     /** Moves a draft's remembered per-chat side panel state onto the real chat once its first message starts it. */

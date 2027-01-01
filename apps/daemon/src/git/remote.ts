@@ -112,11 +112,48 @@ export function remoteFailureLine(stderr: string, stdout: string, fallback: stri
     return shownLine(line);
 }
 
-const MERGE_OVERWRITE_HEADER =
-    /^error: (?:Your local changes to the following files would be overwritten by merge|The following untracked working tree files would be (?:overwritten|removed) by merge|Updating the following directories would lose untracked files in them):$/;
+const STAGED_MERGE_OVERWRITE_HEADER = 'error: Your local changes to the following files would be overwritten by merge:';
 
-/** Git lists the paths on tab-indented lines directly under each overwrite error. */
-function mergeOverwriteFailure(stderr: string): { message: string; files: string[] } | undefined {
+const MERGE_OVERWRITE_HEADER =
+    /^error: (?:Your local changes to the following files would be overwritten by (?:merge|checkout)|The following untracked working tree files would be (?:overwritten|removed) by (?:merge|checkout)|Updating the following directories would lose untracked files in them):$/;
+
+/**
+ * `merge-ort` refuses a dirty index with one two-space-indented line of space-joined paths under the overwrite header,
+ * unlike `unpack-trees`, which puts one path per tab-indented line.
+ */
+function spaceJoinedMergeOverwrite(stderr: string): string | undefined {
+    let header = false;
+
+    for (const line of stderr.split(/\r?\n/)) {
+        if (header) {
+            if (line.startsWith('  ') && line.length > 2) return line.slice(2);
+            header = false;
+        }
+        if (line === STAGED_MERGE_OVERWRITE_HEADER) header = true;
+    }
+
+    return undefined;
+}
+
+/** Read exact staged paths when `merge-ort` printed its space-joined list, so paths containing spaces stay intact. */
+export async function stagedOverwriteFiles(cwd: string, stderr: string): Promise<readonly string[] | undefined> {
+    if (spaceJoinedMergeOverwrite(stderr) === undefined) return undefined;
+
+    const staged = await gitRead(
+        cwd,
+        ['diff', '--cached', '--name-only', '-z', '--no-ext-diff', '--ignore-submodules=none', '--'],
+        { parsed: true }
+    );
+
+    if (!staged.ok) return undefined;
+    return staged.stdout.split('\0').filter(Boolean);
+}
+
+/** Git lists the paths on tab-indented lines (`unpack-trees`) or on one two-space-indented line (`merge-ort` dirty index). */
+function mergeOverwriteFailure(
+    stderr: string,
+    stagedFiles?: readonly string[]
+): { message: string; files: string[] } | undefined {
     const files: string[] = [];
     let header: string | undefined;
     let message: string | undefined;
@@ -130,7 +167,17 @@ function mergeOverwriteFailure(stderr: string): { message: string; files: string
         }
     }
 
-    return message === undefined ? undefined : { message, files };
+    if (message !== undefined) return { message, files };
+
+    const joined = spaceJoinedMergeOverwrite(stderr);
+    if (joined === undefined) return undefined;
+
+    const resolved =
+        stagedFiles && stagedFiles.length > 0 && stagedFiles.join(' ') === joined
+            ? [...stagedFiles]
+            : joined.split(' ').filter(Boolean);
+
+    return resolved.length > 0 ? { message: STAGED_MERGE_OVERWRITE_HEADER, files: resolved } : undefined;
 }
 
 /** Run the user's git with the write environment and give it a chance to clean locks after a timeout. `watch` is what a caller that follows the run (a clone's progress) adds. */
@@ -160,7 +207,8 @@ export function checkGitWrite(
     environment: WriteEnvironment,
     action: string,
     failure: string,
-    hint?: string
+    hint?: string,
+    stagedFiles?: readonly string[]
 ): void {
     if (run.error === 'stopped') throw unavailable('The daemon is stopping');
 
@@ -172,9 +220,12 @@ export function checkGitWrite(
 
     // A filename in an overwrite error may contain words that look like a signing failure.
     // Pull and update also run `git merge`, so parse overwrite paths regardless of the caller's action label.
-    const overwrite = mergeOverwriteFailure(run.stderr);
+    const overwrite = mergeOverwriteFailure(run.stderr, stagedFiles);
     if (overwrite)
-        throw conflict(overwrite.message, { hint, overwrittenFiles: overwrite.files } satisfies GitErrorDetails);
+        throw conflict(overwrite.message, {
+            ...(hint !== undefined && { hint }),
+            overwrittenFiles: overwrite.files,
+        } satisfies GitErrorDetails);
 
     const nobody = missingIdentity(run.stderr);
     if (nobody) throw nobody;
@@ -795,7 +846,8 @@ export class GitRemote {
                         this.environment,
                         'pull',
                         `merge ${ORIGIN}/${branch} into ${branch}`,
-                        `Sync ${branch} in its checkout first`
+                        `Sync ${branch} in its checkout first`,
+                        await stagedOverwriteFiles(basePath, merged.stderr)
                     );
                 }
 
@@ -1304,7 +1356,8 @@ export class GitRemote {
             this.environment,
             action,
             FAILURE[action],
-            conflicts === undefined ? undefined : MERGE_OPEN_HINT
+            conflicts === undefined ? undefined : MERGE_OPEN_HINT,
+            await stagedOverwriteFiles(place.path, run.stderr)
         );
 
         return undefined;

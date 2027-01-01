@@ -189,6 +189,12 @@ export function cloudServerUpdate(connectionId: string, machineId: string): Serv
     };
 }
 
+function showServerCheckError(detail: string | undefined) {
+    const title = m.desktop_connections_server_check_failed();
+    const message = detail?.trim();
+    toast.error(message && message !== title ? { title, message } : { message: title });
+}
+
 /** Metadata is requested only while the menu is open, including reconciliation after reconnect. */
 export function ServerUpdateMenuSection({
     targetKey,
@@ -207,21 +213,36 @@ export function ServerUpdateMenuSection({
     const requestRef = useRef(request);
     requestRef.current = request;
     const generation = useRef(0);
-    const inFlight = useRef<number | undefined>(undefined);
-    const load = useCallback(async () => {
-        if (inFlight.current === generation.current) return;
+    const inFlight = useRef<{ seq: number; notifyOnFailure: boolean } | undefined>(undefined);
+    const load = useCallback(async (manual = false) => {
+        if (inFlight.current?.seq === generation.current) {
+            if (manual) inFlight.current.notifyOnFailure = true;
+            return;
+        }
         const seq = generation.current;
-        inFlight.current = seq;
+        const flight = { seq, notifyOnFailure: manual };
+        inFlight.current = flight;
         setChecking(true);
         try {
             const result = await requestRef.current.check();
-            if (seq !== generation.current) return;
-            setStatus(result);
-            setError(undefined);
+            if (seq === generation.current) {
+                setStatus(result);
+                setError(undefined);
+            }
+            if (flight.notifyOnFailure) {
+                flight.notifyOnFailure = false;
+                if (!result.supported) showServerCheckError(result.reason);
+                else if (result.discoveryError) showServerCheckError(result.discoveryError);
+            }
         } catch (failure) {
-            if (seq === generation.current) setError(reasonOf(failure));
+            const message = reasonOf(failure);
+            if (seq === generation.current) setError(message);
+            if (flight.notifyOnFailure) {
+                flight.notifyOnFailure = false;
+                showServerCheckError(message);
+            }
         } finally {
-            if (inFlight.current === seq) inFlight.current = undefined;
+            if (inFlight.current === flight) inFlight.current = undefined;
             if (seq === generation.current) setChecking(false);
         }
     }, []);
@@ -252,7 +273,7 @@ export function ServerUpdateMenuSection({
             triggerState?.close();
             openServerUpdateDialog(targetKey, { request, version, statusOnly });
         } else {
-            void load();
+            void load(true);
         }
     };
     const issueOperation =

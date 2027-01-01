@@ -109,7 +109,11 @@ export function ComposerSend({
                 spinnerPlacement="none"
                 aria-label={name}
                 tooltip={
-                    stop || showLabel ? name : (tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter'))
+                    stop
+                        ? name
+                        : showLabel
+                          ? tooltipHint
+                          : (tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter'))
                 }
                 tooltipDisabled={menuOpen}
                 onMouseDown={event => {

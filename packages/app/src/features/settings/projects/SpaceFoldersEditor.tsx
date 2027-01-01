@@ -30,6 +30,7 @@ import {
 import { SpaceFolderSetup } from '../../spaceFolders/SpaceFolderSetup';
 import { spaceFolderConnection, spaceFolderSetupScope, useFolderSetup } from '../../spaceFolders/SpaceFolders';
 import { type FolderClone, spaceClones } from '../../spaceFolders/spaceClones';
+import { openFolderSettings } from './FolderWorkspaceDialog';
 import { addFolders, locateFolder, removeFolder, reorderSpaceFolders, setFolderSettings } from './projectActions';
 import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';
@@ -475,6 +476,17 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                       onClone: started => startClone(started, view.folder),
                                   })
                             : undefined;
+                    const onWorktreeSettings =
+                        view && project && !project.personal
+                            ? () =>
+                                  openFolderSettings({
+                                      root,
+                                      transport,
+                                      projectId: project.id,
+                                      folderId: view.folder.id,
+                                      name: entry.name,
+                                  })
+                            : undefined;
                     return (
                         <>
                             <SpaceFolderAction
@@ -489,6 +501,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                 <SpaceFolderMenu
                                     entry={entry}
                                     onEdit={canRename || canMove || canReset || repository ? edit : undefined}
+                                    onWorktreeSettings={onWorktreeSettings}
                                     isHidden={hidden}
                                     onToggleHidden={
                                         canHide

@@ -597,7 +597,12 @@ describe('POST /v1/projects/:id/git/sync', () => {
         expect(await sync()).toMatchObject([
             { type: 'phase', phase: 'fetch' },
             { type: 'phase', phase: 'merge' },
-            { type: 'error', status: 409, message: expect.stringContaining('would be overwritten by merge') },
+            {
+                type: 'error',
+                status: 409,
+                message: expect.stringContaining('would be overwritten by merge'),
+                details: { overwrittenFiles: ['same.txt'] },
+            },
         ]);
         expect(left(path)).toEqual([' M same.txt']);
         expect(readFileSync(join(path, 'same.txt'), 'utf8')).toBe('unsaved local work\n');
@@ -1868,12 +1873,18 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             commitFile(other, 'base.txt');
             git(other, 'push', '-q');
             writeFileSync(join(path, 'staged.txt'), 'staged\n');
-            git(path, 'add', 'staged.txt');
+            writeFileSync(join(path, 'has space.txt'), 'spaced\n');
+            git(path, 'add', 'staged.txt', 'has space.txt');
 
-            expect(await failure('update', 409)).toMatchObject({ code: 'conflict' });
+            expect(await failure('update', 409)).toMatchObject({
+                code: 'conflict',
+                message: 'error: Your local changes to the following files would be overwritten by merge:',
+                details: { overwrittenFiles: ['has space.txt', 'staged.txt'] },
+            });
             expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
             expect(git(path, 'show', ':staged.txt')).toBe('staged');
-            expect(git(path, 'diff', '--cached', '--name-only')).toBe('staged.txt');
+            expect(git(path, 'show', ':has space.txt')).toBe('spaced');
+            expect(git(path, 'diff', '--cached', '--name-only').split('\n')).toEqual(['has space.txt', 'staged.txt']);
         });
 
         test('keeps the configured merge policy when a base update could fast-forward', async () => {

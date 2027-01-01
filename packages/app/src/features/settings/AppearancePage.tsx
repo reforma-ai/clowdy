@@ -14,7 +14,6 @@ import { getLocaleChoice, setLocaleChoice } from '../../locale';
 import { useOptionalRootStore } from '../../stores';
 import { getTheme, setTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
-import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
@@ -131,40 +130,6 @@ export function AppearancePage() {
                         </Box>
                     </SettingsLayout.Row>
                     <ColorSchemeControls theme={theme} />
-                    <SettingsLayout.Row
-                        searchId="appearance.diagram-style"
-                        title={m.desktop_diagram_style()}
-                        description={m.desktop_diagram_style_description()}
-                    >
-                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_diagram_style()}>
-                            {(
-                                [
-                                    {
-                                        style: 'classic',
-                                        get label() {
-                                            return m.desktop_diagram_style_classic();
-                                        },
-                                    },
-                                    {
-                                        style: 'handDrawn',
-                                        get label() {
-                                            return m.desktop_diagram_style_hand_drawn();
-                                        },
-                                    },
-                                ] as const
-                            ).map(({ style, label }) => (
-                                <PreviewCard
-                                    key={style}
-                                    label={label}
-                                    cardClassName={styles.diagramCard}
-                                    isActive={diagramStylePreference.style === style}
-                                    onSelect={() => diagramStylePreference.setStyle(style)}
-                                >
-                                    <DiagramPreview style={style} />
-                                </PreviewCard>
-                            ))}
-                        </Box>
-                    </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="appearance.space-switcher"
                         title={m.desktop_settings_copy_space_switcher()}
@@ -351,146 +316,6 @@ export function AppearancePage() {
     );
 }
 
-function DiagramPreview({ style }: { style: 'classic' | 'handDrawn' }) {
-    return (
-        <div className={styles.diagramPreview} aria-hidden="true">
-            {style === 'classic' ? (
-                <svg viewBox="0 0 58 34" fill="none">
-                    <rect
-                        x="17"
-                        y="3.5"
-                        width="24"
-                        height="9.5"
-                        rx="2.2"
-                        fill="var(--color-primary-muted-light)"
-                        stroke="var(--color-primary)"
-                        strokeWidth="1.1"
-                    />
-                    <line
-                        x1="22.5"
-                        y1="8.25"
-                        x2="35.5"
-                        y2="8.25"
-                        stroke="var(--color-primary)"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                    />
-                    <path
-                        d="M29 13V17M15 21V17H43V21M13.2 19.2L15 21.2L16.8 19.2M41.2 19.2L43 21.2L44.8 19.2"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        opacity="0.65"
-                    />
-                    <rect
-                        x="5.5"
-                        y="22"
-                        width="19"
-                        height="8.5"
-                        rx="2.2"
-                        fill="var(--color-surface)"
-                        stroke="var(--color-secondary-border)"
-                        strokeWidth="1.1"
-                    />
-                    <line
-                        x1="10"
-                        y1="26.25"
-                        x2="20"
-                        y2="26.25"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                        opacity="0.55"
-                    />
-                    <rect
-                        x="33.5"
-                        y="22"
-                        width="19"
-                        height="8.5"
-                        rx="2.2"
-                        fill="var(--color-surface)"
-                        stroke="var(--color-secondary-border)"
-                        strokeWidth="1.1"
-                    />
-                    <line
-                        x1="38"
-                        y1="26.25"
-                        x2="48"
-                        y2="26.25"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                        opacity="0.55"
-                    />
-                </svg>
-            ) : (
-                <svg viewBox="0 0 58 34" fill="none">
-                    <path
-                        d="M17.4 4.1C24.5 3.3 33.4 3.8 40.7 3.7C41.2 6.5 40.9 9.8 40.5 12.7C33.2 13.3 24.8 12.8 17.1 13C16.7 10 16.9 6.8 17.4 4.1Z"
-                        fill="var(--color-primary-muted-light)"
-                        stroke="var(--color-primary)"
-                        strokeWidth="1.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                    />
-                    <path
-                        d="M18.1 3.7C25.5 4.3 33.8 3.5 41 4.1"
-                        stroke="var(--color-primary)"
-                        strokeWidth="0.7"
-                        strokeLinecap="round"
-                        opacity="0.55"
-                    />
-                    <path
-                        d="M22.5 8.5Q29 7.5 35.5 8.4"
-                        stroke="var(--color-primary)"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                    />
-                    <path
-                        d="M28.6 13.2C27.2 17.3 19.6 16.8 15.4 21M29.5 13.2C31.1 17.4 38.6 16.6 42.7 21M13.3 19L15.2 21.3L17.4 19.5M40.6 19.5L42.8 21.3L44.7 18.9"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        opacity="0.7"
-                    />
-                    <path
-                        d="M5.8 22.4C11.8 21.7 18.5 22.3 24.3 22C24.7 24.7 24.4 27.8 24 30.3C18.1 30.8 11.8 30.2 5.6 30.5C5.2 27.9 5.5 24.9 5.8 22.4Z"
-                        fill="var(--color-surface)"
-                        stroke="var(--color-secondary-border)"
-                        strokeWidth="1.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                    />
-                    <path
-                        d="M10 26.5Q15 25.5 20 26.3"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                        opacity="0.55"
-                    />
-                    <path
-                        d="M33.8 22.2C39.8 22.7 46.2 21.8 52.3 22.3C52.7 24.8 52.2 27.9 52 30.4C46.2 30 39.8 30.7 33.6 30.2C33.3 27.7 33.5 24.8 33.8 22.2Z"
-                        fill="var(--color-surface)"
-                        stroke="var(--color-secondary-border)"
-                        strokeWidth="1.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                    />
-                    <path
-                        d="M38 26.1Q43 27 48 26"
-                        stroke="var(--color-secondary-content)"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                        opacity="0.55"
-                    />
-                </svg>
-            )}
-        </div>
-    );
-}
-
 function ThemeCard({
     theme,
     label,
@@ -524,13 +349,11 @@ function ThemeCard({
 
 function PreviewCard({
     label,
-    cardClassName,
     isActive,
     onSelect,
     children,
 }: {
     label: string;
-    cardClassName?: string;
     isActive: boolean;
     onSelect: () => void;
     children: React.ReactNode;
@@ -542,7 +365,7 @@ function PreviewCard({
                 size="sm"
                 isActive={isActive}
                 hoverable
-                className={cn(styles.themeCard, cardClassName)}
+                className={styles.themeCard}
                 data-active={isActive || undefined}
                 role="button"
                 tabIndex={0}

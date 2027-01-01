@@ -1,11 +1,9 @@
 .dialog {
-    gap: var(--spacing-md);
+    gap: var(--spacing-xl);
 }
 
-.status {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
+.errorDetail {
+    user-select: text;
 }
 
 .details {
@@ -23,7 +21,8 @@
     max-height: min(18rem, 45vh);
     overflow: auto;
     padding: var(--spacing-md);
-    border-radius: var(--radius-lg);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface);
     white-space: pre-wrap;
     overflow-wrap: anywhere;

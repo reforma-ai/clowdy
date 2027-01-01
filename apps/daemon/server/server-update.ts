@@ -52,6 +52,15 @@ async function operation(serverDir: string): Promise<ServerUpdateOperation | nul
     }
 }
 
+export function discoveryErrorMessage(error: unknown): string {
+    const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+    let clean = raw.replace(/\s+/g, ' ').trim();
+    if (!clean) return 'Could not check server releases';
+    if (!/\.\s/.test(clean)) clean = clean.replace(/\.$/, '');
+    const chars = Array.from(clean);
+    return chars.length > 240 ? `${chars.slice(0, 239).join('')}…` : clean;
+}
+
 export async function checkServerUpdate(statusOnly = false): Promise<ServerUpdateStatus> {
     const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
     const source = serverDir && (await installedReleaseSource(serverDir));
@@ -70,11 +79,11 @@ export async function checkServerUpdate(statusOnly = false): Promise<ServerUpdat
             skipThroughVersion: 0,
         });
         return { ...status, availableVersion: candidate?.version ?? null };
-    } catch {
+    } catch (error) {
         return {
             ...status,
             availableVersion: null,
-            discoveryError: 'Could not check server releases',
+            discoveryError: discoveryErrorMessage(error),
         };
     }
 }

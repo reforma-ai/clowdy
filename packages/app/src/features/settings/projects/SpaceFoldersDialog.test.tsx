@@ -67,9 +67,35 @@ describe('Space folders', () => {
         await open({}, ['/work/extra']);
 
         expect(rows()).toEqual([EXISTING, '/work/extra']);
-        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Edit', 'Hide folder', 'Remove…']);
+        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual([
+            'Edit',
+            'Worktree settings…',
+            'Hide folder',
+            'Remove…',
+        ]);
         expect(button('Add from Git…')).toBeDefined();
         expect(button('Save')).toBeUndefined();
+    });
+
+    it('opens the worktree setup dialog for a folder from its menu', async () => {
+        const bounds = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...bounds, toJSON: () => bounds });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+        await open({}, ['/work/extra']);
+
+        const items = await folderMenu('extra');
+        await act(async () => items.find(item => item.textContent === 'Worktree settings…')!.click());
+        await settle();
+
+        const form = document.body.querySelector('form')!;
+        expect(form.textContent).toContain('Worktree setup for extra');
+        expect(Modal.opened).toHaveLength(2);
+
+        type(form.querySelector<HTMLInputElement>('input[aria-label="Base branch"]')!, 'next');
+        await press('Save');
+
+        expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders[1]?.settings?.baseBranch).toBe('next');
+        expect(Modal.opened).toHaveLength(1);
     });
 
     it('applies the name and browsed path together when the folder editor is saved', async () => {

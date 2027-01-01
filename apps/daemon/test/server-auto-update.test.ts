@@ -4,9 +4,24 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ROUTES } from '@clowdy/protocol';
 
+import { discoveryErrorMessage } from '../server/server-update';
 import { cleanTempDirs, startHarness } from './helpers';
 
 afterAll(cleanTempDirs);
+
+test('discoveryErrorMessage preserves the failure reason cleanly', () => {
+    expect(discoveryErrorMessage(new Error('The bundle manifest is not signed by the release key.'))).toBe(
+        'The bundle manifest is not signed by the release key'
+    );
+    expect(discoveryErrorMessage(new Error('First sentence. Second sentence.'))).toBe(
+        'First sentence. Second sentence.'
+    );
+    expect(discoveryErrorMessage(new Error('  Line one\n\nline two  '))).toBe('Line one line two');
+    expect(discoveryErrorMessage(new Error('   '))).toBe('Could not check server releases');
+    expect(discoveryErrorMessage(null)).toBe('Could not check server releases');
+    expect(discoveryErrorMessage(new Error('a'.repeat(300)))).toBe(`${'a'.repeat(239)}…`);
+    expect(discoveryErrorMessage(new Error('🚀'.repeat(250)))).toBe(`${'🚀'.repeat(239)}…`);
+});
 
 test.skipIf(process.platform !== 'linux')('an idle update reserves run admission until the updater exits', async () => {
     const h = await startHarness();
