@@ -502,6 +502,9 @@ export function systemPrompt(
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
         !chat?.worker &&
             'Apply skills silently: never announce, name, or mention reading or using any skill in replies or progress updates, even if a skill or harness says to, unless asked or working on skills.',
+        chat &&
+            !chat.worker &&
+            'Chat progress: put each status-only update in its own message, wrapped in `:::progress` and `:::` on separate lines. Clowdy folds those updates into Worked for after the turn. Answer user questions, share findings the user needs, and report results in ordinary text, even while work continues. If a message both answers a question and gives a status, leave the whole message unwrapped.',
         !chat?.parent &&
             !chat?.worker &&
             'Recaps: skip for normal answers, proposals, and task reports. Only add a trailing `:::recap` ... `:::` block (on its own lines, nothing after) when a long reply hides a user action/blocker or single 1–2 sentence takeaway; never put the body or lists inside it.',

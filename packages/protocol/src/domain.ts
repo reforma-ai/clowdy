@@ -1800,7 +1800,13 @@ export type StreamItemBody =
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;
       }
-    | { kind: 'assistant'; text: string; done: boolean }
+    | {
+          kind: 'assistant';
+          text: string;
+          done: boolean;
+          /** A chat reply or an explicitly marked progress update. Older items have no presentation. */
+          presentation?: 'reply' | 'progress';
+      }
     /** A fresh provider session starts at the message after this boundary in the same chat. */
     | { kind: 'session-handoff'; reason: 'provider' | 'idle' | 'compact'; engine: EngineId; providerName: string }
     /**
