@@ -436,7 +436,7 @@ describe('ChatPage', () => {
         expect(localStorage.getItem('clowdy:show-working-summary')).toBe('true');
     });
 
-    it('lets you toggle Always show chat info, Context usage, and Info panel sections', () => {
+    it('lets you toggle Always show chat info and edit Info panel sections in a dialog', async () => {
         const infoSection = container.querySelector('[data-settings-search-id="chat.info-panel"]')!;
         expect(infoSection).not.toBeNull();
         expect(infoSection.textContent).toContain('Info panel');
@@ -447,13 +447,26 @@ describe('ChatPage', () => {
         expect(alwaysShowInfo.enabled).toBe(false);
         expect(alwaysShowSwitch.checked).toBe(false);
 
-        const contextSwitch = named<HTMLInputElement>(infoSection, 'input', 'Context usage')!;
+        // Section visibility and order controls live inside the modal, not inline on the Chat page.
+        expect(infoSection.querySelector('[aria-label="Info panel sections"]')).toBeNull();
+
+        const sectionsRow = infoSection.querySelector('[data-settings-search-id="chat.info-panel-sections"]')!;
+        expect(sectionsRow).not.toBeNull();
+        const editButton = [...sectionsRow.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Edit'
+        )!;
+        await press(editButton);
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+
+        const contextSwitch = named<HTMLInputElement>(dialog, 'input', 'Context usage')!;
         expect(contextSwitch.checked).toBe(true);
         act(() => contextSwitch.click());
         expect(infoPanelPreferences.isShown('context')).toBe(false);
         expect(contextSwitch.checked).toBe(false);
 
-        const sortable = infoSection.querySelector('[aria-label="Info panel sections"]')!;
+        const sortable = dialog.querySelector('[aria-label="Info panel sections"]')!;
         const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
         expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
 
@@ -487,5 +500,19 @@ describe('ChatPage', () => {
             );
         });
         expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'commands']);
+
+        const resetButton = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Reset'
+        )!;
+        await press(resetButton);
+        expect(infoPanelPreferences.isShown('context')).toBe(true);
+        expect(infoPanelPreferences.isShown('lastRun')).toBe(false);
+        expect(infoPanelPreferences.isShown('commands')).toBe(true);
+
+        const doneButton = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Done'
+        )!;
+        await press(doneButton);
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     });
 });
