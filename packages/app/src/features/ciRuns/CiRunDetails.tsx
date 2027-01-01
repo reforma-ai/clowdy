@@ -1,45 +1,23 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList, GridListItem } from '@clowdy/components/List';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Shimmer } from '@clowdy/components/Shimmer';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown, Circle, CircleCheck, CircleMinus, CircleWarning } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 
 import { formatDuration } from '../../shared';
-import { useNow } from '../../shared/useNow';
 import { type BannerSegmentStatus, ComposerBannerSegments } from '../chats/ComposerBanner';
-import { openEffects } from '../openWith';
-import { LinkIcon } from '../tasks/LinkIcon';
+import { CiFailure, JobRows, STATE_WORDS } from './CiJobs';
 import styles from './CiRunDetails.module.css';
-import { currentStep, durationOf, failedJobs, finishedJobs, isTiming, orderedJobs } from './ciRun';
+import { durationOf, failedJobs, finishedJobs, orderedJobs } from './ciRun';
+import { useWorkflowView, WorkflowRuns } from './WorkflowRuns';
+import { ciGroups } from './workflowGroups';
 
 import type { ChipTone } from '@clowdy/components/Chip';
-import type { CiJob, CiRun, CiState, CiStep } from '@clowdy/protocol';
+import type { CiJob, CiRun, CiState } from '@clowdy/protocol';
 
-/** A time that no longer counts is drawn again only now and then. */
-const LIVE_MS = 1000;
-const STILL_MS = 60 * 60_000;
-
-const STATE_WORDS: Record<CiState, () => string> = {
-    waiting: m.desktop_ci_waiting,
-    running: m.desktop_ci_running,
-    passed: m.desktop_ci_passed,
-    failed: m.desktop_ci_failed,
-    cancelled: m.desktop_ci_cancelled,
-    skipped: m.desktop_ci_skipped,
-};
-
-const STATE_ICONS = {
-    waiting: Circle,
-    passed: CircleCheck,
-    failed: CircleWarning,
-    cancelled: CircleMinus,
-    skipped: CircleMinus,
-};
+export { CiFailure, CiLinkButton, CiStateIcon, JobList } from './CiJobs';
 
 const SEGMENT_VIEW: Record<CiState, { status: BannerSegmentStatus; tone: ChipTone }> = {
     passed: { status: 'completed', tone: 'success' },
@@ -49,21 +27,6 @@ const SEGMENT_VIEW: Record<CiState, { status: BannerSegmentStatus; tone: ChipTon
     cancelled: { status: 'cancelled', tone: 'neutral' },
     skipped: { status: 'skipped', tone: 'neutral' },
 };
-
-/** `decorative` where a word beside it says the same. */
-export function CiStateIcon({ state, decorative }: { state: CiState; decorative?: boolean }) {
-    if (state === 'running')
-        return (
-            <Spinner
-                className={styles.stateIcon}
-                data-state={state}
-                {...(decorative && { role: 'presentation', 'aria-label': undefined })}
-            />
-        );
-    const Icon = STATE_ICONS[state];
-
-    return <Icon className={styles.stateIcon} data-state={state} />;
-}
 
 /** The words of a header, which shimmer while the CI runs. */
 export function CiRunTitle({ run, children }: { run: CiRun | undefined; children: string }) {
@@ -87,19 +50,19 @@ export function JobBars({ jobs, className }: { jobs: readonly Pick<CiJob, 'id' |
     );
 }
 
-/** Compact pill progress indicators for a CI card header, matching Work progress. */
+/** Compact pill progress indicators for a CI card header, matching Work progress: one for each workflow of several, else one for each job. */
 export function JobSegments({ run, onToggle }: { run: CiRun; onToggle: () => void }) {
-    const jobs = orderedJobs(run.jobs);
+    const parts = hasWorkflowSegments(run) ? ciGroups(run) : orderedJobs(run.jobs);
 
     return (
         <ComposerBannerSegments
-            items={jobs.map(job => {
-                const { status, tone } = SEGMENT_VIEW[job.state];
+            items={parts.map(({ id, name, state }) => {
+                const { status, tone } = SEGMENT_VIEW[state];
                 return {
-                    key: job.id,
-                    label: job.name,
+                    key: id,
+                    label: name,
                     status,
-                    statusLabel: STATE_WORDS[job.state](),
+                    statusLabel: STATE_WORDS[state](),
                     tone,
                 };
             })}
@@ -108,6 +71,9 @@ export function JobSegments({ run, onToggle }: { run: CiRun; onToggle: () => voi
         />
     );
 }
+
+/** Whether the header sums up workflow runs and not jobs. */
+export const hasWorkflowSegments = (run: CiRun): boolean => (run.workflows?.length ?? 0) > 1;
 
 /** Where it stands, in a few words, including duration once a run has passed. */
 export function ciRunSummary(run: CiRun): string {
@@ -182,194 +148,6 @@ export function CiRunSummary({
     );
 }
 
-/** The step a job is at or failed in, or what it waits for: the line under its name. */
-function jobNote(job: CiJob): string | undefined {
-    if (job.state === 'waiting' && job.waitsFor) return m.desktop_ci_after_jobs({ jobs: job.waitsFor.join(', ') });
-    // Between two steps none runs, and the row keeps its height.
-    if (job.state === 'running' && job.steps.length > 0) return currentStep(job)?.name ?? STATE_WORDS.running();
-
-    return job.state === 'failed' ? currentStep(job)?.name : undefined;
-}
-
-/** Its own clock: only the times that count are drawn again every second. */
-function Duration({ of: item }: { of: CiStep }) {
-    const now = useNow(isTiming(item) ? LIVE_MS : STILL_MS);
-    const value = durationOf(item, now);
-
-    if (value === undefined) return null;
-
-    return (
-        <Text variant="xs" color="secondary">
-            {formatDuration(value)}
-        </Text>
-    );
-}
-
-/** The name of a job, with a word on one that did not run to its end. */
-function JobName({ job }: { job: CiJob }) {
-    return (
-        <>
-            <span className={styles.jobName} title={job.name}>
-                {job.name}
-            </span>
-            {(job.state === 'skipped' || job.state === 'cancelled') && (
-                <Text variant="xs" color="secondary">
-                    {STATE_WORDS[job.state]()}
-                </Text>
-            )}
-        </>
-    );
-}
-
-function JobNote({ job, note }: { job: CiJob; note: string }) {
-    return (
-        <Text variant="xs" color="secondary" truncate className={styles.note} title={note}>
-            {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
-        </Text>
-    );
-}
-
-/** The jobs to read, with nothing to press: for a card that shows on hover. */
-export function JobList({ jobs }: { jobs: readonly CiJob[] }) {
-    return (
-        <ul className={styles.list} aria-label={m.desktop_ci_jobs()}>
-            {jobs.map(job => {
-                const note = jobNote(job);
-
-                return (
-                    <li key={job.id} className={styles.listItem} data-job={job.state}>
-                        <CiStateIcon state={job.state} decorative />
-                        <span className={styles.stateWord}>{STATE_WORDS[job.state]()}</span>
-                        <span className={styles.listWords}>
-                            <Text variant="xs" className={styles.job}>
-                                <JobName job={job} />
-                            </Text>
-                            {note && <JobNote job={job} note={note} />}
-                        </span>
-                        <Duration of={job} />
-                    </li>
-                );
-            })}
-        </ul>
-    );
-}
-
-function JobRows({
-    jobs,
-    open,
-    onToggle,
-}: {
-    jobs: readonly CiJob[];
-    open: ReadonlySet<string>;
-    onToggle: (id: string) => void;
-}) {
-    // GitLab names no steps: no row has a chevron then, and none keeps its place.
-    const anySteps = jobs.some(job => job.steps.length > 0);
-
-    return (
-        <GridList
-            aria-label={m.desktop_ci_jobs()}
-            size="sm"
-            className={styles.jobs}
-            onAction={key => onToggle(String(key))}
-        >
-            {jobs.map(job => {
-                const note = jobNote(job);
-                const hasSteps = job.steps.length > 0;
-                const expanded = hasSteps && open.has(job.id);
-
-                return (
-                    <Fragment key={job.id}>
-                        <GridListItem
-                            id={job.id}
-                            textValue={[...new Set([job.name, STATE_WORDS[job.state](), note])]
-                                .filter(Boolean)
-                                .join(', ')}
-                            plateless={hasSteps ? undefined : 'always'}
-                            expanded={hasSteps ? expanded : undefined}
-                            align={note === undefined ? undefined : 'start'}
-                            stacked={note !== undefined}
-                            className={note === undefined ? undefined : styles.twoLines}
-                            description={note && <JobNote job={job} note={note} />}
-                            icon={<CiStateIcon state={job.state} />}
-                            endAffix={
-                                <span className={styles.end}>
-                                    <Duration of={job} />
-                                    {anySteps && (
-                                        <ChevronDown
-                                            className={styles.chevron}
-                                            data-expanded={expanded || undefined}
-                                            data-hidden={!hasSteps || undefined}
-                                        />
-                                    )}
-                                </span>
-                            }
-                        >
-                            <Text slot="label" variant="xs" className={styles.job}>
-                                <JobName job={job} />
-                            </Text>
-                        </GridListItem>
-                        {expanded &&
-                            job.steps.map((step, index) => (
-                                <GridListItem
-                                    key={`${job.id}-${index}`}
-                                    id={`${job.id}-${index}`}
-                                    plateless="always"
-                                    className={styles.step}
-                                    textValue={`${step.name}, ${STATE_WORDS[step.state]()}`}
-                                    icon={<CiStateIcon state={step.state} />}
-                                    endAffix={
-                                        <span className={styles.stepEnd}>
-                                            <Duration of={step} />
-                                        </span>
-                                    }
-                                >
-                                    <Text slot="label" variant="xs" color="secondary" truncate>
-                                        {step.name}
-                                    </Text>
-                                </GridListItem>
-                            ))}
-                    </Fragment>
-                );
-            })}
-        </GridList>
-    );
-}
-
-/** What stopped the run, from the log of the first failed job that has one. */
-export function CiFailure({
-    jobs,
-    brief,
-    className,
-}: {
-    jobs: readonly CiJob[];
-    /** Cuts long lines short. */
-    brief?: boolean;
-    className?: string;
-}) {
-    const shown = jobs.find(job => job.failure?.length);
-    if (!shown) return null;
-
-    return (
-        <div
-            className={cn(styles.log, className)}
-            data-brief={brief || undefined}
-            data-native-context-menu=""
-            role="group"
-            aria-label={m.desktop_ci_why_failed({ job: shown.name })}
-        >
-            <Text variant="xs" color="danger" weight="medium">
-                {shown.name}
-            </Text>
-            {shown.failure!.map((line, index) => (
-                <Text key={index} variant="code" className={styles.logLine}>
-                    {line}
-                </Text>
-            ))}
-        </div>
-    );
-}
-
 /** A button that waits for what it started. */
 function ActionButton({
     primary,
@@ -398,30 +176,12 @@ function ActionButton({
     );
 }
 
-/** Opens CI on its site. */
-export function CiLinkButton({ url, title, isPullRequest }: { url: string; title: string; isPullRequest: boolean }) {
-    const label = m.desktop_ci_open({ title });
-
-    return (
-        <Button
-            size="xs"
-            variant="filling"
-            color="secondary"
-            iconOnly
-            tooltip={label}
-            aria-label={label}
-            onPress={() => openEffects.openUrl(url)}
-        >
-            <LinkIcon href={url} isPullRequest={isPullRequest} />
-        </Button>
-    );
-}
-
 /** The jobs of CI, what stopped it and what can be done about it: the body of the card in a chat and of the popover of a pull request. Without a handler its button is not there. */
 export function CiRunDetails({
     run,
     openJobs,
     onOpenJobsChange,
+    onGraphOpenChange,
     onJobsFocus,
     onFix,
     onRerun,
@@ -431,6 +191,8 @@ export function CiRunDetails({
     /** The jobs whose steps are shown. */
     openJobs: ReadonlySet<string>;
     onOpenJobsChange: (jobs: ReadonlySet<string>) => void;
+    /** A graph opened in its own window, or closed: it goes away with these details. */
+    onGraphOpenChange?: (open: boolean) => void;
     onJobsFocus?: () => void;
     onFix?: () => Promise<unknown>;
     onRerun?: () => Promise<unknown>;
@@ -438,6 +200,11 @@ export function CiRunDetails({
     showBars?: boolean;
 }) {
     const jobs = orderedJobs(run.jobs);
+    const groups = ciGroups(run);
+    const view = useWorkflowView(run, groups);
+    // What the person looks at says first why it failed.
+    const inView = new Set(view.group?.jobs.map(job => job.id));
+    const failed = failedJobs(run).sort((a, b) => Number(inView.has(b.id)) - Number(inView.has(a.id)));
     const toggleJob = (id: string) => {
         const next = new Set(openJobs);
         if (!next.delete(id)) next.add(id);
@@ -447,7 +214,19 @@ export function CiRunDetails({
 
     return (
         <div className={styles.details}>
-            {jobs.length > 0 ? (
+            {groups.length > 0 ? (
+                <div className={styles.jobsArea} onFocusCapture={onJobsFocus}>
+                    {showBars && <JobBars jobs={jobs} className={styles.barsInset} />}
+                    <WorkflowRuns
+                        run={run}
+                        groups={groups}
+                        view={view}
+                        openJobs={openJobs}
+                        onOpenJobsChange={onOpenJobsChange}
+                        onGraphOpenChange={onGraphOpenChange}
+                    />
+                </div>
+            ) : jobs.length > 0 ? (
                 <div className={styles.jobsArea} data-plain={!showBars || undefined} onFocusCapture={onJobsFocus}>
                     {showBars && <JobBars jobs={jobs} className={styles.barsInset} />}
                     <Scrollable className={styles.viewport}>
@@ -459,7 +238,7 @@ export function CiRunDetails({
                     {m.desktop_ci_no_jobs()}
                 </Text>
             )}
-            {run.state === 'failed' && <CiFailure jobs={failedJobs(run)} className={styles.failure} />}
+            {run.state === 'failed' && <CiFailure jobs={failed} className={styles.failure} />}
             {onFix || onRerun ? (
                 <div className={styles.actions}>
                     {onFix && <ActionButton primary label={m.desktop_ci_fix()} onPress={onFix} />}
