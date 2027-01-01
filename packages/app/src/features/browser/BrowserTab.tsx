@@ -37,6 +37,7 @@ import { shouldOfferBrowserImport } from './browserImportOffer';
 import { browserPreviewRoute } from './browserPreviewRoute';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
 import { createPageFreezer } from './pageFreezer';
+import { resolveRemoteBrowserFileAddress } from './resolveBrowserFileAddress';
 import { siteIcons } from './siteIcons';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -97,6 +98,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     const draftKeys = useRef(0);
     // The latest `startDraft`, for the shortcut that reaches the panel from a page.
     const startDraftRef = useRef<() => void>(() => undefined);
+    const fileNavSeq = useRef(0);
     const [draft, setDraft] = useState<Draft | null>(null);
     // The page area, as the main process was last told it: what a tab with no size of its own is drawn at. It keeps its last size while a menu hides the page.
     const [area, setArea] = useState({ width: 0, height: 0 });
@@ -218,11 +220,23 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) => {
+        if (
+            command.type === 'new' ||
+            command.type === 'navigate' ||
+            command.type === 'select' ||
+            command.type === 'back' ||
+            command.type === 'forward' ||
+            command.type === 'reload' ||
+            command.type === 'close'
+        ) {
+            fileNavSeq.current++;
+        }
         void bridge
             ?.command(command)
             .catch(() => toast.error({ message: m.desktop_connections_couldn_t_update_the_browser() }));
     };
     const openPage = (url: string) => {
+        fileNavSeq.current++;
         if (drafting) {
             void bridge
                 ?.command({ type: 'new', url })
@@ -231,6 +245,13 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
         } else send({ type: 'navigate', url });
         addressInput.current?.blur();
     };
+
+    useEffect(
+        () => () => {
+            fileNavSeq.current++;
+        },
+        [transport, device?.projectId, device?.place?.folder.id, device?.place?.workspace?.id]
+    );
 
     useEffect(() => {
         if (!bridge) return;
@@ -461,6 +482,25 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                         onBlur={() => setEditing(false)}
                         onSubmit={address => {
                             const url = browserAddress(address);
+                            if (url && device && url.startsWith('file:')) {
+                                const seq = ++fileNavSeq.current;
+                                void resolveRemoteBrowserFileAddress(url, {
+                                    transport,
+                                    projectId: device.projectId,
+                                    place: device.place,
+                                }).then(resolved => {
+                                    if (fileNavSeq.current !== seq) return;
+                                    if (resolved.ok) openPage(resolved.url);
+                                    else
+                                        toast.error({
+                                            message:
+                                                resolved.reason === 'unavailable'
+                                                    ? m.desktop_connections_couldn_t_open_the_file_in_the_browser()
+                                                    : m.desktop_connections_enter_a_valid_address(),
+                                        });
+                                });
+                                return;
+                            }
                             if (url) openPage(url);
                             else if (address.trim())
                                 toast.error({ message: m.desktop_connections_enter_a_valid_address() });
@@ -559,7 +599,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                         )}
                     </div>
                 )}
-            <div className={styles.page} ref={host}>
+            <div className={styles.page} ref={host} data-scrolls-itself="">
                 {viewportFit && area.width > 0 && area.height > 0 && !welcomeOpen && !blankTab && !current?.error && (
                     <div
                         className={styles.viewportFrame}

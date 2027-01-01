@@ -112,6 +112,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     const track = useRef<HTMLDivElement>(null);
     const toolTrack = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
+    const toolBar = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready' && !root.isWebInitialLoading;
     // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
@@ -174,6 +175,14 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     const mountedTabs = tabs.includes(tab)
         ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
         : [tab];
+
+    // Where the bar has no room for all of its items, the one on show is in sight with its neighbors.
+    useLayoutEffect(() => {
+        const bar = toolBar.current;
+        const item = bar?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (bar && item && drawsTools) bar.scrollLeft = item.offsetLeft - (bar.clientWidth - item.offsetWidth) / 2;
+    }, [tab, view, drawsTools, usableWidth]);
+
     const activeTabIndex = Math.max(0, tabs.indexOf(tab));
     const navigationItems = (showLabels: boolean) => (
         <>
@@ -283,7 +292,11 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                                     </div>
                                 </div>
                                 {!sideNavigation && (
-                                    <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
+                                    <nav
+                                        ref={toolBar}
+                                        className={styles.toolBar}
+                                        aria-label={m.desktop_conversation_tools()}
+                                    >
                                         {navigationItems(true)}
                                     </nav>
                                 )}

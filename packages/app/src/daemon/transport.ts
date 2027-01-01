@@ -719,6 +719,8 @@ export interface Transport {
     resolvePath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<ResolvedPath>;
     /** Reads an image file inside the workspace (or the owner's system temp folder) for Markdown preview. */
     getImageAtPath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<Blob>;
+    /** Creates a read-only browser preview of a file strictly inside the place. */
+    createFilePreview: (projectId: ProjectId, place: PlaceRef, path: string) => Promise<{ url: string }>;
     /** Reads a file inside the workspace, home folder, or system temp folder for owner download. */
     getFileAtPath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<Blob>;
     /**

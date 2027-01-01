@@ -48,7 +48,11 @@ body:has([data-mobile-shell]) [data-toast-region] {
     --toast-bar: var(--spacing-44);
     --clowdy-toast-max-width: min(30rem, calc(100vw - var(--spacing-24)));
 
-    top: calc(env(safe-area-inset-top) + (var(--toast-bar) - var(--toast-mark) - 2 * var(--toast-inset) - 2px) / 2);
+    top: calc(
+        max(env(safe-area-inset-top, 0px), var(--titlebar-height)) +
+        (var(--toast-bar) - var(--toast-mark) - 2 * var(--toast-inset) - 2px) /
+        2
+    );
     right: var(--spacing-12);
     bottom: auto;
     left: var(--spacing-12);

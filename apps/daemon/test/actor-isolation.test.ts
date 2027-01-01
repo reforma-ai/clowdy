@@ -471,6 +471,18 @@ describe('daemon actor isolation (Stage B1)', () => {
             )
         ).toMatchObject({ code: 'unauthorized' });
 
+        const previewFile = (projectId: string, folderId: string, path: string) =>
+            call('POST', `/v1/projects/${projectId}/fs/preview`, bob, { folderId, path });
+        const preview = await previewFile(shared.id, shared.folders[0]!.id, 'README.md');
+        expect(preview).toBeInstanceOf(Response);
+        if (!(preview instanceof Response)) throw new Error('Expected a preview response');
+        expect((await fetch((await preview.json()).url)).status).toBe(200);
+        expect(await previewFile(shared.id, shared.folders[0]!.id, 'beside/README.md')).toMatchObject({
+            code: 'invalid',
+        });
+        expect(await previewFile(priv.id, priv.folders[0]!.id, 'README.md')).toMatchObject({ code: 'not_found' });
+        expect(await previewFile(shared.id, priv.folders[0]!.id, 'README.md')).toMatchObject({ code: 'not_found' });
+
         // Terminals and servers isolate state per actor.
         const terminals = new TerminalService({ spawn: fakePty });
         cleanup.push(() => terminals.stop());

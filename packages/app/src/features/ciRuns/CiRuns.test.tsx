@@ -12,6 +12,7 @@ import {
     FIXTURE_PROJECT_ID,
     FIXTURE_QUIET_CHAT_ID,
     fixtureCiRuns,
+    fixtureReleaseWorkflows,
     withFixtureLastRun,
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
@@ -63,7 +64,7 @@ describe('CiRuns', () => {
     const headerButton = () => container.querySelector<HTMLElement>('button[aria-expanded]')!;
     const button = (name: string) =>
         [...container.querySelectorAll('button')].find(
-            item => item.getAttribute('aria-label') === name || item.textContent === name
+            item => item.getAttribute('aria-label') === name || item.textContent?.trim() === name
         );
     const segments = () => [...container.querySelectorAll<HTMLElement>('[role="img"][data-status]')];
     const press = async (item: HTMLElement | undefined) => {
@@ -282,6 +283,184 @@ describe('CiRuns', () => {
         await show('kept-closed', 'passed');
         await settle();
         expect(jobs()).not.toBeNull();
+    });
+
+    describe('with workflow runs', () => {
+        const release = (url: string, change: Partial<ChatCiRun> = {}) => {
+            const [ci] = fixtureCiRuns(Date.now());
+
+            return { ...ci!, ...fixtureReleaseWorkflows(Date.now()), id: url, url, ...change };
+        };
+        const show = async (run: ChatCiRun) => {
+            await act(async () => reactRoot.render(<CiRunRow run={run} />));
+            await press(headerButton());
+        };
+        const row = (name: string) => document.querySelector<HTMLElement>(`[role="row"][aria-label^="${name}"]`);
+        const node = (id: string) => document.querySelector<HTMLElement>(`[data-node="${id}"]`);
+        const wide = () =>
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 760, 400));
+        /** The window of the graph is drawn on the next frames. */
+        const drawn = () => act(async () => new Promise(resolve => setTimeout(resolve, 80)));
+
+        afterEach(() => vi.restoreAllMocks());
+
+        it('has one segment for each of several runs, and one for the checks outside them', async () => {
+            await show(release('https://ci.example/several'));
+
+            expect(segments().map(segment => segment.getAttribute('aria-label'))).toEqual([
+                'Release Stable, Running',
+                'Release Canary desktop and Linux, Running',
+                'Release Canary mobile, Passed',
+                'Other checks, Passed',
+            ]);
+        });
+
+        it('has one segment for each job of a single run', async () => {
+            const { workflows, jobs } = fixtureReleaseWorkflows(Date.now());
+            const mobile = workflows![2]!;
+            const only = jobs.filter(job => mobile.jobIds.includes(job.id));
+            await show(release('https://ci.example/one', { workflows: [mobile], jobs: only }));
+
+            expect(segments()).toHaveLength(7);
+        });
+
+        it('opens the graph at the job chosen in the list, and brings the choice back to it', async () => {
+            await show(release('https://ci.example/narrow'));
+            expect(node('approve')).toBeNull();
+            await press(row('desktop-shell / windows-test')!);
+            expect(container.textContent).toContain('Run the tests');
+
+            await press(button('Open graph'));
+            await drawn();
+            const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+            expect(node('windows-test')!.getAttribute('aria-pressed')).toBe('true');
+            expect(dialog.textContent).toContain('Run the tests');
+
+            await press(node('bootstrap')!);
+            expect(dialog.textContent).toContain('Sign the bootstrap bundle');
+            expect(row('desktop-shell / windows-test')!.getAttribute('aria-expanded')).toBe('false');
+            expect(row('desktop-shell / bootstrap')!.getAttribute('aria-expanded')).toBe('true');
+        });
+
+        it('starts at the call that goes on, with its current jobs under it, and reads them without going in', async () => {
+            wide();
+            await show(release('https://ci.example/current'));
+            expect(node('desktop-shell')!.getAttribute('aria-current')).toBe('true');
+            expect(row('desktop-shell / macos')).not.toBeNull();
+            expect(row('desktop-shell / windows')).not.toBeNull();
+            expect(row('desktop-shell / macos-test')).toBeNull();
+
+            await press(row('desktop-shell / macos')!);
+            expect(container.textContent).toContain('Sign and notarize the Mac app');
+            expect(node('approve')).not.toBeNull();
+        });
+
+        it('puts a failure first, also in a call whose other jobs go on', async () => {
+            wide();
+            const ci = release('https://ci.example/failure');
+            await show({
+                ...ci,
+                jobs: ci.jobs.map(job => (job.id === 'sm-android' ? { ...job, state: 'failed' } : job)),
+            });
+
+            expect(node('mobile')!.getAttribute('aria-current')).toBe('true');
+            expect(document.querySelector('[role="grid"][aria-label="Jobs"] [role="row"]')!.textContent).toContain(
+                'mobile / android'
+            );
+        });
+
+        it('keeps the open graph where it is when another workflow or a check outside them fails', async () => {
+            const ci = release('https://ci.example/pinned');
+            const fail = (id: string, workflow?: string) =>
+                act(async () =>
+                    reactRoot.render(
+                        <CiRunRow
+                            run={{
+                                ...ci,
+                                jobs: ci.jobs.map(job => (job.id === id ? { ...job, state: 'failed' } : job)),
+                                workflows: ci.workflows!.map(each =>
+                                    each.id === workflow ? { ...each, state: 'failed' } : each
+                                ),
+                            }}
+                        />
+                    )
+                );
+            await show(ci);
+            await press(button('Open graph'));
+            await drawn();
+            const chosen = () => document.querySelector('[role="dialog"] [data-selected]')?.getAttribute('data-node');
+            expect(chosen()).toBe('desktop-shell');
+
+            await fail('license');
+            await drawn();
+            expect(chosen()).toBe('desktop-shell');
+
+            await fail('c-publish', '53165855212');
+            await drawn();
+            expect(chosen()).toBe('desktop-shell');
+
+            // A failure beside the chosen job does not take its place either.
+            await fail('sm-android');
+            await drawn();
+            expect(chosen()).toBe('desktop-shell');
+        });
+
+        it('keeps the open graph while the agent works and the card is away, and folds the card after it', async () => {
+            const url = 'https://ci.example/busy';
+            await draw(FIXTURE_LAST_RUN_CHAT_ID, {
+                getChatCi: async () => ({ runs: [{ ...release(url), chatId: FIXTURE_LAST_RUN_CHAT_ID }] }),
+            });
+            const project = root.selectedProject!;
+            const chat = project.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!;
+            const run = project.runs.get(chat.orchestratorRunId!)!;
+            const become = (status: RunStatus) =>
+                act(async () => runInAction(() => project.runs.set(run.id, { ...run, status })));
+            const dialog = () => document.querySelector('[role="dialog"]');
+            await press(headerButton());
+            await press(button('Open graph'));
+            await drawn();
+
+            // The CI wakes the agent: a message is queued and the run starts.
+            await act(async () =>
+                runInAction(() =>
+                    project.chats.set(chat.id, {
+                        ...chat,
+                        queue: [{ id: 'q-ci', mode: 'queue', text: 'CI', content: 'CI', createdAt: Date.now() }],
+                    })
+                )
+            );
+            await become('running');
+            await drawn();
+            expect(dialog()).not.toBeNull();
+            expect(node('desktop-shell')).not.toBeNull();
+            expect(headerButton().closest('[hidden]')).not.toBeNull();
+
+            await press(dialog()!.querySelector<HTMLElement>('[aria-label="Close"]')!);
+            await act(async () => new Promise(resolve => setTimeout(resolve, 500)));
+            expect(dialog()).toBeNull();
+            expect(headerButton()).toBeNull();
+
+            await become('succeeded');
+            expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+        });
+
+        it('puts the runs beside the graph where the card is wide, and goes into a called workflow and back', async () => {
+            wide();
+            await show(release('https://ci.example/wide'));
+            expect(document.querySelectorAll('[role="grid"][aria-label="Workflows"] [role="row"]')).toHaveLength(4);
+
+            await press(node('desktop-shell')!);
+            expect(node('approve')).toBeNull();
+            await press(node('macos')!);
+            expect(row('desktop-shell / macos')!.getAttribute('aria-expanded')).toBe('true');
+
+            await press(button('Release Stable'));
+            expect(node('approve')).not.toBeNull();
+
+            await press(row('Other checks')!);
+            expect(row('license/cla')).not.toBeNull();
+            expect(node('approve')).toBeNull();
+        });
     });
 
     it('says plainly that a run without jobs goes on or failed', async () => {

@@ -23,6 +23,7 @@ import { HostedBrowserSurface } from './HostedBrowserSurface';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 import { createHostedPollViewer } from './hostedPollViewer';
 import { HostedStreamViewer, retainedHostedSession } from './hostedStreamViewer';
+import { resolveRemoteBrowserFileAddress } from './resolveBrowserFileAddress';
 import { StreamedDeviceChip } from './StreamedDeviceChip';
 
 import type { HostedBrowserTarget, ProjectId } from '@clowdy/protocol';
@@ -164,8 +165,17 @@ function HostedBrowserViewer({
 
     const failed = useRef(false);
     const start = useRef(startUrl);
+    const fileNavSeq = useRef(0);
+
+    useEffect(
+        () => () => {
+            fileNavSeq.current++;
+        },
+        [transport, projectId, place?.folder.id, place?.workspace?.id]
+    );
 
     const load = useCallback((address: string) => {
+        fileNavSeq.current++;
         setError(null);
         setBrowserMissing(false);
         setRequested(address);
@@ -178,6 +188,22 @@ function HostedBrowserViewer({
         (value: string) => {
             if (!viewer.current) return;
             const address = browserAddress(value);
+            if (address?.startsWith('file:')) {
+                const seq = ++fileNavSeq.current;
+                void resolveRemoteBrowserFileAddress(address, { transport, projectId, place }).then(resolved => {
+                    if (fileNavSeq.current !== seq) return;
+                    if (resolved.ok) open(resolved.url);
+                    else
+                        toast.error({
+                            message:
+                                resolved.reason === 'unavailable'
+                                    ? m.desktop_connections_couldn_t_open_the_file_in_the_browser()
+                                    : m.desktop_connections_enter_a_valid_address(),
+                        });
+                });
+                return;
+            }
+            fileNavSeq.current++;
             if (!address || !/^https?:\/\//.test(address) || address.length > 2048) {
                 if (value.trim()) toast.error({ message: m.desktop_connections_enter_a_valid_address() });
                 return;
@@ -197,7 +223,7 @@ function HostedBrowserViewer({
             load(address);
             addressInput.current?.blur();
         },
-        [load, openTab, reattach]
+        [load, openTab, place, projectId, reattach, transport]
     );
 
     const changePage = (action: HostedPageCommand) => {

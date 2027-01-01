@@ -158,6 +158,8 @@ The main Git action adapts to your branch. Start a sync, fetch and integrate ups
 
 Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Follow pull request checks, releases and deploys as a live card in the chat, and Clowdy wakes the agent when they end. Managed branch stashes preserve unfinished changes while you switch branches.
 
+The GitHub Actions card groups jobs by workflow run and shows which jobs depend on one another when the workflow definition is available. Open a reusable workflow or inspect a job's live steps in the graph, including from a narrow chat or a phone (awaiting integration).
+
 Sync can recommend a pull or merge request for a protected comparison branch and a local merge preview for an unprotected branch. Merge into also offers request generation against the published branch selected in the dialog (awaiting integration).
 
 Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. For those repositories the app access covers the Source control actions and the `git push`, `git pull` and `git fetch` an agent types, which Clowdy runs without showing the agent the credential; `gh` keeps its own sign-in. Members of an Organization can push, sync and open pull requests on a device shared with them, with their own name on their commits. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually. For Bitbucket, Codeberg, Azure DevOps and other Git servers, Clowdy shows or creates the device's SSH key for you to add to your account; pull requests on those three sites open in the browser.
@@ -223,7 +225,7 @@ Each device keeps its own agents, permissions, limits, memory and storage settin
 
 Your own preferences follow your account to every device: panel order, language, chat and diff behavior, Autopilot profiles, delegation and Git habits (awaiting integration). The color theme, the Space switcher and the side rails stay on each device, so a tablet and a computer can look different.
 
-The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
+The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks, edit files, and use Terminal and Browser. Ask needs a larger screen.
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 

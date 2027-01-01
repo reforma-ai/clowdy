@@ -242,6 +242,11 @@ const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] 
 const takesPathFile = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
     operations ? operations.includes('path-file') : channel.capabilities.localFilesystem;
 
+const takesFilePreview = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations
+        ? operations.includes('fs-preview')
+        : channel.capabilities.localFilesystem || channel.kind !== 'cloud-web';
+
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const headersFor = (token: string, channel: ChannelConfig): Record<string, string> => ({
@@ -546,6 +551,7 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
+                filePreview: takesFilePreview(this.#channel, workspaceOperations),
             },
         };
         if (workspaceOperations)
@@ -972,6 +978,7 @@ export class HttpTransport implements Transport {
                     !!workspaceOperations?.includes('hosted-browser-target') &&
                     !!workspaceOperations?.includes('hosted-browser-stream'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
+                filePreview: takesFilePreview(this.#channel, workspaceOperations),
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1742,6 +1749,12 @@ export class HttpTransport implements Transport {
 
     getFileAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
         return this.#getPathBlob(projectId, place, 'file', path, signal);
+    }
+
+    createFilePreview(projectId: ProjectId, place: PlaceRef, path: string): Promise<{ url: string }> {
+        return this.#rpc('POST', `/v1/projects/${encodeURIComponent(projectId)}/fs/preview`, {
+            body: { ...place, path },
+        });
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

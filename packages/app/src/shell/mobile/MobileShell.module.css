@@ -7,11 +7,17 @@
     --view-slide: 240ms;
     /* The home indicator's room, which the keyboard covers while it is open (`watchVisualViewport`). */
     --bottom-safe-area: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
-    --list-width: min(calc(100% - var(--spacing-48)), 22rem);
+    /* Clear of the Windows caption buttons too, at any zoom. */
+    --list-width: min(calc(100% - max(var(--spacing-48), var(--titlebar-inset-end))), 22rem);
+    /* What hangs from the top of the window starts under the chat's first row (`FindBar`). */
+    --title-band-height: max(calc(var(--view-bar-height) + env(safe-area-inset-top, 0px)), var(--titlebar-height));
     /* The plates of the wide shell are the views' own surfaces here. */
     --plate-inset: 0px;
     --plate-gap: 0px;
     --plate-radius: 0px;
+    /* The window buttons of a narrow desktop window stand in the corners of the chat's first row, which starts and ends past them. Everywhere else these are 0. */
+    --view-bar-start: var(--titlebar-inset);
+    --view-bar-end: var(--titlebar-inset-end);
 
     position: fixed;
     inset: 0;
@@ -38,6 +44,9 @@
 }
 
 .safeContent[data-side-navigation] {
+    /* The rail stands under a part of them. */
+    --view-bar-end: max(0px, var(--titlebar-inset-end) - var(--spacing-36));
+
     display: flex;
 }
 
@@ -76,13 +85,16 @@
     background-color: var(--color-surface);
 }
 
+/* A strip for the window buttons, which also moves the window. On Windows they are never over the list. */
 .list {
+    padding-top: max(env(safe-area-inset-top, 0px), var(--titlebar-leading-height));
     left: calc(-1 * var(--list-width));
     width: var(--list-width);
     border-right: 1px solid var(--color-surface-border);
 }
 
 .tools {
+    padding-top: max(env(safe-area-inset-top, 0px), var(--titlebar-height));
     left: 100%;
 }
 
@@ -185,6 +197,8 @@
 .scrim[inert] {
     opacity: 0;
     pointer-events: none;
+    /* As a button it would keep the whole chat from moving the window. */
+    app-region: initial;
 }
 
 .track[data-dragging] .scrim {
@@ -231,7 +245,7 @@
     --page-bottom-inset: var(--spacing-md);
     /* A phone has no width to spare at the sides of the chat. The words, one step further in than the message box, start under the button of the list. */
     --page-inline-inset: var(--spacing-10);
-    --page-header-end-inset: var(--page-inline-inset);
+    --page-header-end-inset: calc(var(--page-inline-inset) + var(--view-bar-end));
 
     position: relative;
     display: flex;
@@ -241,12 +255,12 @@
 }
 
 .page:has(> .toTools) {
-    --page-header-end-inset: calc(var(--view-bar-height) - var(--spacing-4));
+    --page-header-end-inset: calc(var(--view-bar-height) - var(--spacing-4) + var(--view-bar-end));
 }
 
 /* A conversation has its title between the two buttons. Any other page starts under them. */
 .page[data-has-bar]:has(:global([data-conversation-header])) {
-    --page-header-inset: calc(var(--view-bar-height) - var(--spacing-4));
+    --page-header-inset: calc(var(--view-bar-height) - var(--spacing-4) + var(--view-bar-start));
 }
 
 .page[data-has-bar]:not(:has(:global([data-conversation-header]))) {
@@ -271,16 +285,23 @@
 }
 
 .toList {
-    left: 0;
+    left: var(--view-bar-start);
 }
 
 .toTools {
-    right: 0;
+    right: var(--view-bar-end);
 }
 
 /* The icon buttons of the top bars fill the finger's room. */
 :is(.toList, .toTools) > button[data-size] {
     --clowdy-button-size: var(--spacing-40);
+}
+
+/* A mouse needs no such room, and the plate would touch the window buttons. */
+@media (pointer: fine) {
+    :is(.toList, .toTools) > button[data-size] {
+        --clowdy-button-size: var(--spacing-30);
+    }
 }
 
 /* Before the button of the tools. */
@@ -341,13 +362,16 @@
 .toolBar {
     display: flex;
     flex: none;
-    justify-content: space-around;
+    position: relative;
     padding: var(--spacing-6) var(--spacing-8);
     border-top: 1px solid var(--color-surface-border);
+    overflow-x: auto;
+    scrollbar-width: none;
 }
 
+/* Just wider than the longest word. Where not all of them fit the bar scrolls, and on a phone the cut item at its end says so. */
 .toolBar > button {
-    flex: 1;
+    flex: 1 0 var(--spacing-44);
 }
 
 .toolRail {
@@ -358,7 +382,7 @@
     flex-direction: column;
     gap: var(--spacing-xs);
     min-height: 0;
-    padding-block: calc(env(safe-area-inset-top, 0px) + var(--spacing-xs))
+    padding-block: calc(max(env(safe-area-inset-top, 0px), var(--titlebar-trailing-height)) + var(--spacing-xs))
         calc(var(--bottom-safe-area) + var(--spacing-xs));
     padding-inline: var(--spacing-xs);
     border-inline-start: 1px solid var(--color-surface-border);

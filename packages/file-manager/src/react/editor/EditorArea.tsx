@@ -9,12 +9,13 @@ import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
-import { CodeSlash, EditPen, Eye, Page } from '@clowdy/icons/14';
+import { CodeSlash, EditPen, Eye, Page, Save } from '@clowdy/icons/14';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { sizeLimit } from '../../documents/TextDocument';
-import { basename, mediaKind } from '../../paths';
+import { basename, isHtmlFile, mediaKind } from '../../paths';
 import { CodeEditor } from './CodeEditor';
 import { closeTab } from './closeTab';
 import styles from './EditorArea.module.css';
@@ -116,6 +117,21 @@ const EditorTabs = observer(function EditorTabs({
         <TabStrip
             end={
                 <>
+                    {/* A drawn keyboard has no Mod to press with S. */}
+                    <Show when={usesScreenKeyboard() && active?.dirty && active}>
+                        {document => (
+                            <Button
+                                size="sm"
+                                variant="filling"
+                                iconOnly
+                                aria-label={m.common_save()}
+                                tooltip={m.common_save()}
+                                onPress={() => void document.save()}
+                            >
+                                <Save />
+                            </Button>
+                        )}
+                    </Show>
                     <Show when={active?.status === 'text' && active.renderedView && active}>
                         {document => <ViewToggle document={document} readOnly={manager.readonly} />}
                     </Show>
@@ -236,6 +252,48 @@ const SvgPreview = observer(function SvgPreview({ document }: { document: TextDo
     );
 });
 
+/** One load of an HTML page with its scripts, in the host's frame page. The sandbox has no `allow-same-origin`, which keeps the page out of the app. */
+function HtmlFrame({ source, title, path }: { source: string; title: string; path: string }) {
+    const sent = useRef(false);
+
+    return (
+        <iframe
+            src={path}
+            sandbox="allow-scripts allow-forms"
+            title={title}
+            className={styles.htmlPreview}
+            onLoad={event => {
+                // The frame loads again once the text is written into it, and when the page navigates itself.
+                if (sent.current) {
+                    return;
+                }
+
+                sent.current = true;
+                event.currentTarget.contentWindow?.postMessage(source, '*');
+            }}
+        />
+    );
+}
+
+/** The HTML page with its unsaved edits. Without the host's frame page it is static: no scripts run. */
+const HtmlPreview = observer(function HtmlPreview({
+    document,
+    previewFramePath,
+}: {
+    document: TextDocument;
+    previewFramePath?: string;
+}) {
+    const source = document.state?.doc.toString() ?? '';
+    const title = basename(document.path);
+
+    return previewFramePath ? (
+        // The frame page takes a text once, so a changed one needs a new frame.
+        <HtmlFrame key={source} source={source} title={title} path={previewFramePath} />
+    ) : (
+        <iframe srcDoc={source} sandbox="" title={title} className={styles.htmlPreview} />
+    );
+});
+
 /** What a tab shows when it has no text to edit. */
 const DocumentPane = observer(function DocumentPane({ document }: { document: TextDocument }) {
     const { status, blob } = document;
@@ -263,6 +321,8 @@ interface EditorAreaProps extends TabMenuActions {
     manager: FileManager;
     displayPath?: (path: string) => string;
     editorExtensions?: Extension;
+    /** See `FileManagerViewProps.previewFramePath`. */
+    previewFramePath?: string;
     /** What the host puts at the end of the tab strip, which is there while no file is open too. */
     toolbar?: ReactNode;
 }
@@ -271,6 +331,7 @@ interface EditorAreaProps extends TabMenuActions {
 export const EditorArea = observer(function EditorArea({
     manager,
     editorExtensions,
+    previewFramePath,
     toolbar,
     displayPath,
     menuItems,
@@ -312,7 +373,17 @@ export const EditorArea = observer(function EditorArea({
                         {document => <MarkdownPane key={document.path} manager={manager} document={document} />}
                     </Show>
                     <Show when={text?.view === 'preview' && text}>
-                        {document => <SvgPreview document={document} />}
+                        {document =>
+                            isHtmlFile(document.path) ? (
+                                <HtmlPreview
+                                    key={document.path}
+                                    document={document}
+                                    previewFramePath={previewFramePath}
+                                />
+                            ) : (
+                                <SvgPreview document={document} />
+                            )
+                        }
                     </Show>
                     <Show when={active?.status !== 'text' && active}>
                         {document => <DocumentPane document={document} />}

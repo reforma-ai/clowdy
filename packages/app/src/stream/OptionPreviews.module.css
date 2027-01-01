@@ -77,8 +77,16 @@
 }
 
 .mockup {
+    position: relative;
     min-width: 0;
     outline: none;
+}
+
+.mockup > [data-pending] {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    visibility: hidden;
 }
 
 .live {
@@ -91,6 +99,10 @@
 
 .live[data-ready] {
     opacity: 1;
+}
+
+.mockup .live {
+    transition: none;
 }
 
 .large {

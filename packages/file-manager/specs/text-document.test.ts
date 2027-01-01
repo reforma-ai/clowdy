@@ -301,6 +301,28 @@ describe('TextDocument', () => {
         expect(readme.view).toBe('rich');
     });
 
+    it.each(['index.html', 'old.htm', 'strict.xhtml', 'UPPER.HTML'])(
+        'should show %s as a preview, and as source when switched or opened at a line',
+        async path => {
+            const { manager } = await setup({ [path]: '<h1>Hi</h1>\n<p>Text</p>\n' });
+            const page = await open(manager, path);
+
+            expect(page.renderedView).toBe('preview');
+            expect(page.view).toBe('preview');
+            expect(manager.activeEditor?.selection).toBeNull();
+
+            page.setView('source');
+            expect(page.view).toBe('source');
+
+            page.setView('preview');
+            expect(page.view).toBe('preview');
+
+            await manager.open(path, { from: { line: 2, column: 1 } });
+            expect(page.view).toBe('source');
+            expect(manager.activeEditor?.selection).toEqual({ from: { line: 2, column: 1 } });
+        }
+    );
+
     it('should apply replaced text as one minimal change that keeps the cursor and marks the buffer dirty', async () => {
         const { fs, manager } = await setup({ 'a.md': 'one\ntwo\n' });
         const document = await open(manager, 'a.md');

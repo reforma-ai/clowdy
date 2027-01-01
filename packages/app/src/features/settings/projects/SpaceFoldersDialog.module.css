@@ -11,3 +11,17 @@
     min-height: var(--spacing-28);
     padding-inline-end: var(--spacing-28);
 }
+
+:global([data-modal-drawer]) .dialog {
+    padding: calc(var(--drawer-close-top, var(--spacing-8)) - 1px) var(--spacing-16) var(--spacing-16);
+}
+
+:global([data-modal-drawer]) .heading {
+    min-height: var(--spacing-30);
+    padding-inline-end: calc(
+        var(--drawer-close-inset, var(--spacing-8)) +
+        var(--spacing-30) +
+        var(--spacing-md) -
+        var(--spacing-16)
+    );
+}
