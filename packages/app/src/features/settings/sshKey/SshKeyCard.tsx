@@ -11,6 +11,7 @@ import { LinkButton } from '../../../shared/LinkButton';
 import { useTargetTransport } from '../../../stores/daemonScope';
 import providerStyles from '../providers/ProviderCard.module.css';
 import { ReadFailed } from '../ReadFailed';
+import { MachineHeaderSelect, SettingsDaemonScope } from '../SettingsDaemonScope';
 import styles from './SshKeyCard.module.css';
 import { useSshKey } from './useSshKey';
 
@@ -89,15 +90,18 @@ export function SshKeyCard({ site }: SshKeyCardProps) {
     );
 }
 
-/** Settings > Source control > SSH key. */
+/** Settings > Security > SSH key on this device. */
 export function SshKeySection() {
     return (
         <SettingsLayout.Section
-            title={m.desktop_ssh_key()}
+            title={m.desktop_ssh_key_device_section()}
             description={m.desktop_ssh_key_section_description()}
-            searchId="source-control.ssh-key"
+            searchId="security.device-ssh-key"
+            action={<MachineHeaderSelect />}
         >
-            <SshKeyCard />
+            <SettingsDaemonScope isPart>
+                <SshKeyCard />
+            </SettingsDaemonScope>
         </SettingsLayout.Section>
     );
 }

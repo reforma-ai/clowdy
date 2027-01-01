@@ -7,7 +7,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, BoltBordered, CollapseAll, CommitPush, EyeOff, Oclock, Tag, Wrap } from '@clowdy/icons/14';
+import { AiStar, BoltBordered, CollapseAll, CommitPush, EyeOff, Lock, Oclock, Tag, Wrap } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -30,7 +30,6 @@ import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
 import { SettingsDaemonScope, selectedSettingsTransport } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
-import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeCleanupRow } from './WorktreeCleanupRow';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 import { WorktreeStartRow } from './WorktreeStartRow';
@@ -206,7 +205,19 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
         <>
             <GitHubSection />
             <GitLabSection />
-            <SshKeySection />
+            <SettingsLayout.Section title={m.desktop_ssh_key()} searchId="source-control.ssh-key">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        icon={<Lock size={16} />}
+                        title={m.desktop_ssh_key_device_section()}
+                        description={m.desktop_ssh_key_section_description()}
+                    >
+                        <Button size="sm" variant="bordered" onPress={() => root.ui.showSettingsPage('security')}>
+                            {m.desktop_ssh_key_manage_in_security()}
+                        </Button>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section
                 searchId="source-control.commit-messages"
                 title={m.desktop_settings_extra_commit_messages_and_pull_requests()}
