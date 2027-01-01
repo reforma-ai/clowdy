@@ -30,7 +30,7 @@ import { Worked } from './Worked';
 import { WorkspaceSetupCard } from './WorkspaceSetupCard';
 import { isWorkspaceSetup } from './workspaceSetup';
 
-import type { ApprovalDecision, QuestionNoteInput, StreamItem } from '@clowdy/protocol';
+import type { ApprovalDecision, QuestionEntryAnswerInput, QuestionNoteInput, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { MessageActionsConfig, MessageActionsShow } from './MessageActions';
 import type { StreamEditing, StreamMessageActions } from './StreamView';
@@ -50,7 +50,7 @@ export interface StreamRowContext {
     ) => boolean | void | Promise<boolean | void>;
     onAnswerQuestions?: (
         questionId: string,
-        answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+        answers: Record<string, QuestionEntryAnswerInput>,
         note?: QuestionNoteInput
     ) => boolean | void | Promise<boolean | void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;

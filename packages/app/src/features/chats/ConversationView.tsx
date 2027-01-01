@@ -22,7 +22,7 @@ import { perform } from './commands';
 import { ConversationPromptJumpContext } from './conversationPromptJump';
 import { WorkProgressBanner } from './WorkProgressBanner';
 
-import type { ApprovalDecision, QuestionNoteInput, Run, StreamItem } from '@clowdy/protocol';
+import type { ApprovalDecision, QuestionEntryAnswerInput, QuestionNoteInput, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
 import type { RunStream } from '../../stores';
 import type { ConversationLinks } from './useStreamLinks';
@@ -213,7 +213,7 @@ export function ConversationView({
             runId !== undefined && answerable
                 ? async (
                       questionId: string,
-                      answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+                      answers: Record<string, QuestionEntryAnswerInput>,
                       note?: QuestionNoteInput
                   ) => {
                       const response = { runId, questionId, answers };

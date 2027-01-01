@@ -4758,7 +4758,7 @@ describe('worktree cards', () => {
             await draw();
             const newChat = overviewNewChat();
             expect(newChat.getAttribute('data-color')).toBe('contrast');
-            const archive = newChat.previousElementSibling;
+            const archive = newChat.previousElementSibling as HTMLElement | null;
             expect(archive?.getAttribute('aria-label')).toBe(m.desktop_workspace_archive());
             await press(archive!);
         }

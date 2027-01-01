@@ -580,7 +580,12 @@ export const StreamView = observer(function StreamView({
     const imageAttachments = useMemo(
         () =>
             items.flatMap(({ body }) => {
-                if (body.kind === 'question') return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])];
+                if (body.kind === 'question')
+                    return [
+                        ...(body.attachments ?? []),
+                        ...Object.values(body.answers ?? {}).flatMap(entry => entry.note?.attachments ?? []),
+                        ...(body.note?.attachments ?? []),
+                    ];
                 return body.kind === 'user' ? (body.attachments ?? []) : [];
             }),
         [items]

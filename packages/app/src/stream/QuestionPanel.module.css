@@ -41,13 +41,85 @@
 .card {
     display: flex;
     flex-direction: column;
-    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
-    padding: var(--spacing-xs);
     border: 1px solid var(--color-secondary-muted-border);
     background-color: var(--color-surface-float);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     transition: border-color var(--transition-duration-fast);
+}
+
+.cardChoices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
+    padding: var(--spacing-xs);
+}
+
+.noteTray {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--color-secondary-muted-border);
+    background-color: var(--color-secondary-muted-light);
+    border-bottom-left-radius: calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    border-bottom-right-radius: calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.noteTrayTrigger {
+    --clowdy-button-justify: flex-start;
+
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
+    gap: var(--spacing-sm);
+    border-radius: 0 0 calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor))
+        calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    color: var(--color-secondary-muted-text);
+}
+
+.noteTrayTrigger:hover {
+    color: var(--color-text);
+    background-color: var(--color-secondary-muted-light);
+}
+
+.noteTrayBody {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
+    min-width: 0;
+}
+
+.noteTrayHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    min-height: var(--leading-xl);
+}
+
+.noteTrayTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    font-weight: 500;
+}
+
+.noteTrayClose {
+    margin-inline-end: calc(-1 * var(--spacing-xxs));
+}
+
+.noteTrayBody .plain {
+    --clowdy-textarea-border-width: 0px;
+
+    display: flex;
+    width: 100%;
+}
+
+.noteTrayAnsweredText {
+    min-width: 0;
+    color: var(--color-text);
 }
 
 .card:focus {

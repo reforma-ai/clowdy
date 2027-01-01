@@ -3556,6 +3556,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             {
                 kind: 'question',
                 acceptsNote: true,
+                acceptsQuestionNotes: true,
                 questionId: 'q-store',
                 title: 'Where should bookings be stored?',
                 options: [
@@ -3568,6 +3569,25 @@ export function createFixtureData(now = Date.now()): FixtureData {
                         id: 'files',
                         label: 'One JSON file per booking',
                         consequence: 'Easy to read in git; slow to query past a few thousand.',
+                    },
+                ],
+                questions: [
+                    {
+                        id: 'q-store',
+                        prompt: 'Where should bookings be stored?',
+                        options: [
+                            {
+                                id: 'sqlite',
+                                label: 'SQLite',
+                                consequence: 'Queries and reports are simple; one file to back up.',
+                                recommended: true,
+                            },
+                            {
+                                id: 'files',
+                                label: 'One JSON file per booking',
+                                consequence: 'Easy to read in git; slow to query past a few thousand.',
+                            },
+                        ],
                     },
                 ],
                 recommended: 'sqlite',

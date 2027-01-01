@@ -110,6 +110,9 @@
 
 .note {
     display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .jobName {
@@ -122,9 +125,9 @@
 .list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-xxs);
     margin: 0;
-    padding: 0;
+    padding: 0 var(--spacing-xs);
     list-style: none;
 }
 
@@ -134,7 +137,20 @@
     align-items: flex-start;
     gap: var(--spacing-sm);
     min-width: 0;
-    padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
+    padding: calc((var(--spacing-30) - var(--leading-xs)) / 2) calc(var(--spacing-md) + 1px);
+}
+
+.previewGroup + .previewGroup {
+    margin-block-start: var(--spacing-xs);
+}
+
+.previewGroupTitle {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+    padding-inline: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+    overflow-wrap: anywhere;
 }
 
 .stateWord {

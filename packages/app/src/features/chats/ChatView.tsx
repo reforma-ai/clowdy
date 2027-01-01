@@ -20,7 +20,7 @@ import { CiRuns } from '../ciRuns/CiRuns';
 import { startSideChat } from '../sideChats/startSideChat';
 import { useSidePanel } from '../sidePanel/useSidePanel';
 import { restoreAttachmentReferences } from './attachmentReferences';
-import { CancelledAnswerDraft } from './CancelledAnswerDraft';
+import { CancelledQuestionDrafts } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
 import { ChatGreeting } from './ChatGreeting';
@@ -47,7 +47,13 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { questionAnswerKey, questionNoteKey, useOwnQuestions, useSentQuestionNotes } from './useOwnAnswer';
+import {
+    questionAnswerKey,
+    questionNoteKey,
+    questionSubNoteKey,
+    useOwnQuestions,
+    useSentQuestionNotes,
+} from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 import { WorkspaceSetupActions } from './WorkspaceSetupActions';
 
@@ -86,7 +92,6 @@ export function ChatView({
     };
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
-    const [focusedNoteRound, setFocusedNoteRound] = useState<string>();
     const streamView = useRef<StreamViewHandle>(null);
     const messageTarget = useMessageTarget();
     const panel = useSidePanel();
@@ -251,9 +256,15 @@ export function ChatView({
             asked.questions && asked.questions.length > 1
                 ? questionAnswerKey(chat.id, asked.questionId, asked.questions[0]!.id)
                 : questionAnswerKey(chat.id, asked.questionId);
+        const subNoteKeys = asked.questions?.length
+            ? asked.questions.map(q => questionSubNoteKey(chat.id, asked.questionId, q.id))
+            : [questionSubNoteKey(chat.id, asked.questionId, asked.questionId)];
         const result = await perform(root, { type: 'run.cancelQuestion', runId: run.id, questionId: asked.questionId });
-        if (result.ok && !composer.current?.acceptQuestionDraft(questionNoteKey(chat.id, asked.questionId))) {
-            composer.current?.acceptQuestionDraft(answerKey);
+        if (result.ok) {
+            const restored =
+                composer.current?.acceptQuestionDraft(questionNoteKey(chat.id, asked.questionId)) ||
+                subNoteKeys.some(subKey => composer.current?.acceptQuestionDraft(subKey));
+            if (!restored) composer.current?.acceptQuestionDraft(answerKey);
         }
     };
     const chatVisible = sideChat || (!root.ui.settingsOpen && !root.ui.chatListOpen && !panel.expanded);
@@ -386,8 +397,8 @@ export function ChatView({
                             questionId: asked.questionId,
                             own: ownQuestions.own,
                             forQuestion: ownQuestions.forQuestion,
+                            noteForQuestion: ownQuestions.noteForQuestion,
                             note: ownQuestions.note,
-                            focusNote: focusedNoteRound === asked.questionId,
                             uploading: ownQuestions.uploading,
                             cancel: cancelQuestion,
                             cancelBlocked: ownQuestions.uploading || ownQuestions.note.uploading,
@@ -396,19 +407,11 @@ export function ChatView({
                         }
                     }
                     cancelledAnswer={questionId => (
-                        <>
-                            <CancelledAnswerDraft
-                                chatId={chat.id}
-                                questionId={questionId}
-                                restore={key => void composer.current?.acceptQuestionDraft(key)}
-                            />
-                            <CancelledAnswerDraft
-                                chatId={chat.id}
-                                questionId={questionId}
-                                note
-                                restore={key => void composer.current?.acceptQuestionDraft(key)}
-                            />
-                        </>
+                        <CancelledQuestionDrafts
+                            chatId={chat.id}
+                            questionId={questionId}
+                            restore={key => void composer.current?.acceptQuestionDraft(key)}
+                        />
                     )}
                     banners={
                         <>
@@ -444,15 +447,6 @@ export function ChatView({
                                     onSendMessage={followLatest}
                                     recallMessage={recallMessage}
                                     hidden={asked !== undefined}
-                                    questionNote={
-                                        asked?.acceptsNote
-                                            ? {
-                                                  questionId: asked.questionId,
-                                                  draftKey: questionNoteKey(chat.id, asked.questionId),
-                                                  focus: setFocusedNoteRound,
-                                              }
-                                            : undefined
-                                    }
                                 />
                             ) : (
                                 controls && <ChatControls>{controls}</ChatControls>

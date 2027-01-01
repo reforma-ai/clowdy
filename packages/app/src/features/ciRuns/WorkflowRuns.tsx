@@ -206,12 +206,20 @@ export function WorkflowRuns({
                                         {group.name}
                                     </Text>
                                 )}
-                                {group.url && <CiLinkButton url={group.url} title={group.name} isPullRequest={false} />}
                                 {group.graph && (
-                                    <Button size="xs" variant="filled" color="secondary" onPress={openGraph}>
-                                        <Workflow aria-hidden="true" /> {m.desktop_ci_open_graph()}
+                                    <Button
+                                        size="xs"
+                                        variant="filling"
+                                        color="secondary"
+                                        iconOnly
+                                        aria-label={m.desktop_ci_open_graph()}
+                                        tooltip={m.desktop_ci_open_graph()}
+                                        onPress={openGraph}
+                                    >
+                                        <Workflow aria-hidden="true" />
                                     </Button>
                                 )}
+                                {group.url && <CiLinkButton url={group.url} title={group.name} isPullRequest={false} />}
                             </div>
                         )}
                         {group.jobs.length > 0 ? (

@@ -4,6 +4,8 @@ export interface QuestionDraft {
     selectedByQuestion: Record<string, string[]>;
     /** The person's own words per sub-question id, as typed in plain-textarea mode. */
     customByQuestion: Record<string, string>;
+    /** Per-question notes typed in plain-textarea mode. */
+    noteByQuestion?: Record<string, string>;
 }
 
 /**
