@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-01
 
+- Start a new chat from a local shell and receive the result as JSON or stream its events as JSON Lines. **Settings → About → Install CLI** adds the command to PATH on macOS and Windows, where it can start the daemon after a reboot without opening a window (awaiting integration and desktop host verification, needs a new desktop installer).
 - Follow GitHub Actions releases and checks in the chat by workflow run. The card shows a summary of each run, keeps per-job progress for a single workflow, and opens an interactive dependency graph with reusable workflows, live job steps and failure details on wide and compact screens (awaiting integration).
 - Narrow the desktop window down to 768px (the chat list moves to an overlay below 960px while keeping the desktop shell and side rail). Phones get Terminal and file editing with a Save button, while Browser stays on tablets and wider screens (awaiting integration, the narrower window needs a new desktop shell).
 - Preview HTML files right inside the Files tab with a Source / Preview toggle (interactive and sandboxed across desktop, remote, web and mobile), and open HTML, image and PDF files from remote devices directly in the built-in Browser tab through a confined loopback preview server, including pasted `file://` paths in remote Browser address bars (awaiting integration).

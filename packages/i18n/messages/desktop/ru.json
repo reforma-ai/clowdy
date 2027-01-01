@@ -1,4 +1,10 @@
 {
+    "desktop_cli_title": "Командная строка",
+    "desktop_cli_description": "Добавь clowdy в PATH, чтобы запускать чаты из терминала",
+    "desktop_cli_installed_description": "Открой новый терминал, чтобы использовать clowdy",
+    "desktop_cli_install": "Установить CLI",
+    "desktop_cli_installed": "Установлено",
+    "desktop_cli_install_failed": "Не удалось установить Clowdy CLI",
     "desktop_conversation_moved_to_place": "Чат перенесён в {place}",
     "desktop_conversation_move_to_another_worktree": "Перенести в другой ворктри",
     "desktop_conversation_create_worktree_and_move": "Создать ворктри и перенести чат",

@@ -66,6 +66,22 @@ async function drawCloudSettings(mobileHooks?: MobilePlatformHooks) {
 
 const STATUS: UpdateStatus = { shell: '0.1.2', bundle: 250, ready: null, daemonWaiting: false };
 
+it('offers CLI installation only when the desktop shell can install it', async () => {
+    fakeDesktop(STATUS);
+    await draw();
+    expect(button(m.desktop_cli_install())).toBeUndefined();
+
+    const installed = vi.fn(async () => false);
+    const install = vi.fn(async () => undefined);
+    window.desktop!.cliInstaller = { installed, install };
+    await draw();
+    expect(installed).toHaveBeenCalledOnce();
+    await press(m.desktop_cli_install());
+    expect(install).toHaveBeenCalledOnce();
+    expect(button(m.desktop_cli_install())).toBeUndefined();
+    expect(container.textContent).toContain(m.desktop_cli_installed_description());
+});
+
 /** A bridge whose status is `status` now, and `change` sends a new one to the page. */
 function fakeDesktop(status: UpdateStatus) {
     let listener: ((status: UpdateStatus) => void) | undefined;

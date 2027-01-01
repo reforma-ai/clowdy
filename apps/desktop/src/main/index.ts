@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { release } from 'node:os';
+import { homedir, release, userInfo } from 'node:os';
 import path from 'node:path';
 import * as m from '@clowdy/i18n/messages';
 import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
@@ -76,10 +76,11 @@ import { isDeviceBrowserSession, openDeviceBrowserProfile } from './browser/devi
 import { DeviceBrowsers } from './browser/deviceBrowsers';
 import { parseBrowserPanelContext, RemoteBrowserControllers } from './browser/remoteBrowserControllers';
 import { pruneBunCopies, updatesDir } from './bundle';
+import { createCliInstaller } from './cliInstall';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import { NativeComputer } from './computer/nativeComputer';
 import { attachContextMenu } from './contextMenu';
-import { attachDaemon, currentContext, daemonAddress, findRunning } from './daemon';
+import { attachDaemon, currentContext, daemonAddress, ensureDaemon, findRunning } from './daemon';
 import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
@@ -92,10 +93,10 @@ import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './men
 import { NativeActivity } from './nativeActivity';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
-import { createOta, type RunningBundle } from './ota';
+import { createOta, type OtaOptions, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { readReleaseChannel, writeReleaseChannel } from './releaseChannel';
-import { releaseConfig } from './releaseConfig';
+import { type ReleaseConfig, releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
 import { attachRendererRecovery } from './rendererRecovery';
 import {
@@ -105,6 +106,7 @@ import {
     captionSymbolColor,
     disableSpeculativeDns,
     hasLaunchSwitches,
+    isCliDaemonLaunch,
     isTrustedUrl,
     lockNavigation,
     restrictPermissions,
@@ -273,7 +275,10 @@ function changeUpdateStatus(change: Partial<UpdateStatus>): void {
     );
 }
 
-if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
+const launchArgs = process.argv.slice(1);
+if (app.isPackaged && isCliDaemonLaunch(launchArgs)) {
+    launchCliDaemon();
+} else if (app.isPackaged && hasLaunchSwitches(launchArgs)) {
     console.error('Clowdy does not start with command-line switches.');
     app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
@@ -282,6 +287,84 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
     app.quit();
 } else {
     start();
+}
+
+function launchCliDaemon(): void {
+    if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
+    const leader = app.requestSingleInstanceLock({ cliDaemon: true });
+    let openApp = false;
+    if (leader) {
+        app.on('second-instance', (_event, _argv, _cwd, data) => {
+            if (!isCliDaemonInstance(data)) openApp = true;
+        });
+        app.on('activate', () => {
+            openApp = true;
+        });
+    }
+    const exit = (status: number) => {
+        if (openApp) app.relaunch({ args: [] });
+        app.exit(status);
+    };
+    void app
+        .whenReady()
+        .then(leader ? startCliDaemon : waitForCliDaemon)
+        .then(
+            () => exit(0),
+            error => {
+                console.error('Could not start the Clowdy daemon:', error);
+                exit(1);
+            }
+        );
+}
+
+function isCliDaemonInstance(data: unknown): boolean {
+    return typeof data === 'object' && data !== null && 'cliDaemon' in data && data.cliDaemon === true;
+}
+
+async function waitForCliDaemon(): Promise<void> {
+    const context = currentContext();
+    const deadline = context.host.now() + 30_000;
+    while (context.host.now() < deadline) {
+        if (await attachDaemon(context)) return;
+        await context.host.sleep(200);
+    }
+    throw new Error('The running Clowdy instance did not start the daemon');
+}
+
+function desktopOtaOptions(stable: ReleaseConfig, dev: ReleaseConfig, release: ReleaseConfig) {
+    const { dataDir } = currentContext();
+    return {
+        updates: updatesDir(dataDir),
+        dataDir,
+        own: { version: 0, rendererRoot: ownRendererRoot, dir: null, rendererFiles: null },
+        shellVersion: app.getVersion(),
+        // Bundle 308 introduced the per-machine SSH state exposed by the preload.
+        minBundleVersion: 308,
+        protocol: PROTOCOL_VERSION,
+        trustedPublicKeys: [stable.otaPublicKey, dev.otaPublicKey].filter(Boolean),
+        publicKey: release.otaPublicKey,
+        feed: release.otaFeed,
+        bootstrapFeed: stable.repo ? `https://github.com/${stable.repo}/releases/download/v${app.getVersion()}` : '',
+        bootstrapPublicKey: stable.otaPublicKey,
+        fetch: (url, init) => net.fetch(url, init),
+    } satisfies Partial<OtaOptions>;
+}
+
+async function startCliDaemon(): Promise<void> {
+    const context = currentContext();
+    if (await attachDaemon(context)) return;
+
+    const stable = releaseConfig(true, process.env, 'stable');
+    const dev = releaseConfig(true, process.env, 'dev');
+    const otaOptions = desktopOtaOptions(stable, dev, stable);
+    const ota = createOta({
+        ...otaOptions,
+        daemonVersion: async () => undefined,
+        relaunch: () => undefined,
+    });
+    const bundle = await ota.choose();
+    const runtime = await daemonRuntime(bundle, otaOptions.updates);
+    await ensureDaemon({ ...context, runtime });
 }
 
 function start(): void {
@@ -388,7 +471,12 @@ function start(): void {
     });
 
     // On macOS the app outlives its window, so a second launch may find none.
-    app.on('second-instance', () => {
+    let recoverDaemonForCli: (() => void) | undefined;
+    app.on('second-instance', (_event, _argv, _cwd, data) => {
+        if (isCliDaemonInstance(data)) {
+            recoverDaemonForCli?.();
+            return;
+        }
         const window =
             (activityWindow && !activityWindow.isDestroyed() ? activityWindow : undefined) ??
             BrowserWindow.getAllWindows().find(candidate => !activityPopover.isChild(candidate));
@@ -782,26 +870,11 @@ function start(): void {
         // A canceled window close must keep its SSH tunnel; dispose only when the quit will complete.
         app.on('will-quit', () => remote.dispose());
 
-        const { dataDir } = currentContext();
-        const updates = updatesDir(dataDir);
+        const otaOptions = desktopOtaOptions(stableRelease, devRelease, release);
+        const { updates } = otaOptions;
         let runtimeError: unknown;
         const ota = createOta({
-            updates,
-            dataDir,
-            own: { version: 0, rendererRoot: ownRendererRoot, dir: null, rendererFiles: null },
-            shellVersion: app.getVersion(),
-            // Bundle 308 introduced the per-machine SSH state exposed by the preload.
-            minBundleVersion: 308,
-            protocol: PROTOCOL_VERSION,
-            trustedPublicKeys: [stableRelease.otaPublicKey, devRelease.otaPublicKey].filter(Boolean),
-            publicKey: release.otaPublicKey,
-            feed: release.otaFeed,
-            // The Canary feed can stay behind a new shell, whose own release then has the only bundle made for it.
-            bootstrapFeed: stableRelease.repo
-                ? `https://github.com/${stableRelease.repo}/releases/download/v${app.getVersion()}`
-                : '',
-            bootstrapPublicKey: stableRelease.otaPublicKey,
-            fetch: (url, init) => net.fetch(url, init),
+            ...otaOptions,
             daemonVersion: async () => {
                 const context = currentContext();
                 const running = await findRunning(context);
@@ -1155,6 +1228,17 @@ function start(): void {
         });
         registerIpc(ipcMain, trustedOrigin, {
             computerAccess: nativeComputer,
+            cliInstaller:
+                app.isPackaged && (process.platform === 'darwin' || process.platform === 'win32')
+                    ? createCliInstaller({
+                          platform: process.platform,
+                          home: homedir(),
+                          shell: userInfo().shell ?? '',
+                          env: process.env,
+                          dataDir: context.dataDir,
+                          executable: process.execPath,
+                      })
+                    : undefined,
             localeChanged: snapshot => {
                 refreshAppMenu();
                 nativeActivity.refreshLocale();
@@ -1259,6 +1343,19 @@ function start(): void {
         });
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
+        let cliRecovery: Promise<unknown> | undefined;
+        recoverDaemonForCli = () => {
+            cliRecovery ??= (async () => {
+                if (await attachDaemon(context)) return;
+                if ((await keeper?.checkNow())?.kind === 'restarted') return;
+                const info = await ensureDaemon(context);
+                toAppWindows(IPC_CHANNELS.daemonChanged, { ...daemonAddress(info), daemonId: LOCAL_DAEMON_ID });
+            })()
+                .catch(error => console.warn('Could not start the daemon for the CLI:', error))
+                .finally(() => {
+                    cliRecovery = undefined;
+                });
+        };
 
         if (daemonError) {
             // Relaunching on the previous bundle.
