@@ -67,13 +67,10 @@
         --clowdy-button-radius: var(--radius-lg);
     }
 
-    /* Put the heading on the close button's row so top inset matches the drawer's sides and bottom. */
-    .serverDialog[data-modal-drawer] > [data-modal-data] {
-        margin-top: 0;
-    }
-
     .serverForm {
-        padding-top: var(--spacing-12);
+        --clowdy-dialog-padding: var(--spacing-20);
+
+        padding: var(--spacing-12) var(--clowdy-dialog-padding) var(--clowdy-dialog-padding);
     }
 
     .serverForm h2 {

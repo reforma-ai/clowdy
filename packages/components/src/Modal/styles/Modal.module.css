@@ -289,12 +289,6 @@
         border-radius: 0 !important;
     }
 
-    /* A heading of the content starts below the close button. A full drawer makes this room itself. */
-    .root[data-modal-drawer]:not(.overlay) > .close ~ .data {
-        margin-top: var(--spacing-16);
-        border-radius: 0 !important;
-    }
-
     /* The drawer is under the finger while it is dragged. */
     .root[data-modal-drawer][data-drawer-dragging] {
         transition: none;
