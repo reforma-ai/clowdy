@@ -8,7 +8,12 @@ import {
     permissionAllowed,
     restrictPermissions,
     routeAppLink,
+    windowOptions,
 } from './security';
+
+test('keeps the desktop window at or above the 768px desktop shell minimum', () => {
+    expect(windowOptions('/preload.cjs', 'darwin')).toMatchObject({ minWidth: 768, minHeight: 600 });
+});
 
 test.each([
     ['_blank', true, false],

@@ -2195,6 +2195,8 @@ export class UiStore {
     windowFitsHalf = true;
     /** The mobile shell supplies navigation. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
+    /** A phone (`COMPACT_SCREEN_QUERY`: under 768px, or a short touch screen). Wider touch tablets use `MobileShell` without being phones. */
+    phone = isCompactScreen();
     mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
     /** On a phone: the list of chats is on show, over whatever of the project was. */
@@ -2314,8 +2316,9 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
-    setCompact(compact: boolean): void {
+    setCompact(compact: boolean, phone = compact): void {
         this.compact = compact;
+        this.phone = compact && phone;
         if (!compact) {
             this.mobileInfoBesideChat = false;
             this.chatListOpen = false;
@@ -2330,9 +2333,10 @@ export class UiStore {
         this.chatListOpen = open;
     }
 
-    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and Ask has no place beside the chat on a phone. Whatever offers a tool asks this first. */
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on and a screen wider than a phone, and Ask has no place beside the chat in the mobile shell. Whatever offers a tool asks this first. */
     hasPanelTab(tab: SidePanelTab): boolean {
         if (this.compact && tab === 'sideChats') return false;
+        if (this.phone && tab === 'browser') return false;
 
         return tab !== 'browser' || this.browserEnabled();
     }

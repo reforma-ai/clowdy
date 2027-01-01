@@ -114,6 +114,11 @@
         @ruleset typography-text-sm;
     }
 
+    /* Match the vertical inset of a 14px leading icon, including the border. */
+    .trigger[data-size='xs']:has(> .icon, > .value > [data-leading-icon]) {
+        padding-inline-start: calc((var(--spacing-24) - var(--spacing-14)) / 2 - 1px);
+    }
+
     .trigger[data-size='sm'] {
         --clowdy-select-radius: var(--radius-md);
         height: var(--spacing-30);

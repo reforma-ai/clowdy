@@ -2230,18 +2230,25 @@ describe('the window of a phone', () => {
         return ui;
     };
 
-    it('has every tool but Ask, which has no place beside the chat', () => {
+    it('hides Browser and Ask on phones, keeps Browser on tablets, and restores both on wide screens', () => {
         const ui = phone();
         const project = ui.forProject('p');
 
-        for (const tab of ['info', 'changes', 'tasks', 'files', 'docs', 'terminal', 'browser'] as const)
+        for (const tab of ['info', 'changes', 'tasks', 'files', 'docs', 'terminal'] as const)
             expect(ui.hasPanelTab(tab)).toBe(true);
 
+        for (const tab of ['browser', 'sideChats'] as const) {
+            expect(ui.hasPanelTab(tab)).toBe(false);
+            project.openSidePanelTab(tab);
+            expect(project.sidePanelOpen).toBe(false);
+        }
+
+        ui.setCompact(true, false);
+        expect(ui.hasPanelTab('browser')).toBe(true);
         expect(ui.hasPanelTab('sideChats')).toBe(false);
-        project.openSidePanelTab('sideChats');
-        expect(project.sidePanelOpen).toBe(false);
 
         ui.setCompact(false);
+        expect(ui.hasPanelTab('browser')).toBe(true);
         expect(ui.hasPanelTab('sideChats')).toBe(true);
     });
 

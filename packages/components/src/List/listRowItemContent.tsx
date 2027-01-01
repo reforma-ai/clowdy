@@ -76,7 +76,7 @@ export function renderListRowItemContent(children: RenderPropsChildren, slotFiel
 
         return (
             <Provider values={[[SlotContext, listRowItemSlotContextValue]]}>
-                <div className={styles.itemStart}>
+                <div className={styles.itemStart} data-leading-icon={iconSlot && !startAffixSlot ? true : undefined}>
                     {startAffixSlot}
                     {iconSlot}
                     {copy}
