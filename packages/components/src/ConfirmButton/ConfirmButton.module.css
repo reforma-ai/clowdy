@@ -4,8 +4,9 @@
     .labels {
         position: relative;
         display: inline-grid;
-        justify-items: center;
+        justify-items: var(--clowdy-confirm-justify, center);
         align-items: center;
+        min-width: 0;
     }
 
     .measure,
@@ -33,6 +34,8 @@
 
     .labels[data-confirming] .idle {
         opacity: 0;
+        height: 0;
+        overflow: hidden;
     }
 
     .labels[data-confirming] .confirm {

@@ -30,7 +30,25 @@
     min-width: 0;
 }
 
+.dialog [data-dialog-actions] {
+    flex-wrap: nowrap;
+    align-items: center;
+}
+
 /* Removal stands at the start of the dialog's bottom row, away from the primary action. */
 .remove {
     margin-inline-end: auto;
+    flex-shrink: 1;
+    min-width: 0;
+    height: auto;
+    min-height: var(--clowdy-button-size);
+    white-space: normal;
+}
+
+.remove[data-variant='filling'] {
+    --clowdy-button-justify: flex-start;
+    --clowdy-confirm-justify: start;
+
+    margin-inline-start: calc(-1 * (var(--clowdy-button-padding-inline) + var(--clowdy-button-border-width)));
+    text-align: start;
 }

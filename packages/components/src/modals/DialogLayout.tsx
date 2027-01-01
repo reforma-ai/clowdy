@@ -37,7 +37,9 @@ export function DialogLayout({ title, description, children, actions, onSubmit, 
             </div>
             {children}
             <Show when={actions}>
-                <div className={styles.actions}>{actions}</div>
+                <div className={styles.actions} data-dialog-actions>
+                    {actions}
+                </div>
             </Show>
         </>
     );
