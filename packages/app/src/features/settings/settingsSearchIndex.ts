@@ -143,15 +143,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'blur glass transparency vibrancy mica material opacity solid frame chrome',
     },
     {
-        id: 'appearance.diagram-style',
-        pageId: 'appearance',
-        targetId: 'appearance.diagram-style',
-        label: m.desktop_diagram_style,
-        description: m.desktop_diagram_style_description,
-        options: () => [m.desktop_diagram_style_classic(), m.desktop_diagram_style_hand_drawn()],
-        keywords: 'mermaid chart flowchart sketch',
-    },
-    {
         id: 'appearance.space-switcher',
         pageId: 'appearance',
         targetId: 'appearance.space-switcher',
