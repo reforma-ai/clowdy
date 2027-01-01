@@ -4,11 +4,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    flex-wrap: wrap;
-}
-
-.select {
-    min-width: 176px;
+    min-width: 0;
 }
 
 /* Match the 4px top/bottom inset around the 20px badge inside the 30px bordered trigger. */

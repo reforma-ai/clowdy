@@ -191,7 +191,17 @@
             }
 
             & > .control > :has(select, textarea, input:not([type='checkbox'], [type='file'], [type='hidden'])),
-            & > .control > :is(textarea, [role='radiogroup']) {
+            & > .control > :is(textarea, [role='radiogroup']),
+            &
+                > .control
+                > :not([data-size])
+                > :is(
+                    [data-size]:has(select, textarea, input:not([type='checkbox'], [type='file'], [type='hidden'])),
+                    select,
+                    textarea,
+                    [role='radiogroup'],
+                    input:not([type='checkbox'], [type='file'], [type='hidden'])
+                ) {
                 flex: 1;
                 min-width: 0;
             }

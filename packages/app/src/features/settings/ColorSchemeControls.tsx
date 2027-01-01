@@ -174,7 +174,6 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                             aria-label={title}
                             size="sm"
                             variant="bordered"
-                            className={styles.select}
                             triggerClassName={styles.selectTrigger}
                             selectedKey={activeId}
                             onSelectionChange={(key: unknown) => {
