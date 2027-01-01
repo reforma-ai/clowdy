@@ -102,6 +102,8 @@ function stable({
         release('server-43'),
         release('server-dev-25'),
         release('mobile', true),
+        release('mobile-ota', true),
+        release('mobile-ota-dev', true),
     ]);
     vi.mocked(github.downloadAsset).mockImplementation(async (tag, name) => {
         if (name.startsWith('server-manifest-')) return serverManifest(name);
@@ -139,6 +141,19 @@ describe('published release retention', () => {
             releases: ['v0.1.8', 'server-39'],
             assets: [{ tag: 'ota', name: 'bundle-38.tar.gz' }],
         });
+    });
+
+    test('leaves mobile shell and OTA feeds to their own publishers', async () => {
+        stable();
+
+        await retainReleases('stable', publicKey, true);
+
+        for (const tag of ['mobile', 'mobile-ota', 'mobile-ota-dev']) {
+            expect(github.releaseAssetDetails).not.toHaveBeenCalledWith(tag);
+            expect(github.downloadAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+            expect(github.deleteRelease).not.toHaveBeenCalledWith(tag);
+            expect(github.deleteAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+        }
     });
 
     test('keeps old releases with unrelated attachments', async () => {
@@ -184,6 +199,9 @@ describe('published release retention', () => {
             release('server-dev-71'),
             release('server-dev-72'),
             release('server-dev-73'),
+            release('mobile', true),
+            release('mobile-ota', true),
+            release('mobile-ota-dev', true),
         ]);
         vi.mocked(github.downloadAsset).mockImplementation(async (tag, name) =>
             name.startsWith('server-manifest-') ? serverManifest(name) : announcement(tag === 'ota-dev' ? 47 : 72)
@@ -199,6 +217,10 @@ describe('published release retention', () => {
             releases: ['server-dev-71', 'server-dev-69'],
             assets: [{ tag: 'ota-dev', name: 'bundle-44.tar.gz' }],
         });
+        for (const tag of ['mobile', 'mobile-ota', 'mobile-ota-dev']) {
+            expect(github.releaseAssetDetails).not.toHaveBeenCalledWith(tag);
+            expect(github.downloadAsset).not.toHaveBeenCalledWith(tag, expect.anything());
+        }
     });
 
     test('cleans Linux Nightly even when Desktop Nightly has never published', async () => {

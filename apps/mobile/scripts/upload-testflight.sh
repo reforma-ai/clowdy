@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-channel="${CLOWDY_MOBILE_CHANNEL:-stable}"
-case "$channel" in
-    stable)
-        bundle_id=app.clowdy.mobile
-        display_name=Clowdy
-        url_scheme=clowdy
-        release_environment=mobile-release
-        ;;
-    nightly)
-        bundle_id=app.clowdy.mobile.nightly
-        display_name='Clowdy Nightly'
-        url_scheme=clowdy-nightly
-        release_environment=mobile-nightly-release
-        ;;
-    *)
-        echo '::error::CLOWDY_MOBILE_CHANNEL must be stable or nightly'
-        exit 1
-        ;;
-esac
+bundle_id=app.clowdy.mobile
+display_name=Clowdy
+url_scheme=clowdy
+release_environment=mobile-release
+
+# Encode PEM public keys onto one line before passing them to PlistBuddy.
+app_plist=apps/mobile/ios/App/App/Info.plist
+set_plist_string() {
+    local key="$1" value="$2"
+    /usr/libexec/PlistBuddy -c "Delete :$key" "$app_plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :$key string \"$value\"" "$app_plist"
+}
+if [[ -n "${CLOWDY_BUNDLED_WEB_VERSION:-}" ]]; then
+    plutil -replace ClowdyBundledWebVersion -integer "$CLOWDY_BUNDLED_WEB_VERSION" "$app_plist"
+fi
+if [[ -n "${CLOWDY_SHELL_VERSION:-}" ]]; then set_plist_string ClowdyShellVersion "$CLOWDY_SHELL_VERSION"; fi
+if [[ -n "${CLOWDY_OTA_PUBLIC_KEY:-}" ]]; then set_plist_string ClowdyOtaPublicKey "$(printf '%s' "$CLOWDY_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"; fi
+if [[ -n "${CLOWDY_DEV_OTA_PUBLIC_KEY:-}" ]]; then set_plist_string ClowdyDevOtaPublicKey "$(printf '%s' "$CLOWDY_DEV_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"; fi
 
 : "${VERSION:?Set the mobile release version}"
 
@@ -33,39 +32,8 @@ build_archive() {
         "$@" archive
 }
 
-if [[ "${1:-}" == --archive-only ]]; then
-    if [[ "$channel" != nightly || "$#" != 2 || -z "${2:-}" ]]; then
-        echo '::error::Set CLOWDY_MOBILE_CHANNEL=nightly and pass --archive-only <archive-path>'
-        exit 1
-    fi
-    build_archive "$2" CODE_SIGNING_ALLOWED=NO
-    exit 0
-fi
-
-if [[ "$channel" == nightly ]]; then
-    if [[ "$#" != 1 || ! -d "${1:-}" ]]; then
-        echo '::error::Nightly TestFlight export requires a prebuilt .xcarchive directory'
-        exit 1
-    fi
-    archive="$1"
-    archive_plist="$archive/Info.plist"
-    app_plist="$archive/Products/Applications/App.app/Info.plist"
-    # A failed-job rerun may export an archive produced by an earlier attempt of the same workflow run.
-    app_build="$(plutil -extract CFBundleVersion raw "$app_plist")"
-    if [[ "$(plutil -extract ApplicationProperties.ApplicationPath raw "$archive_plist")" != Applications/App.app ||
-        "$(plutil -extract ApplicationProperties.CFBundleIdentifier raw "$archive_plist")" != "$bundle_id" ||
-        "$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw "$archive_plist")" != "$VERSION" ||
-        "$(plutil -extract ApplicationProperties.CFBundleVersion raw "$archive_plist")" != "$app_build" ||
-        "$(plutil -extract CFBundleIdentifier raw "$app_plist")" != "$bundle_id" ||
-        "$(plutil -extract CFBundleShortVersionString raw "$app_plist")" != "$VERSION" ||
-        "$(plutil -extract CFBundleDisplayName raw "$app_plist")" != "$display_name" ||
-        "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app_plist")" != "$url_scheme" ||
-        "${app_build%%.*}" != "$GITHUB_RUN_NUMBER" || ! "$app_build" =~ ^[1-9][0-9]*\.[1-9][0-9]*$ ]]; then
-        echo '::error::The iOS archive must match the Nightly app, version and workflow run'
-        exit 1
-    fi
-elif [[ "$#" != 0 ]]; then
-    echo '::error::Stable TestFlight archives are built during upload without an archive argument'
+if [[ "$#" != 0 ]]; then
+    echo '::error::TestFlight archives are built during upload without an archive argument'
     exit 1
 fi
 
@@ -124,18 +92,9 @@ mkdir -p "$profiles_dir"
 profile_path="$profiles_dir/$profile_uuid.mobileprovision"
 cp "$profile" "$profile_path"
 
-if [[ "$channel" == stable ]]; then
-    archive="$signing_dir/Clowdy.xcarchive"
-    build_archive "$archive" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CLOWDY_IOS_SIGNING_STYLE=Manual \
-        CLOWDY_IOS_SIGNING_IDENTITY='Apple Distribution' CLOWDY_IOS_PROVISIONING_PROFILE="$profile_uuid"
-else
-    # Unsigned Nightly archives skip ProcessProductPackaging, so stamp the push entitlement before exportArchive re-signs.
-    nightly_entitlements="$signing_dir/nightly.entitlements"
-    cp apps/mobile/ios/App/App/App.entitlements "$nightly_entitlements"
-    plutil -replace aps-environment -string "$profile_aps" "$nightly_entitlements"
-    codesign --force --sign 'Apple Distribution' --keychain "$keychain" \
-        --entitlements "$nightly_entitlements" "$archive/Products/Applications/App.app"
-fi
+archive="$signing_dir/Clowdy.xcarchive"
+build_archive "$archive" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CLOWDY_IOS_SIGNING_STYLE=Manual \
+    CLOWDY_IOS_SIGNING_IDENTITY='Apple Distribution' CLOWDY_IOS_PROVISIONING_PROFILE="$profile_uuid"
 
 export_options="$signing_dir/ExportOptions.plist"
 plutil -create xml1 "$export_options"

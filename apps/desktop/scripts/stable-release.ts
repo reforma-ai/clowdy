@@ -5,11 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { isVersionAheadOf } from '@clowdy/lib/semver';
 
-import { mobileReleaseInputs } from '../../../scripts/mobile-release-inputs';
+import {
+    mobileShellDependencyInputs,
+    mobileShellReleaseInputs,
+    mobileWebReleaseInputs,
+} from '../../../scripts/mobile-release-inputs';
+import { parseMobileManifest } from '../../mobile/scripts/mobile-ota-manifest';
+import { mobileWebChangedSince } from '../../mobile/scripts/publish-mobile-ota';
 import {
     androidManifest,
     mobileReleaseTags,
-    publishedBuildCode,
+    publishedMobileBuild,
     testFlightManifest,
 } from '../../mobile/scripts/release-channel';
 import { parseManifest } from '../src/main/bundleManifest';
@@ -21,11 +27,14 @@ const run = promisify(execFile);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const requests = '.clowdy/releases';
 const desktopPackage = 'apps/desktop/package.json';
+const mobilePackage = 'apps/mobile/package.json';
 const lockfile = 'bun.lock';
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^\d+\.\d+\.\d+$/;
 const desktopLockEntry =
     /^( {4}"apps\/desktop": \{\n {6}"name": "@clowdy\/desktop",\n {6}"version": ")(\d+\.\d+\.\d+)(")/m;
+const mobileLockEntry =
+    /^( {4}"apps\/mobile": \{\n {6}"name": "@clowdy\/mobile",\n {6}"version": ")(\d+\.\d+\.\d+)(")/m;
 
 export const CLOUD_DEPLOYED_TAG = 'cloud-deployed';
 export const cloudReleaseInputs = [
@@ -43,6 +52,7 @@ interface ReleaseRequest {
     source: string;
     desktop: DesktopRelease;
     cloud?: boolean;
+    mobileWeb?: boolean;
     android: boolean;
     ios: boolean;
     notes: string;
@@ -86,7 +96,7 @@ export function desktopRelease(
     return { kind: desktopChanged ? 'ota' : 'none' };
 }
 
-function readRequest(text: string): ReleaseRequest {
+export function readRequest(text: string): ReleaseRequest {
     const request: ReleaseRequest = JSON.parse(text);
     validateSha(request.source, 'release source');
     const cloud = request.cloud ?? request.desktop.kind !== 'none';
@@ -94,24 +104,22 @@ function readRequest(text: string): ReleaseRequest {
         !['none', 'ota', 'shell'].includes(request.desktop.kind) ||
         (request.desktop.kind === 'shell' && !versionPattern.test(request.desktop.version)) ||
         (request.cloud !== undefined && typeof request.cloud !== 'boolean') ||
+        (request.mobileWeb !== undefined && typeof request.mobileWeb !== 'boolean') ||
         typeof request.android !== 'boolean' ||
         typeof request.ios !== 'boolean' ||
         typeof request.notes !== 'string' ||
-        (request.desktop.kind === 'none' && !cloud && !request.android && !request.ios)
+        (request.desktop.kind === 'none' && !cloud && !request.mobileWeb && !request.android && !request.ios)
     ) {
         throw new Error('Invalid Stable release changeset');
     }
-    return request;
+    return { ...request, mobileWeb: request.mobileWeb ?? false };
 }
 
 export function lockfileChangedBeyondDesktopVersion(from: string | undefined, to: string): boolean {
     if (from === undefined) return true;
-    const normalize = (contents: string) => contents.replace(desktopLockEntry, '$10.0.0$3');
+    const normalize = (contents: string) =>
+        contents.replace(desktopLockEntry, '$10.0.0$3').replace(mobileLockEntry, '$10.0.0$3');
     return normalize(from) !== normalize(to);
-}
-
-async function changed(from: string | undefined, to: string, inputs: string[]): Promise<boolean> {
-    return from === undefined || (await git('diff', '--name-only', from, to, '--', ...inputs)) !== '';
 }
 
 async function changedBeyondDesktopLockVersion(
@@ -175,25 +183,76 @@ async function desktopBaseline(shell: string | null): Promise<string | undefined
     return shell === null ? undefined : git('rev-parse', `${shellTag(shell)}^{commit}`);
 }
 
-async function mobileSelection(
-    history: string[],
+export async function mobileSelection(
     source: string,
     platform: 'android' | 'ios',
-    enabled: boolean
-): Promise<{ publish: boolean; explanation: string; baseline?: string }> {
+    enabled: boolean,
+    cwd = root
+): Promise<{ publish: boolean; explanation: string; baseline?: string; version?: string }> {
     if (!enabled) return { publish: false, explanation: 'Publication disabled' };
+    const runGit = (...args: string[]) =>
+        run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 }).then(res => res.stdout.trimEnd());
+    const raw = await downloadAsset(
+        mobileReleaseTags.stable,
+        platform === 'android' ? androidManifest : testFlightManifest
+    );
+    const receipt = publishedMobileBuild(raw);
+    const sourcePackage = await runGit('show', `${source}:${mobilePackage}`);
+    const sourceVersion: string = JSON.parse(sourcePackage).version;
+    if (!versionPattern.test(sourceVersion)) throw new Error(`Invalid mobile shell version ${sourceVersion}`);
+    const metadata = raw === undefined ? undefined : (JSON.parse(raw) as { shellVersion?: string; version?: string });
+    const baseline = receipt.revision;
+    if (!baseline) {
+        const previousVersion = metadata?.shellVersion ?? metadata?.version;
+        if (previousVersion && versionPattern.test(previousVersion) && isVersionAheadOf(previousVersion, sourceVersion))
+            throw new Error(`The tested revision predates ${platform} shell ${previousVersion}`);
+        const [major, minor, patch] = sourceVersion.split('.').map(Number);
+        const version = previousVersion === sourceVersion ? `${major}.${minor}.${patch + 1}` : sourceVersion;
+        return { publish: true, explanation: `Build and publish shell ${version}`, version };
+    }
+    await runGit('merge-base', '--is-ancestor', baseline, source).catch(() => {
+        throw new Error(`${platform} already published a newer or unrelated source revision`);
+    });
+    const previousPackage = await runGit('show', `${baseline}:${mobilePackage}`);
+    const publishedVersion = metadata?.shellVersion ?? metadata?.version ?? JSON.parse(previousPackage).version;
+    if (!versionPattern.test(publishedVersion)) throw new Error(`Invalid published ${platform} shell version`);
+    if (isVersionAheadOf(publishedVersion, sourceVersion))
+        throw new Error(`The tested revision predates ${platform} shell ${publishedVersion}`);
+    const pathsChanged = await runGit(
+        'diff',
+        '--name-only',
+        baseline,
+        source,
+        '--',
+        ...mobileShellReleaseInputs(platform).filter(file => file !== mobilePackage && file !== lockfile)
+    );
+    const [previousLock, sourceLock] = await Promise.all([
+        runGit('show', `${baseline}:${lockfile}`),
+        runGit('show', `${source}:${lockfile}`),
+    ]);
+    const dependenciesChanged =
+        mobileShellDependencyInputs(previousPackage, previousLock) !==
+        mobileShellDependencyInputs(sourcePackage, sourceLock);
+    const publish = !!pathsChanged || dependenciesChanged || isVersionAheadOf(sourceVersion, publishedVersion);
+    const [major, minor, patch] = sourceVersion.split('.').map(Number);
+    const version = publish && sourceVersion === publishedVersion ? `${major}.${minor}.${patch + 1}` : sourceVersion;
+    return {
+        publish,
+        explanation: publish ? `Build and publish shell ${version}` : 'Inputs unchanged',
+        baseline,
+        version,
+    };
+}
 
-    const asset = platform === 'android' ? androidManifest : testFlightManifest;
-    const published = publishedBuildCode(await downloadAsset(mobileReleaseTags.stable, asset));
-    if (published > history.length) throw new Error(`${platform} has a published build newer than the main history`);
-
-    const buildCode = history.indexOf(source) + 1;
-    const baseline = history[published - 1];
-    if (buildCode === published) return { publish: false, explanation: 'Already published', baseline };
-    if (buildCode < published) throw new Error(`${platform} already published a newer source revision`);
-
-    const publish = await changedBeyondDesktopLockVersion(baseline, source, mobileReleaseInputs(platform));
-    return { publish, explanation: publish ? 'Build and publish' : 'Inputs unchanged', baseline };
+export async function mobileWebSelection(
+    source: string,
+    cwd = root
+): Promise<{ publish: boolean; explanation: string }> {
+    const raw = await downloadAsset('mobile-ota', 'manifest.json');
+    const manifest = raw === undefined ? undefined : parseMobileManifest(JSON.parse(raw).body);
+    if (manifest && manifest.channel !== 'stable') throw new Error('Wrong channel in mobile-ota');
+    const publish = manifest === undefined || (await mobileWebChangedSince(manifest.version, source, cwd));
+    return { publish, explanation: publish ? 'Publish Stable web bundle' : 'Inputs unchanged' };
 }
 
 async function assertAncestor(source: string, target: string): Promise<void> {
@@ -209,10 +268,9 @@ function updateVersion(contents: string, version: string): string {
     return `${JSON.stringify({ ...json, version }, null, 4)}\n`;
 }
 
-function updateLockVersion(contents: string, from: string, to: string): string {
-    if (desktopLockEntry.exec(contents)?.[2] !== from)
-        throw new Error('Desktop package version does not match bun.lock');
-    return contents.replace(desktopLockEntry, (_, prefix, _version, suffix) => `${prefix}${to}${suffix}`);
+function updateLockVersion(contents: string, from: string, to: string, entry = desktopLockEntry): string {
+    if (entry.exec(contents)?.[2] !== from) throw new Error('Package version does not match bun.lock');
+    return contents.replace(entry, (_, prefix, _version, suffix) => `${prefix}${to}${suffix}`);
 }
 
 async function prepare(): Promise<void> {
@@ -237,11 +295,13 @@ async function prepare(): Promise<void> {
     }
 
     const publishedShell = newestShell(await listReleases());
-    const [desktopBase, android, ios, packageContents] = await Promise.all([
+    const [desktopBase, android, ios, mobileWeb, packageContents, mobileContents] = await Promise.all([
         desktopBaseline(publishedShell),
-        mobileSelection(history, source, 'android', process.env.ANDROID_ENABLED === 'true'),
-        mobileSelection(history, source, 'ios', process.env.IOS_ENABLED === 'true'),
+        mobileSelection(source, 'android', process.env.ANDROID_ENABLED === 'true'),
+        mobileSelection(source, 'ios', process.env.IOS_ENABLED === 'true'),
+        mobileWebSelection(source),
         git('show', `${source}:${desktopPackage}`),
+        git('show', `${source}:${mobilePackage}`),
     ]);
     // A prior approved release may have created its build commit beside main's first-parent history.
     if (desktopBase) {
@@ -270,11 +330,33 @@ async function prepare(): Promise<void> {
     const shellChanged = publishedShell !== null && (await shellChangedSince(shellTag(publishedShell), root, source));
     if (shellChanged === undefined) throw new Error('The tag for the published shell is unavailable');
     const [desktopChanged, cloud] = await Promise.all([
-        changed(desktopBase, source, desktopReleaseInputs),
+        changedBeyondDesktopLockVersion(desktopBase, source, desktopReleaseInputs),
         cloudSelection(desktopBase, source),
     ]);
     const desktop = desktopRelease(publishedShell, sourceVersion, shellChanged, desktopChanged);
-    const hasChanges = desktop.kind !== 'none' || cloud.publish || android.publish || ios.publish;
+    const mobileVersion: string = JSON.parse(mobileContents).version;
+    const nextMobileVersion = [android, ios]
+        .filter(target => target.publish)
+        .reduce(
+            (version, target) =>
+                target.version && isVersionAheadOf(target.version, version) ? target.version : version,
+            mobileVersion
+        );
+    // One shell version is shared by both platforms and becomes the OTA minimum.
+    // Publish every enabled platform when advancing it so the new feed works on both.
+    if (nextMobileVersion !== mobileVersion) {
+        for (const [selection, enabled] of [
+            [android, process.env.ANDROID_ENABLED === 'true'],
+            [ios, process.env.IOS_ENABLED === 'true'],
+        ] as const) {
+            if (enabled) {
+                selection.publish = true;
+                selection.version = nextMobileVersion;
+                selection.explanation = `Build and publish shell ${nextMobileVersion}`;
+            }
+        }
+    }
+    const hasChanges = desktop.kind !== 'none' || cloud.publish || mobileWeb.publish || android.publish || ios.publish;
     const desktopSummary =
         desktop.kind === 'shell'
             ? `New macOS and Windows installers (${desktop.version}), Stable OTA, and Linux packages`
@@ -285,7 +367,8 @@ async function prepare(): Promise<void> {
         `Promote \`${source}\` from main to Stable.\n\n` +
         `| Target | Publication |\n| --- | --- |\n| Desktop and Linux | ${desktopSummary} |\n` +
         `| Cloud | ${cloud.explanation} |\n` +
-        `| Android | ${android.explanation} |\n| iOS | ${ios.explanation} |\n`;
+        `| Mobile Web OTA | ${mobileWeb.explanation} |\n` +
+        `| Android shell | ${android.explanation} |\n| iOS shell | ${ios.explanation} |\n`;
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
     await output({ changes: hasChanges, already_approved: false, request: filename });
     if (!hasChanges) return;
@@ -293,8 +376,9 @@ async function prepare(): Promise<void> {
     const targets = [
         { publish: desktop.kind !== 'none', base: desktopBase, inputs: desktopReleaseInputs },
         { publish: cloud.publish, base: cloud.baseline, inputs: cloudReleaseInputs },
-        { publish: android.publish, base: android.baseline, inputs: mobileReleaseInputs('android') },
-        { publish: ios.publish, base: ios.baseline, inputs: mobileReleaseInputs('ios') },
+        { publish: mobileWeb.publish, base: undefined, inputs: mobileWebReleaseInputs },
+        { publish: android.publish, base: android.baseline, inputs: mobileShellReleaseInputs('android') },
+        { publish: ios.publish, base: ios.baseline, inputs: mobileShellReleaseInputs('ios') },
     ];
     const logs = await Promise.all(
         targets
@@ -317,6 +401,7 @@ async function prepare(): Promise<void> {
         source,
         desktop,
         cloud: cloud.publish,
+        mobileWeb: mobileWeb.publish,
         android: android.publish,
         ios: ios.publish,
         notes,
@@ -325,11 +410,16 @@ async function prepare(): Promise<void> {
     await git('checkout', '--detach', source);
     await mkdir(path.join(root, requests), { recursive: true });
     await writeFile(path.join(root, filename), `${JSON.stringify(request, null, 4)}\n`);
+    let lock = await git('show', `${source}:${lockfile}`);
     if (desktop.kind === 'shell' && desktop.version !== sourceVersion) {
         await writeFile(path.join(root, desktopPackage), updateVersion(packageContents, desktop.version));
-        const lock = await git('show', `${source}:${lockfile}`);
-        await writeFile(path.join(root, lockfile), `${updateLockVersion(lock, sourceVersion, desktop.version)}\n`);
+        lock = updateLockVersion(lock, sourceVersion, desktop.version);
     }
+    if (nextMobileVersion !== mobileVersion) {
+        await writeFile(path.join(root, mobilePackage), updateVersion(mobileContents, nextMobileVersion));
+        lock = updateLockVersion(lock, mobileVersion, nextMobileVersion, mobileLockEntry);
+    }
+    await writeFile(path.join(root, lockfile), `${lock}\n`);
 
     if (!process.env.RELEASE_PR_BODY) throw new Error('RELEASE_PR_BODY is required');
     await writeFile(
@@ -369,29 +459,47 @@ async function approved(): Promise<void> {
     if (!mainHistory.includes(request.source))
         throw new Error('The approved source is outside the first-parent history of main');
     const files = (await git('diff', '--no-renames', '--name-only', request.source, commit)).split('\n');
+    const mobileShell = request.android || request.ios;
     const valid = files.every(
         file =>
-            file === filename || (request.desktop.kind === 'shell' && (file === desktopPackage || file === lockfile))
+            file === filename ||
+            (request.desktop.kind === 'shell' && file === desktopPackage) ||
+            (mobileShell && file === mobilePackage) ||
+            ((request.desktop.kind === 'shell' || mobileShell) && file === lockfile)
     );
-    if (!valid) throw new Error('The approved commit changes more than release metadata and the desktop version');
-    if (request.desktop.kind === 'shell') {
-        const sourcePackage = JSON.parse(await git('show', `${request.source}:${desktopPackage}`));
-        const buildPackage = JSON.parse(await git('show', `${commit}:${desktopPackage}`));
+    if (!valid) throw new Error('The approved commit changes more than release metadata and shell versions');
+    let expectedLock = await git('show', `${request.source}:${lockfile}`);
+    for (const [packageFile, enabled] of [
+        [desktopPackage, request.desktop.kind === 'shell'],
+        [mobilePackage, mobileShell],
+    ] as const) {
+        if (!enabled) continue;
+        const sourcePackage = JSON.parse(await git('show', `${request.source}:${packageFile}`));
+        const buildPackage = JSON.parse(await git('show', `${commit}:${packageFile}`));
+        const version =
+            packageFile === desktopPackage && request.desktop.kind === 'shell'
+                ? request.desktop.version
+                : buildPackage.version;
+        const [major, minor, patch] = String(sourcePackage.version).split('.').map(Number);
         if (
-            buildPackage.version !== request.desktop.version ||
-            JSON.stringify({ ...sourcePackage, version: request.desktop.version }) !== JSON.stringify(buildPackage)
-        ) {
-            throw new Error('The approved shell can change only the desktop package version');
-        }
-        const expectedLock = updateLockVersion(
-            await git('show', `${request.source}:${lockfile}`),
-            sourcePackage.version,
-            request.desktop.version
-        );
-        if ((await git('show', `${commit}:${lockfile}`)) !== expectedLock) {
-            throw new Error('The approved shell can change only the desktop version in bun.lock');
-        }
+            !versionPattern.test(version) ||
+            (packageFile === mobilePackage &&
+                version !== sourcePackage.version &&
+                version !== `${major}.${minor}.${patch + 1}`) ||
+            buildPackage.version !== version ||
+            JSON.stringify({ ...sourcePackage, version }) !== JSON.stringify(buildPackage)
+        )
+            throw new Error('The approved shell can change only the package version');
+        if (version !== sourcePackage.version)
+            expectedLock = updateLockVersion(
+                expectedLock,
+                sourcePackage.version,
+                version,
+                packageFile === desktopPackage ? desktopLockEntry : mobileLockEntry
+            );
     }
+    if ((await git('show', `${commit}:${lockfile}`)) !== expectedLock)
+        throw new Error('The approved shell can change only shell versions in bun.lock');
 
     const cloud = request.cloud ?? request.desktop.kind !== 'none';
     console.log(
@@ -400,6 +508,8 @@ async function approved(): Promise<void> {
     await output({
         approved: true,
         source: request.source,
+        mobile_source: mobileShell && files.includes(mobilePackage) ? commit : request.source,
+        mobile_web: request.mobileWeb ?? false,
         desktop_source: request.desktop.kind === 'shell' ? commit : request.source,
         desktop: request.desktop.kind,
         cloud,

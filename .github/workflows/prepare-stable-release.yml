@@ -100,7 +100,7 @@ jobs:
                   gh auth setup-git
                   git config user.name 'github-actions[bot]'
                   git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-                  git add -- "$REQUEST" apps/desktop/package.json bun.lock
+                  git add -- "$REQUEST" apps/desktop/package.json apps/mobile/package.json bun.lock
                   prepared="$(git write-tree)"
                   push_branch=true
                   if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then

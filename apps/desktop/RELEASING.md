@@ -56,7 +56,7 @@ You can still run **Actions → Prepare Stable release → Run workflow** on `ma
 
 For the preparation workflow to open a PR, allow GitHub Actions to create PRs in the repository's Actions settings. Alternatively supply a repository secret named `CLOWDY_RELEASE_PR_TOKEN` with access to create a branch and open a PR. Existing release environments continue to supply artifact signing credentials.
 
-The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR also lists any Android or iOS releases. Use **Re-run failed jobs** on **Release Stable** to retry the same approval while the three-day build artifacts are available. GitHub reuses successful jobs. For a source or test fix, prepare a new Stable release from the fixed revision.
+The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR lists Mobile Web OTA independently from Android shell and iOS shell releases. Mobile web changes publish to `mobile-ota`, while native input changes select shell builds separately. The planner compares native inputs with each published platform receipt and includes a patch bump in `apps/mobile/package.json` when required. A shared mobile shell version bump rebuilds every enabled platform so both meet the new OTA minimum. See [Mobile releases](../mobile/RELEASING.md). Use **Re-run failed jobs** on **Release Stable** to retry the same approval while the three-day build artifacts are available. GitHub reuses successful jobs. For a source or test fix, prepare a new Stable release from the fixed revision.
 
 The shell run starts unsigned bootstrap preparation alongside native packaging and tests. The publication job uses all three artifacts and runs after both platform tests pass. It signs and verifies the bootstrap before making the installers public. Keep each `v<version>` release's `manifest.json` and bundle archive so that shell has its own fallback. A separate job then publishes the same signed bundle to Stable OTA. If the OTA publication fails, retry that job from the same approval.
 
@@ -155,7 +155,7 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 
 A successful Stable desktop release cleans older shell releases and Stable
 OTA assets. A successful Nightly publication cleans older Nightly desktop and
-Linux assets. Android prunes its APKs separately after advancing discovery.
+Linux assets. Mobile publishers handle their own retention. Android prunes its APKs after advancing discovery, and `mobile-ota` and `mobile-ota-dev` each keep the current and one previous ZIP. Desktop retention never changes these mobile feeds.
 The policy keeps the announced version, the previous available version and any
 Linux mirrors required by retained Stable OTA archives. It preserves the Git
 tags, the moving release feeds and assets still being published. Saved links or
@@ -168,7 +168,7 @@ The app shows this channel as **Nightly**. Its ID, workflow and assets keep the 
 **Release Nightly desktop and Linux** runs on each push to `main` and by manual dispatch on
 `main`. Both releases use the triggering revision, and unchanged release inputs
 can reuse the last published build. Desktop Nightly uses the compatible published shell and
-Linux Nightly publishes independently. Cloud (`cloud.clowdy.app`) deploys on approved Stable releases.
+Linux Nightly publishes independently. **Release Nightly mobile** separately publishes changed web bundles to `mobile-ota-dev`, without building native mobile shells. It reuses the Dev OTA keys in `desktop-release`. Stable mobile web bundles use `mobile-ota` and the Stable keys. Both channels run inside the unified `app.clowdy.mobile` shell. Cloud (`cloud.clowdy.app`) deploys on approved Stable releases.
 
 Configure the `desktop-release` environment to allow the default branch for the
 push and manual jobs. Set variable
