@@ -13,8 +13,8 @@ import { useEffect, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
-import { CiRunDetails, causeOf, ciRunSummary, JobBars } from '../ciRuns/CiRunDetails';
-import { checkBars, checksSummary, fixRequest, hasChecks, orderedJobs } from '../ciRuns/ciRun';
+import { CiBars, CiRunDetails, ciRunSummary, hasWorkflowSegments, progressParts } from '../ciRuns/CiRunDetails';
+import { checkBars, checksSummary, fixRequest, hasChecks } from '../ciRuns/ciRun';
 import { cardViewOf, rememberCardView } from '../ciRuns/ciRunMemory';
 import { pullRequestCiOf } from '../ciRuns/pullRequestCi';
 import { rerunCi } from '../ciRuns/rerunCi';
@@ -201,16 +201,30 @@ const PullRequestChecksFooter = observer(function PullRequestChecksFooter({
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
     const transport = usePlaceTransport();
     const hasPrChecks = hasChecks(pr.checks);
-    const activeRun = pr.ciRun ?? (expanded ? pullRequestCiOf(transport).runOf(pr.url) : undefined);
+    const summaryBars = hasPrChecks ? checkBars(pr.checks!) : [];
+    const readRun = pullRequestCiOf(transport).runOf(pr.url, !expanded);
+    // A Git refresh can bring newer checks even without a CI event. Use the cached grouping while their counts agree.
+    const cachedGroupsMatch =
+        readRun &&
+        hasWorkflowSegments(readRun) &&
+        (!hasPrChecks ||
+            readRun.jobs
+                .map(job => job.state)
+                .sort()
+                .join() ===
+                summaryBars
+                    .map(bar => bar.state)
+                    .sort()
+                    .join());
+    const activeRun = pr.ciRun ?? (expanded || cachedGroupsMatch ? readRun : undefined);
+    const parts = activeRun ? progressParts(activeRun) : [];
     const bars = activeRun
-        ? activeRun.jobs.length > 0
-            ? orderedJobs(activeRun.jobs)
+        ? parts.length > 0
+            ? parts
             : !activeRun.afterMerge && hasPrChecks
-              ? checkBars(pr.checks!)
+              ? summaryBars
               : [{ id: activeRun.state, state: activeRun.state }]
-        : hasPrChecks
-          ? checkBars(pr.checks!)
-          : [];
+        : summaryBars;
     const summaryText = activeRun ? ciRunSummary(activeRun) : hasPrChecks ? checksSummary(pr.checks!) : '';
     const summaryColor = ciSummaryColor(activeRun, pr.checks);
     const footerLabel = summaryText
@@ -225,7 +239,7 @@ const PullRequestChecksFooter = observer(function PullRequestChecksFooter({
             aria-label={footerLabel}
             aria-expanded={expanded}
         >
-            <JobBars jobs={bars} className={styles.bars} />
+            <CiBars parts={bars} className={styles.bars} />
             {summaryText && (
                 <Text variant="xs" color={summaryColor} className={styles.checksSummary}>
                     {summaryText}
@@ -282,26 +296,17 @@ const InlinePullRequestCi = observer(function InlinePullRequestCi({
         );
     }
 
-    const cause = causeOf(run);
-
     return (
-        <>
-            {cause && (
-                <Text variant="xs" color="secondary" className={styles.cause}>
-                    {cause}
-                </Text>
-            )}
-            <CiRunDetails
-                run={run}
-                showBars={false}
-                openJobs={openJobs}
-                onOpenJobsChange={jobs => {
-                    rememberCardView(url, { ...cardViewOf(url), jobs });
-                    setOpenJobs(jobs);
-                }}
-                onFix={run.state === 'failed' && hasComposer ? fix : undefined}
-                onRerun={run.canRerun ? rerun : undefined}
-            />
-        </>
+        <CiRunDetails
+            run={run}
+            showBars={false}
+            openJobs={openJobs}
+            onOpenJobsChange={jobs => {
+                rememberCardView(url, { ...cardViewOf(url), jobs });
+                setOpenJobs(jobs);
+            }}
+            onFix={run.state === 'failed' && hasComposer ? fix : undefined}
+            onRerun={run.canRerun ? rerun : undefined}
+        />
     );
 });

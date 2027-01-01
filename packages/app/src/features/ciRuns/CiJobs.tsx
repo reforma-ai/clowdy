@@ -9,6 +9,7 @@ import { cn } from '@clowdy/lib';
 import { Fragment } from 'react';
 
 import { formatDuration } from '../../shared';
+import { titleWhenCut } from '../../shared/titleWhenCut';
 import { useNow } from '../../shared/useNow';
 import { openEffects } from '../openWith';
 import { LinkIcon } from '../tasks/LinkIcon';
@@ -80,7 +81,7 @@ export function Duration({ of: item }: { of: CiStep }) {
 function JobName({ job }: { job: CiJob }) {
     return (
         <>
-            <span className={styles.jobName} title={job.name}>
+            <span className={styles.jobName} onPointerEnter={titleWhenCut(job.name)}>
                 {job.name}
             </span>
             {(job.state === 'skipped' || job.state === 'cancelled') && (
@@ -94,8 +95,14 @@ function JobName({ job }: { job: CiJob }) {
 
 function JobNote({ job, note }: { job: CiJob; note: string }) {
     return (
-        <Text variant="xs" color="secondary" truncate className={styles.note} title={note}>
-            {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
+        <Text variant="xs" color="secondary" truncate className={styles.note} onPointerEnter={titleWhenCut(note)}>
+            {job.state === 'running' ? (
+                <Shimmer className={styles.note} duration={1}>
+                    {note}
+                </Shimmer>
+            ) : (
+                note
+            )}
         </Text>
     );
 }

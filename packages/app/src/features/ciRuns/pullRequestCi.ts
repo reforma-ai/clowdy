@@ -12,7 +12,7 @@ const MAX_KEPT = 100;
  */
 export class PullRequestCiStore {
     readonly #live = observable.map<string, { checks: GitChecks; seq: number }>(undefined, { deep: false });
-    readonly #runs = observable.map<string, CiRun>(undefined, { deep: false });
+    readonly #runs = observable.map<string, { run: CiRun; revision: number }>(undefined, { deep: false });
     #seq = 0;
 
     /** Takes a place in the sequence. A read takes one when it begins. */
@@ -36,13 +36,15 @@ export class PullRequestCiStore {
         return this.#live.get(pullRequestKey(url))?.seq ?? 0;
     }
 
-    /** The CI as it was last read. */
-    runOf(url: string): CiRun | undefined {
-        return this.#runs.get(pullRequestKey(url));
+    /** The CI as it was last read. A collapsed card can require a read since the last change. */
+    runOf(url: string, currentOnly = false): CiRun | undefined {
+        const snapshot = this.#runs.get(pullRequestKey(url));
+
+        return snapshot && (!currentOnly || snapshot.revision === this.revisionOf(url)) ? snapshot.run : undefined;
     }
 
-    remember(url: string, run: CiRun): void {
-        runInAction(() => keep(this.#runs, pullRequestKey(url), run));
+    remember(url: string, run: CiRun, revision: number): void {
+        runInAction(() => keep(this.#runs, pullRequestKey(url), { run, revision }));
     }
 }
 

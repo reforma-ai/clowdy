@@ -8,7 +8,7 @@ import { useState } from 'react';
 
 import { formatDuration } from '../../shared';
 import { type BannerSegmentStatus, ComposerBannerSegments } from '../chats/ComposerBanner';
-import { CiFailure, JobRows, STATE_WORDS } from './CiJobs';
+import { CiFailure, CiStateIcon, JobList, JobRows, STATE_WORDS } from './CiJobs';
 import styles from './CiRunDetails.module.css';
 import { durationOf, failedJobs, finishedJobs, orderedJobs } from './ciRun';
 import { useWorkflowView, WorkflowRuns } from './WorkflowRuns';
@@ -17,7 +17,9 @@ import { ciGroups } from './workflowGroups';
 import type { ChipTone } from '@clowdy/components/Chip';
 import type { CiJob, CiRun, CiState } from '@clowdy/protocol';
 
-export { CiFailure, CiLinkButton, CiStateIcon, JobList } from './CiJobs';
+export { CiFailure, CiLinkButton, CiStateIcon } from './CiJobs';
+
+const NO_OPEN_JOBS: ReadonlySet<string> = new Set();
 
 const SEGMENT_VIEW: Record<CiState, { status: BannerSegmentStatus; tone: ChipTone }> = {
     passed: { status: 'completed', tone: 'success' },
@@ -39,12 +41,12 @@ export function CiRunTitle({ run, children }: { run: CiRun | undefined; children
     );
 }
 
-/** One bar for each job, in the order given. */
-export function JobBars({ jobs, className }: { jobs: readonly Pick<CiJob, 'id' | 'state'>[]; className?: string }) {
+/** One bar for each part of the run, in the order given. */
+export function CiBars({ parts, className }: { parts: readonly Pick<CiJob, 'id' | 'state'>[]; className?: string }) {
     return (
         <span className={cn(styles.bars, className)} aria-hidden>
-            {jobs.map(job => (
-                <span key={job.id} className={styles.bar} data-state={job.state} />
+            {parts.map(part => (
+                <span key={part.id} className={styles.bar} data-state={part.state} />
             ))}
         </span>
     );
@@ -52,11 +54,9 @@ export function JobBars({ jobs, className }: { jobs: readonly Pick<CiJob, 'id' |
 
 /** Compact pill progress indicators for a CI card header, matching Work progress: one for each workflow of several, else one for each job. */
 export function JobSegments({ run, onToggle }: { run: CiRun; onToggle: () => void }) {
-    const parts = hasWorkflowSegments(run) ? ciGroups(run) : orderedJobs(run.jobs);
-
     return (
         <ComposerBannerSegments
-            items={parts.map(({ id, name, state }) => {
+            items={progressParts(run).map(({ id, name, state }) => {
                 const { status, tone } = SEGMENT_VIEW[state];
                 return {
                     key: id,
@@ -74,6 +74,9 @@ export function JobSegments({ run, onToggle }: { run: CiRun; onToggle: () => voi
 
 /** Whether the header sums up workflow runs and not jobs. */
 export const hasWorkflowSegments = (run: CiRun): boolean => (run.workflows?.length ?? 0) > 1;
+
+/** Share the same grouping between the compact bars and the segments in the chat. */
+export const progressParts = (run: CiRun) => (hasWorkflowSegments(run) ? ciGroups(run) : orderedJobs(run.jobs));
 
 /** Where it stands, in a few words, including duration once a run has passed. */
 export function ciRunSummary(run: CiRun): string {
@@ -179,7 +182,7 @@ function ActionButton({
 /** The jobs of CI, what stopped it and what can be done about it: the body of the card in a chat and of the popover of a pull request. Without a handler its button is not there. */
 export function CiRunDetails({
     run,
-    openJobs,
+    openJobs = NO_OPEN_JOBS,
     onOpenJobsChange,
     onGraphOpenChange,
     onJobsFocus,
@@ -189,8 +192,9 @@ export function CiRunDetails({
 }: {
     run: CiRun;
     /** The jobs whose steps are shown. */
-    openJobs: ReadonlySet<string>;
-    onOpenJobsChange: (jobs: ReadonlySet<string>) => void;
+    openJobs?: ReadonlySet<string>;
+    /** Omitted in a preview, which shows all workflows without controls. */
+    onOpenJobsChange?: (jobs: ReadonlySet<string>) => void;
     /** A graph opened in its own window, or closed: it goes away with these details. */
     onGraphOpenChange?: (open: boolean) => void;
     onJobsFocus?: () => void;
@@ -209,14 +213,38 @@ export function CiRunDetails({
         const next = new Set(openJobs);
         if (!next.delete(id)) next.add(id);
 
-        onOpenJobsChange(next);
+        onOpenJobsChange?.(next);
     };
 
     return (
         <div className={styles.details}>
-            {groups.length > 0 ? (
+            {!onOpenJobsChange && jobs.length > 0 ? (
+                <div className={styles.jobsArea}>
+                    {showBars && (
+                        <CiBars parts={hasWorkflowSegments(run) ? groups : jobs} className={styles.barsInset} />
+                    )}
+                    <Scrollable className={styles.viewport}>
+                        {groups.length > 1 ? (
+                            groups.map(group => (
+                                <div key={group.id} className={styles.previewGroup}>
+                                    <Text variant="xs" weight="medium" className={styles.previewGroupTitle}>
+                                        <CiStateIcon state={group.state} decorative />
+                                        {group.name}
+                                        <span className={styles.stateWord}>{STATE_WORDS[group.state]()}</span>
+                                    </Text>
+                                    <JobList jobs={orderedJobs(group.jobs)} />
+                                </div>
+                            ))
+                        ) : (
+                            <JobList jobs={jobs} />
+                        )}
+                    </Scrollable>
+                </div>
+            ) : onOpenJobsChange && groups.length > 0 ? (
                 <div className={styles.jobsArea} onFocusCapture={onJobsFocus}>
-                    {showBars && <JobBars jobs={jobs} className={styles.barsInset} />}
+                    {showBars && (
+                        <CiBars parts={hasWorkflowSegments(run) ? groups : jobs} className={styles.barsInset} />
+                    )}
                     <WorkflowRuns
                         run={run}
                         groups={groups}
@@ -228,7 +256,7 @@ export function CiRunDetails({
                 </div>
             ) : jobs.length > 0 ? (
                 <div className={styles.jobsArea} data-plain={!showBars || undefined} onFocusCapture={onJobsFocus}>
-                    {showBars && <JobBars jobs={jobs} className={styles.barsInset} />}
+                    {showBars && <CiBars parts={jobs} className={styles.barsInset} />}
                     <Scrollable className={styles.viewport}>
                         <JobRows jobs={jobs} open={openJobs} onToggle={toggleJob} />
                     </Scrollable>
@@ -238,7 +266,7 @@ export function CiRunDetails({
                     {m.desktop_ci_no_jobs()}
                 </Text>
             )}
-            {run.state === 'failed' && <CiFailure jobs={failed} className={styles.failure} />}
+            {run.state === 'failed' && <CiFailure jobs={failed} brief={!onOpenJobsChange} className={styles.failure} />}
             {onFix || onRerun ? (
                 <div className={styles.actions}>
                     {onFix && <ActionButton primary label={m.desktop_ci_fix()} onPress={onFix} />}

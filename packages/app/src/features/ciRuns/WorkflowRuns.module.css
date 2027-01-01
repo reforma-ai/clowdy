@@ -48,13 +48,17 @@
     align-items: center;
     gap: var(--spacing-xs);
     min-height: var(--spacing-30);
-    padding-inline: var(--ci-inset);
+    padding-inline: var(--spacing-xs);
 }
 
 .barTitle,
 .select {
     flex: 1;
     min-width: 0;
+}
+
+.barTitle {
+    padding-inline-start: calc(var(--ci-inset) - var(--spacing-xs));
 }
 
 .jobs {

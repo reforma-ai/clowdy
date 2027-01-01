@@ -10,6 +10,7 @@ import {
     FIXTURE_LAST_RUN_CHAT_ID,
     FIXTURE_PROJECT_ID,
     fixtureCiRuns,
+    fixtureReleaseWorkflows,
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
@@ -198,7 +199,7 @@ describe('inline CI checks in Source Control cards', () => {
         expect(read).toHaveBeenCalledTimes(2);
     });
 
-    it('says that the runs are of the merge, and reads again while others may start', async () => {
+    it('reads again while merge workflows may still start and omits the trigger label', async () => {
         await draw('merged');
         const { ci } = await transport.getPullRequestCi(FIXTURE_PROJECT_ID, prUrl());
         const read = vi
@@ -208,12 +209,46 @@ describe('inline CI checks in Source Control cards', () => {
         vi.useFakeTimers();
         await act(async () => footer().click());
         await act(async () => vi.advanceTimersByTimeAsync(0));
-        expect(details()?.textContent).toContain('After merge to main');
+        expect(details()).not.toBeNull();
+        expect(details()?.textContent).not.toContain('After merge to main');
 
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);
         await act(async () => vi.advanceTimersByTimeAsync(3 * CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows two bars for two loaded workflows, including after collapsing the card', async () => {
+        await draw('merged');
+        const { ci } = await transport.getPullRequestCi(FIXTURE_PROJECT_ID, prUrl());
+        const release = fixtureReleaseWorkflows(Date.now());
+        const workflows = release.workflows!.slice(1);
+        const jobIds = new Set(workflows.flatMap(workflow => workflow.jobIds));
+        const jobs = release.jobs.filter(job => jobIds.has(job.id));
+        const count = (state: ChatCiRun['jobs'][number]['state']) => jobs.filter(job => job.state === state).length;
+        const checks = {
+            state: 'pending' as const,
+            passing: count('passed'),
+            failing: count('failed'),
+            pending: count('running') + count('waiting'),
+            waiting: count('waiting'),
+            skipped: count('skipped'),
+        };
+        await act(async () => pullRequestCiOf(transport).note(prUrl(), checks));
+        vi.spyOn(transport, 'getPullRequestCi').mockResolvedValue({
+            ci: { ...ci!, state: 'running', workflows, jobs },
+        });
+
+        await press(footer());
+        expect(bars()).toEqual(workflows.map(workflow => workflow.state));
+
+        await press(footer());
+        expect(bars()).toEqual(workflows.map(workflow => workflow.state));
+
+        const restarted = { state: 'pending' as const, passing: 0, failing: 0, pending: 1, skipped: 0 };
+        await act(async () => pullRequestCiOf(transport).note(prUrl(), restarted));
+        await settle();
+        expect(bars()).toEqual(['running']);
     });
 
     it('closes when a push takes the checks away, and does not open again when they are back', async () => {
@@ -267,7 +302,7 @@ describe('inline CI checks in Source Control cards', () => {
     it('renders standalone non-PR CI runs under the PR cards and expands their jobs inline', async () => {
         const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
         const [releaseRun, prCheckRun, pushRun] = fixtureCiRuns(Date.now());
-        await draw('open', [releaseRun!, prCheckRun!, pushRun!]);
+        await draw('open', [releaseRun!, { ...prCheckRun!, afterMerge: true, mergedInto: 'main' }, pushRun!]);
 
         const ciCards = [...container.querySelectorAll<HTMLElement>('[data-ci-run-card]')];
         expect(ciCards).toHaveLength(3);
@@ -276,6 +311,7 @@ describe('inline CI checks in Source Control cards', () => {
         expect(ciCards[0]!.textContent).toContain('4 of 6 done');
         expect(ciCards[1]!.textContent).toContain('#42 Round prices once');
         expect(ciCards[1]!.textContent).toContain('PR #42');
+        expect(ciCards[1]!.textContent).not.toContain('After merge');
         expect(ciCards[1]!.textContent).not.toContain('Workflow run');
         expect(ciCards[2]!.textContent).toContain('CI, Deploy preview');
         expect(ciCards[2]!.textContent).toContain('After push to feature/weekend-prices');
