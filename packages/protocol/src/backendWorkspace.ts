@@ -1557,22 +1557,6 @@ const OPERATION_SPECS = [
         deadlineMs: SLOW_DEADLINE_MS,
         bodySchema: z.strictObject({ type: z.enum(SSH_KEY_TYPES).optional() }),
     }),
-    defineOp({ operation: 'skills-briefback-get', method: 'GET', path: '/v1/skills/briefback', ownerOnly: true }),
-    defineOp({
-        operation: 'skills-briefback-update-get',
-        method: 'GET',
-        path: '/v1/skills/briefback/update',
-        query: { fingerprint: text(256) },
-        required: ['fingerprint'],
-        ownerOnly: true,
-    }),
-    defineOp({
-        operation: 'skills-briefback-install',
-        method: 'POST',
-        path: '/v1/skills/briefback',
-        ownerOnly: true,
-        bodySchema: z.strictObject({ fingerprint: z.string().min(1).max(256) }),
-    }),
     defineOp({
         operation: 'mcp-list',
         method: 'GET',

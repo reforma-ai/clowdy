@@ -472,7 +472,6 @@ const ENDPOINTS = {
     getGitHubSetup: { method: 'GET', path: ROUTES.github, shared: true },
     getGitLabSetup: { method: 'GET', path: ROUTES.gitlab, shared: true },
     getDeviceTools: { method: 'GET', path: ROUTES.tools, shared: true },
-    getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
@@ -1953,16 +1952,6 @@ export class HttpTransport implements Transport {
         input: import('@clowdy/protocol').McpOAuthSignOutInput
     ): Promise<import('@clowdy/protocol').McpAuthResult> {
         return this.#write(ROUTES.mcpOauthSignOut, input);
-    }
-
-    getBriefbackStatus: Transport['getBriefbackStatus'] = this.#endpoint('getBriefbackStatus');
-
-    checkBriefbackUpdate(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackUpdateStatus> {
-        return this.#read(`${ROUTES.briefbackUpdate}?fingerprint=${encodeURIComponent(fingerprint)}`);
-    }
-
-    installBriefback(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackStatus> {
-        return this.#write(ROUTES.briefback, { fingerprint });
     }
 
     getPowerSettings: Transport['getPowerSettings'] = this.#endpoint('getPowerSettings');

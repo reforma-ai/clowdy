@@ -194,7 +194,6 @@ describe('workspace route boundary', () => {
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
-            ['GET', '/v1/skills/briefback', 'http'],
             ['POST', '/v1/mcp/provider-config', 'http'],
             ['GET', '/v1/server-update', 'http'],
             ['POST', '/v1/server-update', 'http'],

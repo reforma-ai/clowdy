@@ -1337,14 +1337,14 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     test('points a task at files and folders with --references, and changes the list with --add-references and --remove-references', async () => {
         const { shell, json, full } = await setup();
 
-        const made = await full('clowdy task create "Sync the cache" --references .briefback/cache/plan.md,src/');
+        const made = await full('clowdy task create "Sync the cache" --references .clowdy/work/cache/plan.md,src/');
 
-        expect(made.task.references).toEqual(['default:.briefback/cache/plan.md', 'default:src/']);
+        expect(made.task.references).toEqual(['default:.clowdy/work/cache/plan.md', 'default:src/']);
         expect(
             (await full('clowdy task update REP-1 --add-references notes.md --remove-references src/')).task.references
-        ).toEqual(['default:.briefback/cache/plan.md', 'default:notes.md']);
+        ).toEqual(['default:.clowdy/work/cache/plan.md', 'default:notes.md']);
         expect((await json('clowdy task get REP-1')).task.references).toEqual([
-            'default:.briefback/cache/plan.md',
+            'default:.clowdy/work/cache/plan.md',
             'default:notes.md',
         ]);
         const combined = await shell('clowdy task update REP-1 --references plan.md --add-references b.md');

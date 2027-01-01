@@ -1004,14 +1004,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
     },
     {
-        id: 'skills.recommended',
-        pageId: 'skills',
-        targetId: 'skills.recommended',
-        label: m.desktop_settings_copy_recommended_skills,
-        description: m.desktop_briefback_desc,
-        options: () => ['Briefback'],
-    },
-    {
         id: 'skills.custom',
         pageId: 'skills',
         targetId: 'skills.custom',
