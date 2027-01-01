@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useCommands, useHotkeyScope } from '../../hotkeys';
+import { getPreviewFramePath } from '../../platform/mobileHooks';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { mentionFilesIntoComposer, useCanMentionFiles } from '../chats/composerBridge';
@@ -55,7 +56,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         return path && !isSamePlace(place, currentPlace(project, ui)) ? absolutePath(placePath(place), path) : path;
     });
     const canMentionFiles = useCanMentionFiles();
-    const inBrowser = useOpenFileInBrowser();
+    const inBrowser = useOpenFileInBrowser({ target: { projectId: project.id, workspaceId: place.workspace?.id } });
     const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const openItems = openInMenuItems({
         projectId: project.id,
@@ -65,7 +66,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         inTerminal: root.ui.hasPanelTab('terminal')
             ? relative => void openInTerminal(root, project.id, place, relative)
             : undefined,
-        inBrowser,
+        inBrowser: inBrowser && ((path, relative) => inBrowser({ path, projectId: project.id, place, relative })),
         download: canDownloadRemoteFile(transport)
             ? relative => void downloadPlaceFile(transport, project.id, place, relative)
             : undefined,
@@ -112,6 +113,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                         : m.desktop_workspace_no_files_yet_text()
                 }
                 editorExtensions={addToChat}
+                previewFramePath={getPreviewFramePath()}
                 menuItems={targets => [
                     ...(canMentionFiles && targets.length > 0
                         ? [

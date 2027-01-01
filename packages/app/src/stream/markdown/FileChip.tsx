@@ -199,7 +199,10 @@ function OutsideMenu({
 }) {
     const project = useProjectState();
     const apps = useOpenApps();
-    const openInBrowser = useOpenFileInBrowser();
+    const openInBrowser = useOpenFileInBrowser({
+        target: { projectId: project.id, workspaceId: place.workspace?.id },
+        outside: true,
+    });
     const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const actions = openActions({
         target: { path, relative: '', kind },
@@ -248,11 +251,13 @@ function MachineFileChip({ path, lines, selectLine, isWritten, className }: File
     // A web page has two ways to open: its source in the Files tab, and the page in the Browser tab. A press asks which, in a small menu of its own.
     const pageMenu = useContextMenu();
     const [page, setPage] = useState<{ path: string; relative: string }>();
-    const openInBrowser = useOpenFileInBrowser();
     const { onPressStart, isSelectionPress } = useSelectionPress();
     const clean = normalizeChipPath(path);
     const written = path.trim();
     const current = currentPlace(project, ui);
+    const openInBrowser = useOpenFileInBrowser({
+        target: { projectId: project.id, workspaceId: current.workspace?.id },
+    });
     const relative = relativeToolPath(clean, placePath(current));
     const tooltip = relative && !relative.split('/').includes('..') ? relative : clean;
     const name = chipLabelFromPath(clean) || written;
@@ -354,7 +359,13 @@ function MachineFileChip({ path, lines, selectLine, isWritten, className }: File
                             onAction={key => {
                                 pageMenu.close();
 
-                                if (key === 'browser') openInBrowser?.(chosen.path);
+                                if (key === 'browser')
+                                    openInBrowser?.({
+                                        path: chosen.path,
+                                        projectId: project.id,
+                                        place: current,
+                                        relative: chosen.relative,
+                                    });
                                 else
                                     void openInFiles(root, project.id, current, chosen.relative).then(
                                         opened =>
