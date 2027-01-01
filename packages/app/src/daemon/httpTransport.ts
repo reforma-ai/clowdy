@@ -1388,7 +1388,15 @@ export class HttpTransport implements Transport {
                     onProgress?.(progress);
                 }
                 if (event.type === 'result') return event.result;
-                if (event.type === 'error') throw new TransportError(event.message, event.status, event.hint);
+                if (event.type === 'error')
+                    throw new TransportError(
+                        event.message,
+                        event.status,
+                        event.hint,
+                        event.details,
+                        undefined,
+                        event.messageDescriptor
+                    );
             }
         }
 

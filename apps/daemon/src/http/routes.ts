@@ -144,6 +144,7 @@ import type {
     ArchiveRetentionPreview,
     ArchiveRetentionSettings,
     GitErrorDetails,
+    GitHubAccessDetails,
     GitPullRequestArchiveRequest,
     GitRemoteAction,
     GitViewedMark,
@@ -2227,6 +2228,14 @@ export function createRoutes(context: RouteContext): Route[] {
                                     state: 'failed',
                                     message: error instanceof CommandError ? error.message : "Couldn't sync the branch",
                                     ...(typeof hint === 'string' && { hint }),
+                                    ...(error instanceof CommandError &&
+                                        error.details !== undefined && {
+                                            details: error.details as GitErrorDetails | GitHubAccessDetails,
+                                        }),
+                                    ...(error instanceof CommandError &&
+                                        error.messageDescriptor !== undefined && {
+                                            messageDescriptor: error.messageDescriptor,
+                                        }),
                                 },
                             });
                         }

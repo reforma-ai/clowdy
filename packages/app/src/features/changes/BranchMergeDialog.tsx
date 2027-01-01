@@ -27,8 +27,9 @@ import { cachedBranchListing, readBranchListing } from './branchListings';
 import { usePullRequestCreation } from './CreatePullRequest';
 import { RUNNING_WORDS, SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
+import { FileListCard } from './FileListCard';
 import { forgeWords, pullRequestNumber } from './forgeWords';
-import { showGitFailure } from './GitFailureDialog';
+import { overwrittenFilesOf, showGitFailure } from './GitFailureDialog';
 import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
 import { gitSmartModeOf } from './gitSmartMode';
@@ -213,18 +214,23 @@ function mergeBlock(
 }
 
 function FailureText({ failure }: { failure: Failure }) {
+    const files = overwrittenFilesOf(failure.details);
+
     return (
-        <Alert color="danger">
-            <AlertIcon>
-                <AttentionCircle />
-            </AlertIcon>
-            <AlertDescription className="select-text">{failure.message}</AlertDescription>
-            {failure.hint && (
-                <Text variant="xs" color="secondary" select="text">
-                    {failure.hint}
-                </Text>
-            )}
-        </Alert>
+        <>
+            <Alert color="danger">
+                <AlertIcon>
+                    <AttentionCircle />
+                </AlertIcon>
+                <AlertDescription className="select-text">{failure.message}</AlertDescription>
+                {failure.hint && (
+                    <Text variant="xs" color="secondary" select="text">
+                        {failure.hint}
+                    </Text>
+                )}
+            </Alert>
+            {files.length > 0 && <FileListCard paths={files} />}
+        </>
     );
 }
 
@@ -723,7 +729,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                                 reopen(response, {
                                                     ...failure,
                                                     message: m.desktop_git_sync_failed_reason({
-                                                        reason: failure.message,
+                                                        reason: displayError(failure),
                                                     }),
                                                 }),
                                         },

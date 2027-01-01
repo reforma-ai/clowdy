@@ -1941,6 +1941,27 @@ describe('merging branches from the sync menu', () => {
         expect(sync.mock.calls[1]?.[2]).toEqual({ branch: 'main', commit: 'c'.repeat(40), destination: true });
     });
 
+    it('lists blocking files in Details when post-merge sync fails with overwrittenFiles', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const error = vi.spyOn(toast, 'error');
+        vi.spyOn(transport, 'syncGit').mockRejectedValueOnce(
+            new TransportError(
+                'error: Your local changes to the following files would be overwritten by merge:',
+                409,
+                undefined,
+                { overwrittenFiles: ['packages/components/src/ConfirmButton/ConfirmButton.tsx'] }
+            )
+        );
+        await open('Merge into branch…');
+        await press(button('Merge'));
+        await settle();
+        expect(dialog()).toBeNull();
+        act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
+        expect(dialog()?.querySelectorAll('[data-file-list] li')).toHaveLength(1);
+        expect(dialog()?.textContent).toContain('ConfirmButton.tsx');
+    });
+
     it('points to the destination checkout when background sync stops on conflicts', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         const warning = vi.spyOn(toast, 'warning');

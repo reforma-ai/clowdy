@@ -11,6 +11,13 @@ import { GitHubAccessActions } from './GitHubAccessActions';
 import type { Transport } from '../../daemon/transport';
 import type { RemoteActions } from './RemoteActions';
 
+/** Extract unique blocking local paths from a daemon git error payload. */
+export function overwrittenFilesOf(details: unknown): string[] {
+    const paths =
+        details && typeof details === 'object' && 'overwrittenFiles' in details ? details.overwrittenFiles : undefined;
+    return Array.isArray(paths) ? [...new Set(paths.filter((path): path is string => typeof path === 'string'))] : [];
+}
+
 /** Show the result of one operation; closing it does not repeat the operation. */
 export function showGitFailure(
     title: string,
@@ -19,11 +26,7 @@ export function showGitFailure(
     transport?: Transport
 ) {
     const { details } = failure;
-    const paths =
-        details && typeof details === 'object' && 'overwrittenFiles' in details ? details.overwrittenFiles : undefined;
-    const files = Array.isArray(paths)
-        ? [...new Set(paths.filter((path): path is string => typeof path === 'string'))]
-        : [];
+    const files = overwrittenFilesOf(details);
 
     const addAuthor =
         transport &&
