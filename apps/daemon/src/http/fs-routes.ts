@@ -230,6 +230,16 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
             },
         },
         {
+            method: 'POST',
+            pattern: new RegExp(`${PREFIX}preview$`),
+            handle: async (request, _url, [id]) => {
+                const { folderId, workspaceId, path } = await readJson(request, folderBody);
+                const { place } = placed(request, id, folderId, workspaceId);
+
+                return json(await context.services.filePreview.create(place.path, path));
+            },
+        },
+        {
             method: 'PUT',
             pattern: new RegExp(`${PREFIX}file$`),
             maxBody: MAX_FS_FILE_BYTES + BODY_SLACK,

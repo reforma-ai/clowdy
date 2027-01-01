@@ -468,7 +468,7 @@ describe('Add to chat from the tree', () => {
 });
 
 describe('on a phone', () => {
-    it('shows the files without letting them be changed', async () => {
+    it('lets the files be changed, as a wide window does', async () => {
         store.ui.setCompact(true);
         await draw('files');
 
@@ -476,6 +476,6 @@ describe('on a phone', () => {
             folder: store.selectedProject!.project.folders[0]!,
         });
 
-        expect(manager.readonly).toBe(true);
+        expect(manager.readonly).toBe(false);
     });
 });

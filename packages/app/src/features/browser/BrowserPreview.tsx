@@ -66,6 +66,8 @@ export function BrowserPreview() {
     const browserOpen = panel.open && panel.tab === 'browser';
     const watching =
         !!bridge?.compactPreview &&
+        // A narrow window has no free corner: the card would lie over the message box.
+        !root.ui.compact &&
         root.ui.hasPanelTab('browser') &&
         root.showsProjectScreen &&
         !!projectId &&

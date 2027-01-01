@@ -163,7 +163,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('POST', `/v1/agents/${ID}/sign-in-terminal`),
     read(`/v1/projects/${ID}/path/resolve`),
     read(`/v1/projects/${ID}/fs/(?:list|find)`),
-    write('POST', `/v1/projects/${ID}/fs/(?:folder|move|copy|delete|search)`),
+    write('POST', `/v1/projects/${ID}/fs/(?:folder|move|copy|delete|search|preview)`),
 ];
 
 export function admitInteractive(method: InteractiveMethod, pathname: string): readonly InteractiveLane[] | undefined {

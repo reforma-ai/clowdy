@@ -58,8 +58,6 @@ export class FileManager {
     readonly saveParticipants: readonly SaveParticipant[];
     /** What was asked for last, the open file or the tree: a view with room for only one of them shows it. Tabs that are reopened ask for nothing. */
     @observable accessor front: 'file' | 'tree' = 'tree';
-    /** The host shows the files without letting them be changed; see `setViewOnly`. */
-    @observable private accessor viewOnly = false;
     /** The latest path to show in the explorer; see `reveal`. */
     @observableRef accessor revealed: { path: string; expand?: boolean } | null = null;
     /** What the Files filter looks for. */
@@ -90,20 +88,9 @@ export class FileManager {
         this.#notify = notify ?? ((message, error) => console.error(message, error));
     }
 
-    /** Nothing can be edited, created, moved or deleted: the provider allows no edits, or the host asked for a view only. */
-    @computed
+    /** Nothing can be edited, created, moved or deleted: the provider allows no edits. */
     get readonly(): boolean {
-        return this.viewOnly || (this.provider.capabilities?.readonly ?? false);
-    }
-
-    /** Makes the files view only, or lets them be edited again. Unsaved edits stay in their tabs. */
-    @action
-    setViewOnly(viewOnly: boolean): void {
-        this.viewOnly = viewOnly;
-
-        for (const document of this.tabs.documents) {
-            document.syncReadOnly();
-        }
+        return this.provider.capabilities?.readonly ?? false;
     }
 
     /** Brings the open file or the tree to the front, for a view with room for only one of them. */

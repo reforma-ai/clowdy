@@ -754,8 +754,8 @@ export class PullRequests implements CiForges {
         if (await this.#isNative(place, repo, false)) return this.options.native!.withActionsApi(place, repo, run);
         if (hostAccess(repo)) throw unavailable(`Clowdy can't read CI on ${repo.host}`);
 
-        return this.#api.repository(repo.owner, repo.name, call =>
-            run({ call, text: path => this.#api.file(repo.owner, repo.name, path) })
+        return this.#api.repository(repo.owner, repo.name, (call, authority) =>
+            run({ authority: `app:${authority}`, call, text: path => this.#api.file(repo.owner, repo.name, path) })
         );
     }
 

@@ -257,7 +257,7 @@ describe('MobileShell', () => {
         const items = [...container.querySelectorAll('nav [data-drag-hover-key]')].map(
             item => (item as HTMLElement).dataset.dragHoverKey
         );
-        expect(items.toSorted()).toEqual(['changes', 'docs', 'files', 'info', 'tasks']);
+        expect(items.toSorted()).toEqual(['browser', 'changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
 
         await press(m.desktop_conversation_chat());
         expect(view()).toBe('chat');
@@ -427,7 +427,7 @@ describe('MobileShell', () => {
         it('swipes between visible tools in bar order and back to the chat from the first tab', async () => {
             const order = panelOrder.order;
             try {
-                await act(async () => panelOrder.setOrder(['info', 'terminal', 'changes', 'files']));
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files']));
                 await press(m.desktop_conversation_tools());
                 await press('Info', tools());
 

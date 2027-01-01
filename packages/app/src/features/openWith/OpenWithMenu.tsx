@@ -170,7 +170,10 @@ export function OpenWithMenu({
     const project = useProjectState();
     const ui = useProjectUi();
     const apps = useOpenApps();
-    const openInBrowser = useOpenFileInBrowser();
+    const openInBrowser = useOpenFileInBrowser({
+        target: { projectId: target.projectId, workspaceId: target.workspace?.id },
+        outside: target.relative === '',
+    });
     const transport = usePlaceTransport({ projectId: target.projectId, workspaceId: target.workspace?.id });
     // The Files tab shows the place the window works in (the folder, or the open chat's worktree), so a path in another folder of the project cannot be shown there, nor
     // can one in another worktree of it, nor one in a worktree that is not made yet.
@@ -192,7 +195,15 @@ export function OpenWithMenu({
                         opened => !opened && toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() })
                     )
               : undefined,
-        inBrowser: openInBrowser && (() => openInBrowser(target.path)),
+        inBrowser:
+            openInBrowser &&
+            (() =>
+                openInBrowser({
+                    path: target.path,
+                    projectId: target.projectId,
+                    place,
+                    relative: target.relative,
+                })),
         inTerminal: !root.ui.hasPanelTab('terminal')
             ? undefined
             : onOpenPlace

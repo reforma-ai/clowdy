@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 
+import { attachTouchWheel } from '../../gestures/touchWheel';
 import styles from './BrowserTab.module.css';
 
 import type { Ref } from 'react';
@@ -76,6 +77,8 @@ export function HostedBrowserSurface({
     const composing = useRef(false);
     const composed = useRef<string | undefined>(undefined);
     const held = useRef<number | null>(null);
+    /** A mouse presses the page as it goes. A finger may be scrolling or swiping, so it presses once it has tapped. */
+    const pressedBy = useRef('');
     const lastClick = useRef({ at: Number.NEGATIVE_INFINITY, x: 0, y: 0, button: 0, count: 1 as 1 | 2 });
     const hasPointer = !!viewer.pointer;
     const hasKeyboard = !!viewer.keyboard;
@@ -114,6 +117,8 @@ export function HostedBrowserSurface({
             document.removeEventListener('visibilitychange', hidden);
         };
     }, [cancelGesture]);
+
+    useEffect(() => (image.current ? attachTouchWheel(image.current) : undefined), []);
 
     useEffect(() => {
         const element = image.current;
@@ -198,12 +203,23 @@ export function HostedBrowserSurface({
                 style={fitted ? { width: '100%', height: '100%', objectFit: 'contain' } : undefined}
                 alt={m.desktop_connections_browser_preview()}
                 draggable={false}
+                data-scrolls-itself=""
                 onClick={event => {
-                    if (hasPointer || disabled || event.button !== 0) return;
+                    if (disabled || event.button !== 0) return;
                     const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
-                    if (point) viewer.click?.({ action: 'click', ...point });
+                    if (!point) return;
+                    if (!hasPointer) {
+                        viewer.click?.({ action: 'click', ...point });
+                        return;
+                    }
+                    if (!pressedBy.current || pressedBy.current === 'mouse') return;
+                    if (hasKeyboard) focusPage();
+                    const press = { ...point, button: 'left', clickCount: 1, modifiers: modifiersOf(event) } as const;
+                    if (viewer.pointer?.({ action: 'pointer', phase: 'down', ...press }))
+                        viewer.pointer({ action: 'pointer', phase: 'up', ...press });
                 }}
                 onPointerDown={event => {
+                    pressedBy.current = event.pointerType;
                     const button = BUTTONS[event.button];
                     if (!takesPointer(event) || !button) return;
                     const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);

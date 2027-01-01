@@ -5,6 +5,24 @@
     padding: var(--spacing-20);
 }
 
+:global([data-modal-window]:has(> [data-modal-close])) .form > :first-child {
+    padding-inline-end: var(--spacing-24);
+}
+
+:global([data-modal-drawer]) .form {
+    padding: calc(var(--drawer-close-top, var(--spacing-8)) - 1px + (var(--spacing-30) - var(--leading-xl)) / 2)
+        var(--spacing-16) var(--spacing-16);
+}
+
+:global([data-modal-drawer]:has(> [data-modal-close])) .form > :first-child {
+    padding-inline-end: calc(
+        var(--drawer-close-inset, var(--spacing-8)) +
+        var(--spacing-30) +
+        var(--spacing-md) -
+        var(--spacing-16)
+    );
+}
+
 .field {
     display: flex;
     flex-direction: column;
