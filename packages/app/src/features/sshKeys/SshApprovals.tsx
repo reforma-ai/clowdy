@@ -14,7 +14,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useNow } from '../../shared/useNow';
 import styles from './SshApprovals.module.css';
 import { sshKeySharing } from './sshKeySharing';
-import { sshKeySourceName } from './sshKeyText';
+import { isPhoneSshKey, sshKeySourceName } from './sshKeyText';
 
 import type { SshApprovalRequest, SshRemember } from '../../bridge/sshKeys';
 
@@ -29,9 +29,10 @@ function titleOf({ kind, namespace, host, user = '' }: SshApprovalRequest): stri
     return host ? m.desktop_ssh_ask_log_in({ host, user }) : m.desktop_ssh_ask_log_in_somewhere({ user });
 }
 
-function warningOf({ kind, known, verified }: SshApprovalRequest): string | undefined {
+function warningOf({ kind, known, verified, key }: SshApprovalRequest): string | undefined {
     if (kind === 'signature' || known) return undefined;
-    return verified ? m.desktop_ssh_ask_unknown_server() : m.desktop_ssh_ask_unverified_server();
+    if (!verified) return m.desktop_ssh_ask_unverified_server();
+    return isPhoneSshKey(key.source) ? m.desktop_ssh_ask_phone_unknown_server() : m.desktop_ssh_ask_unknown_server();
 }
 
 function rememberLabel(remember: SshRemember, { kind, origin }: SshApprovalRequest): string {
@@ -71,6 +72,9 @@ function SshApproval({ request, waiting }: { request: SshApprovalRequest; waitin
     const secondsLeft = Math.max(0, Math.ceil((request.expiresAt - useNow(1000)) / 1000));
     const warning = warningOf(request);
     const { origin, command, key, hostFingerprint, deviceName } = request;
+    const description = isPhoneSshKey(key.source)
+        ? m.desktop_ssh_ask_phone_description({ device: deviceName })
+        : m.desktop_ssh_ask_description({ device: deviceName });
 
     useEffect(() => {
         const timer = setTimeout(() => setArmed(true), ARM_MS);
@@ -88,7 +92,7 @@ function SshApproval({ request, waiting }: { request: SshApprovalRequest; waitin
     };
 
     return (
-        <DialogLayout title={titleOf(request)} description={m.desktop_ssh_ask_description({ device: deviceName })}>
+        <DialogLayout title={titleOf(request)} description={description}>
             <dl className={styles.details}>
                 <Detail label={originLabel(origin)}>{origin.title ?? originName(origin)}</Detail>
                 {command && (
@@ -158,7 +162,7 @@ function SshApproval({ request, waiting }: { request: SshApprovalRequest; waitin
     );
 }
 
-/** The questions of devices that want to use an SSH key of this Mac, one at a time and over whatever the window shows. */
+/** The questions of devices that want to use an SSH key of this Mac or phone, one at a time and over whatever the window shows. */
 export const SshApprovals = observer(function SshApprovals() {
     const [request, ...waiting] = sshKeySharing.requests;
     if (!request) return null;

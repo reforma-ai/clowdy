@@ -2,6 +2,11 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2027-01-01
+
+- Share hardware-backed SSH keys from iPhone, iPad and Android in Settings → Security: generate non-exportable ECDSA P-256 keys inside Secure Enclave or Android Keystore (preferring StrongBox), copy or share the public key, and approve remote Linux SSH logins and Git signatures with Face ID, Touch ID or Android biometrics, including push-to-wake over the existing notification pipeline when the app is in the background. Shared key rows on Mac also gain one-click Copy public key for cross-device parity (awaiting integration and device verification).
+- Download files and images from remote devices on mobile, web and desktop through menus across Files, Docs, chat file links, Changes, Outputs and the image Lightbox. Machine owners can also download linked files from their home and system temp folders without weakening access limits for other Space members (awaiting integration).
+
 ## 2026-12-31
 
 - Agents on repositories using the Clowdy GitHub App can list pull requests (`clowdy git pr-list`), merge open pull requests (`clowdy git pr-merge`) when authorized by shell approval or Merge when ready, and trigger `workflow_dispatch` GitHub Actions runs (`clowdy git workflow-run`) without needing `gh` signed in (awaiting integration).

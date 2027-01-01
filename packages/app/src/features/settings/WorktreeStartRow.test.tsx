@@ -27,7 +27,7 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
                 </RootStoreProvider>
             )
         );
-        const button = () => named<HTMLButtonElement>(container, 'button', 'Start from')!;
+        const button = () => named<HTMLButtonElement>(container, 'button', 'New worktree from')!;
         expect(button().textContent).toBe('Main worktree branch');
         await act(async () => button().click());
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];

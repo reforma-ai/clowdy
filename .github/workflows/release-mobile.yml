@@ -1,4 +1,4 @@
-name: Release mobile
+name: Release Nightly mobile
 
 on:
     workflow_call:

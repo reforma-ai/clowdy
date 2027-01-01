@@ -915,9 +915,28 @@ describe('FileChip', () => {
             expect(openInFiles).not.toHaveBeenCalled();
             expect(openPath).not.toHaveBeenCalled();
             expect(items()).toContain('Copy path');
+            expect(items()).toContain('Download');
             expect(items()).not.toContain('Open in…');
             expect(submenu()).not.toContain('Show in Finder');
             expect(submenu()).not.toContain('Open in Cursor');
+        });
+
+        it('hides Download for an outside path when the remote daemon does not advertise pathFile', async () => {
+            Object.assign(store.transport, {
+                isLocal: false,
+                capabilities: {
+                    localFilesystem: false,
+                    localClientTrust: false,
+                    healthRequiresAuth: true,
+                    protocolHeader: 'x-clowdy-backend-protocol',
+                    protocolVersion: 1,
+                    pathFile: false,
+                },
+            });
+            await drawWithApps('~/.agents/.skill-lock.json');
+
+            expect(items()).toContain('Copy path');
+            expect(items()).not.toContain('Download');
         });
     });
 });

@@ -67,6 +67,8 @@
 	<string>Take photos to attach to your chats</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos to attach to your chats</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Confirm SSH key requests with Face ID</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record audio to attach to your chats</string>
 	<key>NSAppTransportSecurity</key>

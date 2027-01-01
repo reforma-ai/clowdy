@@ -30,6 +30,8 @@ export interface SettingsSearchContext {
     hasRemoteAccess?: boolean;
     hasWorkPlace?: boolean;
     hasSshKeys?: boolean;
+    /** The SSH keys are those of a phone, which the page then says. */
+    isPhoneSshKeys?: boolean;
     hasReleaseChannel?: boolean;
     canClearBrowsingData?: boolean;
     hasComputerUse?: boolean;
@@ -1019,7 +1021,17 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_ssh_share,
         description: m.desktop_ssh_share_description,
         keywords: 'secretive 1password yubikey agent forward sign touch id',
-        when: context => context.hasSshKeys === true,
+        when: context => context.hasSshKeys === true && !context.isPhoneSshKeys,
+    },
+    {
+        id: 'security.ssh-keys-phone',
+        pageId: 'security',
+        targetId: 'security.ssh-keys',
+        label: m.desktop_ssh_share_phone,
+        description: m.desktop_ssh_share_phone_description,
+        keywords:
+            'agent forward sign public key face id touch id fingerprint biometrics secure enclave strongbox keystore',
+        when: context => context.hasSshKeys === true && context.isPhoneSshKeys === true,
     },
     {
         id: 'system-access.accessibility',

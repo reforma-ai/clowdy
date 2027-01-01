@@ -1,17 +1,23 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import {
     decodeSshAgentKeys,
+    encodeSshAgentKeys,
     SSH_AGENT,
     SSH_RELAY_REST,
     SSH_RELAY_SUBPROTOCOL,
     SSH_RELAY_VERSION,
+    SSH_SESSION_BIND,
     SshAgentFrames,
+    type SshRelayDesktopMessage,
     type SshRelayDeviceMessage,
     sshAgentFrame,
+    sshBytes,
     sshRelayDeviceMessageSchema,
+    sshString,
+    sshUint32,
 } from '@clowdy/protocol';
 
 import { type ActorContext, actingFor, isOwnersWork, memberActor } from '../src/actor';
@@ -20,10 +26,12 @@ import { createChat } from '../src/domain/chats';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { startServer } from '../src/http/server';
 import { toolsFor } from '../src/runs/tools';
-import { SshAgents } from '../src/ssh/agents';
+import { SshAgents, type SshAgentsOptions, type SshWake } from '../src/ssh/agents';
 import { describeSshCommand, sshCommandOf } from '../src/ssh/command';
 import { cleanup, closeFixtures, fixture } from './backend-workspace-fixture';
 import { cleanTempDirs, tempDir, toolDeps, waitFor } from './helpers';
+
+import type { PushMessage } from '../src/backend/push/provider';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
@@ -138,6 +146,72 @@ describe('SSH keys of a desktop on a device', () => {
 
         ws.close();
         await waitFor(async () => (await run(['ssh-add', '-L'], { SSH_AUTH_SOCK: socket })).code === 1, 'no keys');
+    }, 20_000);
+
+    test('a phone that is away is woken by a push and signs once it is back', async () => {
+        const mobile = await agentWithKey('mobile');
+        const pushes: PushMessage[] = [];
+        const f = await fixture(
+            {
+                enableSshAgentRelay: true,
+                enableHostedBrowserTargets: false,
+                gitEnvironment: new WriteEnvironment({ env: () => ({ SHELL: '/usr/bin/false' }) }),
+            },
+            {
+                push: {
+                    android: {
+                        send: async (_target, message) => {
+                            pushes.push(message);
+                            return 'sent';
+                        },
+                    },
+                },
+            }
+        );
+        // The phone wants to hear of no chat.
+        const registered = await f.call(f.client.token, '/v1/session/push', 'PUT', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                platform: 'android',
+                appId: 'app.clowdy.mobile',
+                token: 'fcm-token:of-the-phone_1',
+                locale: 'en',
+                scope: 'none',
+                replies: false,
+                completionSound: false,
+                attentionSound: false,
+            }),
+        });
+        expect(await registered.json()).toEqual({ active: true });
+        const [blob, comment] = [readFileSync(mobile.publicKey, 'utf8').split(' ')[1]!, 'mobile'];
+        const phone = await desktop(f.url, f.machine.id, f.client.token, mobile.socket);
+        phone.ws.send(
+            JSON.stringify({ type: 'advertise', clientId: 'phone', keys: [{ blob, comment }], wakeable: true })
+        );
+        const { services } = f.h.daemon;
+        const file = join(services.config.dataDir, 'ssh-advertised-keys.json');
+        await waitFor(() => existsSync(file), 'the advertised key');
+        phone.ws.close();
+        await Bun.sleep(200);
+
+        const project = getProject(services.store.db, f.h.openRepo().id)!;
+        const terminal = services.terminals.create(project, {
+            projectId: project.id,
+            folderId: project.folders[0]!.id,
+            cols: 80,
+            rows: 24,
+        });
+        const text = join(tempDir(), 'text');
+        writeFileSync(text, 'hello');
+        const signed = run(['ssh-keygen', '-Y', 'sign', '-n', 'git', '-f', mobile.publicKey, text], {
+            SSH_AUTH_SOCK: services.terminals.require(terminal.id).spec.env.SSH_AUTH_SOCK!,
+        });
+        await waitFor(() => pushes.length > 0, 'the wake push');
+        expect(pushes).toMatchObject([{ kind: 'ssh-approval', body: 'Approve SSH key request', ttlSeconds: 90 }]);
+        const back = await desktop(f.url, f.machine.id, f.client.token, mobile.socket);
+        back.ws.send(JSON.stringify({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' }));
+        expect(await signed).toMatchObject({ code: 0 });
+        expect(pushes).toHaveLength(1);
     }, 20_000);
 
     test('is not offered by a device that has no stand-in agents, nor to a member', async () => {
@@ -328,6 +402,306 @@ describe('stand-in agents', () => {
         const first = made.socketFor({ kind: 'chat', id: 'cht_1' });
         expect(made.socketFor({ kind: 'chat', id: 'cht_1' })).toBe(first);
         expect(made.socketFor({ kind: 'chat', id: 'cht_2' })).not.toBe(first);
+    });
+});
+
+describe('signers of a stand-in agent', () => {
+    const IDENTITIES = Uint8Array.of(SSH_AGENT.requestIdentities);
+    const blobOf = (name: string) => sshBytes(sshString('ssh-test'), sshString(name));
+    const advertised = (name: string) => ({ blob: Buffer.from(blobOf(name)).toString('base64'), comment: name });
+    const signRequest = (name: string) =>
+        sshBytes(SSH_AGENT.signRequest, sshString(blobOf(name)), sshString('data'), sshUint32(0));
+    const binding = (session: string, forwarded = 0) =>
+        sshBytes(
+            SSH_AGENT.extension,
+            sshString(SSH_SESSION_BIND),
+            sshString('host'),
+            sshString(session),
+            sshString('signature'),
+            forwarded
+        );
+    const signedBy = (reply: Uint8Array) =>
+        reply[0] === SSH_AGENT.signResponse ? Buffer.from(reply.subarray(5)).toString() : undefined;
+
+    function setUp(options: Partial<SshAgentsOptions> = {}) {
+        const wakes: SshWake[] = [];
+        const made = new SshAgents({
+            directory: join('/tmp', `clowdy-ssh-${crypto.randomUUID().slice(0, 8)}`),
+            commandOf: async () => ({ command: 'ssh deploy@prod', host: 'prod' }),
+            onWake: wake => void wakes.push(wake),
+            ...options,
+        });
+        cleanup.push(() => made.stop());
+        return { made, wakes, socket: made.socketFor({ kind: 'chat', id: 'cht_1' })! };
+    }
+
+    /** A client that signs with its own name. `silent`: it is connected and answers nothing. */
+    function signer(made: SshAgents, name: string, keys: string[], { silent = false } = {}) {
+        const seen: Uint8Array[] = [];
+        const opened: SshRelayDeviceMessage[] = [];
+        const abort = new AbortController();
+        const handlers = made.bind({
+            signal: abort.signal,
+            close: () => gone(),
+            send: message => {
+                if (message.type === 'open') opened.push(message);
+                if (message.type !== 'message') return;
+                const data = Uint8Array.from(Buffer.from(message.data, 'base64'));
+                seen.push(data);
+                if (silent) return;
+                const reply =
+                    data[0] === SSH_AGENT.requestIdentities
+                        ? encodeSshAgentKeys(keys.map(key => ({ blob: blobOf(key), comment: key })))
+                        : data[0] === SSH_AGENT.signRequest
+                          ? sshBytes(SSH_AGENT.signResponse, sshString(name))
+                          : Uint8Array.of(SSH_AGENT.success);
+                queueMicrotask(() =>
+                    handlers.onMessage({
+                        type: 'reply',
+                        connection: message.connection,
+                        seq: message.seq,
+                        data: Buffer.from(reply).toString('base64'),
+                    })
+                );
+            },
+        })!;
+        const gone = () => {
+            if (abort.signal.aborted) return;
+            abort.abort();
+            handlers.onClose();
+        };
+        const tell = (message: SshRelayDesktopMessage) => handlers.onMessage(message);
+        const isGone = () => abort.signal.aborted;
+        return {
+            seen,
+            opened,
+            gone,
+            isGone,
+            tell,
+            signs: () => seen.filter(data => data[0] === SSH_AGENT.signRequest).length,
+        };
+    }
+
+    /** A phone that advertised its key and went to sleep. */
+    function asleep(made: SshAgents, clientId: string, keys: string[]) {
+        const phone = signer(made, clientId, keys);
+        phone.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId });
+        phone.tell({ type: 'advertise', clientId, keys: keys.map(advertised), wakeable: true });
+        phone.gone();
+    }
+
+    const list = async (socket: string) => decodeSshAgentKeys(await ask(socket, IDENTITIES)).map(key => key.comment);
+
+    test('list the keys of all, the last active first and those that are away at the end', async () => {
+        const { made, socket } = setUp();
+        asleep(made, 'away', ['away', 'shared']);
+        const first = signer(made, 'first', ['a', 'shared']);
+        signer(made, 'second', ['b']);
+        expect(await list(socket)).toEqual(['b', 'a', 'shared', 'away']);
+        first.tell({ type: 'active' });
+        expect(await list(socket)).toEqual(['a', 'shared', 'b', 'away']);
+    });
+
+    test('are asked for the key they have, the last active one when several do', async () => {
+        const { made, socket, wakes } = setUp();
+        const first = signer(made, 'first', ['a', 'shared']);
+        const second = signer(made, 'second', ['b', 'shared']);
+        // Nobody has listed yet.
+        expect(signedBy(await ask(socket, signRequest('a')))).toBe('first');
+        expect(signedBy(await ask(socket, signRequest('b')))).toBe('second');
+        expect(signedBy(await ask(socket, signRequest('shared')))).toBe('second');
+        first.tell({ type: 'active' });
+        expect(signedBy(await ask(socket, signRequest('shared')))).toBe('first');
+        expect([first.signs(), second.signs()]).toEqual([2, 2]);
+        expect((await ask(socket, signRequest('unknown')))[0]).toBe(SSH_AGENT.failure);
+        expect(wakes).toEqual([]);
+    });
+
+    test('are woken for a key, told of the servers in order and then asked to sign', async () => {
+        const { made, socket, wakes } = setUp();
+        asleep(made, 'phone', ['mobile']);
+        const messages = [binding('one'), binding('two', 1), signRequest('mobile')];
+        const replies: Uint8Array[] = [];
+        const frames = new SshAgentFrames();
+        const client = createConnection(socket, () => {
+            for (const message of messages) client.write(sshAgentFrame(message));
+        });
+        cleanup.push(() => client.destroy());
+        client.on('data', data => replies.push(...frames.push(data)));
+        await waitFor(() => wakes.length === 1, 'the wake');
+        expect(wakes).toEqual([
+            { clientId: 'phone', origin: { kind: 'chat', id: 'cht_1' }, command: 'ssh deploy@prod', host: 'prod' },
+        ]);
+        const phone = signer(made, 'phone', ['mobile']);
+        expect(phone.seen).toEqual([]);
+        phone.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        await waitFor(() => replies.length === 3, 'the signature');
+        expect(signedBy(replies[2]!)).toBe('phone');
+        expect(phone.opened).toHaveLength(1);
+        expect(phone.seen).toEqual(messages);
+    });
+
+    test('are woken once for requests close together, and again after they came and went', async () => {
+        const { made, socket, wakes } = setUp({ wakeIntervalMs: 300 });
+        asleep(made, 'phone', ['mobile']);
+        const both = [ask(socket, signRequest('mobile')), ask(socket, signRequest('mobile'))];
+        await waitFor(() => wakes.length === 1, 'the wake');
+        const phone = signer(made, 'phone', ['mobile']);
+        phone.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        expect((await Promise.all(both)).map(signedBy)).toEqual(['phone', 'phone']);
+        expect(wakes).toHaveLength(1);
+        phone.gone();
+        const later = ask(socket, signRequest('mobile'));
+        await waitFor(() => wakes.length === 2, 'the second wake');
+        signer(made, 'phone', ['mobile']).tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        expect(signedBy(await later)).toBe('phone');
+    });
+
+    test('that went away before they answered are woken, and another with the key may come instead', async () => {
+        const { made, socket, wakes } = setUp();
+        const stuck = signer(made, 'phone', ['mobile'], { silent: true });
+        stuck.tell({ type: 'advertise', clientId: 'phone', keys: [advertised('mobile')], wakeable: true });
+        const reply = ask(socket, signRequest('mobile'));
+        await waitFor(() => stuck.signs() === 1, 'the request');
+        expect(wakes).toEqual([]);
+        stuck.gone();
+        await waitFor(() => wakes.length === 1, 'the wake');
+        signer(made, 'tablet', ['mobile']).tell({
+            type: 'advertise',
+            clientId: 'tablet',
+            keys: [advertised('mobile')],
+        });
+        expect(signedBy(await reply)).toBe('tablet');
+    });
+
+    test('are not waited for once the program is gone', async () => {
+        const { made, socket, wakes } = setUp();
+        asleep(made, 'phone', ['mobile']);
+        const client = createConnection(socket, () => client.write(sshAgentFrame(signRequest('mobile'))));
+        await waitFor(() => wakes.length === 1, 'the wake');
+        client.destroy();
+        await Bun.sleep(50);
+        const phone = signer(made, 'phone', ['mobile']);
+        phone.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        await Bun.sleep(50);
+        expect(phone.seen).toEqual([]);
+    });
+
+    test('that can be woken are remembered over a restart until they advertise nothing', async () => {
+        const advertisedFile = join(tempDir(), 'keys.json');
+        const before = setUp({ advertisedFile }).made;
+        asleep(before, 'phone', ['mobile']);
+        const mac = signer(before, 'mac', ['mac']);
+        mac.tell({ type: 'advertise', clientId: 'mac', keys: [advertised('mac')] });
+        before.stop();
+        expect(statSync(advertisedFile).mode & 0o777).toBe(0o600);
+
+        const { made, socket } = setUp({ advertisedFile });
+        expect(await list(socket)).toEqual(['mobile']);
+        const phone = signer(made, 'phone', []);
+        phone.tell({ type: 'advertise', clientId: 'phone', keys: [], wakeable: true });
+        phone.gone();
+        expect(await list(socket)).toEqual([]);
+        expect(JSON.parse(readFileSync(advertisedFile, 'utf8'))).toEqual({ clients: [] });
+    });
+
+    test('are forgotten when they were not seen for too long', async () => {
+        const advertisedFile = join(tempDir(), 'keys.json');
+        const saved = () => JSON.parse(readFileSync(advertisedFile, 'utf8')).clients;
+        const day = 24 * 60 * 60_000;
+        const entry = (clientId: string, age: number) => ({
+            clientId,
+            lastSeenAt: Date.now() - age,
+            keys: [advertised(clientId)],
+        });
+        writeFileSync(advertisedFile, JSON.stringify({ clients: [entry('old', 15 * day), entry('recent', 13 * day)] }));
+        const loaded = setUp({ advertisedFile });
+        expect(saved()).toMatchObject([{ clientId: 'recent' }]);
+        expect(await list(loaded.socket)).toEqual(['recent']);
+        const startedAt = Date.now();
+        const back = signer(loaded.made, 'recent', ['recent']);
+        back.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'recent' });
+        expect(saved()[0].lastSeenAt).toBeGreaterThanOrEqual(startedAt);
+
+        const { made, socket, wakes } = setUp({ advertisedFile: join(tempDir(), 'keys.json'), advertisedTtlMs: 200 });
+        const phone = signer(made, 'phone', ['mobile']);
+        phone.tell({ type: 'advertise', clientId: 'phone', keys: [advertised('mobile')], wakeable: true });
+        // Its time runs from when it went away.
+        await Bun.sleep(250);
+        phone.gone();
+        expect(await list(socket)).toEqual(['mobile']);
+        await Bun.sleep(250);
+        expect((await ask(socket, signRequest('mobile')))[0]).toBe(SSH_AGENT.failure);
+        expect(await list(socket)).toEqual([]);
+        expect(wakes).toEqual([]);
+    });
+
+    test('are forgotten after three wakes in a row that nobody answered', async () => {
+        const { made, socket, wakes } = setUp({ wakeIntervalMs: 0, signTimeoutMs: 100 });
+        asleep(made, 'phone', ['mobile']);
+        const miss = async () => expect((await ask(socket, signRequest('mobile')))[0]).toBe(SSH_AGENT.failure);
+        await miss();
+        await miss();
+        // It comes back, and the count starts again.
+        const phone = signer(made, 'phone', ['mobile']);
+        phone.tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        phone.gone();
+        await miss();
+        await miss();
+        expect(await list(socket)).toEqual(['mobile']);
+        await miss();
+        expect(wakes).toHaveLength(5);
+        expect(await list(socket)).toEqual([]);
+        await miss();
+        expect(wakes).toHaveLength(5);
+    });
+
+    test('count one missed wake for all programs that waited for it', async () => {
+        const { made, socket, wakes } = setUp({ signTimeoutMs: 100 });
+        asleep(made, 'phone', ['mobile']);
+        await Promise.all([1, 2, 3, 4].map(() => ask(socket, signRequest('mobile'))));
+        expect(wakes).toHaveLength(1);
+        expect(await list(socket)).toEqual(['mobile']);
+    });
+
+    test.each([
+        ['list', IDENTITIES],
+        ['binding', binding('one')],
+    ])('asleep behind an open socket are let go after an unanswered %s and woken to sign', async (_, first) => {
+        const { made, socket, wakes } = setUp({ listTimeoutMs: 100 });
+        const stuck = signer(made, 'phone', ['mobile'], { silent: true });
+        stuck.tell({ type: 'advertise', clientId: 'phone', keys: [advertised('mobile')], wakeable: true });
+        await ask(socket, first);
+        const reply = ask(socket, signRequest('mobile'));
+        await waitFor(() => wakes.length === 1, 'the wake');
+        expect(stuck.signs()).toBe(0);
+        signer(made, 'phone', ['mobile']).tell({ type: 'hello', version: SSH_RELAY_VERSION, clientId: 'phone' });
+        expect(signedBy(await reply)).toBe('phone');
+    });
+
+    test('keep their socket while a person decides, or when they never said who they are', async () => {
+        const { made, socket, wakes } = setUp({ listTimeoutMs: 100, signTimeoutMs: 300 });
+        const phone = signer(made, 'phone', ['mobile'], { silent: true });
+        phone.tell({ type: 'advertise', clientId: 'phone', keys: [advertised('mobile')], wakeable: true });
+        expect((await ask(socket, signRequest('mobile')))[0]).toBe(SSH_AGENT.failure);
+        expect(phone.isGone()).toBe(false);
+        const old = signer(made, 'old', ['old'], { silent: true });
+        await list(socket);
+        expect([phone.isGone(), old.isGone()]).toEqual([true, false]);
+        expect(wakes).toEqual([]);
+    });
+
+    test('are kept for 16 clients, and a broken file is no keys', async () => {
+        const advertisedFile = join(tempDir(), 'keys.json');
+        writeFileSync(advertisedFile, '{"clients":[{}]}');
+        const { made, socket } = setUp({ advertisedFile });
+        expect(await list(socket)).toEqual([]);
+        for (let i = 0; i < 17; i++) asleep(made, `phone-${i}`, [`key-${i}`]);
+        const keys = await list(socket);
+        expect(keys).toHaveLength(16);
+        expect(keys[0]).toBe('key-16');
+        expect(keys).not.toContain('key-0');
+        expect(existsSync(advertisedFile)).toBe(true);
     });
 });
 

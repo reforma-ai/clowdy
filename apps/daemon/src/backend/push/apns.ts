@@ -63,7 +63,10 @@ export class ApnsProvider implements PushProvider {
         return session;
     }
 
-    private ask(target: PushTarget, { title, body, data, sound, spaceName }: PushMessage): Promise<PushAnswer> {
+    private ask(
+        target: PushTarget,
+        { title, body, data, sound, spaceName, ttlSeconds }: PushMessage
+    ): Promise<PushAnswer> {
         return new Promise((resolve, reject) => {
             const session = this.connection();
             const token = this.providerToken();
@@ -75,7 +78,7 @@ export class ApnsProvider implements PushProvider {
                 'apns-topic': target.appId,
                 'apns-push-type': 'alert',
                 'apns-priority': '10',
-                'apns-expiration': String(Math.floor(Date.now() / 1000) + PUSH_TTL_SECONDS),
+                'apns-expiration': String(Math.floor(Date.now() / 1000) + (ttlSeconds ?? PUSH_TTL_SECONDS)),
                 // At most 64 bytes, and a chat ID may be longer.
                 'apns-collapse-id': createHash('sha256').update(data.chatId).digest('base64url'),
             });

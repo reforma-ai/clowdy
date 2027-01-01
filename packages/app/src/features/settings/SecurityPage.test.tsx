@@ -3,11 +3,14 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { fixtureSshKeys } from '../sshKeys/fixtureSshKeys';
+import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { SecurityPage } from './SecurityPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
+    sshKeySharing.start(undefined);
     Reflect.deleteProperty(window, 'desktop');
     document.body.innerHTML = '';
 });
@@ -46,6 +49,31 @@ it('does not show macOS permission states on Windows', async () => {
     const root = createRoot(element);
     await act(async () => root.render(<SecurityPage />));
     expect(element.querySelectorAll('button')).toHaveLength(0);
+    await act(async () => root.unmount());
+});
+
+it('shows only the SSH keys on a phone', async () => {
+    sshKeySharing.start(fixtureSshKeys('?sshKeys=mobile'));
+    await sshKeySharing.refresh();
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<SecurityPage />));
+    expect(element.textContent).toContain('SSH keys from this phone');
+    expect(element.textContent).not.toContain('macOS');
+    await act(async () => root.unmount());
+});
+
+it('says so on a phone that cannot keep keys', async () => {
+    const bridge = fixtureSshKeys('?sshKeys=mobile-empty')!;
+    const state = await bridge.state();
+    sshKeySharing.start({ ...bridge, state: async () => ({ ...state, supported: false }) });
+    await sshKeySharing.refresh();
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<SecurityPage />));
+    expect(element.textContent).toBe('This phone has no secure hardware for SSH keys');
     await act(async () => root.unmount());
 });
 

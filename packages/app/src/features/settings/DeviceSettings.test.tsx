@@ -455,7 +455,7 @@ describe('the settings of a device', () => {
         'starts worktrees of the chosen device from the branch set in %s',
         async page => {
             await open(page);
-            await choose('Start from', 'Default branch');
+            await choose('New worktree from', 'Default branch');
             await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
             expect((await mac.getRootSnapshot()).worktreeStart).not.toBe('base');
             expect(root.worktreeStart).toBe('checkout');
@@ -466,16 +466,26 @@ describe('the settings of a device', () => {
         const groupOf = async (name: string) =>
             (await control('button', name)).closest('section')?.querySelector('h2')?.textContent;
         await open('source-control');
-        expect(await groupOf('Start from')).toBe('Worktrees');
+        expect(await groupOf('New worktree from')).toBe('Worktrees');
 
         routes!['GET /v1/preferences'] = ok({ values: {}, revision: 1 });
         routes!['PATCH /v1/preferences'] = ok({ values: {}, revision: 1 });
         const stopAccount = accountPreferences.start(root.backends!);
         try {
             await act(async () => vi.waitFor(() => expect(accountPreferences.isSynced).toBe(true)));
-            expect(await groupOf('Start from')).toBe('Your preferences');
+            expect(await groupOf('New worktree from')).toBe('Your preferences');
             expect(await groupOf('Auto-clean worktrees')).toBe('Your preferences');
-            await choose('Start from', 'Default branch');
+            const card = (await control('button', 'New worktree from')).closest('[data-divided]')!;
+            const rowIds = [...card.querySelectorAll('[data-settings-search-id]')].map(row =>
+                row.getAttribute('data-settings-search-id')
+            );
+            expect(rowIds).toEqual([
+                'worktrees.new-chat-worktree',
+                'worktrees.start-from',
+                'worktrees.branch-prefix',
+                'worktrees.auto-cleanup',
+            ]);
+            await choose('New worktree from', 'Default branch');
             await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
         } finally {
             act(stopAccount);

@@ -1,0 +1,32 @@
+/* The long key has no say in the width of the row's footer, which would otherwise grow past the card. */
+.publicKey {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    width: 0;
+    min-width: 100%;
+}
+
+/* One line of a long key, as in `SshKeyCard`: its start says the type, and Copy takes all of it. */
+.key {
+    overflow: hidden;
+    padding: var(--spacing-md) var(--spacing-lg);
+    border-radius: var(--radius-md);
+    background: var(--color-secondary-muted);
+    font-family: 'Menlo', monospace;
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: text;
+}
+
+.keyActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.delete {
+    margin-inline-start: auto;
+}

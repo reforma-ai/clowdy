@@ -28,6 +28,8 @@ export interface OpenInMenuInput {
     inTerminal?: (relative: string) => void;
     /** Shows a file in a page of the Browser tab, given where it is on the disk; without it the row menu has no such item (nor for a file the browser would only save). */
     inBrowser?: (path: string) => void;
+    /** Downloads a file to this device, given its path inside the folder the tree shows; without it the row menu has no such item. */
+    download?: (relative: string) => void;
 }
 
 /** What each copy of the path is called in the submenu that holds them, where the word Copy is already said by the submenu. */
@@ -54,6 +56,7 @@ export function openInMenuItems({
     effects = openEffects,
     inTerminal,
     inBrowser,
+    download,
 }: OpenInMenuInput): (targets: readonly FileEntry[]) => FileMenuItem[] {
     return targets => {
         const [entry] = targets;
@@ -69,6 +72,7 @@ export function openInMenuItems({
                 effects,
                 inTerminal: inTerminal && (() => inTerminal(entry.path)),
                 inBrowser: inBrowser && (() => inBrowser(target.path)),
+                download: download && (() => download(entry.path)),
             })
                 .filter(action => action.group === group)
                 .map(action => ({

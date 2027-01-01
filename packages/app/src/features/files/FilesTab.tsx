@@ -4,6 +4,7 @@ import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
@@ -27,6 +28,7 @@ import {
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { docsScopeOf } from './docsScope';
+import { canDownloadRemoteFile, downloadPlaceFile } from './downloadFile';
 import styles from './FilesTab.module.css';
 import { FILES_SCOPE, filesCommands } from './filesCommands';
 import { openInMenuItems } from './openInMenuItems';
@@ -54,6 +56,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     });
     const canMentionFiles = useCanMentionFiles();
     const inBrowser = useOpenFileInBrowser();
+    const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const openItems = openInMenuItems({
         projectId: project.id,
         place,
@@ -63,6 +66,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
             ? relative => void openInTerminal(root, project.id, place, relative)
             : undefined,
         inBrowser,
+        download: canDownloadRemoteFile(transport)
+            ? relative => void downloadPlaceFile(transport, project.id, place, relative)
+            : undefined,
     });
 
     // A phone reads the files and does not edit them. Before the paint, so an editor that takes the keyboard never shows there.

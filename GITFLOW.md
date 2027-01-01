@@ -175,7 +175,7 @@ The concurrency limit keeps other package tasks from competing with the daemon t
 Review the generated PR and merge it with a merge commit. It records the exact tested source, the planned targets and the changes since the last published builds. Later commits in `main` stay out of that release. If the source requires a new desktop shell, the PR includes the version bump. The workflow cannot open a PR until [release preparation permissions](apps/desktop/RELEASING.md#3-prepare-a-stable-release) are configured.
 
 - **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages. After the shell is available, the same signed bundle also goes to Stable OTA.
-- **Cloud.** Approved Stable releases with changes to server, web, shared packages, root lockfile/package manifest or Cloud deploy workflow deploy to `cloud.clowdy.app` from the pinned release revision. Manual dispatch on **Deploy alpha backend** remains available on `main`.
+- **Cloud.** Approved Stable releases with changes to server, web, shared packages, root lockfile/package manifest or Cloud deploy workflow deploy to `cloud.clowdy.app` from the pinned release revision. Manual dispatch on **Deploy Cloud** remains available on `main`.
 - **Mobile.** Changed, enabled platforms get a new Android APK or TestFlight upload. Their jobs publish independently. See [Mobile releases](apps/mobile/RELEASING.md).
 - **Nightly.** Each push to `main` checks the desktop, Linux and mobile inputs. Nightly publishes changes from that revision. Desktop Nightly uses the latest compatible shell.
 

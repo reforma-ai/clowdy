@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
+import { saveFile } from '../../platform/saveFile';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openReference } from '../tasks/taskNav';
 import { infoPanelPreferences } from './infoPanelPreferences';
@@ -18,7 +19,12 @@ import { ComposerBannerVariantContext } from './summaryContext';
 import type { ChatImageOutput, ChatOutput, ChatPullRequestItem, ChatTaskLink, TaskReference } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
-vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@clowdy/components/Toast', () => ({
+    toast: { error: vi.fn(), success: vi.fn(), progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })) },
+}));
+vi.mock('../../platform/saveFile', () => ({
+    saveFile: vi.fn(async () => undefined),
+}));
 vi.mock('../tasks/taskNav', async importOriginal => ({
     ...(await importOriginal<typeof import('../tasks/taskNav')>()),
     openReference: vi.fn(async () => true),
@@ -437,5 +443,63 @@ describe('SummaryOutputs', () => {
                 expect.objectContaining({ place: { folder: { id: 'fld_car_rental', path: '/Users/dev/car-rental' } } })
             )
         );
+    });
+
+    it('offers Download in the row context menu and Lightbox context menu only on remote transports', async () => {
+        vi.mocked(saveFile).mockClear();
+        const fileOutput = own({ folderId: 'fld_car_rental', path: 'docs/plan.md' }, { id: 'cho_plan' });
+        const imgOutput: ChatImageOutput = {
+            id: 'chi_shot',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-6',
+            image: { runId: 'r-1', itemId: 'i-1', imageId: 'shot', mimeType: 'image/png', title: 'Shot' },
+            createdAt: 1,
+        };
+        const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shot');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+        await draw('c-6', {
+            isLocal: false,
+            getChatOutputs: async () => ({ outputs: [fileOutput], images: [imgOutput] }),
+            getToolImage: async () => png,
+        });
+        await transport.fileSystem(FIXTURE_PROJECT_ID, 'fld_car_rental').write('docs/plan.md', '# Plan');
+
+        // No visible Download button on the rows.
+        expect([...container.querySelectorAll('button')].some(btn => btn.textContent?.includes('Download'))).toBe(
+            false
+        );
+
+        // Right-click file output row -> Download.
+        await act(async () => {
+            rows()[0]!.dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 16, clientY: 16 })
+            );
+        });
+        const downloadFileItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            el => el.textContent === 'Download'
+        );
+        expect(downloadFileItem).toBeDefined();
+        await act(async () => downloadFileItem!.click());
+        await vi.waitFor(() => expect(saveFile).toHaveBeenCalledWith('plan.md', expect.any(Blob)));
+
+        // Open image output in Lightbox and right-click image -> Download.
+        vi.mocked(saveFile).mockClear();
+        await act(async () => (rows()[1] as HTMLElement).click());
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"] [data-status] img')).not.toBeNull());
+        await act(async () => {
+            document.body
+                .querySelector('[role="dialog"] [data-status] img')!
+                .dispatchEvent(
+                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })
+                );
+        });
+        const downloadImgItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            el => el.textContent === 'Download'
+        );
+        expect(downloadImgItem).toBeDefined();
+        await act(async () => downloadImgItem!.click());
+        await vi.waitFor(() => expect(saveFile).toHaveBeenCalledWith('Shot.png', png));
     });
 });

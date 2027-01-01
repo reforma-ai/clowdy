@@ -19,6 +19,9 @@ import java.util.List;
 
 /** One presentation for remote pushes and activity received by the running app. */
 public final class StatusNotifications {
+    /** A computer waits for the phone to approve an SSH signature. It belongs to no chat. */
+    static final String SSH_APPROVAL = "ssh-approval";
+
     private StatusNotifications() {}
 
     private static SharedPreferences preferences(Context context) {
@@ -76,12 +79,18 @@ public final class StatusNotifications {
             case "reply":
                 return "warning";
             case "attention":
+            case SSH_APPROVAL:
                 return "accent";
             case "failure":
                 return "danger";
             default:
                 return null;
         }
+    }
+
+    /** Only chat activity takes part in the unread ledger, which orders shows and removals by revision. */
+    static boolean isChatActivity(String kind) {
+        return !SSH_APPROVAL.equals(kind);
     }
 
     public static int dot(String kind) {

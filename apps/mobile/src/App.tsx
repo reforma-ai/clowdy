@@ -5,7 +5,9 @@ import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
 import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
+import { isNativeMobile } from './native/clowdyNative';
 import { mobileBackends } from './native/mobileBackends';
+import { mobileSshKeys } from './native/mobileSshKeys';
 import { nativeFetch } from './native/nativeFetch';
 import { NativeWebSocket } from './native/nativeWebSocket';
 import {
@@ -34,6 +36,7 @@ export function App() {
                           createEnrolledTransport: binding =>
                               enrolledTransport(binding, { fetch: nativeFetch, WebSocket: NativeWebSocket }),
                           onNotificationClick,
+                          sshKeysBridge: isNativeMobile() ? mobileSshKeys.bridge : undefined,
                       });
             if (!active) {
                 created.dispose();

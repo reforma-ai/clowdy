@@ -1,3 +1,4 @@
+import { SSH_RELAY_MAX_FRAME_BYTES, SSH_RELAY_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMobileBackendsBridge, type MobileBackendsOptions } from './mobileBackends';
@@ -314,6 +315,188 @@ describe('mobile backend connections', () => {
             backendTunnel: true,
             capabilities: { revision: 5, operations: ['health', 'snapshot', 'interactive', 'workspace-command'] },
         });
+    });
+});
+
+class FakeSocket {
+    static all: FakeSocket[] = [];
+    onopen?: () => void;
+    onclose?: () => void;
+    onerror?: () => void;
+    onmessage?: (event: { data: unknown }) => void;
+    protocol = '';
+    bufferedAmount = 0;
+    sent: string[] = [];
+    close = vi.fn(() => this.onclose?.());
+    constructor(
+        readonly url: string,
+        readonly protocols: string[]
+    ) {
+        FakeSocket.all.push(this);
+    }
+    open(protocol = SSH_RELAY_SUBPROTOCOL) {
+        this.protocol = protocol;
+        this.onopen?.();
+    }
+    send(data: string) {
+        this.sent.push(data);
+    }
+}
+
+describe('SSH key relay', () => {
+    const DAEMON = 'enrolled:cloud:machine-1';
+    const operations = ['health', 'snapshot', 'interactive', 'workspace-command', 'ssh-agent-relay'];
+
+    async function relay({ offered = operations, user = 'member-1' } = {}) {
+        FakeSocket.all = [];
+        const env = boundary({ secrets: { 'clowdy:backend:cloud': CLOUD_TOKEN } });
+        env.dependencies.WebSocket = FakeSocket as unknown as typeof WebSocket;
+        const controller = createMobileBackendsBridge(env.dependencies);
+        const state = { health: 200, revision: 9, offered, user, identity: 200 };
+        env.respond(({ url }) => {
+            if (url.endsWith('/v1/identity'))
+                return json(
+                    {
+                        backendId: 'cloud-backend',
+                        principal: { kind: 'client' },
+                        user: { id: state.user, name: 'Max' },
+                    },
+                    state.identity
+                );
+            if (url.endsWith('/v1/machines')) return json([{ id: 'machine-1', name: 'build-box' }]);
+            return json({ ok: true, workspace: { revision: state.revision, operations: state.offered } }, state.health);
+        });
+        await controller.bridge.list();
+        const ensure = () => controller.bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'machine-1' });
+        const handlers = { onOpen: vi.fn(), onMessage: vi.fn(), onClose: vi.fn() };
+        const abort = new AbortController();
+        const open = async () => {
+            const opened = controller.openSshRelay(DAEMON, handlers, abort.signal);
+            opened.catch(() => undefined);
+            await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0));
+            return { opened, socket: FakeSocket.all.at(-1)! };
+        };
+        return { ...env, controller, state, ensure, handlers, abort, open };
+    }
+
+    it('offers connected devices that take keys, by account, and keeps them through another probe', async () => {
+        const env = await relay();
+        const changed = vi.fn();
+        env.controller.onSshRelayChange(changed);
+        expect(env.controller.sshRelayTargets()).toEqual([]);
+        await env.ensure();
+        const [target] = env.controller.sshRelayTargets();
+        expect(target).toMatchObject({
+            daemonId: DAEMON,
+            machineId: 'machine-1',
+            deviceKey: 'cloud-backend:member-1:machine-1',
+            revision: 9,
+        });
+        expect(changed).toHaveBeenCalled();
+        const probing = env.ensure();
+        expect(env.controller.sshRelayTargets()).toHaveLength(1);
+        await probing;
+        expect(env.controller.sshRelayTargets()[0]!.connected).toBe(target!.connected);
+
+        env.state.revision = 8;
+        await env.ensure();
+        expect(target!.connected.aborted).toBe(true);
+        const [older] = env.controller.sshRelayTargets();
+        expect(older!.revision).toBe(8);
+        env.state.health = 503;
+        await env.ensure();
+        expect(older!.connected.aborted).toBe(true);
+        expect(env.controller.sshRelayTargets()).toEqual([]);
+    });
+
+    it('offers no device that takes no keys, lost its backend or belongs to another account', async () => {
+        const env = await relay({ offered: operations.slice(0, -1) });
+        await env.ensure();
+        expect(env.controller.sshRelayTargets()).toEqual([]);
+        env.state.offered = operations;
+        await env.ensure();
+        expect(env.controller.sshRelayTargets()).toHaveLength(1);
+        env.state.identity = 503;
+        await env.controller.bridge.retry('cloud');
+        expect(env.controller.sshRelayTargets()).toEqual([]);
+        env.state.identity = 200;
+        await env.controller.bridge.retry('cloud');
+        expect(env.controller.sshRelayTargets()).toHaveLength(1);
+        env.state.user = 'member-2';
+        await env.controller.bridge.retry('cloud');
+        expect(env.controller.sshRelayTargets()).toEqual([]);
+    });
+
+    it('opens the channel with the token apart from the address, and learns the name of the device', async () => {
+        const env = await relay();
+        await env.ensure();
+        const { opened, socket } = await env.open();
+        expect(socket.url).toBe('wss://cloud.clowdy.app/v1/machines/machine-1/daemon/v1/ssh-agent/relay');
+        expect(socket.protocols).toEqual([SSH_RELAY_SUBPROTOCOL, terminalTokenProtocol(CLOUD_TOKEN)]);
+        socket.open();
+        await opened;
+        const { send } = env.handlers.onOpen.mock.calls[0]![0];
+        send({ type: 'active' });
+        expect(socket.sent).toEqual(['{"type":"active"}']);
+        socket.onmessage!({ data: '{"type":"close","connection":"c1"}' });
+        expect(env.handlers.onMessage).toHaveBeenCalledWith({ type: 'close', connection: 'c1' });
+        await vi.waitFor(() => expect(env.controller.sshRelayTargets()[0]!.name).toBe('build-box'));
+        socket.onclose!();
+        socket.onclose!();
+        send({ type: 'active' });
+        expect(env.handlers.onClose).toHaveBeenCalledTimes(1);
+        expect(socket.sent).toHaveLength(1);
+    });
+
+    it.each([
+        ['a malformed message', '{"type":"other"}'],
+        ['a binary message', new Blob([])],
+        ['a message that is too large', ' '.repeat(SSH_RELAY_MAX_FRAME_BYTES + 1)],
+    ])('closes on %s', async (_, data) => {
+        const env = await relay();
+        await env.ensure();
+        const { opened, socket } = await env.open();
+        socket.open();
+        await opened;
+        socket.onmessage!({ data });
+        expect(socket.close).toHaveBeenCalled();
+        expect(env.handlers.onMessage).not.toHaveBeenCalled();
+        expect(env.handlers.onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes with its caller or the device, and fails when it never opened', async () => {
+        const env = await relay();
+        await env.ensure();
+        const first = await env.open();
+        first.socket.open('another.protocol');
+        await expect(first.opened).rejects.toThrow();
+        expect(env.handlers.onOpen).not.toHaveBeenCalled();
+        expect(env.handlers.onClose).not.toHaveBeenCalled();
+
+        FakeSocket.all = [];
+        const second = await env.open();
+        second.socket.open();
+        await second.opened;
+        await env.controller.bridge.signOut('cloud');
+        expect(second.socket.close).toHaveBeenCalled();
+        expect(env.handlers.onClose).toHaveBeenCalledTimes(1);
+        await expect(env.controller.openSshRelay(DAEMON, env.handlers, env.abort.signal)).rejects.toThrow();
+    });
+
+    it('connects a machine a push names, and tells when another try is worth it', async () => {
+        const env = await relay();
+        expect(await env.controller.ensureMachine('machine-1')).toBe(true);
+        expect(env.controller.sshRelayTargets()).toMatchObject([{ machineId: 'machine-1', name: 'build-box' }]);
+        const before = env.requests.length;
+        expect(await env.controller.ensureMachine('not-listed')).toBe(true);
+        expect(env.requests.slice(before).map(({ url }) => url)).toEqual([`${CLOUD}/v1/machines`]);
+        expect(await env.controller.ensureMachine('../identity')).toBe(true);
+        expect(env.requests).toHaveLength(before + 1);
+        env.state.health = 503;
+        expect(await env.controller.ensureMachine('machine-1')).toBe(false);
+        env.state.identity = 503;
+        await env.controller.bridge.retry('cloud');
+        expect(await env.controller.ensureMachine('machine-1')).toBe(false);
     });
 });
 

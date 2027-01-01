@@ -87,6 +87,11 @@ const boundary = vi.hoisted(() => {
         writeFile: vi.fn(async (_options: unknown) => ({ uri: 'file:///cache/shared.bin' })),
         minimize: vi.fn(async () => undefined),
         wakePoll: vi.fn(),
+        sshStart: vi.fn(),
+        sshStop: vi.fn(),
+        sshActive: vi.fn(),
+        sshWake: vi.fn(),
+        sshPush: vi.fn(),
     };
 });
 vi.mock('@capacitor/app', () => ({
@@ -159,6 +164,17 @@ vi.mock('./mobileBackends', () => ({
             request: boundary.backendRequest,
             onChange: () => () => undefined,
         },
+    },
+}));
+vi.mock('./mobileSshKeys', () => ({
+    mobileSshKeys: {
+        start: (options: unknown) => {
+            boundary.sshStart(options);
+            return boundary.sshStop;
+        },
+        setActive: boundary.sshActive,
+        wake: boundary.sshWake,
+        pushChanged: boundary.sshPush,
     },
 }));
 
@@ -249,6 +265,67 @@ describe('native platform integration', () => {
         ).toBe(false);
         expect(boundary.writeFile).toHaveBeenCalledWith(expect.objectContaining({ data: 'AP+A', directory: 'CACHE' }));
         expect(boundary.share).toHaveBeenCalledWith({ title: 'report.bin', url: 'file:///cache/shared.bin' });
+    });
+
+    it('shares text and treats a dismissed native sheet as cancellation', async () => {
+        const { shareText } = getMobilePlatformHooks();
+        expect(await shareText!({ text: 'ecdsa-sha2-nistp256 AAAA phone', title: 'phone' })).toBe(true);
+        expect(await shareText!({ text: 'key' })).toBe(true);
+        expect(boundary.share.mock.calls).toEqual([
+            [{ text: 'ecdsa-sha2-nistp256 AAAA phone', title: 'phone' }],
+            [{ text: 'key' }],
+        ]);
+        boundary.share.mockRejectedValueOnce(new Error('Share canceled'));
+        expect(await shareText!({ text: 'key' })).toBe(false);
+        boundary.share.mockRejectedValueOnce(new Error('No activity'));
+        await expect(shareText!({ text: 'key' })).rejects.toThrow('No activity');
+    });
+
+    it('opens and closes SSH key channels with the app, and wakes them for the network and a tapped request', () => {
+        expect(boundary.sshStart).toHaveBeenCalledTimes(1);
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        boundary.listeners.get('appStateChange')!({ isActive: true });
+        expect(boundary.sshActive.mock.calls).toEqual([[false], [true]]);
+        boundary.listeners.get('networkStatusChange')!({ connected: false });
+        expect(boundary.sshWake).not.toHaveBeenCalled();
+        boundary.listeners.get('networkStatusChange')!({ connected: true });
+
+        const clicked = vi.fn();
+        const unsubscribe = onNotificationClick(clicked);
+        const approval = { projectId: 'ssh-approval', chatId: 'ssh-approval' };
+        boundary.listeners.get('pushNotificationActionPerformed')!({
+            actionId: 'tap',
+            notification: { id: 'p1', data: { ...approval, machineId: 'm1' } },
+        });
+        const local = boundary.listeners.get('localNotificationActionPerformed')!;
+        local({ actionId: 'tap', notification: { extra: { ...approval, machineId: 'm2' } } });
+        local({ actionId: 'tap', notification: { extra: { ...approval, daemonId: 'enrolled:cloud:m3' } } });
+        expect(boundary.sshWake.mock.calls).toEqual([[], ['m1'], ['m2'], ['m3']]);
+        expect(clicked).not.toHaveBeenCalled();
+        unsubscribe();
+        stop();
+        expect(boundary.sshStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('connects for an SSH request that arrives while the app is open, and stays away in the background', () => {
+        const receive = boundary.listeners.get('pushNotificationReceived')!;
+        const push = { data: { projectId: 'ssh-approval', chatId: 'ssh-approval', machineId: 'm1' } };
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        receive(push);
+        expect(boundary.sshWake).not.toHaveBeenCalled();
+        boundary.listeners.get('appStateChange')!({ isActive: true });
+        receive(push);
+        expect(boundary.sshWake.mock.calls).toEqual([['m1']]);
+    });
+
+    it('tells the key sharing where pushes arrive', async () => {
+        const { isPushActive } = boundary.sshStart.mock.calls[0]![0];
+        await vi.waitFor(() => expect(boundary.pushRegister).toHaveBeenCalled());
+        expect(isPushActive('enrolled:cloud:m1')).toBeUndefined();
+        boundary.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(isPushActive('enrolled:cloud:m1')).toBe(true));
+        await vi.waitFor(() => expect(isPushActive('enrolled:self:m2')).toBe(false));
+        expect(boundary.sshPush).toHaveBeenCalled();
     });
 
     it('clears stale native sockets and shared cache files at startup', () => {

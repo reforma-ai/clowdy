@@ -2,11 +2,19 @@ import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { Collapsible } from '@clowdy/components/Collapsible';
 import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
-import { GridListItem, listBoxItemDataShow, RowActionButton, RowControls } from '@clowdy/components/List';
+import {
+    GridListItem,
+    listBoxItemDataShow,
+    Menu,
+    MenuItem,
+    RowActionButton,
+    RowControls,
+} from '@clowdy/components/List';
+import { Popover, PopoverScroll, useRowContextMenu } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Close, Gallery } from '@clowdy/icons/14';
+import { ArrowDown, Close, Gallery } from '@clowdy/icons/14';
 import { DEFAULT_TASK_REFERENCE_FOLDER_ID, folderNames, parsePullRequestUrl } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,7 +26,8 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { requestPreview } from '../../stream/previewRequests';
 import { chatFolder } from '../agents/agentTree';
 import { useChatPullRequests } from '../changes/chatPullRequests';
-import { chatPlace, isPlaceReady } from '../sidePanel/currentPlace';
+import { canDownloadRemoteFile, downloadImageBlob, downloadPlaceFile } from '../files/downloadFile';
+import { chatPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { usePullRequestTitles } from '../tasks/pullRequestTitles';
 import { referenceView } from '../tasks/referenceView';
 import { openReference, sharedReferenceFoldersOnDevice } from '../tasks/taskNav';
@@ -489,6 +498,62 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
     );
 
     const activeLightbox = lightboxKey ? lightboxGallery.find(item => item.id === lightboxKey) : undefined;
+    const canDownload = canDownloadRemoteFile(transport);
+
+    const downloadEntryOf = useCallback(
+        (entry: OutputEntry): (() => void) | undefined => {
+            if (!canDownload) return undefined;
+            const reference = entry.displayReference;
+            if (isUrlReference(reference) || isFolderReference(reference)) return undefined;
+            const targetPlace: Place | undefined =
+                reference.folderId === place.folder.id
+                    ? placeReady
+                        ? place
+                        : undefined
+                    : (() => {
+                          const folder = folders.find(candidate => candidate.id === reference.folderId);
+                          return folder ? { folder } : undefined;
+                      })();
+            if (!targetPlace) return undefined;
+            return () => void downloadPlaceFile(transport, project.id, targetPlace, relativeOf(reference));
+        },
+        [canDownload, folders, place, placeReady, project.id, transport]
+    );
+
+    const downloadGalleryImage = useCallback((key: string) => {
+        const source = sourceByKeyRef.current.get(key);
+        if (!source) return;
+        void downloadImageBlob(source.label, () => source.load(new AbortController().signal));
+    }, []);
+
+    const entryByKey = useMemo(() => new Map(entries.map(entry => [entry.key, entry] as const)), [entries]);
+    const imageByKey = useMemo(() => new Map(images.map(item => [imageRowKey(item.id), item] as const)), [images]);
+
+    const menuActionsFor = useCallback(
+        (key: string | undefined) => {
+            if (!key) return null;
+            const entry = entryByKey.get(key);
+            if (entry) {
+                const download = downloadEntryOf(entry);
+                const removeOwn = entry.own ? () => void remove(entry.own!) : undefined;
+                if (!download && !removeOwn) return null;
+                return { download, remove: removeOwn };
+            }
+            const image = imageByKey.get(key);
+            if (image) {
+                const download = canDownload && sourceByKey.has(key) ? () => downloadGalleryImage(key) : undefined;
+                return { download, remove: () => void remove(image) };
+            }
+            return null;
+        },
+        [canDownload, downloadEntryOf, downloadGalleryImage, entryByKey, imageByKey, remove, sourceByKey]
+    );
+
+    const rowMenu = useRowContextMenu({
+        rowSelector: '[role="row"][data-key]',
+        isKnown: key => menuActionsFor(key) !== null,
+    });
+    const activeRowActions = rowMenu.isOpen ? menuActionsFor(rowMenu.rowKey) : null;
 
     if (allEntries.length === 0 && images.length === 0) return null;
 
@@ -513,156 +578,189 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
             }
         >
             <Collapsible as="Fragment" defaultOpen>
-                <ComposerBannerList
-                    label={m.desktop_workspace_outputs()}
-                    renderEmptyState={() => (
-                        <Text variant="xs" color="secondary" className={styles.empty}>
-                            {m.desktop_outputs_no_chat_outputs()}
-                        </Text>
-                    )}
-                >
-                    {entries.map(entry => {
-                        const { key, displayReference: reference, origin, own, task } = entry;
-                        const sharedFile = source && task && !isUrlReference(entry.reference) ? entry.reference : null;
-                        const usesSharedFolder =
-                            !isUrlReference(reference) && !folders.some(folder => folder.id === reference.folderId);
-                        const view = referenceView(
-                            reference,
-                            usesSharedFolder ? project.referenceFolders : folders,
-                            titleOf
-                        );
-                        const { name, icon, hint } = view;
-                        const opens = view.opens || sharedFile !== null;
-                        const sourceName = task?.key ?? origin;
-                        const currentTask = task && project.taskById(task.id);
-                        const status =
-                            currentTask && project.statuses.find(status => status.id === currentTask.statusId);
+                <div {...rowMenu.areaProps}>
+                    <ComposerBannerList
+                        label={m.desktop_workspace_outputs()}
+                        renderEmptyState={() => (
+                            <Text variant="xs" color="secondary" className={styles.empty}>
+                                {m.desktop_outputs_no_chat_outputs()}
+                            </Text>
+                        )}
+                    >
+                        {entries.map(entry => {
+                            const { key, displayReference: reference, origin, own, task } = entry;
+                            const sharedFile =
+                                source && task && !isUrlReference(entry.reference) ? entry.reference : null;
+                            const usesSharedFolder =
+                                !isUrlReference(reference) && !folders.some(folder => folder.id === reference.folderId);
+                            const view = referenceView(
+                                reference,
+                                usesSharedFolder ? project.referenceFolders : folders,
+                                titleOf
+                            );
+                            const { name, icon, hint } = view;
+                            const opens = view.opens || sharedFile !== null;
+                            const sourceName = task?.key ?? origin;
+                            const currentTask = task && project.taskById(task.id);
+                            const status =
+                                currentTask && project.statuses.find(status => status.id === currentTask.statusId);
 
-                        return (
-                            <GridListItem
-                                key={key}
-                                id={key}
-                                textValue={sourceName ? `${name}, ${sourceName}` : name}
-                                icon={icon}
-                                onAction={opens ? () => void openEntry(entry) : undefined}
-                                className={styles.row}
-                                endAffix={
-                                    (task || origin || own) && (
-                                        <span className={styles.end}>
-                                            {task && (
-                                                <RowControls>
-                                                    <TaskPreview
-                                                        title={currentTask?.title ?? task.title}
-                                                        description={currentTask?.description}
-                                                        status={status}
-                                                        start={previewStart(task.id, closeSummary)}
-                                                        placement="left"
+                            return (
+                                <GridListItem
+                                    key={key}
+                                    id={key}
+                                    textValue={sourceName ? `${name}, ${sourceName}` : name}
+                                    icon={icon}
+                                    onAction={opens ? () => void openEntry(entry) : undefined}
+                                    className={styles.row}
+                                    endAffix={
+                                        (task || origin || own) && (
+                                            <span className={styles.end}>
+                                                {task && (
+                                                    <RowControls>
+                                                        <TaskPreview
+                                                            title={currentTask?.title ?? task.title}
+                                                            description={currentTask?.description}
+                                                            status={status}
+                                                            start={previewStart(task.id, closeSummary)}
+                                                            placement="left"
+                                                        >
+                                                            {previewId => (
+                                                                <Button
+                                                                    variant="inline"
+                                                                    className={styles.task}
+                                                                    aria-describedby={previewId}
+                                                                    onPress={() => {
+                                                                        ui.openTask(task.id);
+                                                                        closeSummary();
+                                                                    }}
+                                                                >
+                                                                    {task.key}
+                                                                </Button>
+                                                            )}
+                                                        </TaskPreview>
+                                                    </RowControls>
+                                                )}
+                                                {origin && (
+                                                    <Text
+                                                        variant="xs"
+                                                        color="secondary"
+                                                        className={styles.origin}
+                                                        title={origin}
+                                                        data-show={own && listBoxItemDataShow.itemRest}
                                                     >
-                                                        {previewId => (
-                                                            <Button
-                                                                variant="inline"
-                                                                className={styles.task}
-                                                                aria-describedby={previewId}
-                                                                onPress={() => {
-                                                                    ui.openTask(task.id);
-                                                                    closeSummary();
-                                                                }}
-                                                            >
-                                                                {task.key}
-                                                            </Button>
-                                                        )}
-                                                    </TaskPreview>
-                                                </RowControls>
-                                            )}
+                                                        {origin}
+                                                    </Text>
+                                                )}
+                                                {own && (
+                                                    <RowControls data-show={listBoxItemDataShow.itemBoth}>
+                                                        <RowActionButton
+                                                            icon={<Close />}
+                                                            label={m.desktop_remove_reference_named({ name })}
+                                                            onPress={() => void remove(own)}
+                                                        />
+                                                    </RowControls>
+                                                )}
+                                            </span>
+                                        )
+                                    }
+                                >
+                                    <Text
+                                        slot="label"
+                                        variant="xs"
+                                        className={styles.name}
+                                        title={sharedFile && !view.opens ? relativeOf(sharedFile) : hint}
+                                        data-muted={opens ? undefined : true}
+                                    >
+                                        {name}
+                                    </Text>
+                                </GridListItem>
+                            );
+                        })}
+                        {images.map(item => {
+                            const key = imageRowKey(item.id);
+                            const name = item.image.title;
+                            const origin =
+                                item.sourceChatId && (project.chats.get(item.sourceChatId)?.title ?? item.sourceTitle);
+                            const hint = item.file ? savedFilePath(item.file, folders, project.referenceFolders) : name;
+
+                            return (
+                                <GridListItem
+                                    key={key}
+                                    id={key}
+                                    textValue={origin ? `${name}, ${origin}` : name}
+                                    icon={
+                                        <OutputImageThumb
+                                            src={loadErrors[key] ? undefined : loadedUrls[key]}
+                                            onVisible={() => {
+                                                void loadKey(key).catch(() => undefined);
+                                            }}
+                                        />
+                                    }
+                                    onAction={() => setLightboxKey(key)}
+                                    className={styles.row}
+                                    endAffix={
+                                        <span className={styles.end}>
                                             {origin && (
                                                 <Text
                                                     variant="xs"
                                                     color="secondary"
                                                     className={styles.origin}
                                                     title={origin}
-                                                    data-show={own && listBoxItemDataShow.itemRest}
+                                                    data-show={listBoxItemDataShow.itemRest}
                                                 >
                                                     {origin}
                                                 </Text>
                                             )}
-                                            {own && (
-                                                <RowControls data-show={listBoxItemDataShow.itemBoth}>
-                                                    <RowActionButton
-                                                        icon={<Close />}
-                                                        label={m.desktop_remove_reference_named({ name })}
-                                                        onPress={() => void remove(own)}
-                                                    />
-                                                </RowControls>
-                                            )}
+                                            <RowControls data-show={listBoxItemDataShow.itemBoth}>
+                                                <RowActionButton
+                                                    icon={<Close />}
+                                                    label={m.desktop_remove_reference_named({ name })}
+                                                    onPress={() => void remove(item)}
+                                                />
+                                            </RowControls>
                                         </span>
-                                    )
-                                }
-                            >
-                                <Text
-                                    slot="label"
-                                    variant="xs"
-                                    className={styles.name}
-                                    title={sharedFile && !view.opens ? relativeOf(sharedFile) : hint}
-                                    data-muted={opens ? undefined : true}
+                                    }
                                 >
-                                    {name}
-                                </Text>
-                            </GridListItem>
-                        );
-                    })}
-                    {images.map(item => {
-                        const key = imageRowKey(item.id);
-                        const name = item.image.title;
-                        const origin =
-                            item.sourceChatId && (project.chats.get(item.sourceChatId)?.title ?? item.sourceTitle);
-                        const hint = item.file ? savedFilePath(item.file, folders, project.referenceFolders) : name;
-
-                        return (
-                            <GridListItem
-                                key={key}
-                                id={key}
-                                textValue={origin ? `${name}, ${origin}` : name}
-                                icon={
-                                    <OutputImageThumb
-                                        src={loadErrors[key] ? undefined : loadedUrls[key]}
-                                        onVisible={() => {
-                                            void loadKey(key).catch(() => undefined);
-                                        }}
-                                    />
-                                }
-                                onAction={() => setLightboxKey(key)}
-                                className={styles.row}
-                                endAffix={
-                                    <span className={styles.end}>
-                                        {origin && (
-                                            <Text
-                                                variant="xs"
-                                                color="secondary"
-                                                className={styles.origin}
-                                                title={origin}
-                                                data-show={listBoxItemDataShow.itemRest}
-                                            >
-                                                {origin}
-                                            </Text>
-                                        )}
-                                        <RowControls data-show={listBoxItemDataShow.itemBoth}>
-                                            <RowActionButton
-                                                icon={<Close />}
-                                                label={m.desktop_remove_reference_named({ name })}
-                                                onPress={() => void remove(item)}
-                                            />
-                                        </RowControls>
-                                    </span>
-                                }
-                            >
-                                <Text slot="label" variant="xs" className={styles.name} title={hint}>
-                                    {name}
-                                </Text>
-                            </GridListItem>
-                        );
-                    })}
-                </ComposerBannerList>
+                                    <Text slot="label" variant="xs" className={styles.name} title={hint}>
+                                        {name}
+                                    </Text>
+                                </GridListItem>
+                            );
+                        })}
+                    </ComposerBannerList>
+                </div>
             </Collapsible>
+            {rowMenu.isOpen && activeRowActions && (
+                <Popover {...rowMenu.popoverProps} placement="bottom start" spacing="xs">
+                    <PopoverScroll>
+                        <Menu
+                            aria-label={m.desktop_conversation_file_actions()}
+                            size="sm"
+                            onAction={key => {
+                                rowMenu.close();
+                                if (key === 'download') activeRowActions.download?.();
+                                else if (key === 'remove') activeRowActions.remove?.();
+                            }}
+                        >
+                            {activeRowActions.download && (
+                                <MenuItem
+                                    id="download"
+                                    icon={<ArrowDown aria-hidden="true" />}
+                                    textValue={m.desktop_settings_copy_download()}
+                                >
+                                    {m.desktop_settings_copy_download()}
+                                </MenuItem>
+                            )}
+                            {activeRowActions.remove && (
+                                <MenuItem id="remove" icon={<Close aria-hidden="true" />} textValue={m.common_remove()}>
+                                    {m.common_remove()}
+                                </MenuItem>
+                            )}
+                        </Menu>
+                    </PopoverScroll>
+                </Popover>
+            )}
             <Lightbox
                 id={activeLightbox?.id}
                 src={activeLightbox?.src}
@@ -672,6 +770,13 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                 error={activeLightbox?.error}
                 gallery={lightboxGallery}
                 isOpen={activeLightbox !== undefined}
+                onDownload={
+                    canDownload
+                        ? image => {
+                              if (image.id) downloadGalleryImage(image.id);
+                          }
+                        : undefined
+                }
                 onOpenChange={open => {
                     if (!open) {
                         clearSelectedRead();
