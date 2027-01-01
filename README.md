@@ -225,7 +225,7 @@ Each device keeps its own agents, permissions, limits, memory and storage settin
 
 Your own preferences follow your account to every device: panel order, language, chat and diff behavior, Autopilot profiles, delegation and Git habits (awaiting integration). The color theme, the Space switcher and the side rails stay on each device, so a tablet and a computer can look different.
 
-The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks, edit files, and use Terminal and Browser. Ask needs a larger screen.
+The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks, edit files, and use Terminal. Browser and Ask need a larger screen.
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 

@@ -257,10 +257,21 @@ describe('MobileShell', () => {
         const items = [...container.querySelectorAll('nav [data-drag-hover-key]')].map(
             item => (item as HTMLElement).dataset.dragHoverKey
         );
-        expect(items.toSorted()).toEqual(['browser', 'changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
+        expect(items.toSorted()).toEqual(['changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
 
         await press(m.desktop_conversation_chat());
         expect(view()).toBe('chat');
+    });
+
+    it('keeps Browser in the wide touch rail on tablets', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        const items = [...rail.querySelectorAll('[data-drag-hover-key]')].map(
+            item => (item as HTMLElement).dataset.dragHoverKey
+        );
+        expect(items.toSorted()).toEqual(['browser', 'changes', 'docs', 'files', 'info', 'tasks', 'terminal']);
     });
 
     it('links to About from the start of the footer while a mobile app update is available', async () => {
