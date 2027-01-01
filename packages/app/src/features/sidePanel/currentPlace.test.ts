@@ -153,6 +153,21 @@ describe('the place the window works in', () => {
         expect(chatPlace(folders, { folderId: 'f1', workspace: workspace() })).toEqual({ folder: folders[0] });
         expect(chatPlace(folders, { folderId: 'f-gone' })).toEqual({ folder: folders[0] });
     });
+
+    it('refreshes a selected checkout worktree from live chats as it becomes ready', () => {
+        const pending = workspace({ id: 'wks_live', ready: false });
+        const ready = { ...pending, ready: true, branch: 'clowdy/renamed' };
+        const liveChats = new Map<string, Chat>([
+            ['c-archived', { id: 'c-archived', folderId: 'f2', archivedAt: 1, workspace: pending } as Chat],
+            ['c-live', { id: 'c-live', folderId: 'f2', workspace: ready } as Chat],
+        ]);
+        const checkout = { folder: folders[1], workspace: pending, daemonId: null, title: 'ab12cd34' };
+
+        const place = currentPlace({ chats: liveChats, project: { folders } as never }, { ...idle, checkout });
+
+        expect(place.workspace).toEqual(ready);
+        expect(isPlaceReady(place)).toBe(true);
+    });
 });
 
 describe('what a place is kept under', () => {

@@ -24,12 +24,25 @@ const desktopPackage = 'apps/desktop/package.json';
 const lockfile = 'bun.lock';
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^\d+\.\d+\.\d+$/;
+const desktopLockEntry =
+    /^( {4}"apps\/desktop": \{\n {6}"name": "@clowdy\/desktop",\n {6}"version": ")(\d+\.\d+\.\d+)(")/m;
+
+export const CLOUD_DEPLOYED_TAG = 'cloud-deployed';
+export const cloudReleaseInputs = [
+    'apps/daemon',
+    'apps/web',
+    'packages',
+    'package.json',
+    'bun.lock',
+    '.github/workflows/deploy-alpha-backend.yml',
+];
 
 type DesktopRelease = { kind: 'none' | 'ota' } | { kind: 'shell'; version: string };
 
 interface ReleaseRequest {
     source: string;
     desktop: DesktopRelease;
+    cloud?: boolean;
     android: boolean;
     ios: boolean;
     notes: string;
@@ -76,21 +89,72 @@ export function desktopRelease(
 function readRequest(text: string): ReleaseRequest {
     const request: ReleaseRequest = JSON.parse(text);
     validateSha(request.source, 'release source');
+    const cloud = request.cloud ?? request.desktop.kind !== 'none';
     if (
         !['none', 'ota', 'shell'].includes(request.desktop.kind) ||
         (request.desktop.kind === 'shell' && !versionPattern.test(request.desktop.version)) ||
+        (request.cloud !== undefined && typeof request.cloud !== 'boolean') ||
         typeof request.android !== 'boolean' ||
         typeof request.ios !== 'boolean' ||
         typeof request.notes !== 'string' ||
-        (request.desktop.kind === 'none' && !request.android && !request.ios)
+        (request.desktop.kind === 'none' && !cloud && !request.android && !request.ios)
     ) {
         throw new Error('Invalid Stable release changeset');
     }
     return request;
 }
 
+export function lockfileChangedBeyondDesktopVersion(from: string | undefined, to: string): boolean {
+    if (from === undefined) return true;
+    const normalize = (contents: string) => contents.replace(desktopLockEntry, '$10.0.0$3');
+    return normalize(from) !== normalize(to);
+}
+
 async function changed(from: string | undefined, to: string, inputs: string[]): Promise<boolean> {
     return from === undefined || (await git('diff', '--name-only', from, to, '--', ...inputs)) !== '';
+}
+
+async function changedBeyondDesktopLockVersion(
+    from: string | undefined,
+    to: string,
+    inputs: string[],
+    cwd = root
+): Promise<boolean> {
+    if (from === undefined) return true;
+    const runGit = (...args: string[]) =>
+        run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 }).then(res => res.stdout.trimEnd());
+    const files = (await runGit('diff', '--name-only', from, to, '--', ...inputs)).split('\n').filter(Boolean);
+    if (files.length === 0) return false;
+    if (files.some(file => file !== lockfile)) return true;
+    const [fromLock, toLock] = await Promise.all([
+        runGit('show', `${from}:${lockfile}`).catch(() => undefined),
+        runGit('show', `${to}:${lockfile}`),
+    ]);
+    return lockfileChangedBeyondDesktopVersion(fromLock, toLock);
+}
+
+export async function cloudSelection(
+    desktopBase: string | undefined,
+    source: string,
+    cwd = root
+): Promise<{ publish: boolean; explanation: string; baseline?: string }> {
+    const runGit = (...args: string[]) =>
+        run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 }).then(res => res.stdout.trimEnd());
+    const deployed = await runGit('rev-parse', '--verify', '--quiet', `refs/tags/${CLOUD_DEPLOYED_TAG}^{commit}`).catch(
+        () => undefined
+    );
+    if (deployed) {
+        if (deployed === source) return { publish: false, explanation: 'Already deployed', baseline: deployed };
+        const isAncestor = await runGit('merge-base', '--is-ancestor', deployed, source)
+            .then(() => true)
+            .catch(() => false);
+        if (!isAncestor) {
+            return { publish: false, explanation: 'Newer revision already deployed', baseline: deployed };
+        }
+    }
+    const baseline = deployed ?? desktopBase;
+    const publish = await changedBeyondDesktopLockVersion(baseline, source, cloudReleaseInputs, cwd);
+    return { publish, explanation: publish ? 'Deploy to cloud.clowdy.app' : 'Inputs unchanged', baseline };
 }
 
 async function desktopBaseline(shell: string | null): Promise<string | undefined> {
@@ -128,7 +192,7 @@ async function mobileSelection(
     if (buildCode === published) return { publish: false, explanation: 'Already published', baseline };
     if (buildCode < published) throw new Error(`${platform} already published a newer source revision`);
 
-    const publish = await changed(baseline, source, mobileReleaseInputs(platform));
+    const publish = await changedBeyondDesktopLockVersion(baseline, source, mobileReleaseInputs(platform));
     return { publish, explanation: publish ? 'Build and publish' : 'Inputs unchanged', baseline };
 }
 
@@ -146,18 +210,29 @@ function updateVersion(contents: string, version: string): string {
 }
 
 function updateLockVersion(contents: string, from: string, to: string): string {
-    const entry = /^( {4}"apps\/desktop": \{\n {6}"name": "@clowdy\/desktop",\n {6}"version": ")(\d+\.\d+\.\d+)(")/m;
-    if (entry.exec(contents)?.[2] !== from) throw new Error('Desktop package version does not match bun.lock');
-    return contents.replace(entry, (_, prefix, _version, suffix) => `${prefix}${to}${suffix}`);
+    if (desktopLockEntry.exec(contents)?.[2] !== from)
+        throw new Error('Desktop package version does not match bun.lock');
+    return contents.replace(desktopLockEntry, (_, prefix, _version, suffix) => `${prefix}${to}${suffix}`);
 }
 
 async function prepare(): Promise<void> {
     const source = validateSha(process.env.RELEASE_SOURCE, 'release source');
     const target = validateSha(process.env.GITHUB_SHA, 'main checkout');
+    const automatic = process.env.RELEASE_AUTO === 'true';
     const history = (await git('rev-list', '--first-parent', '--reverse', target)).split('\n');
     if (!history.includes(source)) throw new Error('Select a commit from the first-parent history of main');
     const filename = `${requests}/${source}.json`;
     if (await git('ls-tree', '--name-only', target, filename)) {
+        if (automatic) {
+            if (process.env.GITHUB_STEP_SUMMARY) {
+                await appendFile(
+                    process.env.GITHUB_STEP_SUMMARY,
+                    `Stable release for \`${source}\` is already approved on main.\n`
+                );
+            }
+            await output({ changes: false, already_approved: true, request: filename });
+            return;
+        }
         throw new Error('This release changeset was already approved. Retry its failed jobs in GitHub Actions.');
     }
 
@@ -194,13 +269,12 @@ async function prepare(): Promise<void> {
     const sourceVersion: string = JSON.parse(packageContents).version;
     const shellChanged = publishedShell !== null && (await shellChangedSince(shellTag(publishedShell), root, source));
     if (shellChanged === undefined) throw new Error('The tag for the published shell is unavailable');
-    const desktop = desktopRelease(
-        publishedShell,
-        sourceVersion,
-        shellChanged,
-        await changed(desktopBase, source, desktopReleaseInputs)
-    );
-    const hasChanges = desktop.kind !== 'none' || android.publish || ios.publish;
+    const [desktopChanged, cloud] = await Promise.all([
+        changed(desktopBase, source, desktopReleaseInputs),
+        cloudSelection(desktopBase, source),
+    ]);
+    const desktop = desktopRelease(publishedShell, sourceVersion, shellChanged, desktopChanged);
+    const hasChanges = desktop.kind !== 'none' || cloud.publish || android.publish || ios.publish;
     const desktopSummary =
         desktop.kind === 'shell'
             ? `New macOS and Windows installers (${desktop.version}), Stable OTA, and Linux packages`
@@ -210,13 +284,15 @@ async function prepare(): Promise<void> {
     const summary =
         `Promote \`${source}\` from main to Stable.\n\n` +
         `| Target | Publication |\n| --- | --- |\n| Desktop and Linux | ${desktopSummary} |\n` +
+        `| Cloud | ${cloud.explanation} |\n` +
         `| Android | ${android.explanation} |\n| iOS | ${ios.explanation} |\n`;
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
-    await output({ changes: hasChanges, request: filename });
+    await output({ changes: hasChanges, already_approved: false, request: filename });
     if (!hasChanges) return;
 
     const targets = [
         { publish: desktop.kind !== 'none', base: desktopBase, inputs: desktopReleaseInputs },
+        { publish: cloud.publish, base: cloud.baseline, inputs: cloudReleaseInputs },
         { publish: android.publish, base: android.baseline, inputs: mobileReleaseInputs('android') },
         { publish: ios.publish, base: ios.baseline, inputs: mobileReleaseInputs('ios') },
     ];
@@ -240,6 +316,7 @@ async function prepare(): Promise<void> {
     const request: ReleaseRequest = {
         source,
         desktop,
+        cloud: cloud.publish,
         android: android.publish,
         ios: ios.publish,
         notes,
@@ -316,14 +393,16 @@ async function approved(): Promise<void> {
         }
     }
 
+    const cloud = request.cloud ?? request.desktop.kind !== 'none';
     console.log(
-        `Approved Stable release for ${request.source} (${request.desktop.kind}, Android: ${request.android}, iOS: ${request.ios})`
+        `Approved Stable release for ${request.source} (${request.desktop.kind}, Cloud: ${cloud}, Android: ${request.android}, iOS: ${request.ios})`
     );
     await output({
         approved: true,
         source: request.source,
         desktop_source: request.desktop.kind === 'shell' ? commit : request.source,
         desktop: request.desktop.kind,
+        cloud,
         android: request.android,
         ios: request.ios,
     });

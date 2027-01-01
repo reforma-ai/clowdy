@@ -1268,7 +1268,7 @@ export function AgentList({
             return;
         }
 
-        if (card.missing || card.pending) {
+        if (card.missing || (card.pending && !card.workspace)) {
             toast.error({
                 message: card.missing
                     ? m.desktop_conversation_worktree_no_longer_exists()

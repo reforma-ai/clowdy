@@ -9,7 +9,8 @@ export {
     type StreamViewHandle,
     type StreamViewProps,
 } from './StreamView';
-export { lastFailedSetup } from './workspaceSetup';
+export { type WorkspaceSetupCall, WorkspaceSetupCard, type WorkspaceSetupCardProps } from './WorkspaceSetupCard';
+export { isWorkspaceSetup, lastFailedSetup } from './workspaceSetup';
 
 export type { ApprovalCardProps } from './ApprovalCard';
 export type { AssistantMessageProps } from './AssistantMessage';
