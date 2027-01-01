@@ -3281,13 +3281,22 @@ export class FixtureTransport implements Transport {
 
         const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
 
-        // Like the daemon: every folder's files (the worktree's in place of its folder's), the folder's name counting as part of the path when there are several.
+        // Like the daemon: every folder's files (the worktree's in place of its folder's), including visible doc dot-folders, the folder's name counting as part of the path when there are several.
         const names = folderNames(project.folders);
         const several = project.folders.length > 1;
         const found = project.folders.flatMap((folder, index) => {
             const root = this.#rootOf(folder, workspace);
+            const docs = Object.keys(this.#data.docs[root] ?? this.#data.docs[folder.path] ?? {}).map(
+                path => `.clowdy/docs/${path}`
+            );
+            const briefback = Object.keys(this.#data.briefback[root] ?? this.#data.briefback[folder.path] ?? {}).map(
+                path => `.briefback/${path}`
+            );
+            const paths = [
+                ...new Set([...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []), ...briefback, ...docs]),
+            ];
 
-            return (this.#data.files[root] ?? this.#data.files[folder.path] ?? []).map(path => ({
+            return paths.map(path => ({
                 folderId: folder.id,
                 path,
                 searched: several ? `${names[index]}/${path}` : path,

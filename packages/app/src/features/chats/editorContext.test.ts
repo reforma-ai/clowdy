@@ -31,14 +31,14 @@ it('captures the visible worktree document without inventing rich text lines and
     ui.openChat(FIXTURE_WORKSPACE_CHAT_ID);
     const workspace = project.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
     const place = { folder: project.project.folders[0]!, workspace };
-    const docs = await filesStoreOf(root).startedManagerOf(project.id, place, 'docs');
-    await docs.open('.briefback/weekend-surcharge/plan.md');
-    ui.openSidePanelTab('docs');
+    const files = await filesStoreOf(root).startedManagerOf(project.id, place);
+    await files.open('.briefback/weekend-surcharge/plan.md');
+    ui.openSidePanelTab('files');
     expect(visibleEditorContext(root, project, ui)).toEqual({
         path: `${workspace.path}/.briefback/weekend-surcharge/plan.md`,
         dirty: false,
     });
-    ui.openSidePanelTab('files');
+    ui.openSidePanelTab('changes');
     expect(visibleEditorContext(root, project, ui)).toBeUndefined();
     ui.closeSidePanel();
     expect(visibleEditorContext(root, project, ui)).toBeUndefined();
@@ -49,12 +49,12 @@ it('reports source line selection for the panel place even when the chat uses an
     const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
     ui.openChat(FIXTURE_WORKSPACE_CHAT_ID);
     const place = { folder: project.project.folders[0]! };
-    const docs = await filesStoreOf(root).startedManagerOf(project.id, place, 'docs');
-    const doc = await docs.open('.clowdy/docs/decisions/pricing.md');
+    const files = await filesStoreOf(root).startedManagerOf(project.id, place);
+    const doc = await files.open('.clowdy/docs/decisions/pricing.md');
     doc!.setView('source');
     doc!.select({ from: { line: 1, column: 1 }, to: { line: 3, column: 1 } });
     ui.setSidePanelPlace(place);
-    ui.openSidePanelTab('docs');
+    ui.openSidePanelTab('files');
     expect(visibleEditorContext(root, project, ui)).toEqual({
         path: `${place.folder.path}/.clowdy/docs/decisions/pricing.md`,
         lines: { kind: 'selection', from: 1, to: 2 },

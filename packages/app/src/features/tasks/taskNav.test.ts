@@ -37,8 +37,8 @@ const worktree = (): Place => ({
     folder: FOLDER,
     workspace: project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!,
 });
-const tabsOf = async (place: Place, kind: 'files' | 'docs') =>
-    (await filesManagerOf(store, FIXTURE_PROJECT_ID, place, kind)).tabs.documents.map(document => document.path);
+const tabsOf = async (place: Place) =>
+    (await filesManagerOf(store, FIXTURE_PROJECT_ID, place)).tabs.documents.map(document => document.path);
 
 beforeEach(async () => {
     localStorage.clear();
@@ -60,24 +60,24 @@ describe('opening a reference of a task', () => {
     it('opens a file in a tab of the Files tab, and shows the panel there', async () => {
         expect(await open(FOLDER.id, 'src/booking/price.ts')).toBe(true);
 
-        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual(['src/booking/price.ts']);
+        expect(await tabsOf({ folder: FOLDER })).toEqual(['src/booking/price.ts']);
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('files');
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
-    it('opens a document of the docs sources in a tab of the Docs tab', async () => {
+    it('opens a document of the docs sources in a tab of the Files tab', async () => {
         expect(await open(FOLDER.id, '.clowdy/docs/decisions/pricing.md')).toBe(true);
 
-        expect(await tabsOf({ folder: FOLDER }, 'docs')).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        expect(ui().sidePanelTab).toBe('docs');
+        expect(await tabsOf({ folder: FOLDER })).toEqual(['.clowdy/docs/decisions/pricing.md']);
+        expect(ui().sidePanelTab).toBe('files');
     });
 
     it('shows a folder in the tree of the Files tab, with no file opened', async () => {
         expect(await open(FOLDER.id, 'src/booking/')).toBe(true);
 
         expect(ui().sidePanelTab).toBe('files');
-        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual([]);
+        expect(await tabsOf({ folder: FOLDER })).toEqual([]);
         expect(
             (await filesManagerOf(store, FIXTURE_PROJECT_ID, { folder: FOLDER })).tree.get('src/booking')
         ).toBeDefined();
@@ -88,8 +88,8 @@ describe('opening a reference of a task', () => {
 
         expect(await open(FOLDER.id, 'src/booking/weekend.ts')).toBe(true);
 
-        expect(await tabsOf(worktree(), 'files')).toEqual(['src/booking/weekend.ts']);
-        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual([]);
+        expect(await tabsOf(worktree())).toEqual(['src/booking/weekend.ts']);
+        expect(await tabsOf({ folder: FOLDER })).toEqual([]);
     });
 
     it('opens a shared output saved as a bare path in the chat worktree', async () => {
@@ -101,8 +101,8 @@ describe('opening a reference of a task', () => {
         ui().setSidePanelPlace({ folder: FOLDER });
 
         expect(await open(DEFAULT_TASK_REFERENCE_FOLDER_ID, '.briefback/weekend-surcharge/plan.md')).toBe(true);
-        expect(await tabsOf(worktree(), 'docs')).toEqual(['.briefback/weekend-surcharge/plan.md']);
-        expect(ui().sidePanelTab).toBe('docs');
+        expect(await tabsOf(worktree())).toEqual(['.briefback/weekend-surcharge/plan.md']);
+        expect(ui().sidePanelTab).toBe('files');
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
@@ -118,7 +118,7 @@ describe('opening a reference of a task', () => {
         });
 
         expect(await open('shared', 'README.md')).toBe(true);
-        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual(['README.md']);
+        expect(await tabsOf({ folder: FOLDER })).toEqual(['README.md']);
     });
 
     it('says a file is in another folder of the space when the window is not on that folder, and opens nothing', async () => {
@@ -168,7 +168,7 @@ describe('opening a reference of a task', () => {
         const nav = taskNav(store, project(), ui(), { reveal: true });
 
         expect(await nav.openReference({ folderId: FOLDER.id, path: 'README.md' })).toBe(true);
-        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual(['README.md']);
+        expect(await tabsOf({ folder: FOLDER })).toEqual(['README.md']);
     });
 });
 

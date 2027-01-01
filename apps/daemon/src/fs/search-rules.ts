@@ -12,8 +12,7 @@ export const MAX_EXCLUDE_CHARACTERS = 20_000;
 
 /**
  * Left out of every search, as gitignore-style globs both engines read the same way: the repository's own folder and what holds other
- * people's code, the project's own `.clowdy` folder (like the walk of `files/list.ts`, one at any depth), and generated files whose hits
- * bury the source. `fs/find` still finds the files.
+ * people's code, `.clowdy` folders, and generated files whose hits bury the source. `fs/find` still finds the files.
  */
 export const ALWAYS_EXCLUDED: readonly string[] = [
     '.git',

@@ -11,14 +11,13 @@ export function visibleEditorContext(
     project: ProjectState,
     ui: ProjectUi
 ): Extract<Command, { type: 'chat.send' }>['editorContext'] {
-    if (!ui.sidePanelOpen || ui.sidePanelCoversChat || (ui.sidePanelTab !== 'files' && ui.sidePanelTab !== 'docs'))
-        return;
+    if (!ui.sidePanelOpen || ui.sidePanelCoversChat || ui.sidePanelTab !== 'files') return;
     const place = panelPlace(project, ui);
     if (!isPlaceReady(place)) return;
     const manager = filesStoreOf(
         root,
         root.transportFor({ projectId: project.id, workspaceId: place.workspace?.id })
-    ).existingManagerOf(project.id, place, ui.sidePanelTab);
+    ).existingManagerOf(project.id, place);
     const editor = manager?.activeEditor;
     const document = manager?.tabs.active;
     if (!editor || !document) return;

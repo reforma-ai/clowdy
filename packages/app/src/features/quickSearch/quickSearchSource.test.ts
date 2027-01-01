@@ -12,9 +12,9 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore as Root } from '../../stores';
 import { filesStoreOf } from '../files/useFilesStore';
 import { chatPlace } from '../sidePanel/currentPlace';
-import { matchDocs, mergeFiles, quickSearchSource } from './quickSearchSource';
+import { mergeFiles, quickSearchSource } from './quickSearchSource';
 
-import type { ChatWorkspace, DocsTree, ProjectFolder, ProjectId } from '@clowdy/protocol';
+import type { ChatWorkspace, ProjectFolder, ProjectId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
 
 describe('the files of two lists as one', () => {
@@ -34,7 +34,8 @@ describe('the files of two lists as one', () => {
         ]);
     });
 
-    it('puts a hidden file after the others that name the words as well, whatever the length', () => {
+    it('puts a hidden file after the others that name the words as well, while keeping visible doc dot-folders equal to regular files', () => {
+        expect(mergeFiles('plan', ['.github/plan.md', 'docs/plan.md'])).toEqual(['docs/plan.md', '.github/plan.md']);
         expect(mergeFiles('plan', ['.briefback/plan.md', 'docs/plan.md'])).toEqual([
             'docs/plan.md',
             '.briefback/plan.md',
@@ -118,7 +119,7 @@ describe('the names the palette looks for', () => {
         expect(await files('e')).toEqual(['src/e.ts']);
     });
 
-    it('have the hidden files git tracks, which are part of the project, after the ones that are not hidden where they match alike', async () => {
+    it('has the hidden files git tracks after regular files, and treats visible doc dot-folders like regular files', async () => {
         // The project's list answers for the words, as the daemon's does.
         const tracked = ['.briefback/acp/plan.md', '.github/workflows/ci.yml', 'plan.md', 'src/plan-view.ts'];
         const files = source({
@@ -129,11 +130,11 @@ describe('the names the palette looks for', () => {
             files: { '.briefback/acp/plan.md': '', 'plan.md': '', 'src/plan-view.ts': '', '.DS_Store': '' },
         });
 
-        // Typed nearly as it is written, the hidden file is the one.
+        // Typed nearly as it is written, the file is the one.
         expect(await files('acp/plan.md')).toEqual(['.briefback/acp/plan.md']);
         expect(await files('workflows ci')).toEqual(['.github/workflows/ci.yml']);
 
-        // Its name starts with the word as the two others do, and it comes after them.
+        // Shortest path first among non-hidden files whose name starts with the word.
         expect(await files('plan')).toEqual(['plan.md', 'src/plan-view.ts', '.briefback/acp/plan.md']);
     });
 
@@ -170,127 +171,6 @@ describe('the names the palette looks for', () => {
     });
 });
 
-describe('the documents the palette looks for', () => {
-    it('need every word in the path, ranked by name (the name that starts with the word first, the shorter name first), and keep the order they came in where they tie', () => {
-        const paths = [
-            'research/pricing-notes.md',
-            'decisions/2026-11-17-pricing.md',
-            'pricing.md',
-            'plan.md',
-            'decisions/Pricing/model.md',
-            'pricing.md',
-        ];
-
-        expect(matchDocs('pricing', paths)).toEqual([
-            'pricing.md',
-            'research/pricing-notes.md',
-            'decisions/2026-11-17-pricing.md',
-            'decisions/Pricing/model.md',
-        ]);
-        expect(matchDocs('PRICING decisions', paths)).toEqual([
-            'decisions/2026-11-17-pricing.md',
-            'decisions/Pricing/model.md',
-        ]);
-        expect(matchDocs('nothing here', paths)).toEqual([]);
-    });
-
-    it('do not put a document in a dot folder after the others: that is where most of them are', () => {
-        expect(matchDocs('plan', ['specs/001/plan.md', '.briefback/acp/plan.md', 'openspec/changes/plan.md'])).toEqual([
-            'specs/001/plan.md',
-            '.briefback/acp/plan.md',
-            'openspec/changes/plan.md',
-        ]);
-        expect(matchDocs('plan', ['.briefback/acp/plan.md', 'specs/001/plan.md'])).toEqual([
-            '.briefback/acp/plan.md',
-            'specs/001/plan.md',
-        ]);
-    });
-
-    const FOLDER = { id: 'f1' } as ProjectFolder;
-    const tree: DocsTree = [
-        {
-            folderId: 'f1',
-            sources: [
-                {
-                    id: 'briefback',
-                    label: 'Briefback',
-                    root: '.briefback',
-                    nodes: [
-                        {
-                            path: 'acp',
-                            name: 'acp',
-                            kind: 'dir',
-                            children: [{ path: 'acp/plan.md', name: 'plan.md', kind: 'file' }],
-                        },
-                    ],
-                },
-                {
-                    id: 'documents',
-                    label: 'Documents',
-                    root: '.clowdy/docs',
-                    nodes: [
-                        {
-                            path: 'decisions',
-                            name: 'decisions',
-                            kind: 'dir',
-                            children: [{ path: 'decisions/pricing.md', name: 'pricing.md', kind: 'file' }],
-                        },
-                        { path: 'plan.md', name: 'plan.md', kind: 'file' },
-                    ],
-                },
-            ],
-        },
-        {
-            folderId: 'f2',
-            sources: [
-                {
-                    id: 'documents',
-                    label: 'Documents',
-                    root: '.clowdy/docs',
-                    nodes: [{ path: 'pricing-api.md', name: 'pricing-api.md', kind: 'file' }],
-                },
-            ],
-        },
-    ];
-
-    function docs(read: () => Promise<DocsTree>) {
-        const root = {
-            transport: { getDocsTree: vi.fn(read) },
-            transportFor(this: { transport: import('../../daemon/transport').Transport }) {
-                return this.transport;
-            },
-            projects: [],
-        } as unknown as RootStore;
-        const project = {
-            id: 'p1' as ProjectId,
-            chats: new Map(),
-            runs: new Map(),
-            project: { folders: [FOLDER] },
-        } as unknown as ProjectState;
-
-        return {
-            search: quickSearchSource(root, project, { folder: FOLDER }).docs,
-            getDocsTree: root.transport.getDocsTree,
-        };
-    }
-
-    it("are the folder's own, of every source, each by its own path from the folder, and not the files of another folder of the project", async () => {
-        const { search, getDocsTree } = docs(async () => tree);
-
-        expect(await search('pricing')).toEqual(['.clowdy/docs/decisions/pricing.md']);
-        // Where they match alike, the sources keep their order: Briefback first.
-        expect(await search('plan')).toEqual(['.briefback/acp/plan.md', '.clowdy/docs/plan.md']);
-        expect(await search('briefback')).toEqual(['.briefback/acp/plan.md']);
-        expect(getDocsTree).toHaveBeenCalledWith('p1', undefined);
-    });
-
-    it("are none when the folder has no source, and a failure to read them is the search's", async () => {
-        expect(await docs(async () => [{ folderId: 'f1', sources: [] }]).search('a')).toEqual([]);
-        expect(await docs(async () => [{ folderId: 'f2', sources: [] }]).search('a')).toEqual([]);
-        await expect(docs(async () => Promise.reject(new Error('down'))).search('a')).rejects.toThrow('down');
-    });
-});
-
 describe('the palette over a worktree', () => {
     const FOLDER = { id: 'f1', path: '/Users/dev/web' } as ProjectFolder;
     const WORKSPACE: ChatWorkspace = {
@@ -310,24 +190,9 @@ describe('the palette over a worktree', () => {
 
     function over(workspace: ChatWorkspace) {
         const getProjectFiles = vi.fn(async () => [{ folderId: FOLDER.id, path: 'src/weekend.ts' }]);
-        const getDocsTree = vi.fn(
-            async (): Promise<DocsTree> => [
-                {
-                    folderId: FOLDER.id,
-                    sources: [
-                        {
-                            id: 'briefback',
-                            label: 'Briefback',
-                            root: '.briefback',
-                            nodes: [{ path: 'surcharge/plan.md', name: 'plan.md', kind: 'file' }],
-                        },
-                    ],
-                },
-            ]
-        );
         const fileSystem = vi.fn(() => new MemoryFileSystem({ 'src/weekend.ts': 'export const surcharge = 1;\n' }));
         const root = {
-            transport: { getProjectFiles, getDocsTree, fileSystem },
+            transport: { getProjectFiles, fileSystem },
             transportFor(this: { transport: import('../../daemon/transport').Transport }) {
                 return this.transport;
             },
@@ -337,29 +202,24 @@ describe('the palette over a worktree', () => {
         return {
             source: quickSearchSource(root, project, { folder: FOLDER, workspace }),
             getProjectFiles,
-            getDocsTree,
             fileSystem,
         };
     }
 
-    it('asks for the files and the documents of the worktree, and for the file system of it', async () => {
-        const { source, getProjectFiles, getDocsTree, fileSystem } = over(WORKSPACE);
+    it('asks for the files of the worktree, and for the file system of it', async () => {
+        const { source, getProjectFiles, fileSystem } = over(WORKSPACE);
 
         expect(await source.files('weekend')).toEqual(['src/weekend.ts']);
-        expect(await source.docs('plan')).toEqual(['.briefback/surcharge/plan.md']);
         expect(getProjectFiles).toHaveBeenCalledWith('p1', 'weekend', 100, 'wks_1');
-        expect(getDocsTree).toHaveBeenCalledWith('p1', 'wks_1');
         expect(fileSystem).toHaveBeenCalledWith('p1', 'f1', 'wks_1');
     });
 
     it("lists nothing for a worktree that is not made yet, and asks for nothing: it is no reason to show the folder's own checkout", async () => {
-        const { source, getProjectFiles, getDocsTree, fileSystem } = over({ ...WORKSPACE, ready: false });
+        const { source, getProjectFiles, fileSystem } = over({ ...WORKSPACE, ready: false });
 
         expect(await source.files('weekend')).toEqual([]);
-        expect(await source.docs('plan')).toEqual([]);
         expect(await source.text('surcharge')).toEqual({ files: [], truncated: false });
         expect(getProjectFiles).not.toHaveBeenCalled();
-        expect(getDocsTree).not.toHaveBeenCalled();
         expect(fileSystem).not.toHaveBeenCalled();
     });
 });
@@ -395,10 +255,9 @@ describe("the palette over the fixture's worktree of Car Rental", () => {
         const worktree = sourceOf(FIXTURE_WORKSPACE_CHAT_ID);
         const own = sourceOf();
 
-        expect(await worktree.files('weekend')).toEqual(['src/booking/weekend.ts']);
-        expect(await worktree.docs('surcharge')).toEqual(['.briefback/weekend-surcharge/plan.md']);
-        expect(await own.files('weekend')).toEqual([]);
-        expect(await own.docs('surcharge')).toEqual([]);
+        expect(await worktree.files('weekend')).toContain('src/booking/weekend.ts');
+        expect(await worktree.files('surcharge')).toEqual(['.briefback/weekend-surcharge/plan.md']);
+        expect(await own.files('surcharge')).toEqual([]);
 
         // What both have is found in both.
         expect(await worktree.files('price')).toContain('src/booking/price.ts');
@@ -410,6 +269,7 @@ describe("the palette over the fixture's worktree of Car Rental", () => {
         const own = sourceOf();
 
         expect((await worktree.text('weekendSurcharge')).files.map(file => file.path)).toEqual([
+            '.briefback/weekend-surcharge/plan.md',
             'src/booking/weekend.ts',
         ]);
         expect((await own.text('weekendSurcharge')).files).toEqual([]);

@@ -62,17 +62,34 @@ describe('FilesService', () => {
     const found = async (of: Project, query: string, limit: number) =>
         (await service.search(of, query, limit)).map(match => match.path);
 
-    test('in a repository offers tracked and new files, not ignored or deleted ones, and none of .clowdy', async () => {
+    test('in a repository offers tracked and new files, plus visible doc dot-folders even when gitignored, skipping ignored other files and nested dotfiles', async () => {
         const root = tempDir('repo');
 
         git(root, 'init', '-q', '-b', 'main');
-        put(root, { 'src/kept.ts': '1', 'src/removed.ts': '2', '.gitignore': 'dist/\n' });
+        put(root, { 'src/kept.ts': '1', 'src/removed.ts': '2', '.gitignore': 'dist/\n.briefback/\n.clowdy/\n' });
         git(root, 'add', '.');
         git(root, 'commit', '-q', '-m', 'Start');
         rmSync(join(root, 'src/removed.ts'));
-        put(root, { 'src/fresh.ts': '3', 'dist/out.js': '4', '.clowdy/docs/plan.md': '5' });
+        put(root, {
+            'src/fresh.ts': '3',
+            'dist/out.js': '4',
+            '.clowdy/docs/plan.md': '5',
+            '.clowdy/.mcp.json': '6',
+            '.briefback/feat/plan.md': '7',
+            '.briefback/.DS_Store': '8',
+            '.specify/memory/constitution.md': '9',
+            '.kiro/specs/flow.md': '10',
+        });
 
-        expect((await found(project(root), '', 50)).sort()).toEqual(['.gitignore', 'src/fresh.ts', 'src/kept.ts']);
+        expect((await found(project(root), '', 50)).sort()).toEqual([
+            '.briefback/feat/plan.md',
+            '.clowdy/docs/plan.md',
+            '.gitignore',
+            '.kiro/specs/flow.md',
+            '.specify/memory/constitution.md',
+            'src/fresh.ts',
+            'src/kept.ts',
+        ]);
     });
 
     test('in a folder of a repository offers its own files, named from that folder', async () => {
@@ -108,7 +125,7 @@ describe('FilesService', () => {
         }
     );
 
-    test('outside a repository walks the folder and skips node_modules, .git, .clowdy and links', async () => {
+    test('outside a repository walks the folder including .clowdy and skips node_modules, .git and links', async () => {
         const root = tempDir('plain');
         const outside = tempDir('outside');
 
@@ -125,7 +142,7 @@ describe('FilesService', () => {
             symlinkSync(outside, join(root, 'link'));
         }
 
-        expect((await found(project(root), '', 50)).sort()).toEqual(['a.txt', 'deep/er/b.txt']);
+        expect((await found(project(root), '', 50)).sort()).toEqual(['.clowdy/docs/plan.md', 'a.txt', 'deep/er/b.txt']);
     });
 
     test('with several folders offers the files of each, matched with the folder name in front, and skips a missing one', async () => {

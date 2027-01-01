@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DOC_SOURCES, docSourcesOf, isDocumentPath, isMarkdownFile } from './docSources';
+import { DOC_SOURCES, docSourcesOf, isDocumentPath, isMarkdownFile, VISIBLE_DOT_FOLDERS } from './docSources';
 
 /** A folder that has exactly these folders (and so every folder above them). */
 const has = (...folders: string[]) => {
@@ -100,5 +100,11 @@ describe('markdown files', () => {
     it('are the ones that end in .md or .markdown, in any case', () => {
         expect(['a.md', 'A.MD', 'b.markdown', 'c.Markdown', 'dir/d.md'].every(isMarkdownFile)).toBe(true);
         expect(['a.txt', 'md', 'a.md.png', 'a.mdx', 'a.md.bak'].some(isMarkdownFile)).toBe(false);
+    });
+});
+
+describe('visible dot folders', () => {
+    it('lists the unique top-level dot folders from DOC_SOURCES in order', () => {
+        expect(VISIBLE_DOT_FOLDERS).toEqual(['.briefback', '.clowdy', '.specify', '.kiro']);
     });
 });

@@ -143,6 +143,7 @@ describe('FixtureTransport.getProjectFiles', () => {
         expect(found[2]!.folderId).not.toBe('fld_car_rental');
         expect((await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'api limits')).map(file => file.path)).toEqual([
             'src/limits.ts',
+            '.clowdy/docs/decisions/rate-limits.md',
         ]);
     });
 });

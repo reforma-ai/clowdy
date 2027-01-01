@@ -35,12 +35,12 @@ vi.mock('../files/FilesTab', async () => {
     const { useEffect } = await import('react');
 
     return {
-        default: ({ variant }: { variant?: string }) => {
+        default: () => {
             useEffect(() => {
                 built();
             }, []);
 
-            return <p>{variant === 'docs' ? 'The docs' : 'The files'}</p>;
+            return <p>The files</p>;
         },
     };
 });
@@ -629,30 +629,7 @@ describe('the side panel of the window', () => {
         expect(panel()?.textContent).toBe('The changes');
     });
 
-    it('has a Docs tab, which is the Files view for the documents: the panel keeps the one component built when it moves between the two', async () => {
-        built.mockClear();
-        act(() => ui().toggleSidePanel());
-        await draw(<Frame />);
-
-        await settle();
-
-        expect(panel()?.querySelector('[aria-label="Files"][class*="plate"]')?.textContent).toBe('The files');
-
-        await press(tab('Docs')!);
-        await settle();
-
-        expect(ui().sidePanelTab).toBe('docs');
-        expect(panel()?.querySelector('[aria-label="Docs"][class*="plate"]')?.textContent).toBe('The docs');
-        expect(tab('Docs')?.getAttribute('aria-current')).toBe('page');
-
-        await press(tab('Files')!);
-        await settle();
-
-        expect(panel()?.textContent).toContain('The files');
-        expect(built).toHaveBeenCalledOnce();
-    });
-
-    it('has a Terminal tab after Docs, which shows the terminal', async () => {
+    it('has a Terminal tab after Changes, which shows the terminal', async () => {
         await draw(<Frame />);
 
         act(() => ui().toggleSidePanel());
@@ -662,7 +639,7 @@ describe('the side panel of the window', () => {
             button => button.textContent
         );
 
-        expect(names).toEqual(['Info', 'Files', 'Changes', 'Docs', 'Terminal', 'Tasks', 'Browser']);
+        expect(names).toEqual(['Info', 'Files', 'Changes', 'Terminal', 'Tasks', 'Browser']);
 
         await press(tab('Terminal')!);
         await settle();
@@ -742,7 +719,6 @@ describe('the rail of the side panel', () => {
                 'Info',
                 'Files',
                 'Changes',
-                'Docs',
                 'Terminal',
                 'Tasks',
                 'Browser',
@@ -780,7 +756,6 @@ describe('the rail of the side panel', () => {
             'Info',
             'Files',
             'Changes',
-            'Docs',
             'Terminal',
             'Tasks',
             'Browser',
@@ -853,7 +828,6 @@ describe('the rail of the side panel', () => {
             'Info',
             'Files',
             'Changes',
-            'Docs',
             'Terminal',
             'Tasks',
             'Browser',
@@ -1202,7 +1176,6 @@ describe('the labels of the rail', () => {
             'Info',
             'Files',
             'Changes',
-            'Docs',
             'Terminal',
             'Tasks',
             'Browser',
@@ -1304,9 +1277,9 @@ describe('remember right panel tab modes', () => {
         await settle();
         expect(panel()).toBeNull();
 
-        await press(tab('Docs')!);
+        await press(tab('Changes')!);
         await settle();
-        expect(panel()?.textContent).toContain('The docs');
+        expect(panel()?.textContent).toContain('The changes');
 
         await act(async () => ui().openChat('c-1'));
         await settle();

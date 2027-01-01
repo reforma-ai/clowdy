@@ -163,6 +163,45 @@ describe('FileTree', () => {
         expect(tree.isHidden('bun.lock')).toBe(false);
     });
 
+    it('shows paths listed in visible even when they match hidden globs, while keeping nested hidden entries hidden', async () => {
+        const tree = new FileTree(
+            new MemoryFileSystem({
+                '.briefback/feature/plan.md': '',
+                '.briefback/.DS_Store': '',
+                '.clowdy/docs/pricing.md': '',
+                '.clowdy/launch.json': '',
+                '.clowdy/.mcp.json': '',
+                'sub/.briefback/plan.md': '',
+                '.git/HEAD': '',
+                'src/app.ts': '',
+            }),
+            {
+                hidden: ['**/.*', '**/node_modules'],
+                visible: ['.briefback', '.clowdy'],
+            }
+        );
+
+        await tree.refresh();
+
+        expect(names(tree)).toEqual(['.briefback', '.clowdy', 'src', 'sub']);
+        expect(names(tree, '.briefback')).toEqual(['.briefback/feature']);
+        expect(names(tree, '.clowdy')).toEqual(['.clowdy/docs', '.clowdy/launch.json']);
+        expect(names(tree, 'sub')).toEqual([]);
+        expect(tree.isVisible('.briefback/feature/plan.md')).toBe(true);
+        expect(tree.isVisible('.briefback/.DS_Store')).toBe(false);
+        expect(tree.isVisible('.clowdy/.mcp.json')).toBe(false);
+        expect(tree.isVisible('sub/.briefback/plan.md')).toBe(false);
+        expect(tree.isVisible('.git/HEAD')).toBe(false);
+        expect(tree.isHidden('.briefback/feature/plan.md')).toBe(false);
+        expect(tree.isHidden('.briefback/.DS_Store')).toBe(true);
+
+        tree.setShowHidden(true);
+
+        expect(tree.isVisible('.briefback/.DS_Store')).toBe(true);
+        expect(tree.isVisible('.clowdy/.mcp.json')).toBe(true);
+        expect(tree.isVisible('sub/.briefback/plan.md')).toBe(true);
+    });
+
     it('should keep the sorted children between reads outside a reaction', async () => {
         const tree = new FileTree(new MemoryFileSystem({ 'b.ts': '', 'a.ts': '' }));
 

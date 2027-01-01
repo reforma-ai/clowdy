@@ -707,7 +707,7 @@ function cursorTask({ cursor, tasks }: TaskCommandDeps): Task | undefined {
     return cursor.cursorId === null ? undefined : tasks().find(task => task.id === cursor.cursorId);
 }
 
-/** Opens the task's newest document on the Docs tab, or says why it cannot. Asking the daemon takes a moment, so the task is the one the key was pressed on. */
+/** Opens the task's newest document on the Files tab, or says why it cannot. Asking the daemon takes a moment, so the task is the one the key was pressed on. */
 async function openLatestDoc({ ui, docPathOf, notify }: TaskCommandDeps, task: Task): Promise<void> {
     try {
         const path = await docPathOf(task.id);

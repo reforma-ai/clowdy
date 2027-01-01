@@ -47,7 +47,6 @@ describe('the whole keymap', () => {
                 'search.commands',
                 'search.chats',
                 'search.files',
-                'search.docs',
                 'search.text',
             ])
         );
