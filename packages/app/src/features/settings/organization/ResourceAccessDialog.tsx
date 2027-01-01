@@ -2,10 +2,9 @@ import { Avatar } from '@clowdy/components/Avatar';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
@@ -354,18 +353,24 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
             actions={
                 <>
                     {props.onDetach && (
-                        <ConfirmButton
+                        <Button
                             variant="filling"
                             color="danger"
-                            confirmVariant="filled"
-                            confirmColor="danger"
-                            confirmLabel={m.web_confirm_removal()}
                             className={styles.remove}
                             isDisabled={pending}
-                            onConfirm={() => run(props.onDetach!)}
+                            onPress={() =>
+                                openConfirmModal({
+                                    title: m.desktop_remove_name({ name: props.resourceTitle }),
+                                    message: m.org_devices_remove_description({ organization: props.organizationName }),
+                                    confirmLabel: m.common_remove(),
+                                    destructive: true,
+                                    initialFocus: 'cancel',
+                                    onConfirm: () => run(props.onDetach!),
+                                })
+                            }
                         >
                             {m.resource_access_detach()}
-                        </ConfirmButton>
+                        </Button>
                     )}
                     <Button type="submit" color="contrast" isPending={pending}>
                         {m.web_save_access()}

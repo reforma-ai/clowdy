@@ -65,6 +65,26 @@ describe('Manage labels', () => {
         expect([...container.querySelectorAll('button')].some(item => item.textContent === 'Delete')).toBe(false);
     });
 
+    it('deletes a label only after the dialog, which says why the daemon refused', async () => {
+        const root = await open();
+        await act(async () => container.querySelector<HTMLElement>('[role="row"]')!.click());
+        await act(async () => button('Delete').click());
+        expect(root.commandForProject).not.toHaveBeenCalled();
+        const options = dialogs.confirm.mock.calls[0][0];
+        expect(options.message).toContain('Loaded tasks with this label: 1');
+
+        vi.mocked(root.commandForProject).mockResolvedValueOnce({ ok: false, error: 'Label is in use' } as never);
+        await expect(options.onConfirm()).rejects.toThrow('Label is in use');
+        expect(button('Delete')).toBeDefined();
+
+        await act(async () => options.onConfirm());
+        expect(root.commandForProject).toHaveBeenLastCalledWith(expect.anything(), {
+            type: 'task.label.delete',
+            labelId: 'label',
+        });
+        expect(button('Delete')).toBeUndefined();
+    });
+
     it('keeps backend labels read-only with the supported reason', async () => {
         await open(true);
         expect(container.textContent).toContain('Labels of a shared Space cannot be managed here');
