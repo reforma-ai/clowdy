@@ -242,6 +242,7 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
     };
     return (
         <DialogLayout
+            className={styles.dialog}
             title={props.title ?? m.resource_access_title()}
             description={m.resource_access_description({
                 resource: props.resourceTitle,
