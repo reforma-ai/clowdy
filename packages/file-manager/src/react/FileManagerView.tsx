@@ -35,6 +35,11 @@ export interface FileManagerViewProps {
     onEntryDragStart?: ExplorerProps['onEntryDragStart'];
     /** CodeMirror extensions added to every text document while it is shown (host keys, a language server). Keep the value stable: a new one reconfigures the editor. */
     editorExtensions?: Extension;
+    /**
+     * The host's page that an HTML file is previewed in: it takes the file's text once, as a message, and becomes it, under a content policy of its own that lets
+     * the file's scripts run. Without it the preview is static and runs no scripts.
+     */
+    previewFramePath?: string;
     /** Draws a part of the tree in the sidebar (a folder of documents) in place of all of it, with a name filter of its own. Keep the value stable. */
     scope?: ExplorerScope;
     /** What the sidebar's filter field says while it is empty. */
@@ -70,6 +75,7 @@ export const FileManagerView = observer(function FileManagerView({
     onToggleHidden,
     onEntryDragStart,
     editorExtensions,
+    previewFramePath,
     scope,
     filterPlaceholder = m.common_filter_files(),
     emptyText,
@@ -172,6 +178,7 @@ export const FileManagerView = observer(function FileManagerView({
                     manager={manager}
                     displayPath={displayPath}
                     editorExtensions={editorExtensions}
+                    previewFramePath={previewFramePath}
                     menuItems={menuItems}
                     onShowInTree={
                         compact || sidebarOpen || onSidebarToggle ? path => showInTree(path, compact) : undefined

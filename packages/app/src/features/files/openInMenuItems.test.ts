@@ -77,7 +77,10 @@ describe("what the Files tree's row menu is given to open a row in", () => {
 
         browser!.onAction();
 
-        expect(inBrowser).toHaveBeenCalledExactlyOnceWith('/Users/dev/app/lab/style-picker.html');
+        expect(inBrowser).toHaveBeenCalledExactlyOnceWith(
+            '/Users/dev/app/lab/style-picker.html',
+            'lab/style-picker.html'
+        );
         expect(labels(itemsOf([FILE], { inBrowser })).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
         expect(labels(itemsOf([DIRECTORY], { inBrowser })).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
         expect(labels(itemsOf([page])).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);

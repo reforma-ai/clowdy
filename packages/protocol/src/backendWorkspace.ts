@@ -514,6 +514,12 @@ const OPERATION_SPECS = [
         }),
     }),
     defineOp({
+        operation: 'fs-preview',
+        method: 'POST',
+        path: `${P}/fs/preview`,
+        bodySchema: z.strictObject({ ...at$, path: z.string().min(1).refine(placePath) }),
+    }),
+    defineOp({
         operation: 'fs-folder',
         method: 'POST',
         path: `${P}/fs/folder`,

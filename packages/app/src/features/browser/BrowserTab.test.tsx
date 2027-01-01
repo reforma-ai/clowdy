@@ -74,6 +74,7 @@ vi.mock('./BrowserServers', async () => {
 
             return <div data-testid="servers-card" data-mode={mode} data-covers-page={String(coversPage ?? true)} />;
         },
+        useBrowserServers: () => [],
     };
 });
 vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }));
@@ -1417,6 +1418,147 @@ it.each([false, true])('saves a comment through the proxy to the visible draft (
             expect.any(String),
             expect.any(File)
         );
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('resolves a pasted file:// address in a remote device BrowserTab through createFilePreview', async () => {
+    const command = vi.fn().mockResolvedValue({ selectedId: null, tabs: [] });
+    const browser = {
+        command,
+        onState: () => () => undefined,
+        onFocusAddress: () => () => undefined,
+    };
+    const resolvePath = vi.fn(async () => ({
+        path: '/root/project/research/layout.html',
+        relative: 'research/layout.html',
+        kind: 'file' as const,
+    }));
+    const createFilePreview = vi.fn(async () => ({
+        url: 'http://127.0.0.1:41234/p/token/research/layout.html',
+    }));
+    const transport = {
+        isLocal: false,
+        capabilities: {
+            localFilesystem: false,
+            localClientTrust: false,
+            healthRequiresAuth: true,
+            protocolHeader: 'x-clowdy-protocol',
+            protocolVersion: 1,
+            filePreview: true,
+        },
+        resolvePath,
+        createFilePreview,
+    } as unknown as Transport;
+    const place = { folder: { id: 'fld_1', path: '/root/project' } };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () =>
+            root.render(
+                <PlaceTransportProvider value={transport}>
+                    <BrowserTab device={{ browser, projectId: 'prj_native', place }} />
+                </PlaceTransportProvider>
+            )
+        );
+        const input = container.querySelector<HTMLInputElement>('input')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                input,
+                'file:///root/project/research/layout.html'
+            );
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        await vi.waitFor(() =>
+            expect(command).toHaveBeenCalledWith({
+                type: 'new',
+                url: 'http://127.0.0.1:41234/p/token/research/layout.html',
+            })
+        );
+        expect(resolvePath).toHaveBeenCalledExactlyOnceWith(
+            'prj_native',
+            { folderId: 'fld_1' },
+            '/root/project/research/layout.html'
+        );
+        expect(createFilePreview).toHaveBeenCalledExactlyOnceWith(
+            'prj_native',
+            { folderId: 'fld_1' },
+            'research/layout.html'
+        );
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('drops a stale remote file:// resolution when a newer address is submitted first', async () => {
+    const command = vi.fn().mockResolvedValue({ selectedId: null, tabs: [] });
+    const browser = {
+        command,
+        onState: () => () => undefined,
+        onFocusAddress: () => () => undefined,
+    };
+    const pending = Promise.withResolvers<{ path: string; relative: string; kind: 'file' }>();
+    const createFilePreview = vi.fn(async () => ({
+        url: 'http://127.0.0.1:41234/p/token/research/layout.html',
+    }));
+    const transport = {
+        isLocal: false,
+        capabilities: {
+            localFilesystem: false,
+            localClientTrust: false,
+            healthRequiresAuth: true,
+            protocolHeader: 'x-clowdy-protocol',
+            protocolVersion: 1,
+            filePreview: true,
+        },
+        resolvePath: vi.fn(() => pending.promise),
+        createFilePreview,
+    } as unknown as Transport;
+    const place = { folder: { id: 'fld_1', path: '/root/project' } };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () =>
+            root.render(
+                <PlaceTransportProvider value={transport}>
+                    <BrowserTab device={{ browser, projectId: 'prj_native', place }} />
+                </PlaceTransportProvider>
+            )
+        );
+        const input = container.querySelector<HTMLInputElement>('input')!;
+        const submit = async (value: string) => {
+            await act(async () => {
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            await act(async () => {
+                input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            });
+        };
+        await submit('file:///root/project/research/layout.html');
+        await submit('https://example.com');
+        pending.resolve({
+            path: '/root/project/research/layout.html',
+            relative: 'research/layout.html',
+            kind: 'file',
+        });
+        await act(async () => {
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(command).toHaveBeenCalledWith({ type: 'new', url: 'https://example.com/' });
+        expect(command).not.toHaveBeenCalledWith({
+            type: 'new',
+            url: 'http://127.0.0.1:41234/p/token/research/layout.html',
+        });
     } finally {
         await act(async () => root.unmount());
         container.remove();

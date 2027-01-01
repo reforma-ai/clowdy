@@ -2,10 +2,11 @@ import { FileManagerView } from '@clowdy/file-manager/react';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useCommands, useHotkeyScope } from '../../hotkeys';
+import { getPreviewFramePath } from '../../platform/mobileHooks';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { mentionFilesIntoComposer, useCanMentionFiles } from '../chats/composerBridge';
@@ -42,7 +43,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
-    const viewOnly = root.ui.compact;
+    const compact = root.ui.compact;
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
@@ -55,7 +56,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         return path && !isSamePlace(place, currentPlace(project, ui)) ? absolutePath(placePath(place), path) : path;
     });
     const canMentionFiles = useCanMentionFiles();
-    const inBrowser = useOpenFileInBrowser();
+    const inBrowser = useOpenFileInBrowser({ target: { projectId: project.id, workspaceId: place.workspace?.id } });
     const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const openItems = openInMenuItems({
         projectId: project.id,
@@ -65,14 +66,11 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         inTerminal: root.ui.hasPanelTab('terminal')
             ? relative => void openInTerminal(root, project.id, place, relative)
             : undefined,
-        inBrowser,
+        inBrowser: inBrowser && ((path, relative) => inBrowser({ path, projectId: project.id, place, relative })),
         download: canDownloadRemoteFile(transport)
             ? relative => void downloadPlaceFile(transport, project.id, place, relative)
             : undefined,
     });
-
-    // A phone reads the files and does not edit them. Before the paint, so an editor that takes the keyboard never shows there.
-    useLayoutEffect(() => manager.setViewOnly(viewOnly), [manager, viewOnly]);
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.
     useEffect(() => {
@@ -90,8 +88,8 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
 
         seen.current = { manager, openCount };
         if (previous.manager !== manager) return;
-        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled && !viewOnly) ui.closeSidePanel();
-    }, [manager, openCount, ui, viewOnly]);
+        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled && !compact) ui.closeSidePanel();
+    }, [manager, openCount, ui, compact]);
 
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));
@@ -115,6 +113,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                         : m.desktop_workspace_no_files_yet_text()
                 }
                 editorExtensions={addToChat}
+                previewFramePath={getPreviewFramePath()}
                 menuItems={targets => [
                     ...(canMentionFiles && targets.length > 0
                         ? [
@@ -148,9 +147,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                 onToggleHidden={
                     variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined
                 }
-                sidebarOpen={treeLayout.isOpen(viewOnly)}
+                sidebarOpen={treeLayout.isOpen(compact)}
                 sidebarWidth={treeLayout.width}
-                onSidebarToggle={() => treeLayout.toggle(viewOnly)}
+                onSidebarToggle={() => treeLayout.toggle(compact)}
                 onSidebarWidthChange={width => treeLayout.setWidth(width)}
             />
         </div>

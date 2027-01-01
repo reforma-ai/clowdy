@@ -50,8 +50,21 @@ afterEach(() => {
 });
 
 /** The menu of one file of the project's folder, drawn in the window of the desktop app. */
-async function menuOf(file: string, isLocal = true) {
-    const store = new RootStore(Object.assign(new FixtureTransport(), { isLocal }), { storage: undefined });
+async function menuOf(file: string, isLocal = true, filePreview = true) {
+    const transport = Object.assign(new FixtureTransport(), {
+        isLocal,
+        ...(!isLocal && {
+            capabilities: {
+                localFilesystem: false,
+                localClientTrust: false,
+                healthRequiresAuth: true,
+                protocolHeader: 'x-clowdy-protocol',
+                protocolVersion: 1,
+                filePreview,
+            },
+        }),
+    });
+    const store = new RootStore(transport, { storage: undefined });
     await store.load();
     const project = store.selectedProject!;
     const folder = project.project.folders[0]!;
@@ -79,11 +92,17 @@ async function menuOf(file: string, isLocal = true) {
 
     return {
         folder,
+        project,
+        store,
+        transport,
         ui: store.ui.forProject(project.id),
         labels: () => [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim()),
         item: (name: string) =>
             [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.trim() === name),
-        unmount: () => act(() => root.unmount()),
+        unmount: () => {
+            act(() => root.unmount());
+            store.dispose();
+        },
     };
 }
 
@@ -104,18 +123,37 @@ it('shows a web page of this computer in the Browser tab from Open in Browser, a
     menu.unmount();
 });
 
-it('has no Open in Browser for a file the browser would only save, for a remote daemon, or outside the desktop app', async () => {
+it('shows Open in Browser on a remote daemon that advertises filePreview and hides it when unsupported', async () => {
+    const remote = await menuOf('lab/page.html', false, true);
+    const preview = vi
+        .spyOn(remote.transport, 'createFilePreview')
+        .mockResolvedValue({ url: 'http://127.0.0.1:41234/p/token/lab/page.html' });
+
+    expect(remote.labels()).toContain('Open in Browser');
+    expect(remote.labels()).toContain('Download');
+    await press(remote.item('Open in Browser'));
+    await vi.waitFor(() =>
+        expect(preview).toHaveBeenCalledExactlyOnceWith(
+            remote.project.id,
+            { folderId: remote.folder.id },
+            'lab/page.html'
+        )
+    );
+    expect(remote.ui.sidePanelTab).toBe('browser');
+    remote.unmount();
+
+    const legacyRemote = await menuOf('lab/page.html', false, false);
+    expect(legacyRemote.labels()).not.toContain('Open in Browser');
+    expect(legacyRemote.labels()).toContain('Download');
+    legacyRemote.unmount();
+});
+
+it('has no Open in Browser for a file the browser would only save or on a local daemon outside the desktop app', async () => {
     (window as { desktop?: unknown }).desktop = { browser: { command: vi.fn() } };
     const source = await menuOf('src/index.ts');
 
     expect(source.labels()).not.toContain('Open in Browser');
     source.unmount();
-
-    const remote = await menuOf('lab/page.html', false);
-
-    expect(remote.labels()).not.toContain('Open in Browser');
-    expect(remote.labels()).toContain('Download');
-    remote.unmount();
 
     const local = await menuOf('src/index.ts', true);
     expect(local.labels()).not.toContain('Download');

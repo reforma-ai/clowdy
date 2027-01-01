@@ -113,7 +113,8 @@ export function windowOptions(
     return {
         width: 1440,
         height: 900,
-        minWidth: 960,
+        // Room for a phone's width of page beside the Windows caption buttons, the wider of the two. Under 768px the page has its phone layout (`AppShell`).
+        minWidth: 550,
         minHeight: 600,
         show: false,
         ...chrome,

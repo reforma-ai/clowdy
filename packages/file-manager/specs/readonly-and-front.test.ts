@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { FileManager } from '../src/FileManager';
 import { MemoryFileSystem } from '../src/memory/MemoryFileSystem';
 
-async function start() {
+async function start({ readonly = false } = {}) {
+    const provider = new MemoryFileSystem({ 'a.ts': 'one\n', 'src/b.ts': 'two\n' });
+
+    Object.assign(provider, { capabilities: { readonly } });
+
     const manager = new FileManager({
-        provider: new MemoryFileSystem({ 'a.ts': 'one\n', 'src/b.ts': 'two\n' }),
+        provider,
         clipboard: { read: async () => [], write: async () => undefined, paste: async () => undefined },
     });
 
@@ -14,11 +18,9 @@ async function start() {
     return manager;
 }
 
-describe('view only', () => {
+describe('a provider that allows no edits', () => {
     it('refuses to create, rename, move, delete and paste', async () => {
-        const manager = await start();
-
-        manager.setViewOnly(true);
+        const manager = await start({ readonly: true });
 
         expect(manager.readonly).toBe(true);
         expect(manager.canPaste).toBe(false);
@@ -29,41 +31,8 @@ describe('view only', () => {
         await manager.operations.delete(['a.ts']);
         await manager.refresh();
 
+        expect((await manager.open('a.ts'))!.state!.readOnly).toBe(true);
         expect([...manager.tree.entries.keys()].sort()).toEqual(['a.ts', 'src', 'src/b.ts']);
-        manager.dispose();
-    });
-
-    it('makes documents that are open and ones opened later read only, and lets them be edited again', async () => {
-        const manager = await start();
-        const before = (await manager.open('a.ts'))!;
-
-        expect(before.state!.readOnly).toBe(false);
-        manager.setViewOnly(true);
-        const after = (await manager.open('src/b.ts'))!;
-
-        expect(before.state!.readOnly).toBe(true);
-        expect(after.state!.readOnly).toBe(true);
-
-        manager.setViewOnly(false);
-
-        expect(before.state!.readOnly).toBe(false);
-        expect(after.state!.readOnly).toBe(false);
-        manager.dispose();
-    });
-
-    it('keeps unsaved edits and saves none of them until it ends', async () => {
-        const manager = await start();
-        const document = (await manager.open('a.ts'))!;
-
-        document.replaceText('edited\n');
-        manager.setViewOnly(true);
-
-        expect(await document.save()).toBe(false);
-        expect(document.dirty).toBe(true);
-
-        manager.setViewOnly(false);
-
-        expect(await document.save()).toBe(true);
         manager.dispose();
     });
 });
