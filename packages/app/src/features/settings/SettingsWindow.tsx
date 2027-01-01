@@ -378,7 +378,8 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
-    const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
+    const { ui, allSharedSpaces: sharedSpaces } = root;
+    const localProjects = [...root.projects, ...root.directSshProjects];
     // A keyboard on the screen has no keys to press a shortcut with.
     const hasShortcuts = !usesScreenKeyboard();
     const [searchQuery, setSearchQuery] = useState('');

@@ -275,6 +275,58 @@ describe('DeviceMenu in sidebar device headers', () => {
         return document.body.querySelector<HTMLElement>(`[role="menuitem"][data-key="${key}"]`);
     }
 
+    it('offers direct SSH actions signed out and targets that device for chats and Settings', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const started = remoteEnvironments.start(ssh);
+        stopRemote = started.stop;
+        await started.loaded;
+        root = new RootStore(localTransport);
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const project = root.selectedProject!;
+        const ui = root.ui.forProject(project.id);
+        const daemonId = `ssh:${BUILD.id}`;
+        const view = () => (
+            <RootStoreProvider value={root}>
+                <ProjectUiProvider value={ui}>
+                    <ProjectProvider value={project}>
+                        <DeviceMenu
+                            daemonId={daemonId}
+                            machineName={BUILD.name}
+                            status="connected"
+                            project={project}
+                            deviceState={project}
+                            onClose={() => undefined}
+                        />
+                    </ProjectProvider>
+                </ProjectUiProvider>
+            </RootStoreProvider>
+        );
+        await act(async () => reactRoot.render(view()));
+        await settle();
+        expect(menuItemByKey('rename')).not.toBeNull();
+        expect(menuItemByKey('disconnect')).not.toBeNull();
+        expect(menuItemByKey('legacy-update')).not.toBeNull();
+        await press(menuItemByKey('new-chat')!);
+        expect(ui.draftDaemonId).toBe(daemonId);
+        await press(menuItemByKey('disconnect')!);
+        expect(ssh.disconnect).toHaveBeenCalledWith(BUILD.id);
+        await press(menuItemByKey('settings')!);
+        expect(root.ui.settingsJumpRequest?.targetId).toBe(`machines.ssh.${BUILD.id}`);
+
+        await press(menuItemByKey('rename')!);
+        await settle();
+        const name = document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+        expect(name).not.toBeNull();
+        await type(name, 'Renamed SSH');
+        await press(buttonNamed(document.body, 'Save')!);
+        await settle();
+        expect(ssh.save).toHaveBeenCalledWith(expect.objectContaining({ id: BUILD.id, name: 'Renamed SSH' }));
+    });
+
     it('opens from the hover actions button and right-click context menu without collapsing, keeps data-open, and starts New chat on that device', async () => {
         const { ui } = await mountSidebar();
         // Start on a local draft so New chat from the remote device header proves it overrides the active draft device.
