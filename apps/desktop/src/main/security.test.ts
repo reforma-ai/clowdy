@@ -1,7 +1,18 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { PREFERRED_BROWSER_TARGET } from '../shared/browser';
-import { hasLaunchSwitches, lockNavigation, permissionAllowed, restrictPermissions, routeAppLink } from './security';
+import {
+    hasLaunchSwitches,
+    lockNavigation,
+    permissionAllowed,
+    restrictPermissions,
+    routeAppLink,
+    windowOptions,
+} from './security';
+
+test('keeps the desktop window at or above the 768px desktop shell minimum', () => {
+    expect(windowOptions('/preload.cjs', 'darwin')).toMatchObject({ minWidth: 768, minHeight: 600 });
+});
 
 test.each([
     ['_blank', true, false],
