@@ -72,7 +72,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
             link => link.backendId === opened.connection.backendId && link.spaceId === opened.space.id
         )?.projectId;
     // A Space opened while it was only in the account goes on as its project here once a folder of it is connected.
-    const local = root.projects.find(project => project.id === (localId ?? openId));
+    const local = [...root.projects, ...root.directSshProjects].find(project => project.id === (localId ?? openId));
     const link = local && root.backends?.linkOf(local.id);
     const choice =
         opened ??
@@ -106,7 +106,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
             .join(', ');
     // Read here and not in a row's render: the list draws the rows, and it does not follow the stores.
     const shared = new Map(root.allSharedSpaces.map(choice => [root.sharedProject(choice), sharedNote(choice)]));
-    const spaces = root.inSpaceOrder([...root.projects, ...shared.keys()]);
+    const spaces = root.inSpaceOrder([...root.projects, ...root.directSshProjects, ...shared.keys()]);
     const row = (project: Project) => (
         <SpaceRow key={project.id} project={project} info={info.get(project.id)} sharedNote={shared.get(project)} />
     );

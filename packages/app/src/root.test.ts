@@ -3,7 +3,10 @@ import { BACKEND_WORKSPACE_LIVE_OPERATIONS, WORKSPACE_CONTRACT_REVISION } from '
 import { describe, expect, it, vi } from 'vitest';
 
 import { createWebBackendsBridge } from './features/backends/webBackends';
-import { createWebRoot } from './root';
+import { createDesktopRoot, createWebRoot } from './root';
+import { RootStore } from './stores/RootStore';
+
+import type { DesktopBridge } from './bridge/bridge';
 
 const IDENTITY = {
     backendId: 'bk_1',
@@ -93,6 +96,60 @@ describe('createWebRoot', () => {
         } finally {
             dispose();
             vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('createDesktopRoot direct SSH', () => {
+    it('wires direct SSH and follows its address changes without reloading a window with no local daemon', async () => {
+        let onDaemonChange!: Parameters<DesktopBridge['onDaemonChange']>[0];
+        const ensureDaemon = vi.fn(async (environmentId: string) => ({
+            daemonId: `ssh:${environmentId}`,
+            environmentId,
+            url: 'http://127.0.0.1:4444',
+            token: 'token',
+            status: 'connected' as const,
+        }));
+        const stopSync = vi.fn();
+        const sync = vi.spyOn(RootStore.prototype, 'watchDirectSshDaemons').mockReturnValue(stopSync);
+        const reload = vi.spyOn(location, 'reload').mockImplementation(() => undefined);
+        const previousDesktop = window.desktop;
+        window.desktop = {
+            remote: {
+                state: async () => ({ environments: [], statuses: {} }),
+                onChange: () => () => undefined,
+                ensureDaemon,
+            },
+            onDaemonChange: (listener: (address: { daemonId?: string; url: string; token: string }) => void) => {
+                onDaemonChange = listener;
+                return () => undefined;
+            },
+            getUpdateStatus: async () => ({ ready: null }),
+            onUpdateStatus: () => () => undefined,
+        } as unknown as DesktopBridge;
+        let dispose: (() => void) | undefined;
+        try {
+            const app = await createDesktopRoot();
+            dispose = app.dispose;
+            const applyChange = vi.spyOn(app.root, 'applyDaemonChange');
+            const entry = await app.root.daemons.openSsh('env_1');
+            expect(ensureDaemon).toHaveBeenCalledWith('env_1');
+            expect(entry.kind).toBe('ssh');
+            expect(sync).toHaveBeenCalledTimes(1);
+            const address = { daemonId: 'ssh:env_1', url: 'http://127.0.0.1:5555', token: 'rotated' };
+            onDaemonChange(address);
+            expect(applyChange).toHaveBeenCalledWith(address);
+            expect(reload).not.toHaveBeenCalled();
+            onDaemonChange({ daemonId: 'local', url: 'http://127.0.0.1:6666', token: 'local' });
+            expect(reload).toHaveBeenCalledTimes(1);
+            dispose();
+            dispose = undefined;
+            expect(stopSync).toHaveBeenCalledTimes(1);
+        } finally {
+            dispose?.();
+            window.desktop = previousDesktop;
+            sync.mockRestore();
+            reload.mockRestore();
         }
     });
 });

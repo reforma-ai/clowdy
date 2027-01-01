@@ -1,17 +1,20 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sshDaemonId } from '../../bridge/daemons';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { openAddProject } from '../../shell/projectDialogs';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { buttonNamed, watching } from '../remote/testing';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { BUILD, buttonNamed, press, watching } from '../remote/testing';
 import { SettingsDaemonScope } from '../settings/SettingsDaemonScope';
 import { Backends } from './backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from './testing';
-import { type DeviceConnection, useDevice } from './useDevice';
+import { type DeviceConnection, deviceChoices, deviceFailure, useDevice } from './useDevice';
 
 import type { Transport } from '../../daemon/transport';
 
@@ -35,6 +38,7 @@ afterEach(async () => {
     act(() => reactRoot.unmount());
     root?.dispose();
     stop?.();
+    remoteEnvironments.apply({ environments: [], statuses: {} });
     container.remove();
     vi.restoreAllMocks();
 });
@@ -124,6 +128,58 @@ describe('useDevice', () => {
         await vi.waitFor(() => expect(server.current?.status).toBe('ready'));
     });
 
+    it('opens a direct SSH device and retries its failure without a Cloud route', async () => {
+        root = new RootStore(new FixtureTransport());
+        await root.load();
+        remoteEnvironments.apply({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const daemonId = `ssh:${BUILD.id}`;
+        const openSsh = vi.spyOn(root, 'openSshDaemon').mockRejectedValue(new Error('SSH tunnel unavailable'));
+        const enrolled = vi.spyOn(root, 'openEnrolledDaemon');
+        const device = await open(daemonId);
+        await vi.waitFor(() =>
+            expect(device.current).toMatchObject({ status: 'failed', error: 'SSH tunnel unavailable' })
+        );
+        expect(openSsh).toHaveBeenCalledWith(BUILD.id);
+        expect(enrolled).not.toHaveBeenCalled();
+        await act(async () => device.current!.retry());
+        await vi.waitFor(() => expect(openSsh).toHaveBeenCalledTimes(2));
+
+        remoteEnvironments.apply({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'auth', message: 'SSH refused the key' } },
+        });
+        expect(deviceFailure(root, daemonId)).toBe('SSH refused the key');
+        remoteEnvironments.apply({ environments: [], statuses: {} });
+        expect(deviceFailure(root, daemonId)).toBe(m.desktop_settings_device_unavailable());
+    });
+
+    it('keeps the chosen device when its direct SSH and paired Cloud routes replace each other', async () => {
+        await start();
+        const directId = `ssh:${BUILD.id}`;
+        remoteEnvironments.apply({
+            environments: [{ ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: 'm_server' } }],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const choices = vi.spyOn(root, 'availableCreateMachines');
+        choices.mockReturnValue([
+            {
+                daemonId: SERVER,
+                name: 'Server',
+                isLocal: false,
+                machineId: 'm_server',
+                backendId: CLOUD_IN.backendId!,
+                connectionId: 'cloud',
+            },
+        ]);
+        expect(deviceChoices(root, directId).chosenId).toBe(SERVER);
+        choices.mockReturnValue([{ daemonId: directId, name: BUILD.name, isLocal: false }]);
+        expect(deviceChoices(root, SERVER).chosenId).toBe(directId);
+        expect(deviceChoices(root, SERVER).devices).toHaveLength(1);
+    });
+
     it('fails for a device it does not know, and opens nothing while none is chosen', async () => {
         await start();
         const enrolled = vi.spyOn(root, 'openEnrolledDaemon');
@@ -153,6 +209,32 @@ describe('a chosen device that goes offline', () => {
         expect(container.textContent).not.toContain('the page');
         expect(buttonNamed(container, 'Try again')).toBeTruthy();
         expect(root.ui.settingsDaemonId).toBe(SERVER);
+    });
+
+    it('does not auto-reconnect a direct SSH host after an explicit disconnect until Retry is pressed', async () => {
+        const directId = sshDaemonId(BUILD.id);
+        await start();
+        remoteEnvironments.apply({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+        });
+        const openSsh = vi.spyOn(root, 'openSshDaemon').mockResolvedValue(undefined as never);
+        root.ui.setSettingsDaemonId(directId);
+        const page = vi.fn(() => 'ssh page');
+        const Page = watching(page);
+        await draw(
+            <SettingsDaemonScope>
+                <Page />
+            </SettingsDaemonScope>
+        );
+        await vi.waitFor(() => expect(openSsh).toHaveBeenCalledTimes(1));
+
+        act(() => remoteEnvironments.apply({ environments: [BUILD], statuses: {} }));
+        await vi.waitFor(() => expect(buttonNamed(container, 'Try again')).toBeTruthy());
+        expect(openSsh).toHaveBeenCalledTimes(1);
+
+        await press(buttonNamed(container, 'Try again')!);
+        await vi.waitFor(() => expect(openSsh).toHaveBeenCalledTimes(2));
     });
 });
 

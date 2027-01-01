@@ -1,8 +1,9 @@
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { parseEnrolledDaemonId } from '../../bridge/daemons';
+import { parseEnrolledDaemonId, parseSshDaemonId } from '../../bridge/daemons';
 import { displayError } from '../../shared/i18nDaemon';
+import { remoteEnvironments } from '../remote/remoteStore';
 
 import type { Transport } from '../../daemon/transport';
 import type { RootStore } from '../../stores/RootStore';
@@ -47,10 +48,15 @@ export function deviceChoices(
     if (!chosenId || devices.some(device => device.daemonId === chosenId)) return { devices, chosenId };
 
     const route = parseEnrolledDaemonId(chosenId);
-    const key =
-        route && root.deviceIdentityKey(root.backends?.connectionOf(route.connectionId)?.backendId, route.machineId);
+    const key = parseSshDaemonId(chosenId)
+        ? chosenId
+        : route && root.deviceIdentityKey(root.backends?.connectionOf(route.connectionId)?.backendId, route.machineId);
     const other = available.find(
-        device => key !== undefined && root.deviceIdentityKey(device.backendId, device.machineId) === key
+        device =>
+            key !== undefined &&
+            (parseSshDaemonId(device.daemonId)
+                ? device.daemonId
+                : root.deviceIdentityKey(device.backendId, device.machineId)) === key
     );
     if (other) return { devices, chosenId: other.daemonId };
     return {
@@ -79,6 +85,11 @@ export function connectedTransport(root: RootStore, daemonId: string | undefined
 
 /** Connects to a device that is not connected. Settles when that is over, rejecting for one that nothing leads to. */
 export async function openDevice(root: RootStore, daemonId: string): Promise<void> {
+    const ssh = parseSshDaemonId(daemonId);
+    if (ssh) {
+        await root.openSshDaemon(ssh.environmentId);
+        return;
+    }
     const route = parseEnrolledDaemonId(daemonId);
     if (!route) throw new Error(m.desktop_settings_device_unavailable());
     const backendId = root.backends?.connectionOf(route.connectionId)?.backendId;
@@ -88,10 +99,19 @@ export async function openDevice(root: RootStore, daemonId: string): Promise<voi
 /** What the window knows of a device that is not connected and is not being opened. */
 export function deviceFailure(root: RootStore, daemonId: string): string | undefined {
     const route = parseEnrolledDaemonId(daemonId);
-    if (!route) return m.desktop_settings_device_unavailable();
+    const ssh = parseSshDaemonId(daemonId);
+    if (!route && !ssh) return m.desktop_settings_device_unavailable();
+    if (ssh) {
+        if (root.isRemovedDevice(daemonId)) return m.desktop_settings_device_unavailable();
+        if (root.remoteDevicesPaused) return m.desktop_connections_remote_devices_paused();
+        const status = remoteEnvironments.statusOf(ssh.environmentId);
+        if (status.state === 'failed') return status.message;
+        if (status.state === 'idle' || status.state === 'needs-trust')
+            return m.desktop_conversation_device_offline({ name: root.daemonLabel(daemonId) });
+    }
     const machine = root.backends?.directories
-        .get(route.connectionId)
-        ?.machines.find(({ id }) => id === route.machineId);
+        .get(route?.connectionId ?? '')
+        ?.machines.find(({ id }) => id === route?.machineId);
     if (machine?.accountEnabled === false) return m.desktop_settings_device_account_disabled();
     if (machine?.workspace?.access === 'none')
         return machine.controllerRequired
@@ -112,18 +132,26 @@ export function deviceFailure(root: RootStore, daemonId: string): string | undef
 export function useDevice(root: RootStore, daemonId: string | undefined): DeviceConnection {
     const [attempt, setAttempt] = useState<{ daemonId: string; isOver: boolean; error?: string }>();
     const [retries, setRetries] = useState(0);
+    const lastRetryRef = useRef(0);
     const retry = () => setRetries(count => count + 1);
 
     const transport = connectedTransport(root, daemonId);
     const isReady = transport !== undefined;
     const route = daemonId ? parseEnrolledDaemonId(daemonId) : undefined;
-    const isOnline = root.backends?.directories
-        .get(route?.connectionId ?? '')
-        ?.machines.find(({ id }) => id === route?.machineId)?.online;
+    const ssh = daemonId ? parseSshDaemonId(daemonId) : undefined;
+    const sshState = ssh ? remoteEnvironments.statusOf(ssh.environmentId).state : undefined;
+    const isOnline = ssh
+        ? sshState
+        : root.backends?.directories.get(route?.connectionId ?? '')?.machines.find(({ id }) => id === route?.machineId)
+              ?.online;
     const isPaused = root.remoteDevicesPaused;
 
     useEffect(() => {
-        if (!daemonId || !route || isReady) return;
+        const isExplicitRetry = retries > lastRetryRef.current;
+        lastRetryRef.current = retries;
+        if (!daemonId || (!route && !ssh) || isReady) return;
+        // Never undo an explicit SSH disconnect or auto-reconnect a failed/untrusted tunnel without user Retry.
+        if (ssh && sshState !== 'connected' && !isExplicitRetry) return;
         let active = true;
         const settle = (error?: string) => {
             if (active) setAttempt({ daemonId, isOver: true, error });
@@ -141,6 +169,15 @@ export function useDevice(root: RootStore, daemonId: string | undefined): Device
     if (!daemonId) return { status: 'none', retry };
     if (transport) return { status: 'ready', transport, retry };
     const current = attempt?.daemonId === daemonId ? attempt : undefined;
-    const error = !route || current?.isOver ? (deviceFailure(root, daemonId) ?? current?.error) : undefined;
+    const sshDisconnected =
+        Boolean(ssh) &&
+        sshState !== 'connected' &&
+        sshState !== 'connecting' &&
+        sshState !== 'reconnecting' &&
+        current?.isOver !== false;
+    const error =
+        (!route && !ssh) || current?.isOver || sshDisconnected
+            ? (deviceFailure(root, daemonId) ?? current?.error)
+            : undefined;
     return error === undefined ? { status: 'connecting', retry } : { status: 'failed', error, retry };
 }

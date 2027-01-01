@@ -472,7 +472,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         void submitCode(code);
     };
 
-    const showSshForm = activeTab === 'ssh' && (!hasPairing || cloudConnected);
+    const showSshForm = activeTab === 'ssh';
     const showCodeForm =
         cloudConnected &&
         trustSupported === false &&
