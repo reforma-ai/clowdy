@@ -85,6 +85,13 @@ export function isRichMarkdown(path: string): boolean {
     return extension === 'md' || extension === 'markdown';
 }
 
+/** A web page, by extension: `.html`, `.htm` and `.xhtml`. */
+export function isHtmlFile(path: string): boolean {
+    const extension = extname(path);
+
+    return extension === 'html' || extension === 'htm' || extension === 'xhtml';
+}
+
 /** True when `path` is `ancestor` or inside it. */
 export function isPathWithin(path: string, ancestor: string): boolean {
     return ancestor === '' || path === ancestor || path.startsWith(`${ancestor}/`);

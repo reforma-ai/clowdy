@@ -1103,6 +1103,80 @@ describe('a scope with several roots, each under a gray label', () => {
 /** A root with nothing in it, under a name nothing has. */
 const KIRO_EMPTY = () => ({ id: 'empty', label: 'Empty', root: 'nowhere/at/all' });
 
+describe('the preview of an HTML file', () => {
+    const frame = () => container.querySelector('iframe');
+
+    /** Stands in for the frame's window, whose page happy-dom does not load. */
+    function watchFrame(element: HTMLIFrameElement) {
+        const postMessage = vi.fn();
+
+        Object.defineProperty(element, 'contentWindow', { configurable: true, value: { postMessage } });
+
+        return { postMessage, load: () => act(() => void element.dispatchEvent(new Event('load'))) };
+    }
+
+    beforeEach(async () => {
+        act(() => root.unmount());
+        manager.dispose();
+        manager = new FileManager({
+            provider: new MemoryFileSystem({ 'page.html': '<h1>One</h1>\n', 'logo.svg': '<svg/>\n' }),
+        });
+        root = createRoot(container);
+        await manager.start();
+        await manager.open('page.html');
+    });
+
+    it("sends the live text to the host's frame once, and to a new frame when the text changes", async () => {
+        // Nothing is fetched: only the element and its messages are looked at.
+        draw({ previewFramePath: 'about:blank' });
+
+        const first = frame()!;
+
+        expect(first.getAttribute('src')).toBe('about:blank');
+        expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+        expect(first.getAttribute('srcdoc')).toBeNull();
+        expect(first.title).toBe('page.html');
+
+        const sent = watchFrame(first);
+
+        sent.load();
+        sent.load();
+        expect(sent.postMessage).toHaveBeenCalledExactlyOnceWith('<h1>One</h1>\n', '*');
+
+        act(() => manager.tabs.active!.replaceText('<h1>Two</h1>\n'));
+
+        const second = frame()!;
+
+        expect(second).not.toBe(first);
+
+        const sentAgain = watchFrame(second);
+
+        sentAgain.load();
+        expect(sentAgain.postMessage).toHaveBeenCalledExactlyOnceWith('<h1>Two</h1>\n', '*');
+    });
+
+    it('is static, with no scripts, when the host gives no frame page', () => {
+        draw();
+
+        expect(frame()!.getAttribute('sandbox')).toBe('');
+        expect(frame()!.getAttribute('srcdoc')).toBe('<h1>One</h1>\n');
+        expect(frame()!.getAttribute('src')).toBeNull();
+    });
+
+    it('gives way to the source on the toggle, and an SVG stays an image', async () => {
+        draw({ previewFramePath: 'about:blank' });
+        act(() => container.querySelector<HTMLElement>('[aria-label="Source"]')!.click());
+
+        expect(manager.tabs.active!.view).toBe('source');
+        expect(frame()).toBeNull();
+
+        await act(async () => void (await manager.open('logo.svg')));
+
+        expect(frame()).toBeNull();
+        expect(container.querySelector('img[alt="logo.svg"]')).not.toBeNull();
+    });
+});
+
 describe('on a phone', () => {
     const tree = () => container.querySelector('aside')!;
     const inFront = (element: Element) => element.closest('[inert]') === null;

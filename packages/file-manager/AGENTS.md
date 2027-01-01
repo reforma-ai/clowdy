@@ -7,7 +7,7 @@ A file tree and a text editor over any file system, forked from Reforma's `packa
 ```
 src/FileManager.ts       One manager: tree, tabs, operations, search, the host's file clipboard, the filter; start/refresh/restore/snapshot
 src/tree/FileTree.ts     The listing as an index (depth-3 first listing, folders loaded as they open, and the folders above a file when that file is opened), patched by watch changes, with exclude/hidden globs
-src/documents/           TextDocument (load, edit, save with a version check, conflicts, rich Markdown, SVG preview) and Tabs
+src/documents/           TextDocument (load, edit, save with a version check, conflicts, rich Markdown, SVG and HTML preview) and Tabs
 src/FileOperations.ts    Create, rename, move, copy, import (files the host's clipboard names from outside), delete, upload, with confirmations and the tree's bookkeeping
 src/search/              Text search through a provider (or a host's SearchService)
 src/memory/              MemoryFileSystem: a whole provider in memory, with versions, errors and watch events
