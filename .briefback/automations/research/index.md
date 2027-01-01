@@ -88,3 +88,18 @@ Not reliably today. Source reading only.
 - Codex: its own read-only mode exists (`apps/daemon/src/providers/codex/index.ts`). Other agents have no channel Clowdy can check.
 - Even a read-only agent can read a secret on the device and put it in a public comment. Real protection needs isolation: a container or a separate machine without secrets.
 - "Team" is a check of the author, not of the content: an author who can push is trusted. Bots such as Dependabot are not people with access and need to be named explicitly.
+
+## Independent review of the plan
+
+A fresh reviewer compared the first plan with the code. Items marked * were checked again in the source by the coordinator.
+
+- * A device in `automations` mode admits only its owner and the service account (`backend/resourceAccess.ts`), and a member who is admitted can open a terminal (`http/terminals.ts`). Chat access needs its own narrow grant.
+- * Team push and PR creation require a signed-in client who owns the chat (`backend/http/routes/githubExecution.ts`).
+- * Only `pending` machine requests expire. `delivered` ones are sent again after a reconnect, and the worker checks only the type of `expiresAt`. A late duplicate start is possible.
+- * Requests, including a cancel, fail once the requester loses access (`backend/machines/requests.ts`).
+- * Binding a GitHub installation needs the server administrator (`backend/github.ts`).
+- Preparing a Space on a device needs a client and a live tunnel (`backend/http/routes/machines.ts`).
+- The request channel allows 64 KB payloads, 256 KB results, 100 open requests per device and 32 operations at once, and fails a running request on a daemon restart. It suits start, cancel and query, not a whole step.
+- No code fetches a PR head for a new worktree.
+- Roles and usage limits are one settings object that is replaced whole.
+- Both databases use one sequential schema version, so parallel stages would collide on it.
