@@ -1,0 +1,9 @@
+# Current behavior and distribution design
+
+At `5e7dc0bd1`, an external Python process reached a standalone Linux daemon with disposable data and a fixture ACP agent. The daemon rejected unauthenticated snapshot access. The client created a Space and root chat, sent the first prompt, saw the run complete over SSE and fetched the stored reply. The agent CLI refused `thread spawn` without session credentials and `/v1/commands` rejected `thread.spawn`. No installed desktop app or real model ran.
+
+The daemon already builds `clowdy.js` into the Linux archive and desktop OTA bundle. On startup, it writes a launcher under the daemon data directory using the actual bundle and Bun paths. On Windows this includes `clowdy.cmd`. Desktop can quit while its daemon continues running. A clean install or reboot can still require starting the daemon. The app selects the installed OTA bundle and copies its runtime, so a wrapper hard-coded to a versioned bundle would break on updates.
+
+For this slice, call the generated launcher by its stable path. Do not put the whole daemon `bin` directory on the user's PATH. It also contains agent Git wrappers. A desktop installer can later offer an opt-in command with a shim in a dedicated per-user directory. That shim should resolve the current installed bundle through the desktop launch logic, with no dependency on a separately installed Bun. A cold-start entry point can use the same resolver and daemon lock to start or attach after reboot. Test a fresh install, upgrade, reboot and removal on macOS and Windows before promising the installed PATH command.
+
+The local CLI uses the account-owned daemon locator and the device loopback API. The existing agent CLI and its short-lived tool credential remain separate. A public device API or MCP integration needs its own authorization decisions. CLO-933 covers the separate collaboration API for tasks and comments.

@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-01
 
+- Start a new chat from a local shell and receive the result as JSON or stream its events as JSON Lines while the Clowdy daemon is running without the desktop app (awaiting integration).
 - Set device-wide and per-provider concurrency in Settings → Delegation → Limits. New defaults allow 12 simultaneous turns per device and 6 per provider. Changes apply while chats are running (awaiting integration).
 - Each non-personal Organization now includes a built-in **Automations** service account. Shared devices default to **Automations only** instead of Only me, drop the **Admins only** mode across devices and Organization MCP servers, and let administrators toggle Automations independently under **All members** and **Selected members** (awaiting integration).
 - Share hardware-backed SSH keys from iPhone, iPad and Android in Settings → Security: generate non-exportable ECDSA P-256 keys inside Secure Enclave or Android Keystore (preferring StrongBox), copy or share the public key, and approve remote Linux SSH logins and Git signatures with Face ID, Touch ID or Android biometrics, including push-to-wake over the existing notification pipeline when the app is in the background. Shared key rows on Mac also gain one-click Copy public key for cross-device parity (awaiting integration and device verification).
