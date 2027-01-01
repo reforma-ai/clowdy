@@ -1,15 +1,20 @@
+import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
+import { AttentionCircle, AttentionTriangle, CircleCheck } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import styles from './ServerUpdateDialog.module.css';
 
+import type { AlertColor } from '@clowdy/components/Alert';
 import type { ServerUpdateOperation } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { ServerUpdateRequest } from './ServerAutoUpdateMenu';
 
 const POLL_INTERVAL = 2000;
@@ -34,7 +39,9 @@ export function openServerUpdateDialog(targetKey: string, props: ServerUpdateDia
 }
 
 function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerUpdateDialogProps) {
+    const { modal } = useModalContext();
     const start = useRef<Promise<ServerUpdateOperation> | undefined>(undefined);
+    const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState(operation);
     const [error, setError] = useState<{ detail?: string }>();
     const [reconnecting, setReconnecting] = useState(false);
@@ -74,7 +81,8 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
             timer = setTimeout(() => void check(id), POLL_INTERVAL);
         };
 
-        start.current ??= operation ? Promise.resolve(operation) : request.apply(version);
+        const initial = attempt === 0 ? operation : undefined;
+        start.current ??= initial ? Promise.resolve(initial) : request.apply(version);
         void start.current.then(
             next => {
                 if (disposed) return;
@@ -89,44 +97,91 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
             disposed = true;
             clearTimeout(timer);
         };
-    }, [request, version, operation, statusOnly]);
+    }, [request, version, operation, statusOnly, attempt]);
+
+    const retry = () => {
+        start.current = undefined;
+        setError(undefined);
+        setResult(undefined);
+        setReconnecting(false);
+        setDetailsOpen(false);
+        setAttempt(n => n + 1);
+    };
 
     const running = !error && (!result || result.status === 'running');
     const waiting = running && result?.phase === 'waiting-for-idle';
     const failed = Boolean(error) || result?.status === 'failed';
+    const busy = !failed && result?.status === 'busy';
+    const succeeded = !failed && result?.status === 'successful';
     // Older updaters also use "busy" for a held installer lock, so only report active chats when the log confirms it.
     const activeChats =
-        result?.status === 'busy' &&
-        /^clowdy-server: upgrade refused: [1-9]\d* run\(s\) are active\b/m.test(result.output ?? '');
-    let message = m.desktop_connections_updating_server();
+        busy && /^clowdy-server: upgrade refused: [1-9]\d* run\(s\) are active\b/m.test(result.output ?? '');
+    const errorDetail = error?.detail ?? result?.detail;
+
+    let alertColor: AlertColor | undefined;
+    let alertIcon: ReactNode = <Spinner size="xs" aria-hidden="true" />;
+    let alertTitle = m.desktop_connections_updating_server();
+    let alertDescription: string | undefined;
+
     if (failed) {
-        message =
+        alertColor = 'danger';
+        alertIcon = <AttentionCircle />;
+        alertTitle =
             error && result
                 ? m.desktop_connections_server_update_result_unavailable()
                 : m.desktop_connections_server_update_failed();
-    } else if (activeChats) {
-        message = m.desktop_connections_server_update_active_chats();
-    } else if (result?.status === 'busy') {
-        message = m.desktop_connections_server_update_busy();
-    } else if (result?.status === 'successful') {
-        message = m.desktop_connections_server_updated({ version });
+        alertDescription = errorDetail;
+    } else if (busy) {
+        alertColor = 'warning';
+        alertIcon = <AttentionTriangle />;
+        alertTitle = m.desktop_connections_server_update_busy_title();
+        alertDescription = activeChats
+            ? m.desktop_connections_server_update_active_chats()
+            : m.desktop_connections_server_update_busy();
+    } else if (succeeded) {
+        alertColor = 'success';
+        alertIcon = <CircleCheck />;
+        alertTitle = m.desktop_connections_server_updated({ version });
     } else if (reconnecting) {
-        message = m.desktop_connections_server_update_reconnecting();
+        alertTitle = m.desktop_connections_server_update_reconnecting();
     } else if (waiting) {
-        message = m.desktop_connections_server_update_waiting_for_idle();
+        alertColor = 'success';
+        alertIcon = <CircleCheck />;
+        alertTitle = m.desktop_connections_server_update_scheduled();
+        alertDescription = m.desktop_connections_server_update_waiting_for_idle();
     }
-    const output = [error?.detail ?? result?.detail, result?.output].filter(Boolean).join('\n\n');
+
+    const output = failed ? (result?.output ?? '') : [result?.detail, result?.output].filter(Boolean).join('\n\n');
     const showLiveOutput = running && !waiting;
     const showOutput = showLiveOutput || detailsOpen;
+    const canRetry = busy || (failed && !(error && result));
 
     return (
-        <DialogLayout title={m.desktop_connections_update_server()} className={styles.dialog}>
-            <div className={styles.status} role={failed ? 'alert' : 'status'}>
-                {running && (!waiting || reconnecting) && <Spinner size="xs" aria-hidden="true" />}
-                <Text variant="sm" color="secondary" wrap="anywhere">
-                    {message}
-                </Text>
-            </div>
+        <DialogLayout
+            title={m.desktop_connections_update_server()}
+            className={styles.dialog}
+            actions={
+                <>
+                    <Button variant="filled" onPress={() => modal.close(false)}>
+                        {m.common_close()}
+                    </Button>
+                    {canRetry && (
+                        <Button variant="filled" color="contrast" onPress={retry}>
+                            {m.desktop_try_again()}
+                        </Button>
+                    )}
+                </>
+            }
+        >
+            <Alert color={alertColor} role={failed ? 'alert' : 'status'}>
+                <AlertIcon>{alertIcon}</AlertIcon>
+                <AlertTitle>{alertTitle}</AlertTitle>
+                {alertDescription && (
+                    <AlertDescription className={failed ? styles.errorDetail : undefined}>
+                        {alertDescription}
+                    </AlertDescription>
+                )}
+            </Alert>
             {output && (
                 <div className={styles.details}>
                     {!showLiveOutput && (
