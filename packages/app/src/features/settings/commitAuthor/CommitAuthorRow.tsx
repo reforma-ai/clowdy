@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
+import { User } from '@clowdy/icons/14';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isUnknownRequest, TransportError } from '../../../daemon/transport';
@@ -67,6 +68,7 @@ export function CommitAuthorRow() {
     return (
         <SettingsLayout.Row
             searchId="source-control.commit-author"
+            icon={<User size={16} />}
             title={m.desktop_commit_author()}
             description={line}
         >

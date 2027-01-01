@@ -83,6 +83,14 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
             return m.desktop_settings_chat_show_work_progress_desc();
         },
     },
+    ci: {
+        get title() {
+            return m.desktop_settings_chat_show_ci();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_ci_desc();
+        },
+    },
 };
 const VISIBILITY: { id: BannerVisibility; label: string }[] = [
     {

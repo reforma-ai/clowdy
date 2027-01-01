@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
+import { AddWorktree } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
 import { newChatDefaults } from '../chats/newChatDefaults';
@@ -48,6 +49,7 @@ export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard({
         <SettingsLayout.Card>
             <SettingsLayout.Row
                 searchId="worktrees.new-chat-worktree"
+                icon={<AddWorktree size={16} />}
                 title={m.desktop_settings_extra_new_chat_worktree()}
                 description={m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat()}
             >

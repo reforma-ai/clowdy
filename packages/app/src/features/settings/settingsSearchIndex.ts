@@ -304,7 +304,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     {
         id: 'chat.context-usage',
         pageId: 'chat',
-        targetId: 'chat.context-usage',
+        targetId: 'chat.info-panel-sections',
         label: m.desktop_conversation_context_usage,
         description: m.desktop_settings_info_panel_context_description,
     },

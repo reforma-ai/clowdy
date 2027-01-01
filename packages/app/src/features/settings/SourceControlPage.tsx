@@ -7,6 +7,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { AiStar, BoltBordered, CollapseAll, CommitPush, EyeOff, Oclock, Tag, Wrap } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -214,6 +215,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     <CommitAuthorRow />
                     <SettingsLayout.Row
                         searchId="source-control.git-text-provider"
+                        icon={<AiStar size={16} />}
                         title={m.desktop_settings_extra_git_text_provider()}
                         description={m.desktop_settings_extra_generate_sends_changes_to_this_provider_for_commit_messages_and_pull_request_descriptions()}
                         footer={
@@ -248,6 +250,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="source-control.pr-attribution"
+                        icon={<Tag size={16} />}
                         title={m.desktop_settings_extra_clowdy_attribution()}
                         description={
                             attributionError
@@ -291,6 +294,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         searchId="source-control.auto-sync"
+                        icon={<CommitPush size={16} />}
                         title={m.desktop_settings_extra_sync_after_commit_and_merge()}
                         description={
                             autoSync.enabled === undefined && autoSync.error
@@ -307,6 +311,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="source-control.smart-mode"
+                        icon={<BoltBordered size={16} />}
                         title={m.desktop_git_smart_mode()}
                         description={
                             smartMode.enabled === undefined && smartMode.error
@@ -323,6 +328,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="source-control.auto-update"
+                        icon={<Oclock size={16} />}
                         title={m.desktop_git_auto_update()}
                         description={
                             smartMode.unsupported
@@ -402,6 +408,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         searchId="source-control.collapse-diffs"
+                        icon={<CollapseAll size={16} />}
                         title={m.desktop_settings_extra_collapse_diffs_by_default()}
                         description={m.desktop_settings_extra_show_file_headers_when_you_open_changes()}
                     >
@@ -413,6 +420,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="source-control.hide-viewed"
+                        icon={<EyeOff size={16} />}
                         title={m.desktop_settings_extra_hide_viewed_files_by_default()}
                         description={m.desktop_settings_extra_leave_files_you_marked_as_viewed_out_of_the_list_when_you_open_changes()}
                     >
@@ -424,6 +432,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="source-control.wrap-lines"
+                        icon={<Wrap size={16} />}
                         title={m.desktop_settings_extra_wrap_lines_by_default()}
                         description={m.desktop_settings_extra_wrap_long_lines_in_diffs_when_you_open_changes()}
                     >
