@@ -7,6 +7,8 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 
 import { PressesHotkey } from '../../hotkeys';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
@@ -15,10 +17,13 @@ import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
 import { PANEL_MEMORY_OPTIONS, panelMemory } from '../sidePanel/panelMemoryPreference';
 import { panelOrder } from '../sidePanel/panelOrder';
 import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
+import { InfoPanelSectionsDialog } from './InfoPanelSectionsDialog';
+import styles from './PanelOrderSettings.module.css';
 
-/** The rail's order and the digit assigned to each position. */
-export function PanelOrderSettings() {
+/** The rail's order and the digit assigned to each position, plus Info panel section configuration. */
+export const PanelOrderSettings = observer(function PanelOrderSettings() {
     const alwaysShow = alwaysShowInfo.enabled;
+    const [infoSectionsOpen, setInfoSectionsOpen] = useState(false);
 
     return (
         <SettingsLayout.Section title={m.desktop_settings_copy_side_panel()} searchId="appearance.side-panel">
@@ -82,12 +87,27 @@ export function PanelOrderSettings() {
                         variant: 'surface',
                         edgeOffset: '10',
                         disabled: tab === 'info' && alwaysShow,
+                        dimmed: false,
                     })}
                 >
                     {tab => {
                         const { icon: Icon, size } = SIDE_PANEL_TAB_ICONS[tab];
+                        const isInfo = tab === 'info';
+                        const hotkey = (
+                            <PressesHotkey
+                                presses={[
+                                    [
+                                        'mod',
+                                        isInfo
+                                            ? '0'
+                                            : String(panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1),
+                                    ],
+                                ]}
+                            />
+                        );
                         return (
                             <SettingsLayout.Row
+                                searchId={isInfo ? 'appearance.info-panel-sections' : undefined}
                                 title={
                                     <Box as="span" direction="row" gap="md">
                                         <Box as="span" align="center" justify="center" style={{ width: 16 }}>
@@ -97,18 +117,17 @@ export function PanelOrderSettings() {
                                     </Box>
                                 }
                             >
-                                <PressesHotkey
-                                    presses={[
-                                        [
-                                            'mod',
-                                            tab === 'info'
-                                                ? '0'
-                                                : String(
-                                                      panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1
-                                                  ),
-                                        ],
-                                    ]}
-                                />
+                                {isInfo && (
+                                    <Button
+                                        size="xs"
+                                        className={styles.configureButton}
+                                        aria-label={m.desktop_settings_info_panel_order()}
+                                        onPress={() => setInfoSectionsOpen(true)}
+                                    >
+                                        {m.desktop_settings_delegation_configure()}
+                                    </Button>
+                                )}
+                                {isInfo && alwaysShow ? <span className={styles.mutedHotkey}>{hotkey}</span> : hotkey}
                             </SettingsLayout.Row>
                         );
                     }}
@@ -119,6 +138,7 @@ export function PanelOrderSettings() {
                     {m.desktop_settings_panel_order_reset()}
                 </Button>
             </SettingsLayout.ListActions>
+            <InfoPanelSectionsDialog isOpen={infoSectionsOpen} onOpenChange={setInfoSectionsOpen} />
         </SettingsLayout.Section>
     );
-}
+});

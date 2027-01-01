@@ -25,7 +25,6 @@ import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { ChatWidgetsRow } from './ChatWidgetsRow';
-import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { ImageGenerationRows } from './providers/ImageGenerationRows';
@@ -233,8 +232,6 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-
-            <InfoPanelSettings />
 
             <NewChatChoices
                 engine={newChatDefaults.engine ?? LAST_USED}

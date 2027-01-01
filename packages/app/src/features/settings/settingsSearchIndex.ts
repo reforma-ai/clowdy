@@ -220,6 +220,33 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description:
             m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat,
     },
+    {
+        id: 'appearance.info-panel',
+        pageId: 'appearance',
+        targetId: 'appearance.info-panel-sections',
+        label: m.desktop_settings_info_panel,
+        description: m.desktop_settings_info_panel_hint,
+        options: () => [
+            m.desktop_settings_info_panel_order(),
+            m.desktop_conversation_context_usage(),
+            m.desktop_workspace_source_control(),
+            m.desktop_conversation_work_progress(),
+            m.desktop_conversation_tasks(),
+            m.desktop_workspace_outputs(),
+            m.desktop_conversation_agents(),
+            m.desktop_run_last(),
+            m.desktop_conversation_changed_files(),
+            m.desktop_conversation_commands_and_links(),
+        ],
+        keywords: 'info panel sections order visibility context always show chat info',
+    },
+    {
+        id: 'appearance.context-usage',
+        pageId: 'appearance',
+        targetId: 'appearance.info-panel-sections',
+        label: m.desktop_conversation_context_usage,
+        description: m.desktop_settings_info_panel_context_description,
+    },
 
     // Chat
     {
@@ -280,33 +307,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
             m.desktop_settings_copy_hide(),
         ],
         keywords: 'running agents changes tasks banner',
-    },
-    {
-        id: 'chat.info-panel',
-        pageId: 'chat',
-        targetId: 'chat.info-panel',
-        label: m.desktop_settings_info_panel,
-        description: m.desktop_settings_info_panel_hint,
-        options: () => [
-            m.desktop_settings_copy_always_show_chat_info(),
-            m.desktop_conversation_context_usage(),
-            m.desktop_workspace_source_control(),
-            m.desktop_conversation_work_progress(),
-            m.desktop_conversation_tasks(),
-            m.desktop_workspace_outputs(),
-            m.desktop_conversation_agents(),
-            m.desktop_run_last(),
-            m.desktop_conversation_changed_files(),
-            m.desktop_conversation_commands_and_links(),
-        ],
-        keywords: 'info panel sections order visibility context always show chat info',
-    },
-    {
-        id: 'chat.context-usage',
-        pageId: 'chat',
-        targetId: 'chat.info-panel-sections',
-        label: m.desktop_conversation_context_usage,
-        description: m.desktop_settings_info_panel_context_description,
     },
     {
         id: 'chat.new-chats',
