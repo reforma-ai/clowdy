@@ -5,7 +5,7 @@ import * as m from '@clowdy/i18n/messages';
 import { EditPen, EyeOff, LinkBroken, NewChat, Plug, Refresh, Settings } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
-import { parseEnrolledDaemonId } from '../../bridge/daemons';
+import { parseEnrolledDaemonId, parseSshDaemonId } from '../../bridge/daemons';
 import { type ProjectState, useProjectUi, useRootStore } from '../../stores';
 import { hasWorkingChatsInProjectState } from '../../stores/RootStore';
 import { backends } from '../backends/backendsStore';
@@ -46,22 +46,25 @@ export const DeviceMenu = observer(function DeviceMenu({
     const ui = useProjectUi();
 
     const isLocal = daemonId === root.daemons.primaryId;
+    const ssh = parseSshDaemonId(daemonId);
     const parsed = isLocal ? undefined : parseEnrolledDaemonId(daemonId);
     const connection = parsed ? backends.connectionOf(parsed.connectionId) : undefined;
     const machine = parsed
         ? backends.directories.get(parsed.connectionId)?.machines.find(candidate => candidate.id === parsed.machineId)
         : undefined;
-    const isMachineOwner = Boolean(connection?.user && machine && machine.ownerUserId === connection.user.id);
+    const isMachineOwner = Boolean(ssh || (connection?.user && machine && machine.ownerUserId === connection.user.id));
 
     const sshBridge = root.isWebPage ? undefined : remoteEnvironments.bridge;
     const sshEnvironment =
-        sshBridge && parsed
-            ? remoteEnvironments.environments.find(env =>
-                  connection?.backendId
-                      ? env.remoteMachineIds?.[connection.backendId] === parsed.machineId
-                      : Object.values(env.remoteMachineIds ?? {}).includes(parsed.machineId)
-              )
-            : undefined;
+        sshBridge && ssh
+            ? remoteEnvironments.environments.find(env => env.id === ssh.environmentId)
+            : sshBridge && parsed
+              ? remoteEnvironments.environments.find(env =>
+                    connection?.backendId
+                        ? env.remoteMachineIds?.[connection.backendId] === parsed.machineId
+                        : Object.values(env.remoteMachineIds ?? {}).includes(parsed.machineId)
+                )
+              : undefined;
     const sshStatus = sshEnvironment ? remoteEnvironments.statusOf(sshEnvironment.id) : undefined;
 
     const localTarget = isLocal

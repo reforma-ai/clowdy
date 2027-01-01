@@ -208,7 +208,7 @@ owner chose for their account. Dev reads that key from `CLOWDY_OTA_PUBLIC_KEY`
 After rotating a key, publish both channels: a server that changes channel needs a
 package with the new key.
 
-The Linux server tab in Cloud & Devices uses the desktop's release channel for
+The Linux server tab in Devices uses the desktop's release channel for
 new installations: `install.sh`, with `--channel dev` for Canary. GitHub Pages
 publishes the script with the repository's Dev public key embedded, and the run
 fails when the key is not set. Run the Pages workflow once after rotating the key.
