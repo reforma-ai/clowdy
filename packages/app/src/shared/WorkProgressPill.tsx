@@ -1,8 +1,14 @@
+import { Button } from '@clowdy/components/Button';
 import { Chip, type ChipTone } from '@clowdy/components/Chip';
+import { RowControls } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip, type TooltipProps } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { cn } from '@clowdy/lib';
+import { cn, useMediaQuery } from '@clowdy/lib';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
+import { useEffect, useRef, useState } from 'react';
+import { Dialog } from 'react-aria-components';
 
 import { StatusDot } from './StatusDot';
 import styles from './WorkProgressPill.module.css';
@@ -141,7 +147,7 @@ export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
     );
 }
 
-/** Shows the full step-list card when a work plan exists, or falls back to the plain status tooltip. */
+/** Shows the full step-list card on hover (desktop) or tap in a popover (mobile and touch), falling back to the plain status tooltip when there is no work plan. */
 export function WorkProgressTooltip({
     label,
     plan,
@@ -154,6 +160,53 @@ export function WorkProgressTooltip({
     children: ReactNode;
 }) {
     const hasPlan = Boolean(plan?.steps.length);
+    const isCompact = useCompactScreen();
+    const isTouchPointer = useMediaQuery('(hover: none), (pointer: coarse)');
+    const tapCard = hasPlan && (isCompact || isTouchPointer);
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+
+    useEffect(() => {
+        if (!tapCard && open) setOpen(false);
+    }, [tapCard, open]);
+
+    if (tapCard) {
+        return (
+            <RowControls className={styles.triggerControls}>
+                <Button
+                    ref={triggerRef}
+                    variant="transparent"
+                    color="secondary"
+                    size="unset"
+                    preventFocusOnPress
+                    className={styles.triggerButton}
+                    aria-label={label}
+                    aria-haspopup="dialog"
+                    aria-expanded={open}
+                    data-open={open || undefined}
+                    onPress={() => setOpen(current => !current)}
+                >
+                    {children}
+                </Button>
+                {open && (
+                    <Popover
+                        triggerRef={triggerRef}
+                        isOpen={open}
+                        onOpenChange={setOpen}
+                        shouldCloseOnInteractOutside={element => !triggerRef.current?.contains(element)}
+                        placement={placement}
+                        offset={6}
+                        spacing="none"
+                        className={styles.cardPopover}
+                    >
+                        <Dialog className={styles.cardDialog} aria-label={m.desktop_conversation_work_progress()}>
+                            <WorkProgressCard plan={plan!} />
+                        </Dialog>
+                    </Popover>
+                )}
+            </RowControls>
+        );
+    }
 
     return (
         <Tooltip
