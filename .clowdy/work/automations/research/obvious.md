@@ -21,6 +21,25 @@ A cloud "software factory" called [AutoBuild](https://obvious.ai/autobuild): a r
 - **Setup**: connects the repository, builds a cloud sandbox and checks that the project runs.
 - **Liability cover** up to $1M on Pro, with exclusions.
 
+## Settings interface
+
+From help articles and the five product pictures in them. The product was not opened. Where articles disagree, the newer one (December 2026) is used.
+
+- **New factory** is a four step wizard: team, repositories, workflows, people. A line beside it fills in with the answers ([creating](https://help.obvious.ai/factories/creating-additional-factories)). Later changes are on separate tabs: Workflows, Manage (repositories, sandbox sizes), Workers (people).
+- **Workflow** is a vertical flowchart of step cards: icon, name, one line, who runs it. An approval and its requirements are shown on the card. It starts from "Request comes in", which opens the triggers ([builder](https://help.obvious.ai/factories/factory-workflows-and-the-workflow-builder)).
+- **Step panel**, top to bottom: route switch, name, assignee, What happens in this step (free text), Approval (switch, list of requirements in words, approver), History (who changed the step), Next. The approver is the build owner, the lead agent or another agent.
+- **Lead agent** runs understanding, planning and delivery. A coder runs the implementation.
+- **Route** step sends work down a branch. Decided by: automatic, the lead agent or a person.
+- **Editing by chat**: "Describe a change..." beside the flowchart edits a draft. Changes are marked, and Review lists them before they apply.
+- **Choosing a workflow** shows its steps in a preview. Shipped ones are read only and copied to be changed. The help names Ship a change, UI change with proof, Fix a bug and Plan to blueprint.
+- **Code review** is set mostly in files of the repository. `config.yml` routes paths to none, a single reviewer or specialized reviewers (general, security, performance) ([reference](https://help.obvious.ai/autobuild/config-yml-reference)). Four Markdown files set rules, severity from 0 to 100 and examples ([review](https://help.obvious.ai/autobuild/customizing-code-review)). The interface has only on and off switches, for the workspace and per repository.
+- **Limits**: "a person merges" and "a person opens the PR" are workspace settings, enforced by prompts and by blocking `gh pr merge` and `gh pr create` in the sandbox ([settings](https://help.obvious.ai/autobuild/workspace-level-settings)).
+- **Scheduled tasks** are a separate thing from factories, created with `/` in the composer.
+
+Not found: how a return to an earlier step or its limit is set, and how several reviewers look on the flowchart. `releaseBranchMaxRounds` (5) limits rounds of bot feedback on release branches.
+
+Ideas for our form, not decided: steps as a vertical chain with a panel for the chosen step, a preview of steps when choosing a ready automation, requirements in words on an approval, and editing an automation by chat with a list of changes before they apply. Not worth copying: a free canvas, branches, the wizard, and review rules split over four files.
+
 ## What users report
 
 Two hands-on accounts were found. The dev.to review is a copy of the first.
