@@ -308,7 +308,7 @@ Remote Linux execution and self-hosted collaboration are available in preview. S
 
 **Can I start a chat from a script?**
 
-The local CLI preview can start a chat with the app window closed and return the reply as JSON or stream events as JSON Lines. The [local CLI guide](./docs/local-cli.md) covers installation, script examples, and using the event stream for evaluations.
+The local CLI preview can start a chat with the app window closed, collect its result from another process, and send a follow-up. The [local CLI guide](./docs/local-cli.md) covers installation, script examples, and using JSON Lines events for evaluations.
 
 **Is Clowdy open source? Can I contribute?**
 

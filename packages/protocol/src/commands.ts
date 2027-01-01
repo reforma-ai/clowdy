@@ -1028,6 +1028,7 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `text` may be empty when `attachmentIds` (files uploaded to the chat's project, not sent yet) name at least one file. A chat at rest (no orchestrator yet,
      * a finished one, or one waiting for background work) gets the message at once, whatever `mode` says. A busy orchestrator gets it later: `mode` puts it in the
      * chat's queue as a steer of the running turn or as a next turn (`queue` when left out), and it shows in the stream once the agent has it.
+     * `idle` refuses a chat with an active run or a queue and returns the event cursor before the new turn starts.
      * `queueAfter` gives a queued message the person took out to edit its place back: the ids of the messages that stood before it. It goes right after the
      * last of them that waits among its own kind, or first there when none does; without it the message goes to the end.
      * `handoff` starts a fresh provider session in a finished chat and requires a destination.
@@ -1042,7 +1043,7 @@ export const commandSchema = z.discriminatedUnion('type', [
             annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
             annotationRevision: z.number().int().nonnegative().optional(),
             quotes: quoteReferencesSchema.optional(),
-            mode: queuedMode.or(z.literal('handoff')).optional(),
+            mode: queuedMode.or(z.enum(['handoff', 'idle'])).optional(),
             queueAfter: z.array(z.string()).max(1000).optional(),
             sessionHandoff: z
                 .object({

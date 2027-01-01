@@ -2366,7 +2366,12 @@ export class RunDriver {
                     runs.setSessionId(runId, MOVED_SESSION_PREFIX);
                 }
             }
-            const run = runs.setStatus(runId, 'succeeded', { result });
+            // Capture the reply before another turn can add a newer user message to the run's history.
+            let reply = result;
+            if (!reply?.trim() && !this.isCompactCommand(runs.require(runId).engine, live.prompt)) {
+                reply = lastTurnText(store.db, runId);
+            }
+            const run = runs.setStatus(runId, 'succeeded', { result: reply });
             if (
                 live.promptSuggestion &&
                 run.chatId &&

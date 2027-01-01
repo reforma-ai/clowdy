@@ -76,10 +76,20 @@ clowdy status --space PROJECT_ID --chat "$CHAT_ID" --json
 clowdy wait --space PROJECT_ID --chat "$CHAT_ID" --json
 ```
 
-`status` reports the current state of the chat's latest turn or `not_started` for a chat without a run. A successful status lookup exits with `0` even if the turn failed. `wait` returns the stored reply if the turn already finished, or waits for the current turn to finish. With `--events`, it reports new events from the time it connects and ends with the result. You can call `wait` again after it times out or the script disconnects.
+`status` reports the current run state or `not_started` for a chat without a run. A successful status lookup exits with `0` even if the run failed. `wait` returns the stored reply once the run finishes. It keeps waiting while the run has background work and stops early if the agent needs your input. With `--events`, it reports new events from the time it connects and ends with the result. You can call `wait` again after it times out or the script disconnects.
+
+## Continue a chat from a script
+
+After the chat finishes, use `send` with the same Space and chat IDs to submit another prompt to the conversation. `send` waits for the new reply by default and supports the same output, timeout, and detach options as `run`.
+
+```sh
+clowdy send --space PROJECT_ID --chat "$CHAT_ID" --prompt-file follow-up.md --json
+```
+
+Send follow-ups in sequence. `send` refuses a chat whose run is active or whose message queue is non-empty, leaving the existing work alone. The chat keeps its run ID across turns. `status` and `wait` follow the latest turn, so collect the reply you need before sending the next prompt.
 
 ## JSON Lines, JSON-RPC and integrations
 
 JSON Lines puts one JSON value on each line. JSON-RPC defines how a client calls a method and receives a result or error. The local CLI calls the daemon over loopback HTTP and reads run events over Server-Sent Events (SSE), then emits the JSON Lines shown above. The daemon uses JSON-RPC over standard input and output when it communicates with an ACP agent.
 
-For now, scripts can list Spaces and start new chats. A local MCP server is a possible way to expose future operations such as continuing a chat, retrieving a result by ID after disconnecting, or starting a child thread. Per-run isolation is also a separate proposal. Example profiles include a reviewer with read-only repository access and a developer with writes limited to a dedicated worktree.
+A local MCP server could expose these chat commands to other clients and add operations such as starting a child thread. Per-run isolation is also a separate proposal. Example profiles include a reviewer with read-only repository access and a developer with writes limited to a dedicated worktree.

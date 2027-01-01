@@ -360,10 +360,20 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
     /** The person's message: see `sendMessage`. */
     'chat.send': (services, command) => {
+        const { store } = services;
+        let cursor: number | undefined;
+        if (command.mode === 'idle') {
+            const chat = requireChat(store, command.chatId);
+            const run = chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+            if ((run && !isTerminalRunStatus(run.status)) || chat.queue?.length) {
+                throw conflict('Wait for the chat to finish before sending another message');
+            }
+            cursor = store.headCursor();
+        }
         const { chatId, runId, projectId } = sendMessage(services, command.chatId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
-            mode: command.mode === 'handoff' ? undefined : command.mode,
+            mode: command.mode === 'handoff' || command.mode === 'idle' ? undefined : command.mode,
             queueAfter: command.queueAfter,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
@@ -380,7 +390,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
         recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });
 
-        return { chatId, runId };
+        return { chatId, runId, ...(cursor !== undefined && { cursor }) };
     },
 
     'chat.removeQueued': ({ queue }, command) => ({
