@@ -523,7 +523,7 @@ function QuestionOptionsCard({
                                 }}
                             >
                                 <div className={styles.noteTrayHeader}>
-                                    <Text variant="xs" color="secondary" className={styles.noteTrayTitle}>
+                                    <Text variant="sm" color="secondary" className={styles.noteTrayTitle}>
                                         <Message aria-hidden />
                                         {noteHeading}
                                     </Text>
@@ -579,7 +579,7 @@ function QuestionOptionsCard({
                 {showAnsweredNoteTray && answeredNote && (
                     <div className={styles.noteTray} data-answered="" data-slot="question-subnote">
                         <div className={styles.noteTrayBody}>
-                            <Text variant="xs" color="secondary" className={styles.noteTrayTitle}>
+                            <Text variant="sm" color="secondary" className={styles.noteTrayTitle}>
                                 <Message aria-hidden />
                                 {noteHeading}
                             </Text>
@@ -874,7 +874,7 @@ export function QuestionPanel({
                     variant="inline"
                     size="md"
                     autoResize
-                    rows={2}
+                    rows={1}
                     className={styles.plain}
                     textareaClassName={styles.field}
                     aria-label={controls.label ?? m.desktop_question_note_label()}

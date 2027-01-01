@@ -67,11 +67,12 @@
 
 .noteTrayTrigger {
     --clowdy-button-justify: flex-start;
+    --clowdy-button-border-width: 0px;
 
     justify-content: flex-start;
     width: 100%;
     height: auto;
-    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
     gap: var(--spacing-sm);
     border-radius: 0 0 calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor))
         calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
@@ -86,8 +87,8 @@
 .noteTrayBody {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
-    padding: var(--spacing-md) calc(var(--spacing-xs) + var(--spacing-6));
+    gap: var(--spacing-md);
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
     min-width: 0;
 }
 
@@ -96,18 +97,18 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-sm);
-    min-height: var(--leading-xl);
+    min-height: var(--leading-sm);
 }
 
 .noteTrayTitle {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-sm);
-    font-weight: 500;
 }
 
 .noteTrayClose {
-    margin-inline-end: calc(-1 * var(--spacing-xxs));
+    margin-block: calc((var(--leading-sm) - var(--spacing-24)) / 2);
+    margin-inline-end: calc(-1 * var(--spacing-xs));
 }
 
 .noteTrayBody .plain {
@@ -120,6 +121,10 @@
 .noteTrayAnsweredText {
     min-width: 0;
     color: var(--color-text);
+}
+
+.noteTrayAnsweredText > div {
+    line-height: var(--leading-md);
 }
 
 .card:focus {

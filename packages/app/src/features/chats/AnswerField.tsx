@@ -65,7 +65,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
         <div
             ref={box}
             className={styles.field}
-            data-note={isNote || isSubnote || undefined}
+            data-note={isNote || undefined}
             data-subnote={isSubnote || undefined}
             onFocus={() => {
                 setComposerDraftFocused(draftKey, true);
@@ -113,7 +113,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
                 renderMention={MentionChip}
                 serializeMention={serializeMention}
                 className={styles.input}
-                minHeight={(isNote ? 3 : 2) * LINE_HEIGHT}
+                minHeight={(isNote ? 3 : isSubnote ? 1 : 2) * LINE_HEIGHT}
                 aria-label={controls.label ?? m.desktop_conversation_your_own_answer()}
                 placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
                 autoFocus={controls.autoFocus}
