@@ -357,6 +357,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getProjectFiles: t => t.getProjectFiles('prj_1', 'app', 20),
     resolvePath: t => t.resolvePath('prj_1', PLACE, 'src/app.ts'),
     getImageAtPath: t => t.getImageAtPath('prj_1', PLACE, 'src/logo.png'),
+    getFileAtPath: t => t.getFileAtPath('prj_1', PLACE, '/tmp/report.pdf'),
     uploadAttachment: t => t.uploadAttachment('prj_1', new File(['hi'], 'hi.txt', { type: 'text/plain' })),
     getAttachment: t => t.getAttachment('prj_1', 'att_1'),
     getToolImage: t => t.getToolImage('run_1', 'itm_1', 'img_1'),

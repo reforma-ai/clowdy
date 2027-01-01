@@ -3,7 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
-import { LightboxHost } from '@clowdy/components/Lightbox';
+import { LightboxHost, type LightboxImage } from '@clowdy/components/Lightbox';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
 import { getLocale } from '@clowdy/i18n';
@@ -21,7 +21,9 @@ import {
     useState,
 } from 'react';
 
+import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
 import { ChatDiagramStyleContext, diagramStylePreference } from '../features/chats/diagramStylePreference';
+import { canDownloadRemoteFile, downloadImageBlob } from '../features/files/downloadFile';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
 import { COMPACT_TOOL } from './compaction';
@@ -682,11 +684,26 @@ export const StreamView = observer(function StreamView({
         forkPoint !== undefined &&
         (block.kind === 'item' ? block.item.id === forkPoint : block.items.some(item => item.id === forkPoint));
 
+    const transport = useOptionalPlaceTransport();
+    const canDownloadImages = canDownloadRemoteFile(transport);
+    const onDownloadLightboxImage = useCallback((image: LightboxImage) => {
+        if (!image.src) return;
+        const src = image.src;
+        void downloadImageBlob(image.label ?? image.alt, async () => {
+            const response = await fetch(src);
+            if (!response.ok) throw new Error('Image unavailable');
+            return response.blob();
+        });
+    }, []);
+
     const content = (
         <StreamLinksContext value={links}>
             <ImageAttachmentsContext value={imageAttachments}>
                 <RevokeBlobUrlContext value={revokeBlobUrl}>
-                    <LightboxHost onOpenImagesChange={onOpenImagesChange}>
+                    <LightboxHost
+                        onOpenImagesChange={onOpenImagesChange}
+                        onDownload={canDownloadImages ? onDownloadLightboxImage : undefined}
+                    >
                         <div
                             className={styles.root}
                             data-composer-overlay={inset > 0 || undefined}

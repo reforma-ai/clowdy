@@ -59,7 +59,7 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("style-src 'self' 'unsafe-inline'");
-    expect(policy).toContain("connect-src 'self' ws: wss:");
+    expect(policy).toContain("connect-src 'self' blob: ws: wss:");
     expect(policy).toContain("frame-ancestors 'none'");
     expect(await page.text()).toBe(INDEX);
     expect((await get('/index.html')).status).toBe(200);

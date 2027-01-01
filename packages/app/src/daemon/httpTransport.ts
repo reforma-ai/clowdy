@@ -236,6 +236,9 @@ const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] 
         ? ['tools-get', 'tools-install', 'tools-ignore'].every(operation => operations.includes(operation))
         : channel.kind !== 'cloud-web';
 
+const takesPathFile = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations ? operations.includes('path-file') : channel.capabilities.localFilesystem;
+
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const headersFor = (token: string, channel: ChannelConfig): Record<string, string> => ({
@@ -539,6 +542,7 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                pathFile: takesPathFile(this.#channel, workspaceOperations),
             },
         };
         if (workspaceOperations)
@@ -964,6 +968,7 @@ export class HttpTransport implements Transport {
                 hostedBrowserTargets:
                     !!workspaceOperations?.includes('hosted-browser-target') &&
                     !!workspaceOperations?.includes('hosted-browser-stream'),
+                pathFile: takesPathFile(this.#channel, workspaceOperations),
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1713,13 +1718,27 @@ export class HttpTransport implements Transport {
         );
     }
 
-    async getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
-        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/image?${placeQuery(place, { path })}`;
+    async #getPathBlob(
+        projectId: ProjectId,
+        place: PlaceRef,
+        endpoint: 'image' | 'file',
+        path: string,
+        signal?: AbortSignal
+    ): Promise<Blob> {
+        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/${endpoint}?${placeQuery(place, { path })}`;
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
         if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
+    }
+
+    getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        return this.#getPathBlob(projectId, place, 'image', path, signal);
+    }
+
+    getFileAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        return this.#getPathBlob(projectId, place, 'file', path, signal);
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {

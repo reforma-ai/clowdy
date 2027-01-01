@@ -463,6 +463,13 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(await resolvePath('beside')).toMatchObject({ code: 'invalid' });
         expect(await resolvePath(privRepo)).toMatchObject({ code: 'invalid' });
         expect(await resolvePath('README.md')).toBeInstanceOf(Response);
+        expect(
+            await call(
+                'GET',
+                `/v1/projects/${shared.id}/path/file?${new URLSearchParams({ folderId: shared.folders[0]!.id, path: 'README.md' })}`,
+                bob
+            )
+        ).toMatchObject({ code: 'unauthorized' });
 
         // Terminals and servers isolate state per actor.
         const terminals = new TerminalService({ spawn: fakePty });
