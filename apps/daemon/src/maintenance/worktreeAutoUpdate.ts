@@ -15,6 +15,7 @@ import {
 import { tryFastForwardLocalBranch } from '../git/advanceBranch';
 import { prepareSshEnv } from '../git/cloneEngine';
 import { writeLine } from '../git/commit';
+import { isGitHubComRemote, parseRemote, sameGitRepository } from '../git/githubRemote';
 import { rememberFetch } from '../git/lastFetch';
 import { runGitWrite } from '../git/remote';
 import {
@@ -87,6 +88,34 @@ interface MergeTarget {
 
 function stripOrigin(branch: string): string {
     return branch.replace(/^(?:refs\/remotes\/)?origin\//, '');
+}
+
+function nonEmptyLines(result: { ok: true; stdout: string } | { ok: false }): string[] {
+    if (!result.ok) return [];
+    return result.stdout
+        .replace(/\r?\n$/, '')
+        .split(/\r?\n/)
+        .filter(Boolean);
+}
+
+/** Whether a push URL targets the same repository as `origin`'s fetch URL (including HTTPS fetch + SSH push). */
+export function sameOriginEndpoint(fetchUrl: string, pushUrl: string): boolean {
+    if (fetchUrl === pushUrl) return true;
+    if (/^git:\/\//i.test(pushUrl)) return false;
+    if (/^http:\/\//i.test(pushUrl) && !/^http:\/\//i.test(fetchUrl)) return false;
+    const fetchRepo = parseRemote(fetchUrl);
+    const pushRepo = parseRemote(pushUrl);
+    if (!fetchRepo || !pushRepo) return false;
+    if (fetchRepo.host === 'github.com' || pushRepo.host === 'github.com') {
+        return (
+            isGitHubComRemote(fetchUrl) &&
+            isGitHubComRemote(pushUrl) &&
+            fetchRepo.owner.toLowerCase() === pushRepo.owner.toLowerCase() &&
+            fetchRepo.name.toLowerCase() === pushRepo.name.toLowerCase()
+        );
+    }
+    if (!/^https?:\/\//i.test(fetchUrl) && !/^https?:\/\//i.test(pushUrl)) return false;
+    return sameGitRepository(fetchRepo, pushRepo);
 }
 
 async function revCounts(
@@ -476,17 +505,26 @@ export class WorktreeAutoUpdate {
         return tracking === `origin ${HEADS}${branch} ${REMOTE_HEADS}${branch}`;
     }
 
+    async #sameOriginPushTarget(cwd: string): Promise<boolean> {
+        const [fetchUrls, pushUrls] = await Promise.all([
+            gitRead(cwd, ['remote', 'get-url', '--all', ORIGIN]),
+            gitRead(cwd, ['remote', 'get-url', '--push', '--all', ORIGIN]),
+        ]);
+        const fetchList = nonEmptyLines(fetchUrls);
+        const pushList = nonEmptyLines(pushUrls);
+        return fetchList.length === 1 && pushList.length === 1 && sameOriginEndpoint(fetchList[0]!, pushList[0]!);
+    }
+
     async #push(checkout: Checkout, upstream: MergeTarget): Promise<boolean> {
         const { place, branch, commit } = checkout;
         if (commit === upstream.commit || !readGitAutoSync(this.services.store.db)) return false;
 
         const cwd = place.path;
-        const [fetchUrl, pushUrls, ancestor] = await Promise.all([
-            gitAnswer(cwd, ['remote', 'get-url', ORIGIN]),
-            gitAnswer(cwd, ['remote', 'get-url', '--push', '--all', ORIGIN]),
+        const [sameTarget, ancestor] = await Promise.all([
+            this.#sameOriginPushTarget(cwd),
             gitRead(cwd, ['--no-replace-objects', 'merge-base', '--is-ancestor', upstream.commit, commit]),
         ]);
-        if (!fetchUrl || fetchUrl !== pushUrls || !ancestor.ok) return false;
+        if (!sameTarget || !ancestor.ok) return false;
 
         const head = await this.#runOrigin(cwd, 'read', remote => ['ls-remote', '--symref', remote, 'HEAD']);
         const remoteDefault = /^ref: (refs\/heads\/[^\t\n]+)\tHEAD$/m.exec(head.stdout)?.[1];
@@ -509,6 +547,7 @@ export class WorktreeAutoUpdate {
                 `${commit}:${HEADS}${branch}`,
             ],
             async () =>
+                (await this.#sameOriginPushTarget(cwd)) &&
                 (await this.#tracksOwnOrigin(cwd, branch)) &&
                 (await this.#canWrite(checkout)) &&
                 this.#idle(place) &&

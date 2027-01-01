@@ -8,7 +8,7 @@ import { writeGitAutoSync, writeGitAutoUpdateInterval, writeGitSmartMode } from 
 import { getChat } from '../src/db/chats';
 import { listWorkspacesOfProject } from '../src/db/workspaces';
 import { lastFetchedAt } from '../src/git/lastFetch';
-import { intervalMsFor, WorktreeAutoUpdate } from '../src/maintenance/worktreeAutoUpdate';
+import { intervalMsFor, sameOriginEndpoint, WorktreeAutoUpdate } from '../src/maintenance/worktreeAutoUpdate';
 import {
     cleanTempDirs,
     command,
@@ -359,6 +359,155 @@ describe('WorktreeAutoUpdate', () => {
         await new WorktreeAutoUpdate(h.daemon.services).sweep();
 
         expect(git(other, 'rev-parse', 'refs/heads/next')).toBe(published);
+    });
+
+    test('pushes when origin fetches over HTTPS and pushes over SSH to the same repository', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { project, folder, repo, origin } = await openOriginProject(h);
+        const { path } = await createWorktree(h, project.id, folder.id, 'work');
+        const branch = git(path, 'branch', '--show-current');
+        git(path, 'push', '-q', '-u', 'origin', branch);
+        const base = pushToOrigin(origin, 'main', { 'base.txt': 'from main\n' }, 'Base change');
+
+        git(repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/repo.git');
+        git(repo, 'remote', 'set-url', '--push', 'origin', 'git@github.com:acme/repo.git');
+
+        const standIn = 'clowdy-test-origin';
+        const network = h.daemon.services.gitRemote.network;
+        const services = {
+            ...h.daemon.services,
+            gitRemote: {
+                environment: h.daemon.services.gitRemote.environment,
+                network: {
+                    run: (_target, _kind, env, run) =>
+                        run(
+                            [
+                                '-c',
+                                `remote.${standIn}.url=${origin}`,
+                                '-c',
+                                `remote.${standIn}.fetch=+refs/heads/*:refs/remotes/origin/*`,
+                            ],
+                            env,
+                            standIn
+                        ),
+                } as typeof network,
+            } as typeof h.daemon.services.gitRemote,
+        };
+
+        await new WorktreeAutoUpdate(services).sweep();
+
+        const tip = git(path, 'rev-parse', 'HEAD');
+        expect(tip).toBe(base);
+        expect(git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(tip);
+        expect(git(path, 'rev-parse', `refs/remotes/origin/${branch}`)).toBe(tip);
+    });
+
+    test('pushes when pushInsteadOf rewrites an HTTPS origin to SSH for the same repository', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { project, folder, repo, origin } = await openOriginProject(h);
+        const { path } = await createWorktree(h, project.id, folder.id, 'work-rewrite');
+        const branch = git(path, 'branch', '--show-current');
+        git(path, 'push', '-q', '-u', 'origin', branch);
+        const base = pushToOrigin(origin, 'main', { 'base.txt': 'from main\n' }, 'Base change');
+
+        git(repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/repo.git');
+        git(repo, 'config', 'url.git@github.com:.pushInsteadOf', 'https://github.com/');
+
+        const standIn = 'clowdy-test-origin';
+        const network = h.daemon.services.gitRemote.network;
+        const services = {
+            ...h.daemon.services,
+            gitRemote: {
+                environment: h.daemon.services.gitRemote.environment,
+                network: {
+                    run: (_target, _kind, env, run) =>
+                        run(
+                            [
+                                '-c',
+                                `remote.${standIn}.url=${origin}`,
+                                '-c',
+                                `remote.${standIn}.fetch=+refs/heads/*:refs/remotes/origin/*`,
+                            ],
+                            env,
+                            standIn
+                        ),
+                } as typeof network,
+            } as typeof h.daemon.services.gitRemote,
+        };
+
+        await new WorktreeAutoUpdate(services).sweep();
+
+        const tip = git(path, 'rev-parse', 'HEAD');
+        expect(tip).toBe(base);
+        expect(git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(tip);
+    });
+
+    test('matches same-repository endpoints across protocols and rejects different or unsafe push URLs', () => {
+        expect(
+            sameOriginEndpoint('https://github.com/reforma-ai/clowdy.git', 'git@github.com:reforma-ai/clowdy.git')
+        ).toBe(true);
+        expect(sameOriginEndpoint('https://github.com/Reforma-AI/Clowdy', 'git@github.com:reforma-ai/clowdy.git')).toBe(
+            true
+        );
+        expect(
+            sameOriginEndpoint(
+                'https://github.com/reforma-ai/clowdy.git',
+                'ssh://git@ssh.github.com:443/reforma-ai/clowdy.git'
+            )
+        ).toBe(true);
+        expect(sameOriginEndpoint('https://gitlab.com/group/sub/repo.git', 'git@gitlab.com:group/sub/repo.git')).toBe(
+            true
+        );
+        expect(sameOriginEndpoint('https://github.com/reforma-ai/clowdy.git', 'git@github.com:other/clowdy.git')).toBe(
+            false
+        );
+        expect(sameOriginEndpoint('https://github.com/reforma-ai/clowdy.git', 'no_push')).toBe(false);
+        expect(
+            sameOriginEndpoint('https://github.com/reforma-ai/clowdy.git', 'http://github.com/reforma-ai/clowdy.git')
+        ).toBe(false);
+        expect(
+            sameOriginEndpoint('https://github.com/reforma-ai/clowdy.git', 'git://github.com/reforma-ai/clowdy.git')
+        ).toBe(false);
+        expect(
+            sameOriginEndpoint(
+                'https://github.com/reforma-ai/clowdy.git',
+                'ssh://git@github.com:2222/reforma-ai/clowdy.git'
+            )
+        ).toBe(false);
+        expect(sameOriginEndpoint('alice@git.example:proj/repo.git', 'bob@git.example:proj/repo.git')).toBe(false);
+        expect(sameOriginEndpoint('ssh://git@git.example/srv/repo.git', 'git@git.example:srv/repo.git')).toBe(false);
+        expect(sameOriginEndpoint('ssh://git@git.example:22/a/b', 'ssh://git@git.example:2222/a/b')).toBe(false);
+    });
+
+    test('skips push when origin has multiple fetch or push URLs', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        const mirror = tempDir('background-push-mirror');
+        git(mirror, 'clone', '-q', '--bare', origin, '.');
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const published = git(repo, 'rev-parse', 'HEAD');
+        git(mirror, 'update-ref', 'refs/heads/next', published);
+        git(repo, 'remote', 'set-url', '--add', '--push', 'origin', origin);
+        git(repo, 'remote', 'set-url', '--add', '--push', 'origin', mirror);
+        writeFileSync(join(repo, 'README.md'), 'local edit\n');
+        git(repo, 'commit', '-qam', 'Local change');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(origin, 'rev-parse', 'refs/heads/next')).toBe(published);
+        expect(git(mirror, 'rev-parse', 'refs/heads/next')).toBe(published);
+
+        git(repo, 'config', '--unset-all', 'remote.origin.pushurl');
+        git(repo, 'remote', 'set-url', '--add', 'origin', mirror);
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(origin, 'rev-parse', 'refs/heads/next')).toBe(published);
+        expect(git(mirror, 'rev-parse', 'refs/heads/next')).toBe(published);
     });
 
     test('checks the remote default before pushing even when origin/HEAD is stale', async () => {
