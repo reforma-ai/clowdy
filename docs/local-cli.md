@@ -66,8 +66,30 @@ For an evaluation, start with one representative task and check which fields you
 
 Exit codes are `0` for success, `1` if the daemon refuses the run, the run fails or waiting ends before completion, `2` for invalid arguments and `4` when the local daemon cannot be reached. If the chat needs input, open it in Clowdy to continue. Closing the client or reaching its timeout leaves the chat available in Clowdy. A failed command includes the chat ID if the chat was created.
 
+## Start in the background and collect the reply later
+
+Use `--detach` when another process will monitor the chat. The command prints the chat ID as soon as the daemon accepts the prompt. Add `--json` to receive both the chat and run IDs.
+
+```sh
+CHAT_ID=$(clowdy run --space PROJECT_ID --agent codex --prompt-file task.md --detach)
+clowdy status --space PROJECT_ID --chat "$CHAT_ID" --json
+clowdy wait --space PROJECT_ID --chat "$CHAT_ID" --json
+```
+
+`status` reports the current run state or `not_started` for a chat without a run. A successful status lookup exits with `0` even if the run failed. `wait` returns the stored reply once the run finishes. It keeps waiting while the run has background work and stops early if the agent needs your input. With `--events`, it reports new events from the time it connects and ends with the result. You can call `wait` again after it times out or the script disconnects.
+
+## Continue a chat from a script
+
+After the chat finishes, use `send` with the same Space and chat IDs to submit another prompt to the conversation. `send` waits for the new reply by default and supports the same output, timeout, and detach options as `run`.
+
+```sh
+clowdy send --space PROJECT_ID --chat "$CHAT_ID" --prompt-file follow-up.md --json
+```
+
+Send follow-ups in sequence. `send` refuses a chat whose run is active or whose message queue is non-empty, leaving the existing work alone. The chat keeps its run ID across turns. `status` and `wait` follow the latest turn, so collect the reply you need before sending the next prompt.
+
 ## JSON Lines, JSON-RPC and integrations
 
 JSON Lines puts one JSON value on each line. JSON-RPC defines how a client calls a method and receives a result or error. The local CLI calls the daemon over loopback HTTP and reads run events over Server-Sent Events (SSE), then emits the JSON Lines shown above. The daemon uses JSON-RPC over standard input and output when it communicates with an ACP agent.
 
-For now, scripts can list Spaces and start new chats. A local MCP server is a possible way to expose future operations such as continuing a chat, retrieving a result by ID after disconnecting, or starting a child thread. Per-run isolation is also a separate proposal. Example profiles include a reviewer with read-only repository access and a developer with writes limited to a dedicated worktree.
+A local MCP server could expose these chat commands to other clients and add operations such as starting a child thread. Per-run isolation is also a separate proposal. Example profiles include a reviewer with read-only repository access and a developer with writes limited to a dedicated worktree.

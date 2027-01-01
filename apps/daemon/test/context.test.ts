@@ -1063,6 +1063,7 @@ describe('chat.compact', () => {
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
             yield context(turn.number === 1 ? 40_000 : 6_000, 200_000);
+            if (turn.number === 1) yield { type: 'text', delta: 'Previous answer', done: true };
 
             // Like the real agents, the compaction says nothing in words: its tool call is all there is.
             yield { type: 'done', result: turn.number === 1 ? 'ok' : undefined };
@@ -1082,7 +1083,7 @@ describe('chat.compact', () => {
         await turnEnded(h, claude, runId, 2);
         expect(claude.turns[1]).toMatchObject({ prompt: '/compact', resumeSessionId: 's1' });
         // The agent's report of the compaction is the stream's line; this script reports none.
-        expect(storedStream(h, runId).map(body => body.kind)).toEqual(['user']);
+        expect(storedStream(h, runId).map(body => body.kind)).toEqual(['user', 'assistant']);
         // A turn that ends with no words is a success, and the smaller reading replaces the old one.
         expect(h.run(runId)).toMatchObject({ status: 'succeeded', context: { used: 6_000, size: 200_000 } });
         expect(h.run(runId).result).toBeUndefined();
