@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { isTerminalRunStatus } from '@clowdy/protocol';
+import { isTerminalRunStatus, parseNewChatDraftKey } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { workerStoreFor } from '../backend/client';
@@ -7,6 +7,7 @@ import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } f
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
+import { deleteNewChatDraft } from '../db/clientState';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { recordUsage } from '../db/usage';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -240,13 +241,18 @@ function makeChat(
     );
 
     if (command.annotationDraft) {
+        const actor = services.actor ?? LOCAL_OWNER_ACTOR;
         services.attachments.bindAnnotationDraft(
             project.id,
             chat.id,
             command.annotationDraft.draftId,
             command.annotationDraft.screenshotIds,
-            services.actor ?? LOCAL_OWNER_ACTOR
+            actor
         );
+        const parsedDraft = parseNewChatDraftKey(project.id, command.annotationDraft.draftId);
+        if (parsedDraft && !parsedDraft.ask) {
+            deleteNewChatDraft(store, project.id, parsedDraft.id, actor);
+        }
     }
 
     if (backend) {

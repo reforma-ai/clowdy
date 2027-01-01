@@ -10,8 +10,6 @@ import styles from './MermaidDiagram.module.css';
 let sequence = 0;
 let queue = Promise.resolve();
 
-type ChatLook = 'classic' | 'handDrawn';
-
 function chatTheme(dark: boolean) {
     const style = getComputedStyle(document.documentElement);
     const color = (name: string) => style.getPropertyValue(name).trim();
@@ -36,12 +34,7 @@ function chatTheme(dark: boolean) {
     };
 }
 
-function renderDiagram(
-    source: string,
-    dark: boolean,
-    chatLook: ChatLook | undefined,
-    signal: AbortSignal
-): Promise<string> {
+function renderDiagram(source: string, dark: boolean, themed: boolean, signal: AbortSignal): Promise<string> {
     // Do not let document-supplied settings override the application's render policy.
     if (source.length > 20_000 || /%%\s*\{|^\s*---\s*$/m.test(source)) {
         return Promise.reject(new Error(m.common_unsupported_diagram_configuration()));
@@ -55,7 +48,7 @@ function renderDiagram(
             startOnLoad: false,
             securityLevel: 'strict',
             htmlLabels: false,
-            ...(chatLook
+            ...(themed
                 ? {
                       theme: 'base',
                       themeVariables: chatTheme(dark),
@@ -74,10 +67,6 @@ function renderDiagram(
         const root = image.documentElement;
         if (root.localName !== 'svg') {
             throw new Error(m.common_invalid_diagram_image());
-        }
-        if (chatLook === 'handDrawn') {
-            const { drawByHand } = await import('./drawByHand');
-            drawByHand(root);
         }
         const [, , width, height] = (root.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
         if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
@@ -113,14 +102,14 @@ export const MermaidDiagram = observer(function MermaidDiagram({
     source,
     children,
     forceSource = false,
-    chatLook,
+    themed = false,
     onPreviewVisibilityChange,
 }: {
     source: string;
     children?: ReactNode;
     forceSource?: boolean;
-    /** Chat diagrams use the app palette and the selected look. */
-    chatLook?: ChatLook;
+    /** Chat diagrams use the app palette. */
+    themed?: boolean;
     /** Used by a ProseMirror node view, whose source DOM must remain outside React's ownership. */
     onPreviewVisibilityChange?: (visible: boolean) => void;
 }) {
@@ -139,7 +128,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
     useEffect(() => {
         const controller = new AbortController();
         const timer = setTimeout(() => {
-            void renderDiagram(source, dark, chatLook, controller.signal).then(
+            void renderDiagram(source, dark, themed, controller.signal).then(
                 url => {
                     if (!controller.signal.aborted) setResult({ source, dark, colorScheme, url });
                 },
@@ -152,7 +141,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
             controller.abort();
             clearTimeout(timer);
         };
-    }, [source, dark, colorScheme, chatLook]);
+    }, [source, dark, colorScheme, themed]);
 
     return (
         <div className={styles.root}>

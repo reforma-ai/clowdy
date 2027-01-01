@@ -66,6 +66,12 @@ export function gitSyncStream(
                             status: HTTP_STATUS[error.code],
                             message: error.message,
                             ...(typeof hint === 'string' && { hint }),
+                            ...(error.details !== undefined && {
+                                details: error.details as GitSyncEvent extends { details?: infer D } ? D : never,
+                            }),
+                            ...(error.messageDescriptor !== undefined && {
+                                messageDescriptor: error.messageDescriptor,
+                            }),
                         });
                     } else {
                         console.error('Git sync failed', error);

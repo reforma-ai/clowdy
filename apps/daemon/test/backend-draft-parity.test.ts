@@ -84,6 +84,18 @@ test.each(['native', 'ssh', 'relay'] as const)(
         transport = open();
         expect(await transport.command(create)).toEqual(first);
         const { chat } = first.data as { chat: { id: string } };
+        // Creating a chat from a synced draft removes it immediately and blocks re-upserting the bound UUID.
+        expect((await transport.getProjectSnapshot(project.id)).newChatDrafts).toEqual([]);
+        await expect(
+            transport.upsertNewChatDraft(project.id, draftUuid, {
+                folderId,
+                workspace: null,
+                doc,
+                files: [],
+                attachments: [],
+            })
+        ).rejects.toMatchObject({ status: 409 });
+        expect((await transport.getProjectSnapshot(project.id)).newChatDrafts).toEqual([]);
         expect(await transport.getAnnotationDraft(project.id, wireKey)).toEqual({ state: 'bound', chatId: chat.id });
         expect(await transport.getAnnotationDraftState(project.id, wireKey)).toEqual({
             revision: 0,

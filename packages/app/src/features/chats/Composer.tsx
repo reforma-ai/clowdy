@@ -341,6 +341,8 @@ export interface ComposerProps {
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string, accepted?: { chat?: Chat; runId?: string }) => unknown;
         onOpenBoundChat?: (chatId: ChatId) => void;
+        /** Replaces a bound new-chat draft with a fresh draft ID while keeping unsent words, files and settings. */
+        onRekeyBoundDraft?: (draftKey: string) => { key: string; journal: DraftJournal } | undefined;
         defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
@@ -680,6 +682,10 @@ export function Composer({
         !closed &&
         (chat?.id === key ? key : draftIdOnDevice && (made?.id ?? draftIdOnDevice));
     const authoritativeKey = Boolean(annotationOwner);
+    const hasLocalAnnotations = (draftKey: string) => {
+        const local = annotationDraftOf(draftKey);
+        return Boolean(local.annotations.length || local.annotationEdit || local.annotationCaptures?.length);
+    };
     const checkClosedDraft = async (draftKey: string) => {
         const draftId = nativeDraftId(draftKey);
         if (!draftId) return false;
@@ -691,6 +697,15 @@ export function Composer({
             (local.annotations.length || local.annotationEdit || local.annotationCaptures?.length)
         )
             return false;
+        if (
+            binding.state === 'bound' &&
+            start?.onRekeyBoundDraft &&
+            !hasLocalAnnotations(draftKey) &&
+            !pendingDraftSend(start.journal?.get())
+        ) {
+            const rekeyed = start.onRekeyBoundDraft(draftKey);
+            if (rekeyed) return true;
+        }
         setClosedDraft({
             key: draftKey,
             draftId,
@@ -710,6 +725,14 @@ export function Composer({
                 .then(state => {
                     if (!active || isDraftSending(key)) return;
                     if (state.boundChatId) {
+                        if (
+                            start?.onRekeyBoundDraft &&
+                            !hasLocalAnnotations(key) &&
+                            !pendingDraftSend(start.journal?.get())
+                        ) {
+                            const rekeyed = start.onRekeyBoundDraft(key);
+                            if (rekeyed) return;
+                        }
                         setClosedDraft({ key, draftId: annotationOwner, transport, chatId: state.boundChatId });
                         return;
                     }
@@ -1066,14 +1089,18 @@ export function Composer({
                 (!target && start?.waiting))
         )
             return;
+        const trackedCheckingKeys = [key];
         checkingKeys.current.add(key);
         setCheckingRevision(current => current + 1);
         try {
-            await sendChecked(from, mode, pending, held, message);
+            await sendChecked(from, mode, pending, held, message, nextKey => {
+                trackedCheckingKeys.push(nextKey);
+                checkingKeys.current.add(nextKey);
+            });
         } catch {
             toast.error({ message: m.desktop_couldn_t_complete_the_send_press_send_to_try_again() });
         } finally {
-            checkingKeys.current.delete(key);
+            for (const tracked of trackedCheckingKeys) checkingKeys.current.delete(tracked);
             setCheckingRevision(current => current + 1);
         }
     };
@@ -1094,7 +1121,8 @@ export function Composer({
         waitMode: QueuedMessageMode,
         pending: FirstMessage | Extract<Command, { type: 'chat.create' | 'chat.send' }> | undefined,
         held: readonly DraftFile[],
-        message: string
+        message: string,
+        trackCheckingKey: (nextKey: string) => void
     ) => {
         const engine = model.choice?.engine;
         const draftMessage = messageOf(from, engine);
@@ -1104,17 +1132,21 @@ export function Composer({
         let annotationRevision: number | undefined;
         const heldReply = editMode ? undefined : replyQuoteOf(key);
         const epochAtSend = keyEpoch.current;
+        let rekeyedDraft: { key: string; journal: DraftJournal } | undefined;
+        let sendDraftKey = key;
         // What the person did to the message while it was checked: other words in the box (when it still shows this draft), other files, another reply card or other comments.
         // A preview that loaded or a save of the same files is not a change.
         const changedMeanwhile = () => {
             const shown = docBox.get();
+            const switchedAway = rekeyedDraft
+                ? activeKey.current !== key && activeKey.current !== rekeyedDraft.key
+                : activeKey.current !== key || keyEpoch.current !== epochAtSend;
             const changed =
-                activeKey.current !== key ||
-                keyEpoch.current !== epochAtSend ||
-                (shown.key === key && messageOf(shown.doc, engine) !== draftMessage) ||
-                !sameFiles(filesOf(key), held) ||
-                (!editMode && replyQuoteOf(key) !== heldReply) ||
-                (!editMode && JSON.stringify(annotationsOf(key)) !== JSON.stringify(heldAnnotations));
+                switchedAway ||
+                (shown.key === sendDraftKey && messageOf(shown.doc, engine) !== draftMessage) ||
+                !sameFiles(filesOf(sendDraftKey), held) ||
+                (!editMode && replyQuoteOf(sendDraftKey) !== heldReply) ||
+                (!editMode && JSON.stringify(annotationsOf(sendDraftKey)) !== JSON.stringify(heldAnnotations));
             if (changed)
                 toast.info({
                     message: m.desktop_conversation_the_message_changed_while_it_was_being_checked_so_it_was_not_sent(),
@@ -1127,10 +1159,23 @@ export function Composer({
                 state = await transport.getAnnotationDraftState(annotationProjectId, annotationOwner);
                 if (changedMeanwhile()) return;
                 if (state.boundChatId) {
-                    setClosedDraft({ key, draftId: annotationOwner, transport, chatId: state.boundChatId });
-                    return;
+                    if (start?.onRekeyBoundDraft && !hasLocalAnnotations(key)) {
+                        const rekeyed = start.onRekeyBoundDraft(key);
+                        if (rekeyed) {
+                            rekeyedDraft = rekeyed;
+                            sendDraftKey = rekeyed.key;
+                            trackCheckingKey(rekeyed.key);
+                            setShown({ key: rekeyed.key, doc: from });
+                            annotationRevision = 0;
+                        }
+                    }
+                    if (!rekeyedDraft) {
+                        setClosedDraft({ key, draftId: annotationOwner, transport, chatId: state.boundChatId });
+                        return;
+                    }
+                } else {
+                    state = mirrorAnnotationState(key, state, annotationOwner);
                 }
-                state = mirrorAnnotationState(key, state, annotationOwner);
             } catch (error) {
                 if (start && error instanceof TransportError && error.status === 404 && (await checkClosedDraft(key)))
                     return;
@@ -1139,18 +1184,21 @@ export function Composer({
                 });
                 return;
             }
-            if (
-                JSON.stringify(state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: key } }))) !==
-                JSON.stringify(heldAnnotations)
-            ) {
-                toast.warning({
-                    message: m.desktop_conversation_browser_comments_changed_review_the_draft_before_sending(),
-                });
-                return;
+            if (!rekeyedDraft) {
+                if (
+                    JSON.stringify(
+                        state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: key } }))
+                    ) !== JSON.stringify(heldAnnotations)
+                ) {
+                    toast.warning({
+                        message: m.desktop_conversation_browser_comments_changed_review_the_draft_before_sending(),
+                    });
+                    return;
+                }
+                heldAnnotations = annotationsOf(key);
+                annotationRevision = state.revision;
+                if (changedMeanwhile()) return;
             }
-            heldAnnotations = annotationsOf(key);
-            annotationRevision = state.revision;
-            if (changedMeanwhile()) return;
         }
 
         const ui = root.projectUi(project.project.id);
@@ -1227,8 +1275,8 @@ export function Composer({
             return;
         }
 
-        const journal = start?.journal ?? start?.ensureJournal?.();
-        const sendKey = journal?.key ?? key;
+        const journal = rekeyedDraft?.journal ?? start?.journal ?? start?.ensureJournal?.();
+        const sendKey = rekeyedDraft?.key ?? journal?.key ?? key;
         const annotationDraftKey = start && journal && !sendInNewChat ? nativeDraftId(sendKey) : undefined;
         if (heldAnnotations.length && !annotationDraftKey) {
             toast.error({ message: m.desktop_conversation_comments_are_unavailable_in_this_draft() });
@@ -1237,16 +1285,16 @@ export function Composer({
         if (journal && isDraftSending(sendKey)) return;
         if (journal) {
             setDraftSending(sendKey, true);
-            if (sendKey !== key) {
-                if (!setFiles(sendKey, [...filesOf(sendKey), ...filesOf(key)])) {
+            if (sendKey !== sendDraftKey) {
+                if (!setFiles(sendKey, [...filesOf(sendKey), ...filesOf(sendDraftKey)])) {
                     setDraftSending(sendKey, false);
                     toast.error({
                         message: m.desktop_couldn_t_save_the_message_before_sending_it_so_it_stays_in_the_box(),
                     });
                     return;
                 }
-                takeFiles(key);
-                const quote = takeReplyQuote(key);
+                takeFiles(sendDraftKey);
+                const quote = takeReplyQuote(sendDraftKey);
                 if (quote) restoreReplyQuote(sendKey, quote);
                 start?.onDraftChange?.(from);
             }
@@ -1299,7 +1347,11 @@ export function Composer({
             if (restored !== current) {
                 saveDraft(sendKey, restored);
                 start?.onDraftChange?.(restored);
-                setShown(previous => (activeKey.current === key ? { key: sendKey, doc: restored } : previous));
+                setShown(previous =>
+                    activeKey.current === sendDraftKey || activeKey.current === key
+                        ? { key: sendKey, doc: restored }
+                        : previous
+                );
             }
             const present = new Set(filesOf(sendKey).map(file => file.attachment?.id ?? file.key));
             restoreFiles(
@@ -1515,7 +1567,10 @@ export function Composer({
                 }
                 // The open conversation loads its own history. Register the entrance before it
                 // mounts so it can animate the first message even if that history arrives later.
-                const entrance = runId && !pending && activeKey.current === key ? targetStreams.of(runId) : undefined;
+                const entrance =
+                    runId && !pending && (activeKey.current === sendDraftKey || activeKey.current === key)
+                        ? targetStreams.of(runId)
+                        : undefined;
                 entrance?.markFirstEntrance();
                 if ((await start?.onStarted(chatId, journal?.key, { chat: createdChat, runId })) === false) {
                     // The daemon took the message, but the page could not let go of the draft: it keeps the same request, which Send repeats without sending it twice.

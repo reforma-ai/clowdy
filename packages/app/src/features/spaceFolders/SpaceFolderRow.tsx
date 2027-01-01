@@ -6,7 +6,7 @@ import { SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/12';
-import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More } from '@clowdy/icons/14';
+import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More, Settings } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -343,18 +343,19 @@ interface SpaceFolderMenuProps {
     isHidden?: boolean;
     onToggleHidden?: () => void;
     onEdit?: () => void;
+    onWorktreeSettings?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
 }
 
 /** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
 export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
-    const { entry, onToggleHidden, onEdit, onRemove } = props;
+    const { entry, onToggleHidden, onEdit, onWorktreeSettings, onRemove } = props;
     const { name, view } = entry;
     // Programs of this computer open the folders on it, also the ones that still wait for their files.
     const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
     const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
-    if (!onEdit && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
+    if (!onEdit && !onWorktreeSettings && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
 
     return (
         <MenuTrigger>
@@ -382,6 +383,7 @@ function SpaceFolderMenuItems({
     isHidden = false,
     onToggleHidden,
     onEdit,
+    onWorktreeSettings,
     onRemove,
     isRemoveDisabled,
 }: SpaceFolderMenuProps & { openPath?: string }) {
@@ -395,7 +397,7 @@ function SpaceFolderMenuItems({
               effects: openEffects,
           }).filter(action => action.program)
         : [];
-    const hasTopItems = Boolean(onEdit || actions.length > 0 || site);
+    const hasTopItems = Boolean(onEdit || onWorktreeSettings || actions.length > 0 || site);
 
     return (
         <Menu
@@ -405,6 +407,14 @@ function SpaceFolderMenuItems({
             dependencies={[isHidden]}
         >
             {onEdit && <MenuItem id="edit" icon={<Edit />} text={m.desktop_settings_copy_edit()} onAction={onEdit} />}
+            {onWorktreeSettings && (
+                <MenuItem
+                    id="worktree-settings"
+                    icon={<Settings />}
+                    text={m.desktop_worktree_settings_open()}
+                    onAction={onWorktreeSettings}
+                />
+            )}
             <OpenInSubmenu
                 actions={actions}
                 onAction={key => actions.find(action => action.id === key)?.run()}

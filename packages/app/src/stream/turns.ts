@@ -227,7 +227,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
 
         if (turns.length === 0 || item.body.kind === 'session-handoff') turns.push([item]);
         else if (isThreadNotice(item)) {
-            if (turns.at(-1)!.some(isCompletedMessage)) turns.push([item]);
+            if (turns.at(-1)!.some(isAnswer)) turns.push([item]);
             else turns.at(-1)!.push(item);
         } else if (item.body.kind === 'user') turns.push([item]);
         else turns.at(-1)!.push(item);

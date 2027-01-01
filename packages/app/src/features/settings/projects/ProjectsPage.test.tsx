@@ -381,7 +381,7 @@ describe('ProjectsPage project', () => {
             'car-rental-api~/car-rental-api',
         ]);
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Edit', 'Open in GitHub', 'Hide folder', 'Remove…']);
+        expect([...menu.keys()]).toEqual(['Edit', 'Worktree settings…', 'Open in GitHub', 'Hide folder', 'Remove…']);
         expect(menu.get('Open in GitHub')!.getAttribute('href')).toBe('https://github.com/acme/car-rental-api');
         expect(container.textContent).not.toContain('Branch');
         expect(container.textContent).not.toContain('Change folder');
@@ -400,7 +400,14 @@ describe('ProjectsPage project', () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
 
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Edit', 'Open in…', 'Open in GitHub', 'Hide folder', 'Remove…']);
+        expect([...menu.keys()]).toEqual([
+            'Edit',
+            'Worktree settings…',
+            'Open in…',
+            'Open in GitHub',
+            'Hide folder',
+            'Remove…',
+        ]);
         await click(menu.get('Open in…')!);
         await flush();
         const programs = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Open in"] [role="menuitem"]')];

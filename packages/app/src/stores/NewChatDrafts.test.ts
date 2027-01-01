@@ -700,4 +700,317 @@ describe('NewChatDrafts', () => {
             drafts.dispose();
         }
     });
+
+    it('drops a previously synced draft absent from the initial snapshot after reload instead of resurrecting it', async () => {
+        const storage = memory();
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => ({
+                ...body,
+                id: draftId,
+                projectId,
+                revision: 1,
+                updatedAt: 100,
+            })
+        );
+        const firstSession = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        firstSession.applyRemoteDraft(
+            {
+                id: 'synced-elsewhere',
+                projectId: 'local-p',
+                folderId: null,
+                workspace: null,
+                doc: text('Sent on mobile') as import('@clowdy/protocol').SyncedComposerDoc,
+                files: [],
+                attachments: [],
+                revision: 2,
+                updatedAt: 200,
+            },
+            'local',
+            'local'
+        );
+        firstSession.dispose();
+
+        // After reload, the daemon snapshot no longer contains the draft because another device sent it.
+        const reloaded = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        expect(reloaded.get('synced-elsewhere')).toBeDefined();
+        reloaded.reconcileRemoteSnapshot('local', 'local-p', []);
+
+        expect(reloaded.get('synced-elsewhere')).toBeUndefined();
+        expect(upsertNewChatDraft).not.toHaveBeenCalled();
+        reloaded.dispose();
+    });
+
+    it('rekeys a draft with unsynced local edits when the daemon rejects upsert with 409', async () => {
+        const { TransportError } = await import('../daemon/transport');
+        const storage = memory();
+        const syncedIds: string[] = [];
+        const rekeyed: Array<[string, string]> = [];
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => {
+                if (draftId === 'bound-id') {
+                    throw new TransportError('This draft already belongs to a chat', 409);
+                }
+                syncedIds.push(draftId);
+                return { ...body, id: draftId, projectId, revision: 1, updatedAt: 100 };
+            }
+        );
+
+        const firstSession = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        firstSession.applyRemoteDraft(
+            {
+                id: 'bound-id',
+                projectId: 'local-p',
+                folderId: 'f1',
+                workspace: { mode: 'existing', path: '/wt/a' },
+                doc: text('Original') as import('@clowdy/protocol').SyncedComposerDoc,
+                files: [],
+                attachments: [],
+                revision: 1,
+                updatedAt: 100,
+            },
+            'local',
+            'local'
+        );
+        // User edits locally while offline before closing.
+        const offline = new NewChatDrafts('ui-p', storage);
+        offline.updateDoc('bound-id', text('New unsent message'));
+        offline.dispose();
+        firstSession.dispose();
+
+        const reloaded = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        reloaded.setLifecycleHooks({ onRekeyed: (oldId, newId) => rekeyed.push([oldId, newId]) });
+        reloaded.reconcileRemoteSnapshot('local', 'local-p', []);
+
+        await vi.waitFor(() => expect(syncedIds).toHaveLength(1));
+        const nextId = syncedIds[0]!;
+        expect(nextId).not.toBe('bound-id');
+        expect(rekeyed).toEqual([['bound-id', nextId]]);
+        expect(reloaded.get('bound-id')).toBeUndefined();
+        expect(reloaded.get(nextId)).toMatchObject({
+            id: nextId,
+            folderId: 'f1',
+            workspace: { mode: 'existing', path: '/wt/a' },
+            doc: text('New unsent message'),
+        });
+        reloaded.dispose();
+    });
+
+    it('preserves offline local edits when the same draft still exists in the initial snapshot after reload', async () => {
+        const storage = memory();
+        const pushed: Array<{ id: string; doc: unknown }> = [];
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => {
+                pushed.push({ id: draftId, doc: body.doc });
+                return { ...body, id: draftId, projectId, revision: 2, updatedAt: 200 };
+            }
+        );
+
+        const firstSession = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        firstSession.applyRemoteDraft(
+            {
+                id: 'shared-draft',
+                projectId: 'local-p',
+                folderId: null,
+                workspace: null,
+                doc: text('Older remote text') as import('@clowdy/protocol').SyncedComposerDoc,
+                files: [],
+                attachments: [],
+                revision: 1,
+                updatedAt: 100,
+            },
+            'local',
+            'local'
+        );
+        firstSession.dispose();
+
+        // User edits locally while offline before reloading.
+        const offline = new NewChatDrafts('ui-p', storage);
+        offline.updateDoc('shared-draft', text('Newer offline edit'));
+        offline.dispose();
+
+        const reloaded = new NewChatDrafts('ui-p', storage, {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        reloaded.reconcileRemoteSnapshot('local', 'local-p', [
+            {
+                id: 'shared-draft',
+                projectId: 'local-p',
+                folderId: null,
+                workspace: null,
+                doc: text('Older remote text') as import('@clowdy/protocol').SyncedComposerDoc,
+                files: [],
+                attachments: [],
+                revision: 1,
+                updatedAt: 100,
+            },
+        ]);
+
+        expect(reloaded.get('shared-draft')?.doc).toEqual(text('Newer offline edit'));
+        await vi.waitFor(() => expect(pushed).toEqual([{ id: 'shared-draft', doc: text('Newer offline edit') }]));
+        expect(reloaded.get('shared-draft')?.unsyncedLocalEdit).toBeUndefined();
+        reloaded.dispose();
+    });
+
+    it('keeps a draft when a delayed remote delete arrives during an in-flight upsert that succeeds', async () => {
+        const saved = Promise.withResolvers<void>();
+        const remoteDeleted: string[] = [];
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => {
+                await saved.promise;
+                return { ...body, id: draftId, projectId, revision: 1, updatedAt: 100 };
+            }
+        );
+        const drafts = new NewChatDrafts('ui-p', memory(), {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        drafts.setLifecycleHooks({ onRemoteDeleted: id => remoteDeleted.push(id) });
+        const created = drafts.createWithDoc(null, null, text('Draft in flight'), 'local');
+
+        expect(drafts.applyRemoteDelete(created.id, 'local', 'local-p')).toBe(false);
+        saved.resolve();
+        await vi.waitFor(() => expect(drafts.get(created.id)?.synced).toBe(true));
+        expect(drafts.get(created.id)?.doc).toEqual(text('Draft in flight'));
+        expect(remoteDeleted).toEqual([]);
+        drafts.dispose();
+    });
+
+    it('deletes the draft when a remote delete arrives during an in-flight upsert and the daemon snapshot confirms it is gone', async () => {
+        const saved = Promise.withResolvers<void>();
+        const remoteDeleted: string[] = [];
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => {
+                await saved.promise;
+                return { ...body, id: draftId, projectId, revision: 2, updatedAt: 200 };
+            }
+        );
+        const getProjectSnapshot = vi.fn(async () => ({ newChatDrafts: [] }));
+        const drafts = new NewChatDrafts('ui-p', memory(), {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft, getProjectSnapshot } as unknown as Transport,
+            }),
+        });
+        drafts.setLifecycleHooks({ onRemoteDeleted: id => remoteDeleted.push(id) });
+        const created = drafts.createWithDoc(null, null, text('Draft in flight'), 'local');
+
+        expect(drafts.applyRemoteDelete(created.id, 'local', 'local-p')).toBe(false);
+        expect(drafts.get(created.id)).toBeDefined();
+
+        saved.resolve();
+        await vi.waitFor(() => expect(drafts.get(created.id)).toBeUndefined());
+        expect(getProjectSnapshot).toHaveBeenCalledWith('local-p');
+        expect(remoteDeleted).toEqual([created.id]);
+        drafts.dispose();
+    });
+
+    it('keeps a recreated rev-1 draft when a same-millisecond delete happened before our upsert committed', async () => {
+        const saved = Promise.withResolvers<void>();
+        const remoteDeleted: string[] = [];
+        let createdId = '';
+        const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+            async (projectId, draftId, body) => {
+                await saved.promise;
+                return { ...body, id: draftId, projectId, revision: 1, updatedAt: 100 };
+            }
+        );
+        const getProjectSnapshot = vi.fn(async () => ({
+            newChatDrafts: [
+                {
+                    id: createdId,
+                    projectId: 'local-p',
+                    folderId: null,
+                    workspace: null,
+                    doc: text('Recreated draft'),
+                    files: [],
+                    attachments: [],
+                    revision: 1,
+                    updatedAt: 100,
+                },
+            ],
+        }));
+        const drafts = new NewChatDrafts('ui-p', memory(), {
+            localDaemonId: 'local',
+            resolveTarget: () => ({
+                daemonId: 'local',
+                projectId: 'local-p',
+                transport: { upsertNewChatDraft, getProjectSnapshot } as unknown as Transport,
+            }),
+        });
+        drafts.setLifecycleHooks({ onRemoteDeleted: id => remoteDeleted.push(id) });
+        const created = drafts.createWithDoc(null, null, text('Recreated draft'), 'local');
+        createdId = created.id;
+
+        // Another client upserts rev 1 and deletes it in the exact same millisecond before our upsert recreates rev 1.
+        expect(
+            drafts.applyRemoteDraft(
+                {
+                    id: created.id,
+                    projectId: 'local-p',
+                    folderId: null,
+                    workspace: null,
+                    doc: text('Other client') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [],
+                    attachments: [],
+                    revision: 1,
+                    updatedAt: 100,
+                },
+                'local',
+                'local'
+            )
+        ).toBe(false);
+        expect(drafts.applyRemoteDelete(created.id, 'local', 'local-p')).toBe(false);
+
+        saved.resolve();
+        await vi.waitFor(() => expect(getProjectSnapshot).toHaveBeenCalledOnce());
+        expect(drafts.get(created.id)?.doc).toEqual(text('Recreated draft'));
+        expect(remoteDeleted).toEqual([]);
+        drafts.dispose();
+    });
 });

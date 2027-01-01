@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
-import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { INFO_PANEL_BLOCKS, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { panelMemory } from '../sidePanel/panelMemoryPreference';
@@ -72,24 +71,9 @@ afterEach(async () => {
     spaceSwitcher.setMode('selector');
     panelMemory.setMode('place');
     localStorage.removeItem('clowdy:side-panel-memory');
-    localStorage.removeItem('clowdy:chat-diagram-style');
-    diagramStylePreference.reload();
 });
 
 describe('AppearancePage', () => {
-    it('persists the chat diagram style and falls back to classic for unknown values', () => {
-        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
-        act(() => card('Hand-drawn').click());
-        expect(localStorage.getItem('clowdy:chat-diagram-style')).toBe('"handDrawn"');
-        expect(card('Hand-drawn').getAttribute('aria-pressed')).toBe('true');
-
-        act(() => {
-            localStorage.setItem('clowdy:chat-diagram-style', '"unknown"');
-            diagramStylePreference.reload();
-        });
-        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
-    });
-
     it('places the always-show-info switch in the side panel section and saves changes', () => {
         const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
         const section = heading.closest('section')!;

@@ -136,6 +136,7 @@
 import { z } from 'zod';
 
 import type { GitHubAccessDetails } from './github';
+import type { MessageDescriptor } from './messages';
 
 /**
  * Which changes a read covers, and what each is counted against:
@@ -738,7 +739,14 @@ export type GitSyncResult =
 export type GitSyncEvent =
     | ({ type: 'phase' } & GitSyncProgress)
     | { type: 'result'; result: GitSyncResult }
-    | { type: 'error'; status: number; message: string; hint?: string };
+    | {
+          type: 'error';
+          status: number;
+          message: string;
+          hint?: string;
+          details?: GitErrorDetails | GitHubAccessDetails;
+          messageDescriptor?: MessageDescriptor;
+      };
 
 export interface GitCloneSpace {
     /** Absent for a Space that only exists on the device. */
@@ -967,7 +975,15 @@ export type GitBranchMergeResult =
           target: string;
           commit: string;
           canPush: boolean;
-          sync?: GitSyncResult | { state: 'failed'; message: string; hint?: string };
+          sync?:
+              | GitSyncResult
+              | {
+                    state: 'failed';
+                    message: string;
+                    hint?: string;
+                    details?: GitErrorDetails | GitHubAccessDetails;
+                    messageDescriptor?: MessageDescriptor;
+                };
       }
     | {
           state: 'conflicts';
