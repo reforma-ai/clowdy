@@ -99,21 +99,38 @@ describe('WorkspaceSetupCard', () => {
         expect(rows().some(row => row.dataset.state === 'running')).toBe(false);
     });
 
-    it('is one line once ready, with the branch and the whole time, that opens to the steps and the log', async () => {
+    it('stays a collapsible card once ready, hiding the log behind Show log until asked', async () => {
         await draw(callOf('done'));
 
-        const line = container.querySelector('button')!;
+        const card = container.querySelector('[role="group"][data-state="done"]')!;
+        const header = container.querySelector('button')!;
 
-        expect(line.textContent).toBe(`${m.desktop_worktree_step_prepared()}clowdy/ab12cd341m 14s`);
+        expect(card.getAttribute('aria-label')).toBe(m.desktop_worktree_step_prepared());
+        expect(header.textContent).toBe(`${m.desktop_worktree_step_prepared()}clowdy/ab12cd341m 14s`);
         expect(rows()).toHaveLength(0);
+        expect(container.querySelector('pre')).toBeNull();
 
-        await act(async () => line.click());
+        await act(async () => header.click());
         expect(rows()).toHaveLength(5);
+        expect(button('Act')).toBeUndefined();
+        expect(container.querySelector('pre')).toBeNull();
+        expect(button(m.desktop_worktree_step_show_log())).toBeDefined();
+
+        await act(async () => button(m.desktop_worktree_step_show_log())!.click());
         expect(container.querySelector('pre')?.textContent).toContain('Fetching origin/main');
+        expect(button(m.desktop_worktree_step_hide_log())).toBeDefined();
+
+        await act(async () => header.click());
+        expect(rows()).toHaveLength(0);
+        await act(async () => header.click());
+        expect(container.querySelector('pre')).toBeNull();
     });
 
     it('says so when the setup was left out', async () => {
         await draw(callOf('skipped'));
+        expect(container.querySelector('[role="group"][data-state="done"]')?.getAttribute('aria-label')).toBe(
+            m.desktop_worktree_step_unfinished()
+        );
         expect(container.textContent).toContain(m.desktop_worktree_step_unfinished());
     });
 });
