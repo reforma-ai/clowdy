@@ -1,0 +1,223 @@
+# Automations: specification
+
+Feature task `CLO-1347`. Based on the user's draft, [settled decisions](decisions.md) (numbers in parentheses) and [research](research/index.md). Screens: [mockup](mockup.html), entry point: [footer](images/footer.png). Items marked **Default** were chosen while writing and can be changed by the user.
+
+## Outcome
+
+An Organization describes work once, and agents do it when something happens: at a time, when a task fits conditions, when a pull request opens, or when someone tags the agent. People see every run, answer questions when asked, and take over any chat.
+
+The name is **Automation**. "Workflow" stays the name of agent-authored scripts.
+
+## Entities
+
+- **Automation** belongs to a Space: name, description, on or off, triggers, environment, steps, work settings.
+- **Run** is one execution. It keeps a snapshot of the automation as it was at the start, the trigger data, the state of each step, results, log references, chats and errors. Editing an automation affects only later runs.
+- **Subject** is what a run is about: a task, a PR or MR, a Slack thread, or the automation itself for a schedule and a manual start. It decides which chat is "the same" (2).
+
+Cloud owns automations, runs and triggers. The device owns worktrees, transcripts and full logs. Without an account there are no automations.
+
+## Triggers
+
+An automation has one or more triggers, any of which starts it (14). The agent is told which one fired.
+
+| Trigger | Starts when |
+| --- | --- |
+| Manual | A person presses Run |
+| Schedule | Once, every N minutes or hours, or on chosen days at a time, in the automation's time zone |
+| Task | A task goes from not fitting the conditions to fitting them, whoever changed it. Conditions: status, labels, priority, assignees (any of) |
+| GitHub, GitLab | A PR or MR starts fitting the conditions (state, draft, base branch, labels), once per PR (13), or the agent is tagged in it |
+| Slack | The bot is mentioned, or a message arrives in a chosen channel |
+
+- Turning a task trigger on or changing its conditions does not start work on tasks that already fit. **Default**
+- One event starts an automation at most once, also when the service delivers it twice.
+- A daylight saving change neither skips nor doubles a daily run.
+- **Who can start** (17, 21): the team, chosen people, or anyone. It applies to the PR author and to whoever tags the agent or writes in Slack. The team is checked with the service when the event arrives. If the check cannot be made, the run does not start and the reason is shown. Choosing "anyone" shows a warning that a stranger's text and code reach an agent with full access to the device. A run carries the trust of whoever started it, and so does everything it creates: a PR opened by a run that an outsider started is an outsider's PR. Tags written by Clowdy's own accounts start nothing. **Default**
+- Loops: changes made by a run never start the same automation on the same subject, except follow-ups on its own PR (see Delivery), and a chain of runs stops at depth 5. **Default**
+
+## Environment
+
+Set once for the automation: device, folder, existing checkout or new worktree, and the linked chat setting (1).
+
+| Chat | While the previous run for the subject is active |
+| --- | --- |
+| Same | The previous run is cancelled, then the new one continues its chat and worktree |
+| New | Run alongside, or cancel the previous one |
+
+- The new run starts only after the previous one has really stopped.
+- If a same-chat run is waiting for a person, a new trigger for its subject replaces it in the same chat, so the agent keeps its memory.
+- If the chat was archived or removed, the ordinary worktree rule applies.
+- Only devices open to automations can be chosen. Access is checked again at every start. Losing it during a run stops the run on the device and fails it with the reason. The stop is delivered even though access is gone.
+- A PR run works on the PR's own commit. It is recorded in the run and updated before a chat continues. Local changes that block the update make the run fail with the reason instead of being lost. A PR from a fork may not accept pushes, so its result can only be comments.
+- At most 3 runs of one automation work at once, and the rest wait in line. Device and provider limits still apply. **Default**
+- A device that is offline when a run should start is retried for up to 1 hour, then the run fails with the reason. This does not apply to a run that already waited for a person. Several missed times of one schedule produce one run. **Default**
+
+## Steps
+
+Steps run in order, and the next one starts only after success. A step can also return work or wait for approval (below).
+
+**Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
+
+**Agent** starts an ordinary Clowdy chat with the instruction, the context and a neutral orchestrator, which calls the roles it needs. AI assignees of the task arrive as the team, not as one merged prompt. The step chooses a new chat (**Default**) or the previous Agent step's chat (15).
+
+An Agent step ends with an explicit report (7): success, failure or needs a person, with a summary and optional data. Without one there is a single reminder, then the step fails.
+
+**Review** (34) starts one to five reviewers at once. Each has a role and an instruction, for example code review and security review. Clowdy chooses and starts them, so the agent that did the work has no say in who checks it or what they are told.
+
+- Clowdy commits the work first, and every reviewer reads that same commit in the run's folder. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. They are told not to edit. If the folder changed, Clowdy puts the commit back and says so in the run.
+- Each reviewer works in its own new chat and returns a list of findings: where, why, and **must fix** or **suggestion**.
+- Clowdy waits for all of them. The step passes when every reviewer has finished and no must fix is open. A reviewer that could not finish is retried, then the run waits for a person. It never counts as a pass.
+- Suggestions never return work. They are listed in the PR.
+- With must fix findings, all lists go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why.
+- The steps in between run again, then the same reviewers continue their chats. They check their open findings and what changed since. Anything new about code that did not change is a suggestion, so the circle closes.
+- Without an Agent step to return to, the findings are the result of the run.
+
+**When the circle stops.** Clowdy counts and decides, not an agent:
+
+| What happened | Then |
+| --- | --- |
+| No must fix is open | The next step |
+| The agent disagreed, and the reviewer still insists | A person decides at once |
+| The agent changed nothing, and a must fix is open | A person decides at once |
+| Work came back 3 times, and a must fix is open | Draft PR with the list, and a person decides |
+
+An automation with a Review step tells its agent not to call reviewers of its own, so nothing is checked twice.
+
+**Context** has separate parts: `run`, `trigger`, `subject` and `steps.<id>.result`. A result is limited to 256 KB and stays on the device for later steps, and Cloud keeps a short copy. Larger output is passed as a path. Text from outside services is marked as data, not instructions. This lowers the risk of prompt injection and does not remove it.
+
+**Retry.** Attempts and delay are set per step. Agent steps retry temporary failures twice in the same chat. Scripts do not retry unless asked, because they may repeat side effects. **Default**
+
+**Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step. Its main uses are a Script with the project's own tests and a Review step.
+
+- A Script returns work when it exits with an error. A Review returns work by its must fix findings. Failure of an Agent step means it could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
+- The earlier step continues in its own chat and worktree with the reason: the findings, or the exit code and the end of the output. The steps after it then run again in order, each in the chat it already has. The form shows which steps would run again, since a Script may repeat side effects.
+- At most 3 returns per step in one run. The count does not reset when another step returns work. **Default**
+- After the third, the work is not lost (30): when the result is a pull request or a merge, Clowdy opens a draft PR with the open problems listed, and the run waits for a person. Choices: accept as it is, which marks the PR ready, send back with a comment, or cancel, which leaves the draft. With another result the run waits with the same choices and no PR.
+- Every pass is kept in the run. Context holds the latest results.
+
+**Approval** (24). Any step can require approval before what follows, including the last one before delivery. It is off by default.
+
+- The run waits the same way as for an answer and shows the step's summary, its checks and the changes. The approval is for that exact commit. Choices: approve, send back with a comment, cancel the run.
+- Sending back continues that Agent step in its chat with the comment. After a Script it continues the nearest earlier Agent step, and is not offered when there is none. It does not count as a return.
+- A message in the step's chat while it waits is an ordinary message. The agent answers, and approval is asked again for what is there then.
+- If a step runs again after a return, its approval is asked again.
+- Anyone with access to the Space can approve, and the first decision wins. A replaced run's request no longer accepts one. **Default**
+
+**Time limits.** 30 minutes for a Script and 6 hours of work for an Agent step, both editable. Waiting for a person does not count. **Default**
+
+## Work settings
+
+Shown open in the form, with no Safe or Full switch (18): ask about important decisions, run tests, and where the result goes (pull request, branch, merge, comments, or nothing). Agents get their own "automation" mode instructions. Permissions are full by default (16).
+
+**Delivery.** After all steps and approvals, Clowdy itself delivers the result: it pushes the branch and opens the pull request from the last Agent step's report, or posts the comments, or merges. Agents are told not to do it. Delivery is retried on its own and never sends work back. No changes means there is nothing to deliver, and the run succeeds.
+
+The default is a pull request. Merge happens only when an admin chose it for that automation (28). Clowdy then waits for CI first.
+
+Commits carry the name of the Automations account. Push, pull requests, merges and comments go through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy checks that the chosen delivery is possible and says what is missing.
+
+**After the pull request** (31). A PR opened by a run belongs to the run's subject, so its work continues in the same chat with the same agent.
+
+- Failed CI, a merge conflict, or a tag from someone who can start the automation begins a follow-up run there. The text of the tag is the request. The run goes through the same steps, tests and review included, and reviewers look at what changed since.
+- Such a tag goes only to the automation that opened the PR.
+- At most 3 follow-ups in a row for CI and conflicts, then the run waits for a person. A tag starts the count again. **Default**
+- CI is shown in Checks as a fact.
+- The daemon already wakes a chat when its CI ends. In automation chats that signal goes to the run, so no work happens outside it.
+
+**What this does not guarantee.** An agent has a full shell, and the device's user may be signed in to `gh` or Clowdy there. Not publishing, not merging and not approving by itself are Clowdy's own rules plus instructions, not a barrier. Cloud refuses approvals that come from an agent's session, which stops mistakes and not a hostile agent. Only branch protection blocks a merge. When a repository has none, the form says so.
+
+## Proof of checks
+
+Each Agent step reports what it checked (25): what, how, and whether it passed, failed or was not checked, with screenshots for visible changes.
+
+- The run shows the list. A pull request gets a Checks section that Clowdy writes from the reports and keeps current.
+- The instructions ask the agent to check a feature the way people use it, and to name what was not checked.
+- Checks by an agent are marked as its own report. A Script's exit code is shown as a fact.
+- When tests are on and a report lists no checks, the one reminder asks for them. If there are still none, the run says that nothing was checked. **Default**
+- Screenshots stay on the device like the chat and open from the run while it is online, so pictures of a private product do not go to Cloud. Pull requests link to the run instead of embedding them. **Default**
+
+## Cost
+
+Each step and run shows tokens, and cost when the agent reports it (27). Threads and sub-agents count, and so do repeated passes. Cost is what the work would cost at API prices, not what a subscription charges, and the run says so. The figure is marked incomplete when any turn came without a cost, either because the agent does not report it or because the daemon restarted in the middle of a session. It uses the numbers of the Usage page, so the two agree.
+
+## Needs a person
+
+1. The agent reports that it needs a person, attaches questions with options, and its turn ends. Nothing stays running, so the answer can come days later and survives restarts.
+2. The run shows **Waiting for answer**. A task moves to a **Waiting** column before Review.
+3. Anyone with access to the Space answers in the task or in the chat. The first answer wins.
+4. The answer becomes a message in that chat. The agent continues with its memory and worktree, and the task returns to In progress.
+
+**Who is called** (26, 32). A question, an approval or a failed run calls the people assigned to the task. If there are none, it calls whoever started the run. If nobody did, as with a schedule, it calls no one.
+
+- Those who are called get a notification, on the phone too, and a row in "Waiting for you" across all Spaces.
+- Everyone with access sees the number on the Automations button and can answer. They get no push.
+- A row says what the run waits for and since when, and opens the run. A failed run leaves the list when it is retried, dismissed, or a later run for its subject succeeds. Repeated failures of one schedule are one row. **Default**
+- The data comes from Cloud, so the list works while devices are offline. An answer given then is stored in Cloud, and the run shows **Waiting for device** with no time limit.
+
+Today's "Waiting for you" list exists only in the computer's title bar and reads from connected devices. Runs need their own source, and the phone needs the list itself.
+
+Answers go through one inbound path, so an integration can deliver them later without changing the core (8). The first version accepts them only in Clowdy.
+
+Clowdy moves the task to In progress at the start, to Waiting for a question, an approval or a failed run, and back. It moves the task to Review when it delivers, unless someone already moved it. A cancelled run returns the task to the status it had before. Done is set by people, or by an agent told to do so. **Default**
+
+## Runs
+
+States: queued, preparing, running, waiting for a person, waiting for device, retrying, delivering, succeeded, failed, cancelled.
+
+- **Retry step** continues the same run from the failed step with its snapshot, worktree, chats and earlier results.
+- **Run again** makes a new run with the original trigger data and the current automation.
+- After a restart of Cloud or the device, a run continues or fails with a reason. It never disappears and never runs twice unnoticed. A device asks Cloud before it starts work that waited for a connection, so a start that Cloud has given up on never runs late.
+- Runs are kept for 90 days and logs on the device for 30. **Default**
+
+## Access
+
+- Admins of the Organization create, edit, turn on and delete automations and connect services (5). Connecting a GitHub installation requires proof that the admin controls it.
+- Everyone with access to the Space sees runs and chats, starts, cancels, retries, answers and writes in the chats.
+- Access to automation chats is separate from access to the device. It includes reading the changes and screenshots of the run, and gives no terminal, other files or other chats. Still, whoever writes in such a chat directs an agent with full rights on that device, and the device's settings say so.
+- Runs act as the Automations account (3). In a Personal organization they act as its only member.
+- Opening a chat or a full log needs the device online, since transcripts stay there. Run history stays visible.
+- The chosen device's provider accounts and limits are used. The form says so.
+
+## AI roles and assignees
+
+- Roles belong to the Organization, and there is no personal list (12). Usage limits are split from roles and stay where they are. Current Thread roles move to the Personal organization. A team Organization starts with the built-in roles and can copy from another.
+- A role can be allowed as a task assignee. The Default role never is.
+- A task has several assignees, people and roles in one list (6).
+
+## Integrations
+
+GitHub, GitLab and Slack are separate packages behind one contract (10, 11). The automation core has no code that names a service. A module describes:
+
+- **Connection**: how to connect, what to store and how to check that it works
+- **Events**: how to verify, identify and read an incoming event
+- **Conditions**: the fields a trigger can filter by, from which the form is drawn
+- **Subject**: which PR or thread an event belongs to
+- **People**: whether a person is on the team
+- **Replies**: how to post a result, and later how to receive an answer
+
+Connection secrets are encrypted in Cloud and never leave it. A device receives only short-lived access to one repository for its own Git operation, and it never reaches a log or an agent.
+
+## Ready automations
+
+Three ready automations are offered on the empty screen and when adding a new one (22). Choosing one opens the ordinary form already filled in. The admin picks the device and folder and turns it on. It is a copy, so later changes to ours do not touch it.
+
+| Ready automation | Starts | Work | Chat | Result |
+| --- | --- | --- | --- | --- |
+| Fix a bug | A task in To do with a chosen label | Agent, the project's test command, then Review with a code and a security reviewer | Same, per task | Pull request |
+| Review a PR | A PR or MR from the team opens, or the agent is tagged | One Agent step. On a tag it does what the tag asks | Same, per PR | Comments, and commits to that PR when the tag asks for a change |
+| Scheduled upkeep | Weekly | One Agent step that updates dependencies and repairs what broke, then the test command | Same | Pull request |
+
+- Tests come before the review, so reviewers do not spend time on broken work. Either reviewer can be removed.
+- The test command is a Script step that returns work to the agent when it fails. The form asks for the command, and it can be left empty.
+- On a schedule the agent continues its one chat and decides for itself (33). It is told what happened to its earlier PR, so it can add to it, start afresh or stop because the last one still waits for people.
+- Each appears once its trigger exists. None of them merges, and approval is off. **Default**
+
+## Interface
+
+- **Entry**: a labeled button at the left of the bar under the chat list, with the number of runs waiting for a person (20). On a phone it is in the same bar.
+- **Runs**: the main screen. Active runs first, then history, with filters by automation and state.
+- **Run**: steps and sub-agents on the left, the chat or the log on the right.
+- **Configure**: the list of automations and one open form for each.
+- Automation chats are ordinary chats and never appear in the main chat list (4).
+
+## Not in the first version
+
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, branches, parallel steps other than reviewers, loops other than a return, a visual editor, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.

@@ -1,0 +1,42 @@
+# Automations: settled decisions
+
+Answers the user gave while challenging the draft specification. Anything not listed here is still open. Facts behind them: `research/index.md`.
+
+| # | Decision | Notes |
+| --- | --- | --- |
+| 1 | Where a run works and what happens on overlap is one linked setting of the automation. **New chat**: start another run alongside, or cancel the previous one. **Same chat**: cancel the previous run and write in that chat, since two runs cannot share a chat | Replaces "one active run per workflow". The draft's Queue and Skip policies were not part of the answer |
+| 2 | Same chat means one chat per task or PR. A schedule has a single chat | Different tasks and PRs run in parallel. New commits to a PR continue in its own chat |
+| 3 | A run acts as the Organization's Automations account. Everyone with access to the Space sees the run and its chats | The account cannot run work today, and its chats need a new visibility rule. Personal organizations have no such account |
+| 4 | Automation chats have their own list inside the Space's Automations section and never appear in the main workspace list | |
+| 5 | Only Organization admins create and edit automations | Editing a Script is arbitrary code on a shared device. Starting, cancelling and rerunning by every Space member was proposed with this question and not objected to |
+| 6 | A task has several assignees: people and AI roles in one list | Today it has one, always a user. Compatibility with older app versions is not needed: the user is the only user for now |
+| 7 | An Agent step reports its outcome explicitly: success, failure or needs a person, with a summary and data for later steps. No report: one reminder, then the step fails | |
+| 8 | "Needs a person" ends the agent's turn instead of holding it. The run waits, the task moves to its own board column before Review, and the questions show in the task and in the chat. An answer is a message into that task's or PR's chat: the agent resumes with its memory and worktree | First version: answers only inside Clowdy. Design the answer as an extensible inbound channel, so Slack, GitHub and others can later use the same path |
+| 9 | First version triggers: Manual, Schedule, Task matches conditions, GitHub PR, GitLab MR, Slack | Webhook and "another automation finished" follow later |
+| 10 | GitHub, GitLab and Slack are integration modules outside the automation core. Adding a similar one later (Bitbucket, Telegram) must not change the core | The same contract should carry inbound answers to a waiting agent (decision 8) |
+| 11 | Integrations are written by us as separate packages in this repository and ship with our releases | No third-party code runs in Cloud |
+| 12 | AI roles belong to the Organization only, with no personal list beside it. The user's current Thread roles move to their Personal organization | Without an account, roles stay on the device and there are no automations. Proposed: a team Organization starts with the built-in roles and can copy others. Limits and model usage on the Delegation page do not move |
+| 13 | A PR or MR is reviewed automatically once. Another review starts from a button or by tagging the agent in the PR. New commits alone start nothing. Tagging is its own trigger | The same kind of event fits Slack. Proposed: only people with write access to the repository can start work by tagging |
+| 14 | An automation can have several triggers, and any one of them starts it (OR). They share the chat of the task or PR, and the agent is told which trigger fired | Replaces the draft's single trigger |
+| 15 | Each Agent step chooses: a new chat, or continue the chat of the previous Agent step. All steps share one worktree | Proposed default: new chat |
+| 16 | By default an unattended agent may do anything the device's user can, like a Script step | Questions of substance still go through "needs a person" |
+| 17 | The trigger setting "Who can start" offers the team, chosen people, or anyone. The team means people who can already push to the repository, or full members of the Slack workspace (no guests, no outside people). It covers the PR author and the person who tags the agent | Proposed default: the team. For an outsider's PR a team member tags the agent or presses the button. "Anyone" needs a clear warning: a Script that runs tests executes the outsider's code on the device, and nothing isolates it |
+| 18 | The automation shows its work settings open in its own form, with no Safe or Full switch: whether the agent asks about important decisions, tests, reviews, and where the result goes. For the agent this is a separate "automation" mode with its own instructions | Reuse the existing policy fields underneath. Questions never answer themselves on a timer |
+| 19 | The screens in `mockup.html` are accepted as concepts | The entry point was unclear to the user and is still open |
+| 20 | The entry point is a labeled Automations button at the left of the bar under the chat list. Archive moves to the right, beside hidden folders. When Space dots occupy the bar, only the icon stays. The section opens in place of the chat and the side panel | `images/footer.png`, variant 1. `images/entry.png` shows a rejected position |
+| 21 | "Anyone" stays in "Who can start" with a warning, chosen after learning that an agent cannot be reliably restricted | Confirms decision 17. Runs started by outsiders have full permissions |
+| 22 | Three ready automations ship with the first version: fix a bug, review a PR, scheduled upkeep | 22 to 27 were accepted together after the [study of Obvious](research/obvious.md). Details in `spec.md` marked Default are proposals |
+| 23 | A failed step can return work to an earlier Agent step with the reason, up to 3 times | Replaces the draft's "no loops". Other loops stay out |
+| 24 | A step can require approval before the next one | Same waiting mechanism as decision 8 |
+| 25 | Each run and PR shows proof: what was checked and how, screenshots, what was not checked | |
+| 26 | One list of everything that waits for a person across Spaces, with answers from the phone | The computer has such a list for chats (`packages/app/src/shell/ActivityStatus.tsx`), filled from connected devices. The phone shows only a dot (`shell/mobile/MobileShell.tsx`). Runs need a source in Cloud and the phone needs a list |
+| 27 | Tokens and cost are shown for each run | Agents report cost at API prices, and not all of them do (`packages/protocol/src/usage.ts`) |
+| 28 | Nothing merges by default | Proposed with 22 to 27 and not objected to |
+| 29 | Replaced by 34. It said that the agent calls its own reviewer and no separate review is needed | The user rejected it: the agent that did the work is biased, and nobody knows how it will call the reviewer |
+| 30 | After the third return a person is called, and the work so far is opened as a draft PR with the open problems | |
+| 31 | After a PR is open, the same agent in the same chat repairs failed CI and does what a team member asks with a tag, up to 3 times in a row | The daemon already wakes a chat when CI ends (`apps/daemon/src/runs/ciRuns.ts`). Needs the events of stages 13 and 14 |
+| 32 | A waiting run calls the people assigned to the task, otherwise whoever started it, otherwise no one. Everyone with access sees the number on the Automations button, without a push | |
+| 33 | Scheduled work goes into one chat, and the agent decides what to do when its earlier result is not handled yet | No fixed rule to skip or to open another PR |
+| 34 | A Review step set up in the automation starts several independent reviewers at once after the agent, for example code review and security review, and returns their findings to it | Asked for by the user. The rules for when it stops are proposed in `spec.md`: only must fix findings return work, a dispute goes to a person at once, and 3 returns end in a draft PR |
+
+Nothing that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.
