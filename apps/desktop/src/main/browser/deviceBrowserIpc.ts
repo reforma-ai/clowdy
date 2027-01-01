@@ -1,7 +1,7 @@
 import { BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from 'electron';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
-import { parseEnrolledDaemonId } from '../../shared/daemons';
+import { parseEnrolledDaemonId, parseSshDaemonId } from '../../shared/daemons';
 import { isTrustedUrl } from '../security';
 import { zoomBounds } from '../zoomBounds';
 import { browserUrl } from './browserAddressPolicy';
@@ -53,7 +53,7 @@ export function parseDeviceBrowserTarget(value: unknown): DeviceBrowserTarget {
     if (
         typeof daemonId !== 'string' ||
         daemonId.length > 512 ||
-        !parseEnrolledDaemonId(daemonId) ||
+        (!parseEnrolledDaemonId(daemonId) && !parseSshDaemonId(daemonId)) ||
         typeof space !== 'string' ||
         !space ||
         space.length > 128

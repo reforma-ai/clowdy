@@ -1,6 +1,13 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
+import {
+    enrolledDaemonId,
+    isValidDaemonId,
+    LOCAL_DAEMON_ID,
+    parseSshDaemonId,
+    sshDaemonId,
+} from '../../shared/daemons';
 import { REMOTE_CHANNELS } from '../../shared/remote';
 import { registerIpc } from '../ipc';
 import { CONTENT_SECURITY_POLICY } from '../protocol';
@@ -12,7 +19,12 @@ vi.mock('electron', () => ({ BrowserWindow: {}, dialog: {} }));
 
 type Handler = (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => unknown;
 
-function register(remote?: RemoteActions) {
+function register(
+    remote?: RemoteActions,
+    getDaemon: (
+        daemonId?: string
+    ) => Promise<{ url: string; token: string; daemonId?: string } | undefined> = async () => undefined
+) {
     const handlers = new Map<string, Handler>();
 
     registerIpc(
@@ -20,7 +32,7 @@ function register(remote?: RemoteActions) {
         APP_ORIGIN,
         {
             setThemeSource: vi.fn(),
-            getDaemon: async () => undefined,
+            getDaemon,
             ready: async () => undefined,
             restartToUpdate: vi.fn(),
             getUpdateStatus: () => ({ shell: '1', bundle: 0, ready: null, daemonWaiting: false }),
@@ -43,6 +55,13 @@ function actions(): { [K in keyof RemoteActions]: ReturnType<typeof vi.fn> } {
         save: vi.fn(async () => ({ id: 'env_aaaaaaaaaaaaaaaa', name: 'x', host: 'h' })),
         remove: vi.fn(async () => undefined),
         connect: vi.fn(async () => undefined),
+        ensureDaemon: vi.fn(async () => ({
+            daemonId: 'ssh:env_aaaaaaaaaaaaaaaa',
+            environmentId: 'env_aaaaaaaaaaaaaaaa',
+            url: 'http://127.0.0.1:51000',
+            token: 'tok',
+            status: 'connected' as const,
+        })),
         disconnect: vi.fn(async () => undefined),
         trust: vi.fn(async () => undefined),
         install: vi.fn(async () => undefined),
@@ -67,6 +86,7 @@ const CHANNELS = [
     REMOTE_CHANNELS.save,
     REMOTE_CHANNELS.remove,
     REMOTE_CHANNELS.connect,
+    REMOTE_CHANNELS.ensureDaemon,
     REMOTE_CHANNELS.disconnect,
     REMOTE_CHANNELS.trust,
     REMOTE_CHANNELS.install,
@@ -115,6 +135,7 @@ describe('the remote channels', () => {
         await handlers.get(REMOTE_CHANNELS.save)!(fromApp(), input);
         await handlers.get(REMOTE_CHANNELS.remove)!(fromApp(), 'env_a');
         await handlers.get(REMOTE_CHANNELS.connect)!(fromApp(), { not: 'an id' });
+        await handlers.get(REMOTE_CHANNELS.ensureDaemon)!(fromApp(), 'env_a');
         await handlers.get(REMOTE_CHANNELS.trust)!(fromApp(), 'env_a', 'SHA256:x');
         await handlers.get(REMOTE_CHANNELS.install)!(fromApp(), 'env_a', 'operation-id');
         await handlers.get(REMOTE_CHANNELS.checkUpdate)!(fromApp(), 'env_a');
@@ -129,6 +150,7 @@ describe('the remote channels', () => {
         expect(remote.save).toHaveBeenCalledWith(input);
         expect(remote.remove).toHaveBeenCalledWith('env_a');
         expect(remote.connect).toHaveBeenCalledWith({ not: 'an id' });
+        expect(remote.ensureDaemon).toHaveBeenCalledWith('env_a');
         expect(remote.trust).toHaveBeenCalledWith('env_a', 'SHA256:x');
         expect(remote.install).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.checkUpdate).toHaveBeenCalledWith('env_a');
@@ -252,5 +274,67 @@ describe('what a page can reach in remote mode', () => {
         }
 
         expect(isTrustedUrl(`${APP_ORIGIN}/index.html`, APP_ORIGIN)).toBe(true);
+    });
+});
+
+describe('canonical direct SSH daemon identifiers and daemon routing', () => {
+    test('builds, parses, and validates ssh:<envId> alongside local and enrolled daemon ids', () => {
+        const id = sshDaemonId('env_abc12345');
+        expect(id).toBe('ssh:env_abc12345');
+        expect(parseSshDaemonId(id)).toEqual({ environmentId: 'env_abc12345' });
+        expect(isValidDaemonId(LOCAL_DAEMON_ID)).toBe(true);
+        expect(isValidDaemonId(enrolledDaemonId('conn_1', 'mch_1'))).toBe(true);
+        expect(isValidDaemonId(id)).toBe(true);
+
+        expect(() => sshDaemonId('')).toThrow('Invalid SSH daemon identifier');
+        expect(() => sshDaemonId('env:extra')).toThrow('Invalid SSH daemon identifier');
+        expect(() => sshDaemonId('../bad')).toThrow('Invalid SSH daemon identifier');
+
+        for (const bad of [
+            '',
+            'ssh:',
+            'ssh:a:b',
+            'ssh:../bad',
+            'ssh:env bad',
+            'enrolled:only_one',
+            'other:env_abc12345',
+            null,
+            42,
+        ]) {
+            if (typeof bad === 'string') expect(parseSshDaemonId(bad)).toBeNull();
+            expect(isValidDaemonId(bad)).toBe(false);
+        }
+    });
+
+    test('routes ssh:<envId> daemonId cleanly through getDaemon in taskAttachment without falling back to local', async () => {
+        const daemonId = sshDaemonId('env_abc12345');
+        const getDaemon = vi.fn(async (requested?: string) => {
+            if (requested === daemonId) return undefined;
+            return { url: 'http://127.0.0.1:4310', token: 'local-tok', daemonId: LOCAL_DAEMON_ID };
+        });
+        const handlers = register(actions() as never, getDaemon);
+        const handler = handlers.get(IPC_CHANNELS.taskAttachment)!;
+
+        await expect(
+            handler(fromApp(), {
+                taskId: 'tsk_1',
+                attachmentId: 'att_1',
+                name: 'notes.txt',
+                action: 'open',
+                daemonId,
+            })
+        ).rejects.toThrow('No daemon is configured');
+        expect(getDaemon).toHaveBeenCalledExactlyOnceWith(daemonId);
+
+        await expect(
+            handler(fromApp(), {
+                taskId: 'tsk_1',
+                attachmentId: 'att_1',
+                name: 'notes.txt',
+                action: 'open',
+                daemonId: 'ssh:../bad',
+            })
+        ).rejects.toThrow('Invalid attachment');
+        expect(getDaemon).toHaveBeenCalledTimes(1);
     });
 });

@@ -20,7 +20,7 @@ import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageEr
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 import { CARRY_NATIVE, parseGitInvocation } from './git-carry';
 import { parseGitCommitInvocation } from './git-wrapper';
-import { LOCAL_CLI_HELP, runLocalCli } from './local';
+import { isLocalCliCommand, LOCAL_CLI_HELP, runLocalCli } from './local';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
 import type { CarryResult } from '../git/agentGit';
@@ -358,7 +358,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     const base = io.env.CLOWDY_CLI_URL;
     const auth = io.env.CLOWDY_CLI_AUTH;
 
-    if (argv[0] === 'spaces' || argv[0] === 'run') {
+    if (isLocalCliCommand(argv[0])) {
         if (base || auth) return fail('refused', 'This command is for a local terminal outside an agent session');
         return runLocalCli(argv, io);
     }

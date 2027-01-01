@@ -221,7 +221,7 @@ Clowdy brings the developer tools and the conversation together:
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
-Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). The server can download and verify a release while chats are active and apply it when the device can restart safely (awaiting integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package. Source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
+Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Devices**, over SSH or an authorized Cloud connection (awaiting release integration). The server can download and verify a release while chats are active and apply it when the device can restart safely (awaiting integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package. Source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
 Each device keeps its own agents, permissions, limits, memory and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
 
@@ -231,7 +231,7 @@ The web version works on a phone too (awaiting integration). Swipe right from th
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 
-**Where you work** in **Settings → Cloud & Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
+**Where you work** in **Settings → Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
 
@@ -305,6 +305,10 @@ Clowdy does not collect product analytics or route prompts through its own AI se
 **Can I run agents on another machine?**
 
 Remote Linux execution and self-hosted collaboration are available in preview. See the [Linux installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md) for setup.
+
+**Can I start a chat from a script?**
+
+The local CLI preview can start a chat with the app window closed, collect its result from another process, and send a follow-up. The [local CLI guide](./docs/local-cli.md) covers installation, script examples, and using JSON Lines events for evaluations.
 
 **Is Clowdy open source? Can I contribute?**
 

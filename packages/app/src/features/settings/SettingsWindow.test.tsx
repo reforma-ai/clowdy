@@ -232,7 +232,7 @@ describe('Settings', () => {
             'Shortcuts',
             'Spaces',
             'Worktrees',
-            'Cloud & Devices',
+            'Devices',
             'Providers',
             'Delegation',
             'Skills',

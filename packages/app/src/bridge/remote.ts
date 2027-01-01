@@ -73,6 +73,16 @@ export interface RemoteState {
     installations?: Record<string, 'pending' | 'failed' | 'succeeded'>;
 }
 
+/** Live direct SSH daemon binding returned by `RemoteBridge.ensureDaemon`. */
+export interface RemoteDaemonBinding {
+    daemonId: string;
+    environmentId: string;
+    url: string;
+    token: string;
+    status: 'connecting' | 'connected' | 'offline' | 'failed';
+    error?: string;
+}
+
 /** `window.desktop.remote`. Manages saved SSH machines and their tunnels. */
 export interface RemoteBridge {
     state: () => Promise<RemoteState>;
@@ -82,6 +92,8 @@ export interface RemoteBridge {
     remove: (id: string) => Promise<void>;
     /** Connects the SSH machine. Resolves when the status is settled: connected, `needs-trust` or `failed`. */
     connect: (id: string) => Promise<void>;
+    /** Ensures a saved SSH machine is connected and returns its live loopback daemon binding. */
+    ensureDaemon?: (id: string) => Promise<RemoteDaemonBinding>;
     /** Disconnects an active SSH machine tunnel. */
     disconnect: (id: string) => Promise<void>;
     /** Trusts the host key of the environment whose status is `needs-trust`, when `fingerprint` is the one shown; then connects. */
@@ -104,6 +116,7 @@ export const REMOTE_CHANNELS = {
     save: 'desktop:remote-save',
     remove: 'desktop:remote-remove',
     connect: 'desktop:remote-connect',
+    ensureDaemon: 'desktop:remote-ensure-daemon',
     disconnect: 'desktop:remote-disconnect',
     trust: 'desktop:remote-trust',
     install: 'desktop:remote-install',

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { sshDaemonId } from '../../shared/daemons';
 import { sha256 } from '../bundleManifest';
 import { signServerManifest } from '../serverManifest';
 import { type BrowserCarrier, type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
@@ -1204,4 +1205,115 @@ test('has no browser route where the browser carrier is off', async () => {
     const { id } = await addEnvironment(service, 'a');
     await service.setRemoteMachineIds(id, { backend: 'machine-a' });
     expect(service.browserRoute({ backendId: 'backend', machineId: 'machine-a' })).toEqual({ state: 'unsupported' });
+    expect(service.browserRouteByEnvironment(id)).toEqual({ state: 'unsupported' });
+});
+
+describe('ensureDaemon and direct SSH browser routes', () => {
+    test('ensureDaemon connects an idle environment, reuses a live tunnel, and deduplicates in-flight calls', async () => {
+        const { service, connections } = await setup({
+            build: { outcome: 'connected', port: 51234, token: 'tok-direct' },
+        });
+        const env = await addEnvironment(service, 'build');
+
+        const [first, second] = await Promise.all([service.ensureDaemon(env.id), service.ensureDaemon(env.id)]);
+
+        expect(connections).toHaveLength(1);
+        expect(first).toEqual({
+            daemonId: sshDaemonId(env.id),
+            environmentId: env.id,
+            url: 'http://127.0.0.1:51234',
+            token: 'tok-direct',
+            status: 'connected',
+        });
+        expect(second).toEqual(first);
+
+        const reused = await service.ensureDaemon(env.id);
+        expect(reused).toEqual(first);
+        expect(connections).toHaveLength(1);
+    });
+
+    test('ensureDaemon validates ids and rejects when paused', async () => {
+        const { service } = await setup();
+        const env = await addEnvironment(service, 'build');
+
+        await expect(service.ensureDaemon('bad-id')).rejects.toThrow(RemoteInputError);
+        await expect(service.ensureDaemon('env_aaaaaaaaaaaaaaaa')).rejects.toThrow(RemoteInputError);
+
+        service.setPaused(true);
+        await expect(service.ensureDaemon(env.id)).rejects.toThrow('Remote device connections are paused');
+    });
+
+    test('ensureDaemon maps unreachable, failed, and needs-trust outcomes without leaking raw errors', async () => {
+        const { service } = await setup({
+            offline: { outcome: 'failed' },
+            nodaemon: { outcome: 'no-daemon' },
+            untrusted: { outcome: 'needs-trust' },
+        });
+        const offline = await addEnvironment(service, 'offline');
+        const noDaemon = await addEnvironment(service, 'nodaemon');
+        const untrusted = await addEnvironment(service, 'untrusted');
+
+        await expect(service.ensureDaemon(offline.id)).resolves.toEqual({
+            daemonId: sshDaemonId(offline.id),
+            environmentId: offline.id,
+            url: '',
+            token: '',
+            status: 'offline',
+            error: 'Nobody home',
+        });
+        await expect(service.ensureDaemon(noDaemon.id)).resolves.toEqual({
+            daemonId: sshDaemonId(noDaemon.id),
+            environmentId: noDaemon.id,
+            url: '',
+            token: '',
+            status: 'failed',
+            error: 'No server',
+        });
+        await expect(service.ensureDaemon(untrusted.id)).resolves.toEqual({
+            daemonId: sshDaemonId(untrusted.id),
+            environmentId: untrusted.id,
+            url: '',
+            token: '',
+            status: 'failed',
+            error: 'Verify this host key before connecting',
+        });
+    });
+
+    test('browserRouteByEnvironment and browserDeviceKey work directly by environment id without Cloud enrollment', async () => {
+        const { service, store, connections } = await setup({}, runner, undefined, { browserEgress: true });
+        const env = await addEnvironment(service, 'build');
+        const retired = await store.save({ transport: 'direct', host: '127.0.0.1', port: 4321 });
+
+        expect(service.browserRouteByEnvironment('env_aaaaaaaaaaaaaaaa')).toEqual({ state: 'unsupported' });
+        expect(service.browserRouteByEnvironment(retired.id)).toEqual({ state: 'unsupported' });
+        expect(service.browserDeviceKey(retired.id)).toBeUndefined();
+        expect(service.browserRouteByEnvironment(env.id)).toEqual({ state: 'unavailable' });
+
+        const initialKey = service.browserDeviceKey(env.id);
+        expect(initialKey).toBeTruthy();
+
+        await service.connect(env.id);
+        // Connected without a browser carrier: host only takes the ordinary tunnel.
+        expect(service.browserRouteByEnvironment(env.id)).toEqual({ state: 'unsupported' });
+
+        const carrier = {} as BrowserCarrier;
+        connections[0]!.browserCarrier = carrier;
+        expect(service.browserRouteByEnvironment(env.id)).toEqual({
+            state: 'available',
+            environmentId: env.id,
+            carrier,
+        });
+
+        // Renaming preserves the device key; changing host rotates it.
+        await service.save({ id: env.id, name: 'Build renamed', host: 'build' });
+        expect(service.browserDeviceKey(env.id)).toBe(initialKey);
+        await service.save({ id: env.id, name: 'Build moved', host: 'other-host' });
+        expect(service.browserDeviceKey(env.id)).not.toBe(initialKey);
+
+        service.setPaused(true);
+        expect(service.browserRouteByEnvironment(env.id)).toEqual({ state: 'unavailable' });
+        service.dispose();
+        expect(service.browserRouteByEnvironment(env.id)).toEqual({ state: 'unsupported' });
+        expect(service.browserDeviceKey(env.id)).toBeUndefined();
+    });
 });

@@ -13,6 +13,7 @@ import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } fro
 import { missingIdentity } from './commitIdentity';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
+import { protectIgnoredFiles } from './mergeFiles';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf, parseStatus } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
@@ -609,89 +610,6 @@ export class GitRemote {
             return check.stdout.trim();
         };
 
-        const protectIgnoredFiles = async (cwd: string, mergedTree: string) => {
-            const incoming = await gitRead(cwd, ['diff', '--name-only', '-z', local, mergedTree, '--'], {
-                parsed: true,
-            });
-            if (!incoming.ok) throw unavailable(`Couldn't inspect incoming changes for ${branch}`);
-            const incomingPaths = incoming.stdout.split('\0').filter(Boolean);
-            if (incomingPaths.length === 0) return;
-
-            const ignored = await gitRead(cwd, [
-                'ls-files',
-                '--others',
-                '--ignored',
-                '--exclude-standard',
-                '--directory',
-                '-z',
-            ]);
-            if (!ignored.ok) throw unavailable(`Couldn't check local files in ${branch}`);
-            if (!ignored.stdout) return;
-
-            const fold =
-                process.platform === 'darwin' ||
-                process.platform === 'win32' ||
-                (await gitAnswer(cwd, ['config', '--type=bool', '--get', 'core.ignoreCase'])) === 'true';
-            const key = (name: string) => (fold ? name.normalize('NFC').toLowerCase() : name);
-            const ignoredFiles = new Set<string>();
-            const ignoredDirs = new Map<string, string>();
-            const ancestorDirs = new Set<string>();
-            const recordFile = (raw: string) => {
-                const file = key(raw);
-                ignoredFiles.add(file);
-                for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1))
-                    ancestorDirs.add(file.slice(0, slash));
-            };
-
-            for (const entry of ignored.stdout.split('\0').filter(Boolean)) {
-                if (entry.endsWith('/')) {
-                    const dir = entry.slice(0, -1);
-                    const folded = key(dir);
-                    ignoredDirs.set(folded, dir);
-                    ancestorDirs.add(folded);
-                    for (let slash = folded.indexOf('/'); slash >= 0; slash = folded.indexOf('/', slash + 1))
-                        ancestorDirs.add(folded.slice(0, slash));
-                } else {
-                    recordFile(entry);
-                }
-            }
-
-            // Expand collapsed ignored directories only when an incoming path descends into them.
-            const dirsToExpand = new Set<string>();
-            for (const name of incomingPaths) {
-                const file = key(name);
-                for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
-                    const rawDir = ignoredDirs.get(file.slice(0, slash));
-                    if (rawDir !== undefined) dirsToExpand.add(rawDir);
-                }
-            }
-            if (dirsToExpand.size > 0) {
-                const expanded = await gitRead(cwd, [
-                    'ls-files',
-                    '--others',
-                    '--ignored',
-                    '--exclude-standard',
-                    '-z',
-                    '--',
-                    ...[...dirsToExpand].map(dir => `${dir}/`),
-                ]);
-                if (!expanded.ok) throw unavailable(`Couldn't check local files in ${branch}`);
-                for (const file of expanded.stdout.split('\0').filter(Boolean)) recordFile(file);
-            }
-
-            for (const name of incomingPaths) {
-                const file = key(name);
-                let collision = ancestorDirs.has(file) || ignoredFiles.has(file);
-                for (let slash = file.indexOf('/'); !collision && slash >= 0; slash = file.indexOf('/', slash + 1)) {
-                    collision = ignoredFiles.has(file.slice(0, slash));
-                }
-                if (collision)
-                    throw conflict(
-                        `Merging ${ORIGIN}/${branch} into ${branch} could overwrite an ignored file at ${name}`
-                    );
-            }
-        };
-
         const withLocalMergeHint = (error: unknown): never => {
             if (error instanceof CommandError)
                 throw new CommandError(error.code, error.message, {
@@ -838,7 +756,7 @@ export class GitRemote {
                     env,
                     `Sync ${branch} and resolve the conflicts first`
                 );
-                await protectIgnoredFiles(basePath, mergedTree);
+                await protectIgnoredFiles(basePath, local, mergedTree, branch, `${ORIGIN}/${branch}`);
 
                 // Re-verify HEAD first, then run the idle check synchronously right before spawning git so a newly started chat is never disturbed.
                 await this.#syncHead(basePlace, repo, branch, local);

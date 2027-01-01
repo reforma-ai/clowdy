@@ -23,8 +23,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Holds the kind of its connection, and asks to update another device that refuses a new request.',
     ],
     'daemon/registry.ts': [
-        19,
-        'Keeps the connections: this computer is the one that needs no account and is never removed, also when an account signs out.',
+        22,
+        'Keeps local, account and direct SSH transports, pausing all remote routes while this computer remains available.',
     ],
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
@@ -55,7 +55,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'features/backends/useDevice.ts': [
         8,
-        'A window without a daemon has no such device; the others are reached through their account.',
+        'A window without a daemon has no such device; other devices are opened through an account or a direct SSH tunnel.',
     ],
     'features/browser/HostedBrowserPage.tsx': [1, 'localhost of another device needs a tunnel.'],
     'features/browser/deviceBrowser.ts': [2, 'Pages of another device open on its network, never in the local tabs.'],
@@ -71,7 +71,14 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/files/systemClipboard.ts': [1, "Files of this system's clipboard have a path only here."],
     'features/remote/useRemoteMode.ts': [4, 'Turns the kind of a connection into what a view may offer.'],
     'features/servers/serverActions.ts': [3, 'localhost of another device needs a tunnel.'],
-    'features/settings/AboutPage.tsx': [2, "The version and update of this computer's app."],
+    'features/settings/AboutPage.tsx': [
+        3,
+        "Separates this computer's app version from managed daemon release settings, including direct SSH sessions.",
+    ],
+    'features/settings/SettingsWindow.tsx': [
+        1,
+        'Shows release settings for managed daemon sessions, including direct SSH, separately from the desktop app.',
+    ],
     'features/settings/WorktreesPage.tsx': [2, 'Names the device of a Space, except this computer.'],
     'features/settings/projects/ProjectFolders.tsx': [1, 'Which device is shown first.'],
     'features/settings/projects/SpaceFoldersEditor.tsx': [1, 'Which device is shown first.'],
@@ -91,7 +98,10 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'features/spaceFolders/spacePlacement.tsx': [2, 'Folders are placed at start on this computer only.'],
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
-    'root.ts': [1, "Opens the connection to this computer's daemon and to the others."],
+    'root.ts': [
+        3,
+        'Opens this computer and remote routes, reloading a daemon-less window only when its local daemon appears.',
+    ],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
     'shell/deviceStatusLabel.ts': [
         2,
@@ -103,8 +113,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Only this computer gives its own choices to an account that has none, its branch prefix has a store of its own, and the desktop app updates it.',
     ],
     'stores/RootStore.ts': [
-        104,
-        'Starts, reads, moves and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
+        108,
+        'Manages local, account and direct SSH sessions, their navigation and handoff, keeping this computer unique and using it as the default where no device was chosen.',
     ],
     'stores/UiStore.ts': [
         9,

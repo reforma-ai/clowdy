@@ -5,7 +5,7 @@ import {
     remoteBrowserPlaceSchema,
 } from '@clowdy/protocol';
 
-import { parseEnrolledDaemonId } from '../../shared/daemons';
+import { parseEnrolledDaemonId, parseSshDaemonId } from '../../shared/daemons';
 import { BrowserRouteError } from '../backends/service';
 
 import type { BrowserContext, BrowserResult } from '@clowdy/protocol';
@@ -46,7 +46,12 @@ export function parseBrowserPanelContext(input: unknown): BrowserPanelContext | 
     const record = input as Record<string, unknown>;
     if (Object.keys(record).some(key => !ALLOWED_CONTEXT_KEYS.has(key))) return undefined;
     const { daemonId, projectId, place, chatId } = record;
-    if (typeof daemonId !== 'string' || !daemonId || daemonId.length > 200 || !parseEnrolledDaemonId(daemonId)) {
+    if (
+        typeof daemonId !== 'string' ||
+        !daemonId ||
+        daemonId.length > 200 ||
+        (!parseEnrolledDaemonId(daemonId) && !parseSshDaemonId(daemonId))
+    ) {
         return undefined;
     }
     if (typeof projectId !== 'string' || !projectId || projectId.length > 200) {

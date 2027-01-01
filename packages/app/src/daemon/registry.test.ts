@@ -1,7 +1,7 @@
 import { runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 
-import { enrolledDaemonId, LOCAL_DAEMON_ID } from '../bridge/daemons';
+import { enrolledDaemonId, LOCAL_DAEMON_ID, sshDaemonId } from '../bridge/daemons';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { filesStoreOf } from '../features/files/useFilesStore';
 import { homeFolder } from '../shared/homeFolder';
@@ -11,6 +11,7 @@ import { FixtureTransport } from './fixtureTransport';
 import { DaemonRegistry, enrolledTransport } from './registry';
 
 import type { BackendWorkspaceBinding } from '../bridge/backends';
+import type { RemoteDaemonBinding } from '../bridge/remote';
 import type { KeyValueStorage } from '../stores/storage';
 
 function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & { data: Record<string, string> } {
@@ -24,6 +25,144 @@ function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & 
 }
 
 describe('DaemonRegistry', () => {
+    it('records a cold SSH failure and replaces its unavailable placeholder on retry', async () => {
+        const daemonId = sshDaemonId('env_cold');
+        const remote = Object.assign(new FixtureTransport(), { isLocal: false });
+        const ensureSshDaemon = vi.fn(
+            async (): Promise<RemoteDaemonBinding> => ({
+                daemonId,
+                environmentId: 'env_cold',
+                url: 'http://127.0.0.1:4444',
+                token: 'token',
+                status: 'connected',
+            })
+        );
+        ensureSshDaemon.mockRejectedValueOnce(new Error('Host is offline'));
+        const createSshTransport = vi.fn(() => remote);
+        const registry = new DaemonRegistry(new FixtureTransport(), { ensureSshDaemon, createSshTransport });
+        try {
+            await expect(registry.openSsh('env_cold')).rejects.toThrow('Host is offline');
+            registry.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Host is offline' });
+            const placeholder = registry.entryOf(daemonId)!;
+            expect(placeholder).toMatchObject({
+                daemonId,
+                kind: 'ssh',
+                environmentId: 'env_cold',
+                status: 'offline',
+                error: 'Host is offline',
+            });
+            await expect(registry.transportOf(daemonId).getRootSnapshot()).rejects.toThrow('Host is offline');
+            const reopened = await registry.openSsh('env_cold');
+            expect(reopened.transport).toBe(remote);
+            expect(reopened.transport).not.toBe(placeholder.transport);
+            expect(reopened.status).toBe('connected');
+            expect(reopened.error).toBeUndefined();
+            expect(createSshTransport).toHaveBeenCalledTimes(1);
+            expect(registry.transportOf(daemonId)).toBe(remote);
+        } finally {
+            registry.dispose();
+        }
+    });
+
+    it('deduplicates direct SSH opens and preserves the transport across reconnects and address changes', async () => {
+        let port = 4444;
+        const ensureSshDaemon = vi.fn(
+            async (environmentId: string): Promise<RemoteDaemonBinding> => ({
+                daemonId: sshDaemonId(environmentId),
+                environmentId,
+                url: `http://127.0.0.1:${port}`,
+                token: `token-${port}`,
+                status: 'connected',
+            })
+        );
+        const setAddress = vi.fn();
+        const close = vi.fn();
+        const remote = Object.assign(new FixtureTransport(), { isLocal: false, setAddress, close });
+        const createSshTransport = vi.fn(() => remote);
+        const local = new FixtureTransport();
+        const registry = new DaemonRegistry(local, { ensureSshDaemon, createSshTransport });
+        try {
+            const [first, duplicate] = await Promise.all([registry.openSsh('env_1'), registry.openSsh('env_1')]);
+            expect(first).toBe(duplicate);
+            expect(first).toMatchObject({ daemonId: 'ssh:env_1', environmentId: 'env_1', kind: 'ssh' });
+            expect(ensureSshDaemon).toHaveBeenCalledTimes(1);
+            expect(registry.transportOf(first.daemonId)).toBe(remote);
+            expect(await registry.openSsh('env_1')).toBe(first);
+            registry.applyWorkspaceStatus({ daemonId: first.daemonId, status: 'offline' });
+            expect(registry.transportOf(first.daemonId)).not.toBe(remote);
+            port = 5555;
+            const reopened = await registry.openSsh('env_1');
+            expect(reopened.transport).toBe(remote);
+            expect(createSshTransport).toHaveBeenCalledTimes(1);
+            expect(setAddress).toHaveBeenLastCalledWith({ url: 'http://127.0.0.1:5555', token: 'token-5555' });
+            registry.applyDaemonChange({ daemonId: first.daemonId, url: 'http://127.0.0.1:6666', token: 'new' });
+            expect(setAddress).toHaveBeenLastCalledWith({ url: 'http://127.0.0.1:6666', token: 'new' });
+            expect(registry.transportOf(LOCAL_DAEMON_ID)).toBe(local);
+            registry.dropSsh('env_1');
+            expect(close).toHaveBeenCalledTimes(1);
+            expect(registry.entryOf(first.daemonId)).toBeUndefined();
+            await expect(registry.transportOf(first.daemonId).getRootSnapshot()).rejects.toThrow('unavailable');
+            expect((await registry.openSsh('env_1')).status).toBe('connected');
+            expect(createSshTransport).toHaveBeenCalledTimes(2);
+        } finally {
+            registry.dispose();
+        }
+    });
+
+    it.each(['drop', 'pause', 'dispose'] as const)('invalidates a pending SSH open on %s', async action => {
+        let settle!: (binding: RemoteDaemonBinding) => void;
+        const createSshTransport = vi.fn(() => new FixtureTransport());
+        const registry = new DaemonRegistry(new FixtureTransport(), {
+            ensureSshDaemon: () =>
+                new Promise(resolve => {
+                    settle = resolve;
+                }),
+            createSshTransport,
+        });
+        const opening = registry.openSsh('env_pending');
+        const rejected = expect(opening).rejects.toThrow(action === 'dispose' ? 'disposed' : 'changed');
+        if (action === 'drop') registry.dropSsh('env_pending');
+        else if (action === 'pause') registry.setEnrolledPaused(true);
+        else registry.dispose();
+        settle({
+            daemonId: 'ssh:env_pending',
+            environmentId: 'env_pending',
+            url: 'http://127.0.0.1:4444',
+            token: 'token',
+            status: 'connected',
+        });
+        await rejected;
+        expect(createSshTransport).not.toHaveBeenCalled();
+        expect(registry.entries.has('ssh:env_pending')).toBe(false);
+        registry.dispose();
+    });
+
+    it('pauses all remote devices and allows SSH again when resumed', async () => {
+        const close = vi.fn();
+        const local = new FixtureTransport();
+        const registry = new DaemonRegistry(local, {
+            ensureSshDaemon: async environmentId => ({
+                daemonId: sshDaemonId(environmentId),
+                environmentId,
+                url: 'http://127.0.0.1:4444',
+                token: 'token',
+                status: 'connected',
+            }),
+            createSshTransport: () => Object.assign(new FixtureTransport(), { close }),
+        });
+        try {
+            await registry.openSsh('env_1');
+            registry.setEnrolledPaused(true);
+            expect(close).toHaveBeenCalledTimes(1);
+            expect([...registry.entries.keys()]).toEqual([LOCAL_DAEMON_ID]);
+            await expect(registry.openSsh('env_1')).rejects.toThrow('paused');
+            registry.setEnrolledPaused(false);
+            expect((await registry.openSsh('env_1')).status).toBe('connected');
+        } finally {
+            registry.dispose();
+        }
+    });
+
     it('routes local IDs to primary and fails closed for unknown or revoked enrolled IDs', async () => {
         const local = new FixtureTransport();
         const remote = new FixtureTransport();
