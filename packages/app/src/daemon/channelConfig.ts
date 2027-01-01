@@ -12,6 +12,8 @@ export interface TransportCapabilities {
     hostedBrowserStream?: boolean;
     /** Owner-only download of files in allowed folders outside the project (`GET /v1/projects/:id/path/file`). */
     pathFile?: boolean;
+    /** Opens project files through a confined loopback preview listener. */
+    filePreview?: boolean;
     /** The relay on the way takes `chat.retrySetup`. */
     setupRetry?: boolean;
     /** The relay on the way takes `settings.setRunConcurrency`. */

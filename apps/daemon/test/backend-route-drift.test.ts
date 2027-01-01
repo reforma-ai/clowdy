@@ -267,6 +267,17 @@ describe('daemon route <-> protocol Operation Registry 1:1 drift check', () => {
         expect([...LOCAL_ONLY_ROUTES].filter(key => !seenLocalOnly.has(key))).toEqual([]);
     });
 
+    test('file preview is a member operation backed by the native POST route', () => {
+        const route = classifyBackendWorkspaceRoute('POST', '/v1/projects/prj_1/fs/preview', 'http');
+        expect(route?.operation).toBe('fs-preview');
+        expect(route?.ownerOnly).not.toBe(true);
+        expect(
+            endpoints.some(
+                endpoint => endpoint.method === 'POST' && endpoint.pattern.test('/v1/projects/prj_1/fs/preview')
+            )
+        ).toBe(true);
+    });
+
     test('every operation and path in BACKEND_WORKSPACE_OPERATIONS maps to an actual native daemon route', () => {
         const phantom: string[] = [];
 

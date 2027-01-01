@@ -21,6 +21,7 @@ import {
     folderNames,
     followedPreset,
     isBusyRunStatus,
+    isSafeRelativePath,
     isTerminalRunStatus,
     isValidComposerDraftKey,
     latestBranchPullRequest,
@@ -3351,6 +3352,14 @@ export class FixtureTransport implements Transport {
             signal
         );
         return file.kind === 'binary' ? file.blob : new Blob([file.text], { type: 'application/octet-stream' });
+    }
+
+    async createFilePreview(projectId: ProjectId, place: PlaceRef, path: string): Promise<{ url: string }> {
+        if (!isSafeRelativePath(path) || path.includes('\\') || path.includes(':') || /^~(?:\/|$)/.test(path))
+            throw new TransportError('The preview path must be relative to the folder', 400);
+        await this.getFileAtPath(projectId, place, path);
+        const encoded = path.split('/').map(encodeURIComponent).join('/');
+        return { url: `http://127.0.0.1:41999/p/fixture/${encoded}` };
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
