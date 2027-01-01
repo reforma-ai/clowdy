@@ -21,6 +21,9 @@ import type { SpeechBridge } from './speech';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    cliInstallAvailable: 'desktop:cliInstallAvailable',
+    cliInstalled: 'desktop:cliInstalled',
+    installCli: 'desktop:installCli',
     nativeActivity: 'desktop:native-activity',
     nativeActivityOpen: 'desktop:native-activity-open',
     nativeActivityOpenSettings: 'desktop:native-activity-open-settings',
@@ -294,6 +297,7 @@ export interface SystemAccessStatus {
 }
 
 export interface DesktopBridge {
+    cliInstaller?: { installed: () => Promise<boolean>; install: () => Promise<void> };
     nativeActivity?: {
         update: (snapshot: import('./nativeActivity').NativeActivitySnapshot) => Promise<void>;
         notify?: (notification: import('./nativeActivity').NativeActivityNotification) => Promise<boolean>;

@@ -1,4 +1,10 @@
 {
+    "desktop_cli_title": "Command line",
+    "desktop_cli_description": "Add clowdy to PATH to start chats from a terminal",
+    "desktop_cli_installed_description": "Open a new terminal to use clowdy",
+    "desktop_cli_install": "Install CLI",
+    "desktop_cli_installed": "Installed",
+    "desktop_cli_install_failed": "Couldn't install the Clowdy CLI",
     "desktop_conversation_moved_to_place": "Chat moved to {place}",
     "desktop_conversation_move_to_another_worktree": "Move to another worktree",
     "desktop_conversation_create_worktree_and_move": "Create worktree and move chat",

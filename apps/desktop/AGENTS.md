@@ -279,7 +279,7 @@ Voice input in the composer, all on this computer. The page records with `getUse
 - App-window navigation stays on the trusted origin; credential-free HTTP and HTTPS links open in the selected browser, at most one a second. Embedded pages run in sandboxed native views with a separate browser-only session and no app preload.
 - Every IPC call is checked against the sender frame (`assertTrustedSender`). Keep the bridge minimal: domain logic goes through the daemon's versioned contract, not Electron IPC.
 - Remote environments add no network reach to the page: the CSP's `connect-src` stays on `127.0.0.1` (the tunnel's local end), an environment is named only by a saved id over the checked IPC, and the daemon's token never leaves main except to the window that loads the tunnel's address.
-- A packaged app refuses to start with command-line switches (`-x`, and `/x` on Windows), except `--updated`, which the Windows installer passes when it restarts the app after an update. One instance runs at a time.
+- A packaged app refuses to start with command-line switches (`-x`, and `/x` on Windows), except `--updated` for Windows update restarts and the exact single `--start-cli-daemon` argument for the installed CLI. The CLI launch selects a cached verified bundle, runs the standard detached daemon startup and exits before creating windows. A regular app launch holds the app instance lock, and both startup paths use the daemon's own lock.
 - Fuses in `electron-builder.ts` turn off `runAsNode`, `NODE_OPTIONS`, and inspect arguments, and require the app to load from the ASAR.
 
 ## Traps

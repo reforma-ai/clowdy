@@ -172,7 +172,7 @@ For repeatable jobs, define a scripted workflow using the providers and models y
 
 Clowdy records every call and shows workflow activity in chat. If the daemon restarts, completed calls are preserved and the workflow can recover without repeating finished work. See the [workflow guide](./packages/system-skills/skills/workflows/SKILL.md).
 
-**Local CLI (preview, awaiting integration):** Start a new chat from an ordinary shell on a device running the Clowdy daemon. Get its reply as JSON or follow run events as JSON Lines, even while the desktop app is closed. [Find and use the CLI](./docs/local-cli.md).
+**Local CLI (preview, awaiting integration):** Start a new chat from a terminal and get its reply as JSON or follow run events as JSON Lines. On macOS and Windows, **Settings → About → Install CLI** adds the command to PATH and lets it start the daemon when needed. [Install and use the CLI](./docs/local-cli.md).
 
 ### Tasks and specifications that keep everyone on track
 

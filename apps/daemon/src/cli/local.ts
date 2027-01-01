@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
+import { dirname, isAbsolute } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
     daemonDataDir,
@@ -36,7 +38,8 @@ Commands for a local terminal:
   run --space ID --agent ID (--prompt TEXT | --prompt-file PATH) [--timeout SECONDS] [--json | --events]
                        Start a new chat and wait for its reply
 
-The daemon must be running on this device. Use --prompt-file - for stdin.
+The command installed from Desktop Settings starts the daemon if needed.
+Other launchers need a running daemon. Use --prompt-file - for stdin.
 --json prints one result. --events prints JSON Lines for this run, ending with the result.
 --timeout defaults to 600 seconds. Closing the terminal or timing out leaves the chat running.`;
 
@@ -76,12 +79,10 @@ function loopback(port: number, path: string, token?: string, body?: string, sig
     });
 }
 
-async function connect(env: CliIo['env']) {
-    const unavailable = 'The local Clowdy daemon is unavailable. Start Clowdy or run clowdy-server start on Linux';
+async function locateDaemon(dir: string): Promise<DaemonInfo | undefined> {
     let info: DaemonInfo;
     let health: Health;
     try {
-        const dir = daemonDataDir({ platform: process.platform, home: homedir(), env });
         info = JSON.parse(await readFile(infoPath(dir), 'utf8')) as DaemonInfo;
         if (
             !Number.isInteger(info.port) ||
@@ -90,14 +91,43 @@ async function connect(env: CliIo['env']) {
             typeof info.token !== 'string' ||
             !info.token
         )
-            throw new Error(unavailable);
+            return undefined;
         health = await readJson<Health>(await loopback(info.port, ROUTES.health));
-        if (!health.ok || health.pid !== info.pid || health.startedAt !== info.startedAt) throw new Error(unavailable);
+        if (!health.ok || health.pid !== info.pid || health.startedAt !== info.startedAt) return undefined;
     } catch {
-        throw new Error(unavailable);
+        return undefined;
     }
     if (health.protocol !== PROTOCOL_VERSION)
         throw new Error('The CLI and daemon use different protocol versions. Update Clowdy');
+    return info;
+}
+
+async function startDesktopDaemon(executable: string, env: CliIo['env'], dir: string): Promise<void> {
+    await new Promise<void>(resolve => {
+        const child = spawn(executable, ['--start-cli-daemon'], {
+            cwd: dirname(executable),
+            env: { ...env, CLOWDY_DATA_DIR: dir, CLOWDY_CLI_DESKTOP: undefined, ELECTRON_RUN_AS_NODE: undefined },
+            stdio: 'ignore',
+            windowsHide: true,
+            timeout: 45_000,
+            killSignal: 'SIGKILL',
+        });
+        child.once('error', () => resolve());
+        child.once('close', () => resolve());
+    });
+}
+
+async function connect(env: CliIo['env']) {
+    const dir = daemonDataDir({ platform: process.platform, home: homedir(), env });
+    let info = await locateDaemon(dir);
+    const desktop = env.CLOWDY_CLI_DESKTOP;
+    if (!info && desktop && isAbsolute(desktop) && !env.CLOWDY_CLI_AUTH && !env.CLOWDY_CLI_URL) {
+        await startDesktopDaemon(desktop, env, dir);
+        info = await locateDaemon(dir);
+        if (!info) throw new Error('Could not start the local Clowdy daemon. Open Clowdy and try again');
+    }
+    if (!info)
+        throw new Error('The local Clowdy daemon is unavailable. Start Clowdy or run clowdy-server start on Linux');
 
     return (path: string, body?: string, signal?: AbortSignal) => loopback(info.port, path, info.token, body, signal);
 }

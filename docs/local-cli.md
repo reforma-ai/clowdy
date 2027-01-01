@@ -2,17 +2,23 @@
 
 The local CLI is a preview. It starts a new chat on the device where the command runs and returns the reply to your terminal or script. You can open the chat in its Space later.
 
-## Find the command
+## Install the command on macOS or Windows
 
-Use a Clowdy release that includes this feature. The daemon writes the launcher at startup and updates it when its bundle changes. The launcher uses Clowdy's bundled Bun.
+In a Clowdy release that includes the CLI installer, open **Settings → About → Install CLI**. Quit and reopen your terminal app, then run `clowdy spaces --json`. The installed command starts the local daemon on demand, including after a reboot, without opening a Clowdy window. It uses the app's cached bundle and bundled Bun.
 
-On **macOS**, start Clowdy, then run this from Terminal. You can quit the app before calling the command since its daemon keeps running. After a reboot, open Clowdy to start the daemon again.
+Installation is per user. On macOS it adds the launcher directory to the configuration of your login shell (zsh, Bash or fish). On Windows it adds the directory to your user PATH. If you move Clowdy to another folder, install the command again from the new location.
+
+## Run the launcher by path
+
+The daemon writes the launcher at startup and refreshes it when its bundle changes. Use these paths if you prefer to call the launcher directly or your desktop release does not include the installer. Start Clowdy once after a reboot before calling the direct launcher on macOS or Windows.
+
+On **macOS**, run this from Terminal.
 
 ```sh
 "$HOME/Library/Application Support/Clowdy/daemon/bin/clowdy" spaces --json
 ```
 
-On **Windows**, start Clowdy, then run this from PowerShell. The daemon keeps working after you quit Clowdy. After a reboot, open Clowdy to start it again.
+On **Windows**, run this from PowerShell.
 
 ```powershell
 & "$env:LOCALAPPDATA\Clowdy\daemon\bin\clowdy.cmd" spaces --json
@@ -29,7 +35,7 @@ For a deployment with a custom daemon directory, set `CLOWDY_DATA_DIR` to that d
 
 ## Run a chat
 
-Use an ID returned by `spaces` and an agent installed and signed in on this device. In the examples, `clowdy` stands for the launcher above or a shell alias for it.
+Use an ID returned by `spaces` and an agent installed and signed in on this device. Call `clowdy` from PATH or replace it with your launcher path.
 
 ```sh
 clowdy run --space PROJECT_ID --agent codex --prompt "Summarize this project" --json
