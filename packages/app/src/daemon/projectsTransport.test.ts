@@ -2758,9 +2758,15 @@ describe('HttpTransport git remote actions', () => {
 
         await expect(
             connect(
-                'data: {"type":"error","status":409,"message":"Push rejected","hint":"Check branch protection"}\n\n'
+                'data: {"type":"error","status":409,"message":"Push rejected","hint":"Check branch protection","details":{"overwrittenFiles":["src/app.ts"]},"messageDescriptor":{"key":"daemon_git_others_checkout","values":{"branch":"feature"}}}\n\n'
             ).syncGit('prj_a', place, target)
-        ).rejects.toMatchObject({ status: 409, message: 'Push rejected', hint: 'Check branch protection' });
+        ).rejects.toMatchObject({
+            status: 409,
+            message: 'Push rejected',
+            hint: 'Check branch protection',
+            details: { overwrittenFiles: ['src/app.ts'] },
+            messageDescriptor: { key: 'daemon_git_others_checkout', values: { branch: 'feature' } },
+        });
         await expect(
             connect('data: {"type":"phase","phase":"merge"}\n\n').syncGit('prj_a', place, target)
         ).rejects.toMatchObject({ status: 503, message: "Couldn't confirm that sync finished" });

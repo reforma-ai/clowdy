@@ -285,6 +285,30 @@ test('refuses to overwrite an ignored path used by an intermediate rebase commit
     expect(git(path, 'rev-parse', 'HEAD')).toBe(original);
 });
 
+test('reports untracked files that block a rebase checkout', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    git(path, 'switch', '-q', '-c', 'next');
+    const original = commitFile(path, 'next.md');
+    git(path, 'switch', '-q', 'main');
+    commitFile(path, 'incoming.txt', 'from main\n');
+    git(path, 'switch', '-q', 'next');
+    writeFileSync(join(path, 'incoming.txt'), 'untracked local\n');
+
+    const { call, preview, merge } = await open(path);
+    const selection = { direction: 'from', branch: 'main', current: 'next', strategy: 'rebase' } as const;
+    const refused = await call(merge(selection, await preview(selection)));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+        error: {
+            message: 'error: The following untracked working tree files would be overwritten by checkout:',
+            details: { overwrittenFiles: ['incoming.txt'] },
+        },
+    });
+    expect(readFileSync(join(path, 'incoming.txt'), 'utf8')).toBe('untracked local\n');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(original);
+});
+
 test('does not commit unrelated changes staged by a squash hook', async () => {
     if (process.platform === 'win32') return;
 
@@ -790,4 +814,33 @@ test('auto-updates source with unrelated unstaged or untracked changes, while re
     expect(git(target, 'merge-base', '--is-ancestor', movedTarget, 'HEAD')).toBe('');
     expect(readFileSync(join(path, 'main-1.txt'), 'utf8')).toBe('v1\nlocal edit\n');
     expect(readFileSync(join(path, 'notes.md'), 'utf8')).toBe('untracked note\n');
+});
+
+test('forwards overwrittenFiles when inline post-merge autoSync fails on local changes', async () => {
+    const { path, origin } = repository();
+    commitFile(path, 'local.txt', 'base\n');
+    git(path, 'push', '-q');
+    const colleague = neighbour(origin);
+    commitFile(colleague, 'local.txt', 'remote\n');
+    git(colleague, 'push', '-q', 'origin', 'main');
+
+    const feature = join(tempDir('git-merge'), 'feature');
+    git(path, 'worktree', 'add', '-q', '-b', 'feature', feature);
+    commitFile(feature, 'feature.txt', 'feature\n');
+    writeFileSync(join(path, 'local.txt'), 'unsaved local edit\n');
+
+    const { result, preview, merge } = await open(feature);
+    const selection = { direction: 'into', branch: 'main', current: 'feature' } as const;
+    const outcome = await result({ ...merge(selection, await preview(selection)), autoSync: true });
+
+    expect(outcome).toMatchObject({
+        state: 'done',
+        target: 'main',
+        sync: {
+            state: 'failed',
+            message: expect.stringContaining('would be overwritten by merge'),
+            details: { overwrittenFiles: ['local.txt'] },
+        },
+    });
+    expect(readFileSync(join(path, 'local.txt'), 'utf8')).toBe('unsaved local edit\n');
 });
