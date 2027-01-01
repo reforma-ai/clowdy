@@ -1,5 +1,7 @@
 @preconcurrency import Capacitor
+import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 // Each connection owns a serial URLSession delegate queue. The registry lock only
@@ -12,6 +14,7 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         "httpRequest", "httpCancel", "httpStreamStart", "httpStreamCancel",
         "wsConnect", "wsSend", "wsClose", "wsCloseAll",
         "secretGet", "secretSet", "secretDelete", "isPushConfigured",
+        "sshKeyCapabilities", "sshKeyList", "sshKeyCreate", "sshKeyDelete", "sshKeySign",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let lock = NSLock()
     private var requests: [String: NativeHTTP] = [:]
@@ -187,6 +190,283 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
     }
     @objc public func isPushConfigured(_ call: CAPPluginCall) {
         call.resolve(["configured": true])
+    }
+
+    // Signing waits for the user, so it has its own queue and never holds up the list. Both queues are serial:
+    // the key list is read, changed and written back as one step, and prompts come one after another.
+    private let sshKeyQueue = DispatchQueue(label: "app.clowdy.mobile.ssh-keys", qos: .userInitiated)
+    private let sshSignQueue = DispatchQueue(label: "app.clowdy.mobile.ssh-sign", qos: .userInitiated)
+
+    @objc public func sshKeyCapabilities(_ call: CAPPluginCall) {
+        sshKeyQueue.async {
+            let context = LAContext()
+            var biometric = "none"
+            if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) {
+                switch context.biometryType {
+                case .faceID: biometric = "faceId"
+                case .touchID: biometric = "touchId"
+                default: break
+                }
+            }
+            let hardware = SecureEnclaveKeys.isAvailable
+            // A passcode is enough: it is what confirms a request when biometrics are off or locked out.
+            let hasPasscode = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+            call.resolve(["supported": hardware && hasPasscode, "biometric": biometric, "hardwareBacked": hardware])
+        }
+    }
+    @objc public func sshKeyList(_ call: CAPPluginCall) {
+        sshKeyQueue.async {
+            do {
+                let keys = try SecureEnclaveKeys.list()
+                call.resolve(["keys": keys.map(\.payload)])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+    @objc public func sshKeyCreate(_ call: CAPPluginCall) {
+        let name = (call.getString("name") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(name.utf16.count), name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            call.reject("Invalid SSH key name")
+            return
+        }
+        sshKeyQueue.async {
+            do {
+                let key = try SecureEnclaveKeys.create(name: name)
+                call.resolve(["key": key.payload])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+    @objc public func sshKeyDelete(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), SecureEnclaveKeys.isValidID(id) else {
+            call.reject("Invalid SSH key ID")
+            return
+        }
+        sshKeyQueue.async {
+            do {
+                try SecureEnclaveKeys.delete(id: id)
+                call.resolve()
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+    @objc public func sshKeySign(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), SecureEnclaveKeys.isValidID(id) else {
+            call.reject("Invalid SSH key ID")
+            return
+        }
+        guard let encoded = call.getString("dataBase64"), let data = Data(base64Encoded: encoded),
+            !data.isEmpty, data.count <= 256 * 1024
+        else {
+            call.reject("Invalid data to sign")
+            return
+        }
+        let prompt = (call.getString("prompt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        sshSignQueue.async {
+            do {
+                let signature = try SecureEnclaveKeys.sign(
+                    id: id, data: data, prompt: prompt.isEmpty ? "Sign SSH request" : prompt)
+                call.resolve(["signatureDerBase64": signature.base64EncodedString()])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+}
+
+private struct SSHKeyError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// The public half and the name of a key. The private half stays in the Secure Enclave.
+private struct SSHKeyRecord: Codable {
+    let id: String
+    let name: String
+    let publicKeyPointBase64: String
+    /// Unix time in milliseconds.
+    let createdAt: Int
+    var payload: [String: Any] {
+        [
+            "id": id, "name": name, "publicKeyPointBase64": publicKeyPointBase64,
+            "backing": "secure-enclave", "createdAt": createdAt,
+        ]
+    }
+}
+
+/// P-256 keys made in the Secure Enclave, which asks for the user's presence before every signature.
+private enum SecureEnclaveKeys {
+    static var isAvailable: Bool {
+        #if targetEnvironment(simulator)
+            return false
+        #else
+            return SecureEnclave.isAvailable
+        #endif
+    }
+
+    static func isValidID(_ id: String) -> Bool {
+        id.range(of: "\\A[A-Za-z0-9_-]{1,64}\\z", options: .regularExpression) != nil
+    }
+
+    // MARK: Records
+
+    private static var recordsQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "app.clowdy.mobile.ssh-keys.meta", kSecAttrAccount as String: "keys",
+        ]
+    }
+
+    private static func records() throws -> [SSHKeyRecord] {
+        var query = recordsQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return [] }
+        // A failed read must not look like an empty list, or the next write would drop every key.
+        guard status == errSecSuccess, let data = item as? Data,
+            let records = try? JSONDecoder().decode([SSHKeyRecord].self, from: data)
+        else { throw SSHKeyError("Couldn't read SSH keys (\(status))") }
+        return records
+    }
+
+    private static func save(_ records: [SSHKeyRecord]) throws {
+        let attributes: [String: Any] = [
+            kSecValueData as String: try JSONEncoder().encode(records),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(recordsQuery as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(recordsQuery.merging(attributes) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw SSHKeyError("Couldn't save SSH keys (\(status))") }
+    }
+
+    // MARK: Private keys
+
+    private static func tag(_ id: String) -> Data { Data("app.clowdy.mobile.ssh-key.\(id)".utf8) }
+
+    private static func keyQuery(_ id: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassKey,
+            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrApplicationTag as String: tag(id),
+        ]
+    }
+
+    /// Looks at attributes only, with prompts forbidden, so a list never asks for Face ID.
+    private static func exists(_ id: String) -> Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        var query = keyQuery(id)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseAuthenticationContext as String] = context
+        var item: CFTypeRef?
+        // A locked phone answers with another error, and the key is still there.
+        return SecItemCopyMatching(query as CFDictionary, &item) != errSecItemNotFound
+    }
+
+    // MARK: Operations
+
+    static func list() throws -> [SSHKeyRecord] { try records().filter { exists($0.id) } }
+
+    static func create(name: String) throws -> SSHKeyRecord {
+        guard isAvailable else { throw SSHKeyError("This device has no Secure Enclave") }
+        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            throw SSHKeyError("Set a passcode to create an SSH key")
+        }
+        var saved = try records()
+        let id = UUID().uuidString.lowercased()
+        var failure: Unmanaged<CFError>?
+        guard
+            let access = SecAccessControlCreateWithFlags(
+                nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &failure)
+        else { throw message(failure, fallback: "Couldn't create the SSH key") }
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: tag(id),
+                kSecAttrAccessControl as String: access,
+            ] as [String: Any],
+        ]
+        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &failure) else {
+            throw message(failure, fallback: "Couldn't create the SSH key")
+        }
+        do {
+            guard let publicKey = SecKeyCopyPublicKey(key),
+                let point = SecKeyCopyExternalRepresentation(publicKey, &failure) as Data?,
+                point.count == 65, point.first == 4
+            else { throw message(failure, fallback: "Couldn't read the public key") }
+            let record = SSHKeyRecord(
+                id: id, name: name, publicKeyPointBase64: point.base64EncodedString(),
+                createdAt: Int(Date().timeIntervalSince1970 * 1000))
+            saved.append(record)
+            try save(saved)
+            return record
+        } catch {
+            // A key without a record could never be listed or deleted.
+            SecItemDelete(keyQuery(id) as CFDictionary)
+            throw error
+        }
+    }
+
+    static func delete(id: String) throws {
+        let status = SecItemDelete(keyQuery(id) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw SSHKeyError("Couldn't delete the SSH key (\(status))")
+        }
+        let saved = try records()
+        let kept = saved.filter { $0.id != id }
+        if kept.count != saved.count { try save(kept) }
+    }
+
+    /// Blocks until the user answers the prompt. A new context each time keeps one approval from covering two requests.
+    static func sign(id: String, data: Data, prompt: String) throws -> Data {
+        let context = LAContext()
+        context.localizedReason = prompt
+        var query = keyQuery(id)
+        query[kSecReturnRef as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseAuthenticationContext as String] = context
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecUserCanceled { throw SSHKeyError("Cancelled") }
+        if status == errSecItemNotFound { throw SSHKeyError("This SSH key is no longer on this device") }
+        guard status == errSecSuccess, let item, CFGetTypeID(item) == SecKeyGetTypeID() else {
+            throw SSHKeyError("Couldn't read the SSH key (\(status))")
+        }
+        let key = item as! SecKey
+        var failure: Unmanaged<CFError>?
+        guard
+            let signature = SecKeyCreateSignature(
+                key, .ecdsaSignatureMessageX962SHA256, data as CFData, &failure) as Data?
+        else { throw message(failure, fallback: "Couldn't sign the SSH request") }
+        return signature
+    }
+
+    private static func message(_ failure: Unmanaged<CFError>?, fallback: String) -> SSHKeyError {
+        guard let error = failure?.takeRetainedValue() else { return SSHKeyError(fallback) }
+        let failed = error as Error as NSError
+        return SSHKeyError(isCancellation(failed) ? "Cancelled" : failed.localizedDescription)
+    }
+
+    /// The system dismisses the prompt itself when the app leaves the screen, which ends the request the same way.
+    private static func isCancellation(_ error: NSError) -> Bool {
+        if error.domain == LAError.errorDomain {
+            return [LAError.userCancel, .systemCancel, .appCancel].contains { $0.rawValue == error.code }
+        }
+        if error.domain == NSOSStatusErrorDomain, error.code == Int(errSecUserCanceled) { return true }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+        return isCancellation(underlying)
     }
 }
 

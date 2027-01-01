@@ -2,12 +2,21 @@ package app.clowdy.mobile
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -26,14 +35,26 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.IOException
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.ProviderException
+import java.security.Signature
 import java.security.UnrecoverableKeyException
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
 import java.util.Locale
 import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -531,7 +552,247 @@ class ClowdyNativePlugin : Plugin() {
         call.resolve(payload("configured" to configured))
     }
 
+    // Key generation and signing can take seconds in a secure element, so they stay off the shared plugin thread.
+    private val sshKeyExecutor = Executors.newSingleThreadExecutor()
+    private val sshSignCall = AtomicReference<PluginCall?>()
+
+    private fun sshKeyPreferences() = context.getSharedPreferences("clowdy_ssh_keys", Context.MODE_PRIVATE)
+
+    private fun sshKeyTask(call: PluginCall, failure: String, task: () -> Unit) {
+        try {
+            sshKeyExecutor.execute {
+                try {
+                    task()
+                } catch (error: Exception) {
+                    call.reject(error.message ?: failure)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            call.reject(failure)
+        }
+    }
+
+    private fun sshKeyId(call: PluginCall): String =
+        required(call, "id").also { require(SSH_KEY_ID.matches(it)) { "Invalid SSH key ID" } }
+
+    /** Before Android 11 a key that asks on every use accepts only biometrics, without the screen lock. */
+    private fun sshKeyAuthenticators(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) BIOMETRIC_STRONG or DEVICE_CREDENTIAL else BIOMETRIC_STRONG
+
+    private fun canAuthenticate(authenticators: Int): Boolean =
+        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun sshKeyInfo(key: PrivateKey): KeyInfo =
+        KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
+
+    private fun isHardwareKey(info: KeyInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            info.securityLevel in setOf(
+                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+                KeyProperties.SECURITY_LEVEL_STRONGBOX,
+                KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            info.isInsideSecureHardware
+        }
+
+    /** Android reports where a key lives only for an existing key, so a throwaway one answers for the device. */
+    private val hasSshKeyHardware: Boolean by lazy {
+        try {
+            val spec = KeyGenParameterSpec.Builder(SSH_PROBE_ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .build()
+            isHardwareKey(sshKeyInfo(generateSshKeyPair(spec).private))
+        } finally {
+            keyStore().deleteEntry(SSH_PROBE_ALIAS)
+        }
+    }
+
+    private fun generateSshKeyPair(spec: KeyGenParameterSpec): KeyPair =
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            .apply { initialize(spec) }
+            .generateKeyPair()
+
+    private fun sshKeySpec(alias: String): KeyGenParameterSpec.Builder =
+        KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(true)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setUserAuthenticationParameters(
+                        0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    setUserAuthenticationValidityDurationSeconds(-1)
+                }
+            }
+
+    /** Returns the new pair and where it lives. */
+    private fun createSshKeyPair(alias: String): Pair<KeyPair, String> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
+            try {
+                return generateSshKeyPair(sshKeySpec(alias).setIsStrongBoxBacked(true).build()) to "strongbox"
+            } catch (_: ProviderException) {
+                // StrongBoxUnavailableException is one of these: no free slot, or no support for these parameters.
+            }
+        }
+        return generateSshKeyPair(sshKeySpec(alias).build()) to "keystore"
+    }
+
+    @PluginMethod
+    fun sshKeyCapabilities(call: PluginCall) = sshKeyTask(call, "Couldn't check SSH key support") {
+        val hardware = hasSshKeyHardware
+        call.resolve(payload(
+            "supported" to (hardware && canAuthenticate(sshKeyAuthenticators())),
+            "biometric" to if (canAuthenticate(BIOMETRIC_STRONG)) "biometrics" else "none",
+            "hardwareBacked" to hardware
+        ))
+    }
+
+    @PluginMethod
+    fun sshKeyList(call: PluginCall) = sshKeyTask(call, "Couldn't read SSH keys") {
+        val store = keyStore()
+        val keys = sshKeyPreferences().all
+            .filterKeys { store.containsAlias(SSH_KEY_ALIAS_PREFIX + it) }
+            .values.filterIsInstance<String>()
+            .map { JSObject(it) }
+            .sortedBy { it.getLong("createdAt") }
+        call.resolve(payload("keys" to JSArray(keys)))
+    }
+
+    @PluginMethod
+    fun sshKeyCreate(call: PluginCall) = sshKeyTask(call, "Couldn't create the SSH key") {
+        val name = required(call, "name").trim()
+        require(name.length in 1..100 && name.none { it.isISOControl() }) { "Invalid SSH key name" }
+        check(canAuthenticate(sshKeyAuthenticators())) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "Set up a screen lock to create an SSH key"
+            else "Set up a fingerprint or face unlock to create an SSH key"
+        }
+        val id = UUID.randomUUID().toString()
+        val alias = SSH_KEY_ALIAS_PREFIX + id
+        try {
+            val (pair, backing) = createSshKeyPair(alias)
+            val info = sshKeyInfo(pair.private)
+            check(isHardwareKey(info) && info.isUserAuthenticationRequirementEnforcedBySecureHardware) {
+                "This device can't keep SSH keys in secure hardware"
+            }
+            val key = payload(
+                "id" to id,
+                "name" to name,
+                "publicKeyPointBase64" to base64(publicKeyPoint(pair.public as ECPublicKey)),
+                "backing" to backing,
+                "createdAt" to System.currentTimeMillis()
+            )
+            check(sshKeyPreferences().edit().putString(id, key.toString()).commit()) { "Couldn't save the SSH key" }
+            call.resolve(payload("key" to key))
+        } catch (error: Exception) {
+            runCatching { keyStore().deleteEntry(alias) }
+            throw error
+        }
+    }
+
+    @PluginMethod
+    fun sshKeyDelete(call: PluginCall) = sshKeyTask(call, "Couldn't delete the SSH key") {
+        val id = sshKeyId(call)
+        keyStore().deleteEntry(SSH_KEY_ALIAS_PREFIX + id)
+        check(sshKeyPreferences().edit().remove(id).commit()) { "Couldn't delete the SSH key" }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun sshKeySign(call: PluginCall) {
+        if (!sshSignCall.compareAndSet(null, call)) {
+            call.reject("Another SSH request is waiting for confirmation")
+            return
+        }
+        sshSignTask(call) {
+            val id = sshKeyId(call)
+            val data = bytes(required(call, "dataBase64"))
+            require(data.isNotEmpty() && data.size <= MAX_SSH_SIGN_BYTES) { "Invalid data to sign" }
+            val prompt = call.getString("prompt")?.trim().orEmpty().ifEmpty { "Sign SSH request" }
+            val key = keyStore().getKey(SSH_KEY_ALIAS_PREFIX + id, null) as? PrivateKey
+                ?: throw IllegalStateException("This SSH key is no longer on this device")
+            val signature = Signature.getInstance("SHA256withECDSA").apply { initSign(key) }
+            ContextCompat.getMainExecutor(context).execute { promptSshSign(call, signature, data, prompt) }
+        }
+    }
+
+    /** Every outcome of a signature goes through here, so the next request is never left waiting for this one. */
+    private fun finishSshSign(call: PluginCall, signature: ByteArray?, error: String? = null) {
+        if (!sshSignCall.compareAndSet(call, null)) return
+        if (signature != null) call.resolve(payload("signatureDerBase64" to base64(signature)))
+        else call.reject(error ?: "Couldn't sign the SSH request")
+    }
+
+    private fun sshSignTask(call: PluginCall, task: () -> Unit) {
+        try {
+            sshKeyExecutor.execute {
+                try {
+                    task()
+                } catch (error: Exception) {
+                    finishSshSign(call, null,
+                        if (invalidKey(error)) "This SSH key stopped working after a change to the screen lock or biometrics"
+                        else error.message)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            finishSshSign(call, null)
+        }
+    }
+
+    private fun promptSshSign(call: PluginCall, signature: Signature, data: ByteArray, prompt: String) {
+        try {
+            val host = activity
+            // BiometricPrompt silently ignores a request made in the background and never calls back.
+            if (host == null || host.isFinishing || host.isDestroyed || host.supportFragmentManager.isStateSaved) {
+                finishSshSign(call, null, "Open Clowdy to confirm the SSH request")
+                return
+            }
+            val authenticators = sshKeyAuthenticators()
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(context.getString(R.string.app_name))
+                .setDescription(prompt)
+                .setAllowedAuthenticators(authenticators)
+                .apply {
+                    // The screen lock option brings its own way out, and a second button is refused next to it.
+                    if (authenticators and DEVICE_CREDENTIAL == 0) {
+                        setNegativeButtonText(context.getString(android.R.string.cancel))
+                    }
+                }
+                .build()
+            BiometricPrompt(host, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val approved = result.cryptoObject?.signature
+                    if (approved == null) {
+                        finishSshSign(call, null)
+                        return
+                    }
+                    sshSignTask(call) {
+                        approved.update(data)
+                        finishSshSign(call, approved.sign())
+                    }
+                }
+
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    val cancelled = code == BiometricPrompt.ERROR_USER_CANCELED ||
+                        code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED
+                    finishSshSign(call, null, if (cancelled) "Cancelled" else message.toString())
+                }
+            }).authenticate(info, BiometricPrompt.CryptoObject(signature))
+        } catch (error: Exception) {
+            finishSshSign(call, null, error.message)
+        }
+    }
+
     override fun handleOnDestroy() {
+        // The prompt goes away with the activity and reports nothing.
+        sshSignCall.get()?.let { finishSshSign(it, null, "Cancelled") }
+        sshKeyExecutor.shutdown()
         requests.values.forEach { it.task.cancel() }
         sockets.values.toList().forEach { state ->
             synchronized(state) {
@@ -546,5 +807,20 @@ class ClowdyNativePlugin : Plugin() {
 
     companion object {
         private const val KEY_ALIAS = "app.clowdy.mobile.secrets"
+        private const val SSH_KEY_ALIAS_PREFIX = "app.clowdy.mobile.ssh."
+        private const val SSH_PROBE_ALIAS = "app.clowdy.mobile.ssh-probe"
+        private const val MAX_SSH_SIGN_BYTES = 256 * 1024
+        private val SSH_KEY_ID = Regex("[A-Za-z0-9_-]{1,64}")
+
+        /** The uncompressed X9.62 point: 0x04, then X and Y as 32 big-endian bytes each. */
+        internal fun publicKeyPoint(key: ECPublicKey): ByteArray =
+            byteArrayOf(4) + coordinate(key.w.affineX) + coordinate(key.w.affineY)
+
+        /** BigInteger drops leading zeros and may add a sign byte, and the point allows neither. */
+        private fun coordinate(value: BigInteger): ByteArray {
+            val digits = value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
+            require(digits.size <= 32) { "Unexpected public key size" }
+            return ByteArray(32 - digits.size) + digits
+        }
     }
 }

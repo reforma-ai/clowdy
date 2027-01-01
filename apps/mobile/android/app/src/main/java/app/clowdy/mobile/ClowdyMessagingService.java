@@ -35,6 +35,12 @@ public class ClowdyMessagingService extends MessagingService {
         String title = data.get("title");
         String body = data.get("body");
         String kind = data.get("kind");
+        if (!StatusNotifications.isChatActivity(kind)) {
+            // An approval request has no chat to open or mark as read. Opening the app is enough to answer it.
+            chatId = StatusNotifications.SSH_APPROVAL;
+            projectId = StatusNotifications.SSH_APPROVAL;
+            revision = null;
+        }
         if (chatId == null || chatId.isEmpty() || chatId.length() > 200 ||
             projectId == null || projectId.isEmpty() || projectId.length() > 200 ||
             title == null || body == null || kind == null || StatusNotifications.dot(kind) == 0) return;
