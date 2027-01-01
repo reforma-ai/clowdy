@@ -4,6 +4,7 @@ import { observer } from 'mobx-react-lite';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useDrawerPullToClose } from '../drawerPull';
 import { ModalProvider } from '../hooks/useModalProvider';
 import ModalController from '../Modal';
 import overlayStyles from '../styles/Overlay.module.css';
@@ -28,6 +29,7 @@ export const ModalRoot = observer(({ modal }: ModalRootProps) => {
     const options = modal.currentOptions;
 
     useLayoutEffect(() => modal.setCompactScreen(compact), [modal, compact]);
+    useDrawerPullToClose(modal);
 
     useLayoutEffect(() => {
         const viewport = window.visualViewport;
