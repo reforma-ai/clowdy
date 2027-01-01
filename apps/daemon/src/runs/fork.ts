@@ -196,7 +196,10 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
             throw unavailable('A browser comment image is unavailable');
         const questionAttachments = stored.flatMap(({ item }) => {
             if (item.body.kind !== 'question') return [];
-            const fromAnswers = Object.values(item.body.answers ?? {}).flatMap(entry => entry.attachments ?? []);
+            const fromAnswers = Object.values(item.body.answers ?? {}).flatMap(entry => [
+                ...(entry.attachments ?? []),
+                ...(entry.note?.attachments ?? []),
+            ]);
             const seen = new Set<string>();
             return [...(item.body.attachments ?? []), ...fromAnswers, ...(item.body.note?.attachments ?? [])].filter(
                 file => {
@@ -256,6 +259,12 @@ function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>
                           ...entry,
                           ...(entry.attachments?.length && {
                               attachments: entry.attachments.map(file => copies.get(file.id) ?? file),
+                          }),
+                          ...(entry.note?.attachments?.length && {
+                              note: {
+                                  ...entry.note,
+                                  attachments: entry.note.attachments.map(file => copies.get(file.id) ?? file),
+                              },
                           }),
                       },
                   ])

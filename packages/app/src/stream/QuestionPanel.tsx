@@ -11,7 +11,14 @@ import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
-import { CircleCheck, Plus, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
+import {
+    CircleCheck,
+    Close,
+    Message,
+    Plus,
+    ChevronDown as StepChevronDown,
+    ChevronUp as StepChevronUp,
+} from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -63,7 +70,13 @@ import {
 import { StreamLinksContext } from './StreamLinks';
 import { useAttachmentPreviews } from './useAttachmentPreviews';
 
-import type { Attachment, QuestionNoteInput } from '@clowdy/protocol';
+import type {
+    Attachment,
+    QuestionEntryAnswer,
+    QuestionEntryAnswerInput,
+    QuestionNote,
+    QuestionNoteInput,
+} from '@clowdy/protocol';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import type { Selection } from 'react-aria-components';
 import type { OwnAnswer } from './ownAnswer';
@@ -78,9 +91,9 @@ export interface QuestionPanelProps {
         attachmentIds?: string[],
         note?: QuestionNoteInput
     ) => boolean | void | Promise<boolean | void>;
-    /** Called with per-question answers keyed by sub-question id (multi-question). */
+    /** Called with per-question answers keyed by sub-question id (multi-question, or single-question with a per-question note). */
     onAnswerQuestions?: (
-        answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+        answers: Record<string, QuestionEntryAnswerInput>,
         note?: QuestionNoteInput
     ) => boolean | void | Promise<boolean | void>;
     /** The field of the person's own words, when the box under the chat provides a message box for it. Without it the panel has a plain text field. */
@@ -206,25 +219,49 @@ function QuestionOptionsCard({
     selectedIds,
     onSelectionChange,
     own,
+    questionNote,
+    noteOpen = false,
+    noteAutoFocus = false,
+    onOpenNote,
+    onCloseNote,
     onInteract,
     answered = false,
     answeredText = '',
     answeredAttachments = [],
+    answeredNote,
 }: {
     question: NormalizedQuestion;
     title: string;
     selectedIds: readonly string[];
     onSelectionChange: (ids: string[]) => void;
     own?: OwnAnswer;
+    questionNote?: OwnAnswer;
+    noteOpen?: boolean;
+    noteAutoFocus?: boolean;
+    onOpenNote?: () => void;
+    onCloseNote?: () => void;
     onInteract?: () => void;
     answered?: boolean;
     answeredText?: string;
     answeredAttachments?: readonly Attachment[];
+    answeredNote?: QuestionNote;
 }) {
     const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
     const multiSelect = question.multiSelect;
     const customSelected = selectedIds.includes(CUSTOM_ID);
     const selectedKeys = useMemo(() => new Set(selectedIds.filter(id => id !== CUSTOM_ID)), [selectedIds]);
+    const hasPresetSelection = selectedKeys.size > 0;
+    const pickedOptionIndex = !multiSelect ? question.options.findIndex(option => selectedKeys.has(option.id)) : -1;
+    const noteHeading =
+        pickedOptionIndex >= 0
+            ? m.desktop_question_note_on_option({ number: pickedOptionIndex + 1 })
+            : m.desktop_question_note_label();
+    const showActiveNoteTray = !answered && questionNote !== undefined && (hasPresetSelection || !questionNote.empty);
+    const isNoteTrayExpanded = showActiveNoteTray && (noteOpen || !questionNote.empty);
+    const showAnsweredNoteTray =
+        answered &&
+        answeredNote !== undefined &&
+        (answeredNote.text.trim() !== '' || (answeredNote.attachments?.length ?? 0) > 0);
     const placeholder = askFieldPlaceholder(question);
     const [showUnpicked, setShowUnpicked] = useState(false);
 
@@ -321,7 +358,7 @@ function QuestionOptionsCard({
     };
 
     const card = (
-        <Show when={visibleOptions.length > 0 || showOwn}>
+        <Show when={visibleOptions.length > 0 || showOwn || showAnsweredNoteTray}>
             <div
                 className={styles.card}
                 role="group"
@@ -329,138 +366,235 @@ function QuestionOptionsCard({
                 tabIndex={answered ? undefined : -1}
                 onKeyDownCapture={handleKeyDown}
             >
-                <Show when={visibleOptions.length > 0}>
-                    <GridList
-                        className={cn(styles.optionList, asCards && styles.optionCards)}
-                        style={asCards ? cardColumns(question.options.length) : undefined}
-                        aria-label={title}
-                        size="md"
-                        layout={asCards ? 'grid' : 'stack'}
-                        interactive={!answered}
-                        selectionMode={multiSelect ? 'multiple' : 'single'}
-                        disallowEmptySelection={!multiSelect && !customSelected}
-                        selectedKeys={selectedKeys}
-                        escapeKeyBehavior="none"
-                        keyboardNavigationBehavior="tab"
-                        onSelectionChange={handleGridSelectionChange}
-                    >
-                        <For each={visibleOptions}>
-                            {({ option, number }) => (
-                                <GridListItem
-                                    key={option.id}
-                                    id={option.id}
-                                    className={styles.optionItem}
-                                    align="start"
-                                    scrollActive={false}
-                                    textValue={option.label}
-                                    data-answered={answered ? '' : undefined}
-                                    data-option-id={option.id}
-                                >
-                                    {asCards && option.preview && (
-                                        <Box slot="startAffix" className={styles.optionPreview}>
-                                            <OptionPreview
-                                                option={option as PreviewedOption}
-                                                onOpen={() => {
-                                                    onInteract?.();
-                                                    setOpenPreviewId(option.id);
-                                                }}
-                                            />
-                                        </Box>
-                                    )}
-                                    <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
-                                        <AskOptionMarker number={number} multiSelect={multiSelect} />
-                                    </Text>
-                                    <Box
-                                        slot="label"
-                                        className={styles.optionLabel}
-                                        onPointerDown={keepFromRow}
-                                        onClick={
-                                            answered
-                                                ? undefined
-                                                : event =>
-                                                      pickUnlessSelecting(option.id, event.currentTarget.ownerDocument)
-                                        }
+                <div className={styles.cardChoices}>
+                    <Show when={visibleOptions.length > 0}>
+                        <GridList
+                            className={cn(styles.optionList, asCards && styles.optionCards)}
+                            style={asCards ? cardColumns(question.options.length) : undefined}
+                            aria-label={title}
+                            size="md"
+                            layout={asCards ? 'grid' : 'stack'}
+                            interactive={!answered}
+                            selectionMode={multiSelect ? 'multiple' : 'single'}
+                            disallowEmptySelection={!multiSelect && !customSelected}
+                            selectedKeys={selectedKeys}
+                            escapeKeyBehavior="none"
+                            keyboardNavigationBehavior="tab"
+                            onSelectionChange={handleGridSelectionChange}
+                        >
+                            <For each={visibleOptions}>
+                                {({ option, number }) => (
+                                    <GridListItem
+                                        key={option.id}
+                                        id={option.id}
+                                        className={styles.optionItem}
+                                        align="start"
+                                        scrollActive={false}
+                                        textValue={option.label}
+                                        data-answered={answered ? '' : undefined}
+                                        data-option-id={option.id}
                                     >
-                                        <span>
-                                            {option.recommended ? (
-                                                <WithRecommendedMark label={option.label} />
-                                            ) : (
-                                                option.label
-                                            )}
-                                        </span>
-                                        <Show when={option.description}>
-                                            {description => (
-                                                <Text
-                                                    variant="sm"
-                                                    color="secondary"
-                                                    className={styles.optionDescription}
-                                                >
-                                                    {description}
-                                                </Text>
-                                            )}
-                                        </Show>
-                                    </Box>
-                                </GridListItem>
-                            )}
-                        </For>
-                    </GridList>
-                </Show>
-
-                <Show when={showOwn}>
-                    <div
-                        className={styles.own}
-                        data-own-answer=""
-                        data-field=""
-                        data-answered={answered ? '' : undefined}
-                        data-selected={customSelected ? 'true' : undefined}
-                        onClick={pressOwn}
-                    >
-                        <Text variant="sm" className={styles.optionIcon} data-own-toggle="" aria-hidden>
-                            <Edit />
-                        </Text>
-                        <div className={styles.ownBody}>
-                            {answered ? (
-                                <div className={styles.ownLabel}>
-                                    {customSelected ? (
-                                        <>
-                                            {answeredText.trim() !== '' && (
-                                                <Markdown
-                                                    text={personMarkdown(answeredText, {
-                                                        taskOfKey,
-                                                        skillOfName,
-                                                        chatOfId,
-                                                    })}
-                                                    fromPerson
+                                        {asCards && option.preview && (
+                                            <Box slot="startAffix" className={styles.optionPreview}>
+                                                <OptionPreview
+                                                    option={option as PreviewedOption}
+                                                    onOpen={() => {
+                                                        onInteract?.();
+                                                        setOpenPreviewId(option.id);
+                                                    }}
                                                 />
-                                            )}
-                                            <AnsweredFiles attachments={answeredAttachments} />
-                                            {answeredText.trim() === '' && answeredAttachments.length === 0 && (
-                                                <span className={styles.fieldLabel}>
-                                                    {m.desktop_conversation_other()}
-                                                </span>
-                                            )}
-                                        </>
-                                    ) : (
-                                        <span className={styles.fieldLabel}>{m.desktop_conversation_other()}</span>
-                                    )}
+                                            </Box>
+                                        )}
+                                        <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
+                                            <AskOptionMarker number={number} multiSelect={multiSelect} />
+                                        </Text>
+                                        <Box
+                                            slot="label"
+                                            className={styles.optionLabel}
+                                            onPointerDown={keepFromRow}
+                                            onClick={
+                                                answered
+                                                    ? undefined
+                                                    : event =>
+                                                          pickUnlessSelecting(
+                                                              option.id,
+                                                              event.currentTarget.ownerDocument
+                                                          )
+                                            }
+                                        >
+                                            <span>
+                                                {option.recommended ? (
+                                                    <WithRecommendedMark label={option.label} />
+                                                ) : (
+                                                    option.label
+                                                )}
+                                            </span>
+                                            <Show when={option.description}>
+                                                {description => (
+                                                    <Text
+                                                        variant="sm"
+                                                        color="secondary"
+                                                        className={styles.optionDescription}
+                                                    >
+                                                        {description}
+                                                    </Text>
+                                                )}
+                                            </Show>
+                                        </Box>
+                                    </GridListItem>
+                                )}
+                            </For>
+                        </GridList>
+                    </Show>
+
+                    <Show when={showOwn}>
+                        <div
+                            className={styles.own}
+                            data-own-answer=""
+                            data-field=""
+                            data-answered={answered ? '' : undefined}
+                            data-selected={customSelected ? 'true' : undefined}
+                            onClick={pressOwn}
+                        >
+                            <Text variant="sm" className={styles.optionIcon} data-own-toggle="" aria-hidden>
+                                <Edit />
+                            </Text>
+                            <div className={styles.ownBody}>
+                                {answered ? (
+                                    <div className={styles.ownLabel}>
+                                        {customSelected ? (
+                                            <>
+                                                {answeredText.trim() !== '' && (
+                                                    <Markdown
+                                                        text={personMarkdown(answeredText, {
+                                                            taskOfKey,
+                                                            skillOfName,
+                                                            chatOfId,
+                                                        })}
+                                                        fromPerson
+                                                    />
+                                                )}
+                                                <AnsweredFiles attachments={answeredAttachments} />
+                                                {answeredText.trim() === '' && answeredAttachments.length === 0 && (
+                                                    <span className={styles.fieldLabel}>
+                                                        {m.desktop_conversation_other()}
+                                                    </span>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <span className={styles.fieldLabel}>{m.desktop_conversation_other()}</span>
+                                        )}
+                                    </div>
+                                ) : (
+                                    own?.render({
+                                        selected: customSelected,
+                                        placeholder,
+                                        onFocus: () => {
+                                            onInteract?.();
+                                            selectCustom();
+                                        },
+                                        onSubmit: () => {
+                                            const form = document.activeElement?.closest('form');
+                                            form?.requestSubmit();
+                                        },
+                                    })
+                                )}
+                            </div>
+                        </div>
+                    </Show>
+                </div>
+
+                {showActiveNoteTray && (
+                    <div
+                        className={styles.noteTray}
+                        data-question-note-tray=""
+                        data-expanded={isNoteTrayExpanded ? '' : undefined}
+                    >
+                        {isNoteTrayExpanded ? (
+                            <div
+                                className={styles.noteTrayBody}
+                                onClick={event => {
+                                    const target = event.target as Element;
+                                    if (
+                                        target.closest('textarea, [contenteditable], button, a, input, [role="button"]')
+                                    )
+                                        return;
+                                    questionNote.focus();
+                                }}
+                            >
+                                <div className={styles.noteTrayHeader}>
+                                    <Text variant="xs" color="secondary" className={styles.noteTrayTitle}>
+                                        <Message aria-hidden />
+                                        {noteHeading}
+                                    </Text>
+                                    <Button
+                                        type="button"
+                                        variant="filling"
+                                        color="secondary"
+                                        size="xs"
+                                        iconOnly
+                                        className={styles.noteTrayClose}
+                                        aria-label={m.desktop_question_remove_note()}
+                                        tooltip={m.desktop_question_remove_note()}
+                                        onPress={() => {
+                                            onInteract?.();
+                                            onCloseNote?.();
+                                        }}
+                                    >
+                                        <Close />
+                                    </Button>
                                 </div>
-                            ) : (
-                                own?.render({
-                                    selected: customSelected,
-                                    placeholder,
-                                    onFocus: () => {
-                                        onInteract?.();
-                                        selectCustom();
-                                    },
+                                {questionNote.render({
+                                    selected: true,
+                                    variant: 'subnote',
+                                    label: noteHeading,
+                                    placeholder: m.desktop_question_note_placeholder(),
+                                    autoFocus: noteAutoFocus,
+                                    onFocus: () => onInteract?.(),
                                     onSubmit: () => {
                                         const form = document.activeElement?.closest('form');
                                         form?.requestSubmit();
                                     },
-                                })
+                                })}
+                            </div>
+                        ) : (
+                            <Button
+                                type="button"
+                                variant="transparent"
+                                color="secondary"
+                                size="sm"
+                                className={styles.noteTrayTrigger}
+                                onPress={() => {
+                                    onInteract?.();
+                                    onOpenNote?.();
+                                }}
+                            >
+                                <Message aria-hidden />
+                                {m.desktop_question_add_note_to_choice()}
+                            </Button>
+                        )}
+                    </div>
+                )}
+
+                {showAnsweredNoteTray && answeredNote && (
+                    <div className={styles.noteTray} data-answered="" data-slot="question-subnote">
+                        <div className={styles.noteTrayBody}>
+                            <Text variant="xs" color="secondary" className={styles.noteTrayTitle}>
+                                <Message aria-hidden />
+                                {noteHeading}
+                            </Text>
+                            {answeredNote.text.trim() !== '' && (
+                                <div className={styles.noteTrayAnsweredText} data-slot="question-subnote-text">
+                                    <Markdown
+                                        text={personMarkdown(answeredNote.text, { taskOfKey, skillOfName, chatOfId })}
+                                        fromPerson
+                                    />
+                                </div>
                             )}
+                            <AnsweredFiles attachments={answeredNote.attachments ?? []} />
                         </div>
                     </div>
-                </Show>
+                )}
             </div>
         </Show>
     );
@@ -536,6 +670,9 @@ export function QuestionPanel({
     const [customByQuestion, setCustomByQuestion] = useState<Record<string, string>>(
         () => draft?.customByQuestion ?? {}
     );
+    const [noteByQuestion, setNoteByQuestion] = useState<Record<string, string>>(() => draft?.noteByQuestion ?? {});
+    const [openNoteByQuestion, setOpenNoteByQuestion] = useState<Record<string, boolean>>({});
+    const [focusSubNoteId, setFocusSubNoteId] = useState<string>();
     const [sendRefused, setSendRefused] = useState(false);
     const isPending = useSyncExternalStore(subscribeQuestionPending, () => isQuestionPending(question.questionId));
     const [noteOpen, setNoteOpen] = useState(false);
@@ -554,13 +691,16 @@ export function QuestionPanel({
     const highlightTimer = useRef<number | null>(null);
     const pendingFocusCleanup = useRef<(() => void) | null>(null);
     const fieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+    const subNoteFieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
     const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
     const baseline = useMemo(() => preferredSelection(questions, {}), [questions]);
-    const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer);
-    const note = canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
+    const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer || onAnswerQuestions);
+    const acceptsSubNotes = canSubmit && Boolean(question.acceptsQuestionNotes);
+    // Global round note stays on multi-question cards only; single-question cards use the per-question footer tray.
+    const note = questions.length > 1 && canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
     const showNote = note !== undefined && (noteOpen || !note.empty);
-    const focusNote = showNote && (noteOpen || contextOwn?.focusNote === true);
+    const focusNote = showNote && noteOpen;
     const activeAutoAnswerAt = !timeoutCancelled && !contextOwn?.timeoutCancelled ? question.autoAnswerAt : undefined;
 
     useEffect(() => {
@@ -726,6 +866,52 @@ export function QuestionPanel({
         return plainFor(q);
     };
 
+    const plainSubNoteFor = (q: NormalizedQuestion): OwnAnswer => {
+        const value = noteByQuestion[q.id] ?? '';
+        return {
+            render: controls => (
+                <Textarea
+                    variant="inline"
+                    size="md"
+                    autoResize
+                    rows={2}
+                    className={styles.plain}
+                    textareaClassName={styles.field}
+                    aria-label={controls.label ?? m.desktop_question_note_label()}
+                    placeholder={controls.placeholder ?? m.desktop_question_note_placeholder()}
+                    autoFocus={controls.autoFocus}
+                    ref={element => {
+                        subNoteFieldRefs.current[q.id] = element;
+                    }}
+                    value={value}
+                    onChange={text => {
+                        cancelTimeout();
+                        setNoteByQuestion(prev => ({ ...prev, [q.id]: text }));
+                        controls.onFocus();
+                    }}
+                    onFocus={controls.onFocus}
+                    onKeyDown={event => {
+                        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                        event.preventDefault();
+                        if (!event.repeat) controls.onSubmit();
+                    }}
+                />
+            ),
+            empty: value.trim() === '',
+            focus: () => subNoteFieldRefs.current[q.id]?.focus({ preventScroll: true }),
+            take: () => (value.trim() === '' ? undefined : { answer: value.trim() }),
+            clear: () => setNoteByQuestion(prev => ({ ...prev, [q.id]: '' })),
+        };
+    };
+
+    const subNoteFor = (q: NormalizedQuestion): OwnAnswer | undefined => {
+        if (!acceptsSubNotes) return undefined;
+        if (contextOwn?.noteForQuestion) return contextOwn.noteForQuestion(q.id);
+        return plainSubNoteFor(q);
+    };
+
+    const hasPresetPick = (q: NormalizedQuestion) => (selection[q.id] ?? []).some(id => id !== CUSTOM_ID);
+
     const hasDraftInteraction = Boolean(
         contextOwn?.uploading ||
             note?.uploading ||
@@ -733,7 +919,10 @@ export function QuestionPanel({
             (contextOwn && !contextOwn.own.empty) ||
             questions.some(q => {
                 const slot = ownFor(q);
-                return !slot.empty || Boolean(slot.uploading);
+                const subNote = subNoteFor(q);
+                return (
+                    !slot.empty || Boolean(slot.uploading) || Boolean(subNote && (!subNote.empty || subNote.uploading))
+                );
             })
     );
 
@@ -752,6 +941,7 @@ export function QuestionPanel({
         const atBaseline = questions.every(
             q =>
                 (customByQuestion[q.id] ?? '') === '' &&
+                (noteByQuestion[q.id] ?? '') === '' &&
                 JSON.stringify(selection[q.id]) === JSON.stringify(baseline[q.id])
         );
 
@@ -765,9 +955,10 @@ export function QuestionPanel({
             saveQuestionDraft(question.questionId, {
                 selectedByQuestion: cleanSelected,
                 customByQuestion,
+                noteByQuestion,
             });
         }
-    }, [question.questionId, questions, selection, baseline, selectedByQuestion, customByQuestion]);
+    }, [question.questionId, questions, selection, baseline, selectedByQuestion, customByQuestion, noteByQuestion]);
 
     const readAnswers = (): Record<string, ResolvedQuestionAnswer | undefined> =>
         Object.fromEntries(
@@ -781,15 +972,27 @@ export function QuestionPanel({
     const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
     const answeredCount = questions.length - unanswered.length;
     const selectedOwnAnswers = questions.filter(q => selection[q.id]?.includes(CUSTOM_ID)).map(ownFor);
+    const activeSubNotes = questions.flatMap(q => {
+        const subNote = subNoteFor(q);
+        if (!subNote || (!hasPresetPick(q) && subNote.empty)) return [];
+        return [subNote];
+    });
     const anyUploading =
-        Boolean(contextOwn?.uploading || note?.uploading) || selectedOwnAnswers.some(own => own.uploading);
+        Boolean(contextOwn?.uploading || note?.uploading) ||
+        selectedOwnAnswers.some(own => own.uploading) ||
+        activeSubNotes.some(subNote => subNote.uploading);
     const failedMessage =
         (note?.uploading ? undefined : note?.blocked) ??
+        activeSubNotes.find(subNote => subNote.blocked && !subNote.uploading)?.blocked ??
         selectedOwnAnswers.find(own => own.blocked && !own.uploading)?.blocked;
 
     const whilePending = async (action: (fields: OwnAnswer[]) => Promise<void>) => {
         if (isQuestionPending(question.questionId)) return;
         const fields = questions.map(ownFor);
+        for (const q of questions) {
+            const subNote = subNoteFor(q);
+            if (subNote) fields.push(subNote);
+        }
         if (note) fields.push(note);
         setQuestionPending(question.questionId, true);
         for (const field of fields) field.invalidatePaste?.();
@@ -868,18 +1071,40 @@ export function QuestionPanel({
                 text: taken.answer,
                 ...(taken.attachmentIds?.length && { attachmentIds: taken.attachmentIds }),
             };
+            const subNoteOf = (q: NormalizedQuestion): QuestionNoteInput | undefined => {
+                const subNote = subNoteFor(q);
+                if (!subNote || (!hasPresetPick(q) && subNote.empty)) return undefined;
+                const takenSub = subNote.take();
+                if (!takenSub) return undefined;
+                return {
+                    text: takenSub.answer,
+                    ...(takenSub.attachmentIds?.length && { attachmentIds: takenSub.attachmentIds }),
+                };
+            };
             let accepted: boolean | void;
-            if (questions.length === 1 && onAnswer) {
-                const only = answers[questions[0]!.id]!;
-                accepted = await (comment
-                    ? onAnswer(only.answer, only.attachmentIds, comment)
-                    : only.attachmentIds
-                      ? onAnswer(only.answer, only.attachmentIds)
-                      : onAnswer(only.answer));
+            if (questions.length === 1) {
+                const onlyQuestion = questions[0]!;
+                const only = answers[onlyQuestion.id]!;
+                const onlySubNote = subNoteOf(onlyQuestion);
+                if (onlySubNote && question.questions?.length === 1 && onAnswerQuestions) {
+                    accepted = await onAnswerQuestions({ [onlyQuestion.id]: { ...only, note: onlySubNote } });
+                } else if (onAnswer) {
+                    const fallbackNote = comment ?? onlySubNote;
+                    accepted = await (fallbackNote
+                        ? onAnswer(only.answer, only.attachmentIds, fallbackNote)
+                        : only.attachmentIds
+                          ? onAnswer(only.answer, only.attachmentIds)
+                          : onAnswer(only.answer));
+                } else if (onAnswerQuestions) {
+                    accepted = await onAnswerQuestions({
+                        [onlyQuestion.id]: { ...only, ...(onlySubNote && { note: onlySubNote }) },
+                    });
+                } else return;
             } else if (onAnswerQuestions) {
-                const payload: Record<string, { answer: string; attachmentIds?: string[] }> = {};
+                const payload: Record<string, QuestionEntryAnswerInput> = {};
                 for (const q of questions) {
-                    payload[q.id] = answers[q.id]!;
+                    const subNote = subNoteOf(q);
+                    payload[q.id] = { ...answers[q.id]!, ...(subNote && { note: subNote }) };
                 }
                 accepted = await (comment ? onAnswerQuestions(payload, comment) : onAnswerQuestions(payload));
             } else return;
@@ -925,6 +1150,15 @@ export function QuestionPanel({
                                 onSubmit: () => void submit(),
                             }),
                     };
+                    const rawSubNote = subNoteFor(q);
+                    const wrappedSubNote: OwnAnswer | undefined = rawSubNote && {
+                        ...rawSubNote,
+                        render: controls =>
+                            rawSubNote.render({
+                                ...controls,
+                                onSubmit: () => void submit(),
+                            }),
+                    };
 
                     return (
                         <div
@@ -958,6 +1192,18 @@ export function QuestionPanel({
                                     setSelectedByQuestion(prev => ({ ...prev, [q.id]: ids }));
                                 }}
                                 own={wrappedOwn}
+                                questionNote={wrappedSubNote}
+                                noteOpen={Boolean(openNoteByQuestion[q.id])}
+                                noteAutoFocus={focusSubNoteId === q.id}
+                                onOpenNote={() => {
+                                    setOpenNoteByQuestion(prev => ({ ...prev, [q.id]: true }));
+                                    setFocusSubNoteId(q.id);
+                                }}
+                                onCloseNote={() => {
+                                    rawSubNote?.clear();
+                                    setOpenNoteByQuestion(prev => ({ ...prev, [q.id]: false }));
+                                    setFocusSubNoteId(current => (current === q.id ? undefined : current));
+                                }}
                                 onInteract={cancelTimeout}
                             />
                             <Show when={isOpen}>
@@ -1067,7 +1313,11 @@ export function QuestionPanel({
                         isDisabled={!onCancel || isPending || cancelBlocked}
                         tooltip={cancelBlocked ? m.desktop_conversation_wait_until_the_files_are_uploaded() : undefined}
                         onPress={() => {
-                            if (onCancel) void whilePending(onCancel);
+                            if (onCancel)
+                                void whilePending(async () => {
+                                    await onCancel();
+                                    dropQuestionDraft(question.questionId);
+                                });
                         }}
                     >
                         {m.common_cancel()}
@@ -1106,7 +1356,7 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
             <For each={questions}>
                 {(q, index) => {
                     const copy = askQuestionCopy(q.prompt, false);
-                    const entry = question.answers?.[q.id] ?? {
+                    const entry: QuestionEntryAnswer = question.answers?.[q.id] ?? {
                         answer: question.answer ?? '',
                         attachments: question.attachments,
                     };
@@ -1130,6 +1380,7 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                                 answered
                                 answeredText={customText}
                                 answeredAttachments={attachments}
+                                answeredNote={entry.note}
                             />
                         </div>
                     );

@@ -1846,6 +1846,8 @@ export type StreamItemBody =
           answers?: Record<string, QuestionEntryAnswer>;
           /** The daemon accepts a round-level note in `run.answerWithNote` for this card. */
           acceptsNote?: true;
+          /** The daemon accepts per-question notes in `answers[id].note` for this card. */
+          acceptsQuestionNotes?: true;
           /** An optional comment for the whole question card, with its own files. */
           note?: QuestionNote;
           /** The files the answer carries, shown as the files of a message are. */
@@ -1947,6 +1949,8 @@ export interface QuestionEntry {
 export interface QuestionEntryAnswer {
     answer: string;
     attachments?: Attachment[];
+    /** An optional comment for this specific question, with its own files. */
+    note?: QuestionNote;
 }
 
 export interface QuestionNote {

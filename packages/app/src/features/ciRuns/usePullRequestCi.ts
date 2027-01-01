@@ -28,13 +28,14 @@ export function usePullRequestCi(
 
     const refresh = useCallback(async () => {
         const request = ++latest.current;
+        const revisionAtRead = store.revisionOf(url);
 
         try {
             const read = await readPullRequestCi(transport, projectId, url);
 
             if (request !== latest.current) return;
 
-            store.remember(url, read);
+            store.remember(url, read, revisionAtRead);
             setFailed(false);
         } catch {
             if (request === latest.current) setFailed(true);

@@ -10,7 +10,7 @@ import { answerBoxOf } from './answerBoxes';
 import { draftOf, dropDraft, messageOf } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { composerDraftSync } from './draftSync';
-import { questionAnswerKey, questionNoteKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
+import { questionAnswerKey, questionNoteKey, questionSubNoteKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
 
 import type { Attachment, Chat, Run, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
@@ -565,5 +565,96 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
             expect(messageOf(draftOf(subKey))).toBe('');
             expect(filesOf(subKey)).toHaveLength(0);
         }
+    });
+
+    it('keeps per-question rich notes and attachments isolated and clears them on submit', async () => {
+        const multi: Question = {
+            kind: 'question',
+            questionId: 'q-subnotes',
+            title: 'First?',
+            options: [],
+            acceptsNote: true,
+            acceptsQuestionNotes: true,
+            questions: [
+                { id: 'q1', prompt: 'First?', options: [{ id: 'a', label: 'Alpha' }] },
+                { id: 'q2', prompt: 'Second?', options: [{ id: 'b', label: 'Beta' }] },
+            ],
+        };
+        const onAnswerQuestions = vi.fn(async () => true);
+
+        function SubNotesAnswering() {
+            const ownQuestions = useOwnQuestions(chat, run, multi);
+
+            return (
+                <OwnAnswerContext
+                    value={{
+                        questionId: multi.questionId,
+                        own: ownQuestions.own,
+                        forQuestion: ownQuestions.forQuestion,
+                        noteForQuestion: ownQuestions.noteForQuestion,
+                        note: ownQuestions.note,
+                        uploading: ownQuestions.uploading,
+                    }}
+                >
+                    <QuestionCard question={multi} at={0} onAnswerQuestions={onAnswerQuestions} />
+                </OwnAnswerContext>
+            );
+        }
+
+        const transport = {
+            uploadAttachment: uploads,
+            deleteAttachment: vi.fn(async () => undefined),
+            getDocsTree: vi.fn(async () => []),
+            getProjectFiles: vi.fn(async () => []),
+            getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
+        };
+        const store = {
+            command: vi.fn(),
+            transport,
+            skillsRevision: 0,
+            selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+        };
+
+        await act(async () => {
+            root.render(
+                <RootStoreProvider value={store as unknown as RootStore}>
+                    <SubNotesAnswering />
+                </RootStoreProvider>
+            );
+        });
+
+        const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        await act(async () => rows[0]!.click());
+        await act(async () => rows[1]!.click());
+
+        const triggers = [...container.querySelectorAll<HTMLButtonElement>('[data-question-note-tray] button')];
+        expect(triggers).toHaveLength(2);
+        await act(async () => triggers[0]!.click());
+
+        const noteEditor = container.querySelector<HTMLElement>('[data-question-note-tray] [contenteditable="true"]') as
+            | (HTMLElement & { editor: Editor })
+            | null;
+        expect(noteEditor).not.toBeNull();
+        await act(() => {
+            noteEditor!.editor.commands.insertContent('Caveat for Q1');
+        });
+        const fileInput = container.querySelector<HTMLInputElement>('[data-question-note-tray] input[type="file"]')!;
+        Object.defineProperty(fileInput, 'files', { value: [text('q1-note.txt')], configurable: true });
+        await act(async () => {
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswerQuestions).toHaveBeenCalledExactlyOnceWith({
+            q1: {
+                answer: 'Alpha',
+                note: { text: 'Caveat for Q1', attachmentIds: ['a-q1-note.txt'] },
+            },
+            q2: { answer: 'Beta' },
+        });
+        const q1NoteKey = questionSubNoteKey(chat.id, multi.questionId, 'q1');
+        expect(messageOf(draftOf(q1NoteKey))).toBe('');
+        expect(filesOf(q1NoteKey)).toHaveLength(0);
     });
 });

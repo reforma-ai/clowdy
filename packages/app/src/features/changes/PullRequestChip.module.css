@@ -154,11 +154,6 @@
     padding-top: var(--spacing-xxs);
 }
 
-.cause {
-    display: block;
-    padding: var(--spacing-xs) var(--spacing-10) var(--spacing-xxs);
-}
-
 .note {
     display: flex;
     align-items: center;

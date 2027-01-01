@@ -6338,6 +6338,7 @@ export class FixtureTransport implements Transport {
                     if (body.attachments) body.attachments = body.attachments.map(copyFile);
                     for (const answer of Object.values(body.answers ?? {})) {
                         if (answer.attachments) answer.attachments = answer.attachments.map(copyFile);
+                        if (answer.note?.attachments) answer.note.attachments = answer.note.attachments.map(copyFile);
                     }
                     if (body.note?.attachments) body.note.attachments = body.note.attachments.map(copyFile);
                 } else if (body.kind === 'tool' && body.state === 'running') {
@@ -6413,7 +6414,11 @@ export class FixtureTransport implements Transport {
             dropped.flatMap(({ body }) => {
                 if (body.kind === 'user') return (body.attachments ?? []).map(file => file.id);
                 if (body.kind === 'question')
-                    return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+                    return [
+                        ...(body.attachments ?? []),
+                        ...Object.values(body.answers ?? {}).flatMap(answer => answer.note?.attachments ?? []),
+                        ...(body.note?.attachments ?? []),
+                    ].map(file => file.id);
                 return [];
             })
         );
@@ -7045,7 +7050,7 @@ export class FixtureTransport implements Transport {
         input: {
             answer?: string;
             attachmentIds: string[];
-            answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+            answers?: Record<string, { answer: string; attachmentIds?: string[]; note?: QuestionNoteInput }>;
             note?: QuestionNoteInput;
         }
     ): Outcome {
@@ -7061,7 +7066,10 @@ export class FixtureTransport implements Transport {
         const claimedFiles = new Set<StoredFile>();
         const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
             const files: StoredFile[] = [];
-            for (const id of new Set(ids)) {
+            const seenInCall = new Set<string>();
+            for (const id of ids) {
+                if (seenInCall.has(id)) return fail('invalid', 'A file is listed more than once');
+                seenInCall.add(id);
                 const stored = this.#files.get(id);
                 if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
                 if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
@@ -7075,7 +7083,12 @@ export class FixtureTransport implements Transport {
 
         let answer = '';
         let attachments: Attachment[] = [];
-        let storedAnswers: Record<string, { answer: string; attachments?: Attachment[] }> | undefined;
+        let storedAnswers:
+            | Record<
+                  string,
+                  { answer: string; attachments?: Attachment[]; note?: { text: string; attachments?: Attachment[] } }
+              >
+            | undefined;
 
         if (input.answers) {
             const questions = item.body.questions;
@@ -7098,7 +7111,21 @@ export class FixtureTransport implements Transport {
                 const claimed = claimFiles(ids);
                 if (!Array.isArray(claimed)) return claimed;
                 allFiles.push(...claimed);
-                storedAnswers[q.id] = { answer: words, ...(claimed.length > 0 && { attachments: claimed }) };
+
+                const entryNoteText = entry.note?.text.trim() ?? '';
+                const entryNoteIds = entry.note?.attachmentIds ?? [];
+                const entryNoteFiles = claimFiles(entryNoteIds);
+                if (!Array.isArray(entryNoteFiles)) return entryNoteFiles;
+                const entryNote =
+                    entryNoteText || entryNoteFiles.length > 0
+                        ? { text: entryNoteText, ...(entryNoteFiles.length > 0 && { attachments: entryNoteFiles }) }
+                        : undefined;
+
+                storedAnswers[q.id] = {
+                    answer: words,
+                    ...(claimed.length > 0 && { attachments: claimed }),
+                    ...(entryNote && { note: entryNote }),
+                };
             }
 
             attachments = allFiles;

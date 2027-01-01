@@ -38,7 +38,6 @@ import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { daemonAutopilotProfiles } from '../../stores/daemonScope';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
-import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { ProviderSignInDialog } from '../settings/providers/ProviderSignInDialog';
@@ -91,7 +90,6 @@ import {
     draftOf,
     isDoc,
     messageOf,
-    moveDraftToNote,
     newChatDraftKey,
     quotedMessage,
     replyPrefix,
@@ -364,8 +362,6 @@ export interface ComposerProps {
     onSendMessage?: () => void;
     /** The box is out of the way while a question of the orchestrator waits and is answered in the stream. */
     hidden?: boolean;
-    /** The open round that can take the words already written in this box. */
-    questionNote?: { questionId: string; draftKey: string; focus: (questionId: string) => void };
     /** Context is already visible in the persistent summary column. */
     hideContextRing?: boolean;
     /** Hide the model picker and the line below the composer for a side chat. */
@@ -393,7 +389,6 @@ export function Composer({
     controls,
     onSendMessage,
     hidden,
-    questionNote,
     hideContextRing = false,
     simplified = false,
     ref,
@@ -656,18 +651,6 @@ export function Composer({
               ? m.desktop_conversation_wait_to_switch_providers()
               : currentProviderUnavailable;
     const annotations = useAnnotations(key);
-    const noteDraftKey = questionNote?.draftKey;
-    const noteQuestionId = questionNote?.questionId;
-    const focusNote = questionNote?.focus;
-    useLayoutEffect(() => {
-        if (!noteDraftKey || checking || inFlight || isQuestionPending(noteQuestionId)) return;
-        const state = existingState(key);
-        if (state.pending || state.pendingQueueEdit || replyQuoteOf(key) || annotationsOf(key).length) return;
-        const wasTyping = fieldBox.current?.contains(document.activeElement);
-        if (!moveDraftToNote(key, noteDraftKey)) return;
-        setShown({ key, doc: draftOf(key) });
-        if (wasTyping && noteQuestionId) focusNote?.(noteQuestionId);
-    }, [key, noteDraftKey, noteQuestionId, focusNote, checking, inFlight, setShown]);
 
     const annotationProjectId = chat?.projectId ?? binding?.nativeProjectId ?? start?.projectId ?? project.id;
     const draftScopeProjectId = binding?.uiProjectId ?? start?.draftScopeProjectId ?? annotationProjectId;

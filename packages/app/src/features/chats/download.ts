@@ -51,6 +51,13 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
                         sections.push(
                             `Answer attachments (bytes not included):\n\n${block(value(entry.attachments))}\n`
                         );
+                    if (entry?.note) {
+                        sections.push(`### Note\n\n${block(entry.note.text)}\n`);
+                        if (entry.note.attachments?.length)
+                            sections.push(
+                                `Note attachments (bytes not included):\n\n${block(value(entry.note.attachments))}\n`
+                            );
+                    }
                 }
             } else {
                 sections.push(
