@@ -3,11 +3,9 @@ import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
-import { FormField } from '@clowdy/components/FormField';
-import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
@@ -55,9 +53,11 @@ export function resourceAccessSummary(mode: BackendResourceAccessMode, userIds: 
     return m.resource_access_selected_count({ count: userIds.length });
 }
 
-type SelectableMemberEntry =
+type AccessListRow =
+    | { kind: 'owner'; id: string; name: string; user?: BackendUser }
     | { kind: 'service'; id: string; name: string }
-    | { kind: 'human'; id: string; name: string; member: BackendMembership; user?: BackendUser };
+    | { kind: 'all'; id: '__all_members__'; name: string }
+    | { kind: 'member'; id: string; name: string; member: BackendMembership; user?: BackendUser };
 
 export function ResourceAccessFields({
     teamId,
@@ -66,7 +66,6 @@ export function ResourceAccessFields({
     loadMembers,
     resourceType = 'machine',
     ownerUserId,
-    isOwn = false,
     isDisabled,
 }: ResourceAccessFieldsProps) {
     const isMachine = resourceType === 'machine';
@@ -74,7 +73,6 @@ export function ResourceAccessFields({
     const [error, setError] = useState(false);
     const [retry, setRetry] = useState(0);
     useEffect(() => {
-        if (value.mode !== 'selected') return;
         let live = true;
         setPeople(undefined);
         setError(false);
@@ -88,159 +86,215 @@ export function ResourceAccessFields({
         return () => {
             live = false;
         };
-    }, [teamId, loadMembers, retry, value.mode]);
-    const descriptions: Record<BackendResourceAccessMode, string> = {
-        automations: isOwn
-            ? m.resource_access_automations_own_description()
-            : m.resource_access_automations_description(),
-        all: m.resource_access_all_description(),
-        members: m.resource_access_members_only_description(),
-        selected: m.resource_access_selected_description(),
-    };
-    const items = [
-        ...(isMachine ? [{ id: 'automations', name: m.resource_access_automations() }] : []),
-        { id: 'all', name: m.resource_access_all() },
-        { id: 'selected', name: m.resource_access_selected() },
-    ];
-    const selectKey = value.mode === 'members' ? 'all' : value.mode;
-    const serviceEntries: SelectableMemberEntry[] = isMachine
-        ? (people?.serviceUsers ?? []).map(serviceUser => ({
-              kind: 'service' as const,
-              id: serviceUser.id,
-              name: serviceUser.serviceKind === 'automations' ? m.resource_access_automations_user() : serviceUser.name,
-          }))
-        : [];
-    const serviceIds = new Set(serviceEntries.map(entry => entry.id));
-    const humanEntries: SelectableMemberEntry[] = (
+    }, [teamId, loadMembers, retry]);
+
+    const serviceUsers = isMachine ? (people?.serviceUsers ?? []) : [];
+    const automationsUser = serviceUsers.find(user => user.serviceKind === 'automations');
+    const automationsId = automationsUser?.id;
+    const serviceIds = new Set(serviceUsers.map(user => user.id));
+
+    const activeMembers =
         people?.memberships.filter(
             member =>
                 member.teamId === teamId &&
                 !serviceIds.has(member.userId) &&
                 !people.users.find(user => user.id === member.userId)?.disabled
-        ) ?? []
-    ).map(member => {
-        const user = people?.users.find(item => item.id === member.userId);
+        ) ?? [];
+
+    const ownerMembership =
+        isMachine && ownerUserId ? activeMembers.find(member => member.userId === ownerUserId) : undefined;
+    const ownerUser = ownerMembership ? people?.users.find(user => user.id === ownerMembership.userId) : undefined;
+    const otherMembers = ownerMembership
+        ? activeMembers.filter(member => member.userId !== ownerMembership.userId)
+        : activeMembers;
+
+    const allMembersChecked = value.mode === 'all' || value.mode === 'members';
+    const automationsChecked =
+        isMachine &&
+        (value.mode === 'automations' ||
+            value.mode === 'all' ||
+            (value.mode === 'selected' && Boolean(automationsId && value.userIds.includes(automationsId))));
+    const selectedHumanIds = value.userIds.filter(id => id !== automationsId && (!isMachine || id !== ownerUserId));
+
+    const buildDeviceValue = (
+        nextAll: boolean,
+        nextAutomations: boolean,
+        nextHumans: string[]
+    ): ResourceAccessValue => {
+        if (nextAll) {
+            return { mode: nextAutomations ? 'all' : 'members', userIds: nextHumans };
+        }
+        if (nextAutomations && nextHumans.length === 0) {
+            return { mode: 'automations', userIds: [] };
+        }
         return {
-            kind: 'human' as const,
+            mode: 'selected',
+            userIds: [...nextHumans, ...(nextAutomations && automationsId ? [automationsId] : [])],
+        };
+    };
+
+    const toggleAllMembers = (checked: boolean) => {
+        if (isMachine) {
+            onChange(buildDeviceValue(checked, automationsChecked, selectedHumanIds));
+            return;
+        }
+        onChange({ mode: checked ? 'all' : 'selected', userIds: selectedHumanIds });
+    };
+
+    const toggleAutomations = (checked: boolean) => {
+        onChange(buildDeviceValue(allMembersChecked, checked, selectedHumanIds));
+    };
+
+    const toggleMember = (memberId: string, checked: boolean) => {
+        const nextHumans = checked ? [...selectedHumanIds, memberId] : selectedHumanIds.filter(id => id !== memberId);
+        if (isMachine) {
+            onChange(buildDeviceValue(false, automationsChecked, nextHumans));
+            return;
+        }
+        onChange({ mode: 'selected', userIds: nextHumans });
+    };
+
+    const rows: AccessListRow[] = [];
+    if (ownerMembership) {
+        rows.push({
+            kind: 'owner',
+            id: ownerMembership.userId,
+            name: ownerUser?.name ?? ownerMembership.userId,
+            user: ownerUser,
+        });
+    }
+    for (const serviceUser of serviceUsers) {
+        rows.push({
+            kind: 'service',
+            id: serviceUser.id,
+            name: serviceUser.serviceKind === 'automations' ? m.resource_access_automations_user() : serviceUser.name,
+        });
+    }
+    rows.push({ kind: 'all', id: '__all_members__', name: m.resource_access_all() });
+    for (const member of otherMembers) {
+        const user = people?.users.find(item => item.id === member.userId);
+        rows.push({
+            kind: 'member',
             id: member.userId,
             name: user?.name ?? member.userId,
             member,
             user,
-        };
-    });
-    const entries = [...serviceEntries, ...humanEntries];
+        });
+    }
+
     return (
-        <>
-            <FormField layout="vertical" descriptionPlacement="bottom">
-                <FormField.Label>{m.resource_access_mode()}</FormField.Label>
-                <FormField.Description>{descriptions[value.mode]}</FormField.Description>
-                <Select
-                    aria-label={m.resource_access_mode()}
-                    selectedKey={selectKey}
-                    isDisabled={isDisabled}
-                    items={items}
-                    onSelectionChange={(key: unknown) => {
-                        if (!items.some(item => item.id === key)) return;
-                        if (key === 'all') {
-                            onChange({ ...value, mode: value.mode === 'members' ? 'members' : 'all' });
-                            return;
-                        }
-                        onChange({ ...value, mode: key as BackendResourceAccessMode });
-                    }}
-                >
-                    {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
-                </Select>
-            </FormField>
-            {isMachine && (value.mode === 'all' || value.mode === 'members') && (
-                <Checkbox
-                    isSelected={value.mode === 'all'}
-                    isDisabled={isDisabled}
-                    onChange={checked => onChange({ ...value, mode: checked ? 'all' : 'members' })}
-                >
-                    {m.resource_access_allow_automations()}
-                </Checkbox>
-            )}
-            {value.mode === 'selected' && (
-                <div className={styles.members}>
-                    {ownerUserId && isMachine && (
-                        <Text variant="sm" color="secondary">
-                            {isOwn ? m.resource_access_only_me_note() : m.resource_access_owner_note()}
-                        </Text>
-                    )}
-                    {error ? (
-                        <div className={styles.failure}>
-                            <Text role="alert" color="danger">
-                                {m.resource_access_load_failed()}
-                            </Text>
-                            <Button variant="bordered" size="sm" onPress={() => setRetry(current => current + 1)}>
-                                {m.common_retry()}
-                            </Button>
-                        </div>
-                    ) : !people ? (
-                        <Text role="status" color="secondary">
-                            {m.common_loading()}
-                        </Text>
-                    ) : entries.length ? (
-                        <SettingsLayout.Card divided={false} className={styles.memberCard}>
-                            <GridList
-                                keyboardNavigationBehavior="tab"
-                                dependencies={[value.userIds, isDisabled, ownerUserId, isMachine]}
-                                aria-label={m.resource_access_selected()}
-                                className={styles.memberList}
-                                items={entries}
-                            >
-                                {entry => {
-                                    const owner = entry.kind === 'human' && isMachine && entry.id === ownerUserId;
-                                    return (
-                                        <GridListItem id={entry.id} textValue={entry.name}>
-                                            <Slot as="div" slot="label">
-                                                <Checkbox
-                                                    aria-label={entry.name}
-                                                    isDisabled={isDisabled || owner}
-                                                    isSelected={owner || value.userIds.includes(entry.id)}
-                                                    onChange={checked =>
-                                                        onChange({
-                                                            ...value,
-                                                            userIds: checked
-                                                                ? [...value.userIds, entry.id]
-                                                                : value.userIds.filter(id => id !== entry.id),
-                                                        })
-                                                    }
-                                                >
-                                                    <span className={styles.member}>
-                                                        {entry.kind === 'service' ? (
-                                                            <Avatar size="sm" fallback={<Autopilot aria-hidden />} />
-                                                        ) : (
-                                                            <UserAvatar
-                                                                userId={entry.id}
-                                                                avatar={entry.user?.avatar}
-                                                                size="sm"
-                                                            />
-                                                        )}
-                                                        <Text truncate>{entry.name}</Text>
-                                                        {entry.kind === 'service' ? (
-                                                            <Chip size="xs">{m.resource_access_service_badge()}</Chip>
-                                                        ) : owner ? (
-                                                            <Chip size="xs">{m.resource_access_owner_badge()}</Chip>
-                                                        ) : (
-                                                            entry.member.role === 'admin' && (
-                                                                <Chip size="xs">{m.resource_access_admin_badge()}</Chip>
-                                                            )
-                                                        )}
-                                                    </span>
-                                                </Checkbox>
-                                            </Slot>
-                                        </GridListItem>
-                                    );
-                                }}
-                            </GridList>
-                        </SettingsLayout.Card>
-                    ) : (
-                        <Text color="secondary">{m.resource_access_no_members()}</Text>
-                    )}
+        <div className={styles.members}>
+            <Text variant="sm" weight="medium">
+                {m.resource_access_mode()}
+            </Text>
+            {error ? (
+                <div className={styles.failure}>
+                    <Text role="alert" color="danger">
+                        {m.resource_access_load_failed()}
+                    </Text>
+                    <Button variant="bordered" size="sm" onPress={() => setRetry(current => current + 1)}>
+                        {m.common_retry()}
+                    </Button>
                 </div>
+            ) : !people ? (
+                <Text role="status" color="secondary">
+                    {m.common_loading()}
+                </Text>
+            ) : (
+                <SettingsLayout.Card divided={false} className={styles.memberCard}>
+                    <GridList
+                        keyboardNavigationBehavior="tab"
+                        dependencies={[
+                            value.mode,
+                            value.userIds,
+                            isDisabled,
+                            ownerUserId,
+                            isMachine,
+                            allMembersChecked,
+                            automationsChecked,
+                        ]}
+                        aria-label={m.resource_access_mode()}
+                        className={styles.memberList}
+                        items={rows}
+                    >
+                        {row => {
+                            if (row.kind === 'all') {
+                                return (
+                                    <GridListItem id={row.id} textValue={row.name} className={styles.allMembersRow}>
+                                        <Slot as="div" slot="label">
+                                            <Checkbox
+                                                aria-label={row.name}
+                                                isDisabled={isDisabled}
+                                                isSelected={allMembersChecked}
+                                                onChange={toggleAllMembers}
+                                            >
+                                                <Text weight="medium">{row.name}</Text>
+                                            </Checkbox>
+                                        </Slot>
+                                    </GridListItem>
+                                );
+                            }
+                            if (row.kind === 'owner') {
+                                return (
+                                    <GridListItem id={row.id} textValue={row.name}>
+                                        <Slot as="div" slot="label">
+                                            <Checkbox aria-label={row.name} isDisabled isSelected>
+                                                <span className={styles.member}>
+                                                    <UserAvatar userId={row.id} avatar={row.user?.avatar} size="sm" />
+                                                    <Text truncate>{row.name}</Text>
+                                                    <Chip size="xs">{m.resource_access_owner_badge()}</Chip>
+                                                </span>
+                                            </Checkbox>
+                                        </Slot>
+                                    </GridListItem>
+                                );
+                            }
+                            if (row.kind === 'service') {
+                                return (
+                                    <GridListItem id={row.id} textValue={row.name}>
+                                        <Slot as="div" slot="label">
+                                            <Checkbox
+                                                aria-label={row.name}
+                                                isDisabled={isDisabled}
+                                                isSelected={automationsChecked}
+                                                onChange={toggleAutomations}
+                                            >
+                                                <span className={styles.member}>
+                                                    <Avatar size="sm" fallback={<Autopilot aria-hidden />} />
+                                                    <Text truncate>{row.name}</Text>
+                                                    <Chip size="xs">{m.resource_access_service_badge()}</Chip>
+                                                </span>
+                                            </Checkbox>
+                                        </Slot>
+                                    </GridListItem>
+                                );
+                            }
+                            const checked = allMembersChecked || selectedHumanIds.includes(row.id);
+                            return (
+                                <GridListItem id={row.id} textValue={row.name} className={styles.memberChildRow}>
+                                    <Slot as="div" slot="label">
+                                        <Checkbox
+                                            aria-label={row.name}
+                                            isDisabled={isDisabled || allMembersChecked}
+                                            isSelected={checked}
+                                            onChange={next => toggleMember(row.id, next)}
+                                        >
+                                            <span className={styles.member}>
+                                                <UserAvatar userId={row.id} avatar={row.user?.avatar} size="sm" />
+                                                <Text truncate>{row.name}</Text>
+                                                {row.member.role === 'admin' && (
+                                                    <Chip size="xs">{m.resource_access_admin_badge()}</Chip>
+                                                )}
+                                            </span>
+                                        </Checkbox>
+                                    </Slot>
+                                </GridListItem>
+                            );
+                        }}
+                    </GridList>
+                </SettingsLayout.Card>
             )}
-        </>
+        </div>
     );
 }
 

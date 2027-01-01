@@ -63,89 +63,100 @@ afterEach(() => {
     container.remove();
 });
 describe('Resource access fields', () => {
-    it('offers only All members and Selected members for MCP servers without automations controls', async () => {
-        act(() => root.render(<Fields initial={{ mode: 'all', userIds: [] }} resourceType="mcp" />));
-        expect(container.querySelector('input[type="checkbox"]')).toBeNull();
-        expect(container.textContent).not.toContain(m.resource_access_allow_automations());
-        await press(container.querySelector('button'));
-        await settle();
-        expect([...document.querySelectorAll('[role="option"]')].map(item => item.textContent?.trim())).toEqual([
-            m.resource_access_all(),
-            m.resource_access_selected(),
-        ]);
-    });
-    it('speaks to the owner and to another administrator for Automations only on devices', () => {
+    it('renders a single unified list without a dropdown or redundant owner note for devices', async () => {
         act(() => root.render(<Fields initial={{ mode: 'automations', userIds: [] }} isOwn />));
-        expect(container.textContent).toContain(m.resource_access_automations());
-        expect(container.textContent).toContain(m.resource_access_automations_own_description());
-        act(() => root.render(<Fields initial={{ mode: 'automations', userIds: [] }} />));
-        expect(container.textContent).toContain(m.resource_access_automations_description());
-    });
-    it('toggles automations independently under All members for devices', async () => {
-        act(() => root.render(<Fields initial={{ mode: 'all', userIds: [] }} />));
-        const allowAutomations = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-        expect(container.textContent).toContain(m.resource_access_allow_automations());
-        expect(allowAutomations.checked).toBe(true);
-        expect(container.textContent).toContain(m.resource_access_all_description());
-        await press(allowAutomations);
-        expect(value).toEqual({ mode: 'members', userIds: [] });
-        expect(container.textContent).toContain(m.resource_access_members_only_description());
-        await press(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
-        expect(value).toEqual({ mode: 'all', userIds: [] });
-    });
-    it('omits owner lock and service users for MCP selected members', async () => {
-        act(() => root.render(<Fields initial={{ mode: 'selected', userIds: [] }} resourceType="mcp" />));
         await settle();
+        expect(container.querySelector('[role="combobox"]')).toBeNull();
+        expect(container.textContent).not.toContain(m.resource_access_only_me_note());
         expect(container.textContent).not.toContain(m.resource_access_owner_note());
+
+        const rows = [...container.querySelectorAll('[role="row"]')].map(row => row.getAttribute('data-key'));
+        expect(rows).toEqual(['owner', 'svc_automations', '__all_members__', 'admin', 'member']);
+
+        const owner = named<HTMLInputElement>(container, 'input', 'Owner')!;
+        const automations = named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!;
+        const allMembers = named<HTMLInputElement>(container, 'input', m.resource_access_all())!;
+        const admin = named<HTMLInputElement>(container, 'input', 'Admin')!;
+        const member = named<HTMLInputElement>(container, 'input', 'Member')!;
+        expect({
+            ownerChecked: owner.checked,
+            ownerDisabled: owner.disabled,
+            automationsChecked: automations.checked,
+            automationsDisabled: automations.disabled,
+            allChecked: allMembers.checked,
+            adminChecked: admin.checked,
+            adminDisabled: admin.disabled,
+            memberChecked: member.checked,
+            memberDisabled: member.disabled,
+        }).toEqual({
+            ownerChecked: true,
+            ownerDisabled: true,
+            automationsChecked: true,
+            automationsDisabled: false,
+            allChecked: false,
+            adminChecked: false,
+            adminDisabled: false,
+            memberChecked: false,
+            memberDisabled: false,
+        });
+    });
+
+    it('checks and disables member rows when All members is checked and toggles Automations independently', async () => {
+        act(() => root.render(<Fields initial={{ mode: 'automations', userIds: [] }} />));
+        await settle();
+
+        // Checking All members while Automations is checked -> mode: 'all', members checked & disabled.
+        await press(named<HTMLInputElement>(container, 'input', m.resource_access_all())!);
+        expect(value.mode).toBe('all');
+        expect(named<HTMLInputElement>(container, 'input', 'Admin')!.checked).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', 'Admin')!.disabled).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', 'Member')!.checked).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', 'Member')!.disabled).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!.disabled).toBe(false);
+
+        // Unchecking Automations while All members is checked -> mode: 'members'.
+        await press(named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!);
+        expect(value.mode).toBe('members');
+        expect(named<HTMLInputElement>(container, 'input', m.resource_access_all())!.checked).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', 'Admin')!.disabled).toBe(true);
+
+        // Unchecking All members unlocks individual member checkboxes.
+        await press(named<HTMLInputElement>(container, 'input', m.resource_access_all())!);
+        expect(value).toEqual({ mode: 'selected', userIds: [] });
+        expect(named<HTMLInputElement>(container, 'input', 'Admin')!.disabled).toBe(false);
+        expect(named<HTMLInputElement>(container, 'input', 'Admin')!.checked).toBe(false);
+
+        // Selecting Admin and Automations -> selected with both; unchecking Admin collapses back to automations mode.
+        await press(named<HTMLInputElement>(container, 'input', 'Admin')!);
+        await press(named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!);
+        expect(value).toEqual({ mode: 'selected', userIds: ['admin', 'svc_automations'] });
+
+        await press(named<HTMLInputElement>(container, 'input', 'Admin')!);
+        expect(value).toEqual({ mode: 'automations', userIds: [] });
+    });
+
+    it('renders All members and human members only for MCP servers without owner lock or Automations', async () => {
+        act(() => root.render(<Fields initial={{ mode: 'all', userIds: [] }} resourceType="mcp" />));
+        await settle();
+
+        const rows = [...container.querySelectorAll('[role="row"]')].map(row => row.getAttribute('data-key'));
+        expect(rows).toEqual(['__all_members__', 'owner', 'admin', 'member']);
         expect(named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())).toBeNull();
+
+        // All members checked disables every member row.
+        expect(named<HTMLInputElement>(container, 'input', 'Owner')!.checked).toBe(true);
+        expect(named<HTMLInputElement>(container, 'input', 'Owner')!.disabled).toBe(true);
+
+        // Unchecking All members enables every member row (including Owner).
+        await press(named<HTMLInputElement>(container, 'input', m.resource_access_all())!);
+        expect(value).toEqual({ mode: 'selected', userIds: [] });
         const owner = named<HTMLInputElement>(container, 'input', 'Owner')!;
         expect(owner.disabled).toBe(false);
         expect(owner.checked).toBe(false);
         await press(owner);
-        expect(value.userIds).toEqual(['owner']);
+        expect(value).toEqual({ mode: 'selected', userIds: ['owner'] });
     });
-    it('shows Automations as a toggleable service user alongside members for devices', async () => {
-        act(() => root.render(<Fields initial={{ mode: 'selected', userIds: [] }} />));
-        await settle();
-        const automations = named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!;
-        const owner = named<HTMLInputElement>(container, 'input', 'Owner')!;
-        const admin = named<HTMLInputElement>(container, 'input', 'Admin')!;
-        const member = named<HTMLInputElement>(container, 'input', 'Member')!;
-        expect({
-            automationsChecked: automations.checked,
-            automationsDisabled: automations.disabled,
-            ownerChecked: owner.checked,
-            ownerDisabled: owner.disabled,
-            adminDisabled: admin.disabled,
-            memberChecked: member.checked,
-        }).toEqual({
-            automationsChecked: false,
-            automationsDisabled: false,
-            ownerChecked: true,
-            ownerDisabled: true,
-            adminDisabled: false,
-            memberChecked: false,
-        });
-        await press(automations);
-        await press(admin);
-        expect(value).toEqual({ mode: 'selected', userIds: ['svc_automations', 'admin'] });
-        act(() => named<HTMLInputElement>(container, 'input', m.resource_access_automations_user())!.click());
-        expect(value).toEqual({ mode: 'selected', userIds: ['admin'] });
-    });
-    it.each([
-        ['automations', m.resource_access_automations],
-        ['all', m.resource_access_all],
-        ['selected', m.resource_access_selected],
-    ] as const)('chooses %s access for devices', async (mode, label) => {
-        act(() => root.render(<Fields initial={{ mode: 'automations', userIds: ['member'] }} />));
-        await press(container.querySelector('button'));
-        await settle();
-        const option = [...document.querySelectorAll('[role="option"]')].find(
-            item => item.textContent?.trim() === label()
-        );
-        await press(option);
-        expect(value).toEqual({ mode, userIds: ['member'] });
-    });
+
     it('summarizes all four access modes clearly', () => {
         expect(resourceAccessSummary('automations')).toBe(m.resource_access_automations());
         expect(resourceAccessSummary('all')).toBe(m.resource_access_all());
