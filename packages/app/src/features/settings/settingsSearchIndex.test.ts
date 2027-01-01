@@ -104,6 +104,11 @@ describe('settingsSearchIndex', () => {
         const threads = searchSettings('active threads', allPages);
         expect(threads.some(item => item.id === 'delegation.maxActiveThreads')).toBe(true);
 
+        const parallelRuns = searchSettings('parallel runs', allPages);
+        expect(parallelRuns.map(item => item.id)).toEqual(
+            expect.arrayContaining(['delegation.maxRuns', 'delegation.maxRunsPerProvider'])
+        );
+
         // The web version has devices to keep awake and databases to compact too.
         const awake = searchSettings('awake', allPages, [], { cloudOnly: true });
         expect(awake.some(item => item.id === 'machines.sleep-mode')).toBe(true);

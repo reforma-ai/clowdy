@@ -888,6 +888,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_delegation_limits,
     },
     {
+        id: 'delegation.maxRuns',
+        pageId: 'delegation',
+        targetId: 'delegation.maxRuns',
+        label: m.desktop_settings_delegation_parallel_runs,
+        description: m.desktop_settings_delegation_parallel_runs_desc,
+        keywords: 'concurrency concurrent free slot queue',
+    },
+    {
+        id: 'delegation.maxRunsPerProvider',
+        pageId: 'delegation',
+        targetId: 'delegation.maxRunsPerProvider',
+        label: m.desktop_settings_delegation_parallel_runs_per_provider,
+        description: m.desktop_settings_delegation_parallel_runs_per_provider_desc,
+        keywords: 'concurrency concurrent free slot queue',
+    },
+    {
         id: 'delegation.maxActiveThreads',
         pageId: 'delegation',
         targetId: 'delegation.maxActiveThreads',
