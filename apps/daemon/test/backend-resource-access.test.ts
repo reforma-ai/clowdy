@@ -6,10 +6,13 @@ import { join } from 'node:path';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { BackendMachines } from '../src/backend/machines';
+import { BackendMcpService } from '../src/backend/mcp';
 import { SQLITE_SCHEMA, TABLES } from '../src/backend/postgres/sqliteSchema';
+import { BackendProfiles } from '../src/backend/profiles';
 import { startBackend } from '../src/backend/server';
 import { SCHEMA_VERSION } from '../src/backend/sqlite';
 import { BackendStore } from '../src/backend/store';
+import { findOrganizationServiceUserId } from '../src/backend/store/serviceUsers';
 
 import type { BackendResourceAccess, BackendResourceAccessInput } from '@clowdy/protocol';
 
@@ -93,26 +96,35 @@ async function createFixture() {
 }
 
 describe('BackendResourceAccess service', () => {
-    test('enforces all four usage modes and separates admin management from usage', async () => {
+    test('enforces all four machine usage modes, Automations service user, and separates admin management from usage', async () => {
         const f = await createFixture();
         const ra = f.store.resourceAccess;
+        const orgAAutomationsId = await f.store.db.read(tx => findOrganizationServiceUserId(tx, f.orgA.id));
+        const orgBAutomationsId = await f.store.db.read(tx => findOrganizationServiceUserId(tx, f.orgB.id));
+        const personalAutomationsId = await f.store.db.read(tx => findOrganizationServiceUserId(tx, f.personalTeamId));
+        expect(orgAAutomationsId).toBeTruthy();
+        expect(orgBAutomationsId).toBeTruthy();
+        expect(orgAAutomationsId).not.toBe(orgBAutomationsId);
+        expect(personalAutomationsId).toBeNull();
 
-        // 1. owner mode: only owner can use; other org admin Carol can manage (read/edit) but cannot use.
-        const ownerPolicy = await f.store.db.write(tx =>
+        // 1. automations mode: owner + Org A Automations service user can use; other org admin Carol, human members, and Org B Automations cannot.
+        const automationsPolicy = await f.store.db.write(tx =>
             ra.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
-                mode: 'owner',
+                mode: 'automations',
             })
         );
-        expect(ownerPolicy).toMatchObject({
+        expect(automationsPolicy).toMatchObject({
             teamId: f.orgA.id,
             resourceType: 'machine',
             resourceId: f.aliceMachine.id,
-            mode: 'owner',
+            mode: 'automations',
             userIds: [],
         });
         expect(
             await f.store.db.read(async tx => ({
                 alice: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.alice.user.id),
+                automationsA: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgAAutomationsId!),
+                automationsB: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgBAutomationsId!),
                 carol: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id),
                 bob: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.bob.user.id),
                 outsider: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.outsider.user.id),
@@ -122,29 +134,32 @@ describe('BackendResourceAccess service', () => {
             }))
         ).toEqual({
             alice: true,
+            automationsA: true,
+            automationsB: false,
             carol: false,
             bob: false,
             outsider: false,
-            carolCanRead: 'owner',
+            carolCanRead: 'automations',
         });
 
-        // 2. admins mode: Carol (org admin, not machine owner) can edit an existing share; admins + owner can use.
-        const adminsPolicy = await f.store.db.write(tx =>
+        // 2. members mode: Carol (org admin, not machine owner) can edit an existing share; human members can use, Automations cannot.
+        const membersPolicy = await f.store.db.write(tx =>
             ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
-                mode: 'admins',
+                mode: 'members',
             })
         );
-        expect(adminsPolicy.mode).toBe('admins');
-        expect(adminsPolicy.userIds).toEqual([]);
+        expect(membersPolicy.mode).toBe('members');
+        expect(membersPolicy.userIds).toEqual([]);
         expect(
             await f.store.db.read(async tx => ({
                 alice: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.alice.user.id),
                 carol: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id),
                 bob: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.bob.user.id),
+                automationsA: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgAAutomationsId!),
             }))
-        ).toEqual({ alice: true, carol: true, bob: false });
+        ).toEqual({ alice: true, carol: true, bob: true, automationsA: false });
 
-        // 3. all mode: every active org member (including newly joined members) can use; disabled/outsider cannot.
+        // 3. all mode: every active org member (including newly joined members AND Automations) can use; disabled/outsider cannot.
         await f.store.db.write(tx =>
             ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, { mode: 'all' })
         );
@@ -159,11 +174,12 @@ describe('BackendResourceAccess service', () => {
                 carol: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id),
                 bob: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.bob.user.id),
                 eve: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, eve.user.id),
+                automationsA: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgAAutomationsId!),
                 outsider: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.outsider.user.id),
             }))
-        ).toEqual({ alice: true, carol: true, bob: true, eve: true, outsider: false });
+        ).toEqual({ alice: true, carol: true, bob: true, eve: true, automationsA: true, outsider: false });
 
-        // 4. selected mode: deduplicates userIds; admins are NOT forcibly included unless selected!
+        // 4. selected mode: deduplicates userIds; admins and Automations are NOT included unless explicitly selected.
         const selectedPolicy = await f.store.db.write(tx =>
             ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
                 mode: 'selected',
@@ -178,24 +194,40 @@ describe('BackendResourceAccess service', () => {
                 carol: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id),
                 bob: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.bob.user.id),
                 dave: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.dave.user.id),
+                automationsA: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgAAutomationsId!),
             }))
-        ).toEqual({ alice: true, carol: false, bob: true, dave: false });
+        ).toEqual({ alice: true, carol: false, bob: true, dave: false, automationsA: false });
 
-        // Explicitly selecting admin Carol grants Carol usage access too.
-        const selectedWithAdmin = await f.store.db.write(tx =>
+        // Explicitly selecting admin Carol and Org A's Automations user grants them usage access; Org B's Automations is rejected.
+        const selectedWithAdminAndAutomations = await f.store.db.write(tx =>
             ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
                 mode: 'selected',
-                userIds: [f.carol.user.id, f.bob.user.id],
+                userIds: [f.carol.user.id, f.bob.user.id, orgAAutomationsId!],
             })
         );
-        expect(selectedWithAdmin.userIds).toEqual([f.bob.user.id, f.carol.user.id].sort());
+        expect(selectedWithAdminAndAutomations.userIds).toEqual(
+            [f.bob.user.id, f.carol.user.id, orgAAutomationsId!].sort()
+        );
         expect(
-            await f.store.db.read(tx => ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id))
-        ).toBe(true);
+            await f.store.db.read(async tx => ({
+                carol: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, f.carol.user.id),
+                automationsA: await ra.canUseResource(tx, f.orgA.id, 'machine', f.aliceMachine.id, orgAAutomationsId!),
+            }))
+        ).toEqual({ carol: true, automationsA: true });
+        await expect(
+            f.store.db.write(tx =>
+                ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
+                    mode: 'selected',
+                    userIds: [orgBAutomationsId!],
+                })
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
 
         // Switching away from selected clears organization_resource_members rows.
         await f.store.db.write(tx =>
-            ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, { mode: 'owner' })
+            ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
+                mode: 'automations',
+            })
         );
         const remainingMemberRows = await f.store.db.read(tx =>
             tx.all('SELECT * FROM organization_resource_members WHERE "teamId"=$1 AND "resourceId"=$2', [
@@ -204,6 +236,83 @@ describe('BackendResourceAccess service', () => {
             ])
         );
         expect(remainingMemberRows).toEqual([]);
+    });
+
+    test('protects Automations service user from human mutations and exposes it only in serviceUsers', async () => {
+        const f = await createFixture();
+        const profiles = new BackendProfiles(f.store);
+        const mcp = new BackendMcpService(f.store, f.machines);
+        const automationsId = (await f.store.db.read(tx => findOrganizationServiceUserId(tx, f.orgA.id)))!;
+
+        // Hidden from human user/membership/space directories, exposed via profiles.members().serviceUsers.
+        const orgUsers = await f.store.db.read(tx => f.store.users(tx, f.alice.credential.principal, f.orgA.id));
+        const allUsers = await f.store.db.read(tx => f.store.users(tx, f.admin.principal));
+        const memberships = await f.store.db.read(tx =>
+            f.store.memberships(tx, f.alice.credential.principal, f.orgA.id)
+        );
+        const membersView = await f.store.db.read(tx => profiles.members(tx, f.alice.credential.principal, f.orgA.id));
+        expect(orgUsers.some(user => user.id === automationsId)).toBe(false);
+        expect(allUsers.some(user => user.id === automationsId)).toBe(false);
+        expect(memberships.some(member => member.userId === automationsId)).toBe(false);
+        expect(membersView.users.some(user => user.id === automationsId)).toBe(false);
+        expect(membersView.memberships.some(member => member.userId === automationsId)).toBe(false);
+        expect(membersView.serviceUsers).toEqual([
+            { id: automationsId, name: 'Automations', serviceKind: 'automations' },
+        ]);
+
+        // Service account cannot be mutated, removed, disabled, or credential-reset.
+        await expect(
+            f.store.db.write(tx =>
+                f.store.setMembership(tx, f.admin.principal, f.orgA.id, automationsId, { role: 'admin' })
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+            f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.orgA.id, automationsId, null))
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+            f.store.db.write(tx => f.store.setUserDisabled(tx, f.admin.principal, automationsId, true))
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+            f.store.db.write(tx => f.store.resetCredential(tx, f.admin.principal, automationsId))
+        ).rejects.toMatchObject({ code: 'invalid' });
+
+        // MCP servers only allow `all` and `selected` with human members, and deny service users in every mode.
+        const server = await f.store.db.write(tx =>
+            mcp.create(tx, f.alice.credential.principal, f.orgA.id, {
+                name: 'SharedTool',
+                transport: 'http',
+                url: 'https://tool.example.com',
+            })
+        );
+        expect(
+            await f.store.db.read(async tx => ({
+                bob: await f.store.resourceAccess.canUseResource(tx, f.orgA.id, 'mcp', server.id, f.bob.user.id),
+                automations: await f.store.resourceAccess.canUseResource(
+                    tx,
+                    f.orgA.id,
+                    'mcp',
+                    server.id,
+                    automationsId
+                ),
+            }))
+        ).toEqual({ bob: true, automations: false });
+        for (const mode of ['automations', 'members', 'admins'] as const) {
+            await expect(
+                f.store.db.write(tx =>
+                    f.store.resourceAccess.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'mcp', server.id, {
+                        mode: mode as never,
+                    })
+                )
+            ).rejects.toMatchObject({ code: 'invalid' });
+        }
+        await expect(
+            f.store.db.write(tx =>
+                f.store.resourceAccess.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'mcp', server.id, {
+                    mode: 'selected',
+                    userIds: [automationsId],
+                })
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
     });
 
     test('initial attachment does not disclose foreign machine IDs', async () => {
@@ -218,7 +327,7 @@ describe('BackendResourceAccess service', () => {
                     'content-type': 'application/json',
                     'x-clowdy-backend-protocol': '1',
                 },
-                body: JSON.stringify({ mode: 'owner' }),
+                body: JSON.stringify({ mode: 'automations' }),
             });
             return { status: response.status, body: await response.json() };
         };
@@ -236,7 +345,7 @@ describe('BackendResourceAccess service', () => {
         await expect(
             f.store.db.write(tx =>
                 ra.setAccess(tx, f.alice.credential.principal, f.personalTeamId, 'machine', f.aliceMachine.id, {
-                    mode: 'owner',
+                    mode: 'automations',
                 })
             )
         ).rejects.toMatchObject({ code: 'invalid' });
@@ -245,7 +354,7 @@ describe('BackendResourceAccess service', () => {
         await expect(
             f.store.db.write(tx =>
                 ra.setAccess(tx, f.carol.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
-                    mode: 'owner',
+                    mode: 'automations',
                 })
             )
         ).rejects.toMatchObject({ code: 'not_found' });
@@ -254,7 +363,7 @@ describe('BackendResourceAccess service', () => {
         await expect(
             f.store.db.write(tx =>
                 ra.setAccess(tx, f.bob.credential.principal, f.orgA.id, 'machine', f.bobMachine.id, {
-                    mode: 'owner',
+                    mode: 'automations',
                 })
             )
         ).rejects.toMatchObject({ code: 'forbidden' });
@@ -262,7 +371,7 @@ describe('BackendResourceAccess service', () => {
         // Owner + org admin Alice attaches her machine.
         await f.store.db.write(tx =>
             ra.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
-                mode: 'owner',
+                mode: 'automations',
             })
         );
 
@@ -317,7 +426,7 @@ describe('BackendResourceAccess service', () => {
                     ra.getAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id)
                 )
             ).mode
-        ).toBe('owner');
+        ).toBe('automations');
         await expect(
             f.store.db.write(tx =>
                 ra.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.aliceMachine.id, {
@@ -336,9 +445,9 @@ describe('BackendResourceAccess service', () => {
 
         // Backend admin can attach, update, and detach any active machine.
         const byAdmin = await f.store.db.write(tx =>
-            ra.setAccess(tx, f.admin.principal, f.orgA.id, 'machine', f.bobMachine.id, { mode: 'admins' })
+            ra.setAccess(tx, f.admin.principal, f.orgA.id, 'machine', f.bobMachine.id, { mode: 'members' })
         );
-        expect(byAdmin.mode).toBe('admins');
+        expect(byAdmin.mode).toBe('members');
         await f.store.db.write(tx => ra.removeAccess(tx, f.admin.principal, f.orgA.id, 'machine', f.bobMachine.id));
     });
 
@@ -353,7 +462,7 @@ describe('BackendResourceAccess service', () => {
                 userIds: [f.bob.user.id, f.dave.user.id],
             });
             await ra.setAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.aliceSecondMachine.id, {
-                mode: 'admins',
+                mode: 'members',
             });
             await ra.setAccess(tx, f.alice.credential.principal, f.orgB.id, 'machine', f.aliceMachine.id, {
                 mode: 'all',
@@ -373,20 +482,11 @@ describe('BackendResourceAccess service', () => {
             (await f.store.db.read(tx => ra.listResourcesForTeam(tx, f.orgA.id, 'machine'))).map(s => s.resourceId)
         ).toEqual([f.aliceMachine.id, f.aliceSecondMachine.id].sort());
 
-        // bumpTeamAdminModeEpochs bumps only mode='admins' resources in Org A.
-        await f.store.db.write(tx => ra.bumpTeamAdminModeEpochs(tx, f.orgA.id));
-        expect(await f.store.db.read(tx => ra.resourceEpochsFor(tx, 'machine', f.aliceMachine.id))).toEqual(
-            [
-                { teamId: f.orgA.id, epoch: 1 },
-                { teamId: f.orgB.id, epoch: 1 },
-            ].sort((a, b) => a.teamId.localeCompare(b.teamId))
-        );
+        // removeMemberFromTeamResources removes Bob from selected list in Org A and bumps affected epochs (including members mode).
+        await f.store.db.write(tx => ra.removeMemberFromTeamResources(tx, f.orgA.id, f.bob.user.id));
         expect(await f.store.db.read(tx => ra.resourceEpochsFor(tx, 'machine', f.aliceSecondMachine.id))).toEqual([
             { teamId: f.orgA.id, epoch: 2 },
         ]);
-
-        // removeMemberFromTeamResources removes Bob from selected list in Org A and bumps affected epochs.
-        await f.store.db.write(tx => ra.removeMemberFromTeamResources(tx, f.orgA.id, f.bob.user.id));
         expect(
             (
                 await f.store.db.read(tx =>
@@ -401,7 +501,7 @@ describe('BackendResourceAccess service', () => {
             ].sort((a, b) => a.teamId.localeCompare(b.teamId))
         );
         expect(await f.store.db.read(tx => ra.resourceEpochsFor(tx, 'machine', f.aliceSecondMachine.id))).toEqual([
-            { teamId: f.orgA.id, epoch: 3 },
+            { teamId: f.orgA.id, epoch: 2 },
         ]);
 
         // detachOwnerMachinesFromTeam detaches both of Alice's machines from Org A, leaving Org B intact.
@@ -467,11 +567,11 @@ describe('HTTP /v1/organizations/:teamId/resources/:resourceType/:resourceId/acc
         expect((await call('GET', route, f.bob.credential.token)).status).toBe(403);
 
         // Non-owner admin Carol cannot initially attach Alice's machine.
-        expect((await call('PUT', route, f.carol.credential.token, { mode: 'owner' })).status).toBe(404);
+        expect((await call('PUT', route, f.carol.credential.token, { mode: 'automations' })).status).toBe(404);
 
         // Extra unknown body property is rejected by strict Zod schema.
         expect(
-            (await call('PUT', route, f.alice.credential.token, { mode: 'owner', extra: true } as unknown)).status
+            (await call('PUT', route, f.alice.credential.token, { mode: 'automations', extra: true } as unknown)).status
         ).toBe(400);
 
         // Unsupported resource type is rejected with 400.
@@ -481,7 +581,7 @@ describe('HTTP /v1/organizations/:teamId/resources/:resourceType/:resourceId/acc
                     'PUT',
                     `/v1/organizations/${f.orgA.id}/resources/unknown/${f.aliceMachine.id}/access`,
                     f.alice.credential.token,
-                    { mode: 'owner' }
+                    { mode: 'automations' }
                 )
             ).status
         ).toBe(400);
@@ -493,7 +593,7 @@ describe('HTTP /v1/organizations/:teamId/resources/:resourceType/:resourceId/acc
                     'PUT',
                     `/v1/organizations/${f.personalTeamId}/resources/machine/${f.aliceMachine.id}/access`,
                     f.alice.credential.token,
-                    { mode: 'owner' }
+                    { mode: 'automations' }
                 )
             ).status
         ).toBe(400);
@@ -551,6 +651,7 @@ describe('SQLite schema v42 -> latest migration and SQLITE_SCHEMA parity', () =>
             DROP TABLE organization_resource_epochs;
             DROP TABLE organization_resource_members;
             DROP TABLE organization_resource_access;
+            DROP TABLE organization_service_users;
             PRAGMA user_version=42;
         `);
         raw.close();

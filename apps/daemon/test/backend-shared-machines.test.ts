@@ -156,8 +156,8 @@ async function rawTunnel(f: SharedFixture) {
 
 describe('shared machine usage and visibility', () => {
     test.each([
-        { mode: 'owner', admin: false, member: false },
-        { mode: 'admins', admin: true, member: false },
+        { mode: 'automations', admin: false, member: false },
+        { mode: 'members', admin: true, member: true },
         { mode: 'all', admin: true, member: true },
         { mode: 'selected', admin: false, member: true },
     ] as const)('$mode drives the machine directory independently of organization management', async row => {
@@ -176,7 +176,7 @@ describe('shared machine usage and visibility', () => {
     test('multi-organization usage is sorted and members see only their authorized shares', async () => {
         const f = await sharedFixture();
         await f.share(f.orgB.id, 'selected', [f.bob.user.id]);
-        await f.share(f.orgA.id, 'owner');
+        await f.share(f.orgA.id, 'automations');
         await confirmFixtureClient(f, f.bob.credential.token);
         const member = await f.call<BackendMachineView>(f.bob.credential.token, 'GET', `machines/${f.machine.id}`);
         const owner = await f.call<BackendMachineView>(f.alice.credential.token, 'GET', `machines/${f.machine.id}`);
@@ -244,7 +244,7 @@ describe('shared machine usage and visibility', () => {
 
     test('organization lists hide denied machines, reject outsiders, and leave Personal empty', async () => {
         const f = await sharedFixture();
-        await f.share(f.orgA.id, 'owner');
+        await f.share(f.orgA.id, 'automations');
         expect(
             await f.call<BackendOrganizationMachineView[]>(
                 f.bob.credential.token,
@@ -366,7 +366,7 @@ describe('account machine preferences', () => {
 
     test('an organization admin can mute a managed machine without usage access, outsiders cannot', async () => {
         const f = await sharedFixture();
-        await f.share(f.orgA.id, 'owner');
+        await f.share(f.orgA.id, 'automations');
         const admin = await f.call<BackendMachineView>(
             f.carol.credential.token,
             'PUT',

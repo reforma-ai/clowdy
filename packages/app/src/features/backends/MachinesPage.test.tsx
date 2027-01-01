@@ -2674,7 +2674,7 @@ describe('Machines page', () => {
         const owned = {
             ...OTHER,
             organizationShares: [
-                { teamId: 'team_a', mode: 'owner' as const, userIds: [], canUse: true, canManage: false },
+                { teamId: 'team_a', mode: 'automations' as const, userIds: [], canUse: true, canManage: false },
             ],
         };
         let attached = true;
@@ -2707,9 +2707,9 @@ describe('Machines page', () => {
                 ?.machines.find(item => item.id === OTHER.id)?.organizationShares
         ).toEqual([]);
     });
-    it('attaches an owned device to an administered organization with owner-only access', async () => {
+    it('attaches an owned device to an administered organization with automations-only access', async () => {
         let attached = false;
-        const share = { teamId: 'team_a', mode: 'owner' as const, userIds: [], canUse: true, canManage: true };
+        const share = { teamId: 'team_a', mode: 'automations' as const, userIds: [], canUse: true, canManage: true };
         await draw([CLOUD_IN, TEAM_BACKEND], [OTHER], [], {
             'GET /v1/directory': ok({
                 account: CLOUD_IN.user,
@@ -2722,7 +2722,7 @@ describe('Machines page', () => {
             }),
             'GET /v1/machines': () => ok([{ ...OTHER, organizationShares: attached ? [share] : [] }]),
             'PUT /v1/organizations/team_a/resources/machine/machine_other/access': request => {
-                expect(request.body).toEqual({ mode: 'owner' });
+                expect(request.body).toEqual({ mode: 'automations' });
                 attached = true;
                 return ok({ ...share, resourceType: 'machine', resourceId: OTHER.id, updatedAt: 1 });
             },

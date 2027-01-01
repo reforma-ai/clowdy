@@ -371,6 +371,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 50, to: 51, backup: expect.stringMatching(/^backend\.v50-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 51, to: 52, backup: expect.stringMatching(/^backend\.v51-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -853,6 +858,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":48,"to":49') },
         { detail: expect.stringContaining('"from":49,"to":50') },
         { detail: expect.stringContaining('"from":50,"to":51') },
+        { detail: expect.stringContaining('"from":51,"to":52') },
     ]);
 
     const actual = withSqlite(
@@ -985,8 +991,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(51);
-    expect(versionOf(path)).toBe(51);
+    expect(SCHEMA_VERSION).toBe(52);
+    expect(versionOf(path)).toBe(52);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1103,6 +1109,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
         PRAGMA foreign_keys=ON;
         DROP TABLE user_mcp_preferences;
         DROP TABLE organization_mcp_servers;
+        DROP TABLE organization_service_users;
         DROP INDEX organization_resource_access_resource;
         DROP INDEX organization_resource_members_user;
         ALTER TABLE organization_resource_members RENAME TO orm_bak;
@@ -1145,7 +1152,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(51);
+    expect(versionOf(dbPath)).toBe(52);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1223,7 +1230,7 @@ test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces withou
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(path)).toBe(51);
+    expect(versionOf(path)).toBe(52);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1298,7 +1305,7 @@ test('v48 phones retain plain pushes until they register status drawing', async 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(51);
+    expect(versionOf(path)).toBe(52);
     expect(
         withSqlite(store, db =>
             db
@@ -1344,7 +1351,7 @@ test('v49 without push delivery tables upgrades cleanly to the current schema', 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(51);
+    expect(versionOf(path)).toBe(52);
     expect(versionOf(store.upgradeBackup!)).toBe(49);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(
@@ -1378,7 +1385,7 @@ test('v50 upgrades Web Push tables and ties subscriptions to browser sessions', 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(51);
+    expect(versionOf(path)).toBe(52);
     expect(versionOf(store.upgradeBackup!)).toBe(50);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     await store.db.write(async tx => {
@@ -1399,5 +1406,147 @@ test('v50 upgrades Web Push tables and ties subscriptions to browser sessions', 
             await tx.execute("INSERT INTO web_push_keys VALUES (2,'public','private','mailto:test@example.com',1)");
         })
     ).rejects.toThrow();
+    expect(withSqlite(store, db => db.query('PRAGMA foreign_key_check').all())).toEqual([]);
+});
+
+test('v51 upgrades resource access modes and backfills organization Automations service users', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-upgrade-v51-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const machines = new BackendMachines(initial);
+    const setup = await initial.db.write(async tx => {
+        const { admin } = (await initial.bootstrap(tx))!;
+        const alice = await initial.createUser(tx, admin.principal, 'Alice');
+        const bob = await initial.createUser(tx, admin.principal, 'Bob');
+        const org = await initial.createTeam(tx, admin.principal, 'Acme', alice.user.id);
+        await initial.setMembership(tx, admin.principal, org.id, bob.user.id, { role: 'member' });
+        const personalTeam = await initial.ensurePersonalOrganization(tx, alice.user.id);
+        const pairing = await machines.createPairing(tx, alice.credential.principal);
+        const paired = await machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Alice Mac',
+            platform: 'darwin',
+            arch: 'arm64',
+        });
+        const secondPairing = await machines.createPairing(tx, alice.credential.principal);
+        const secondPaired = await machines.pair(tx, {
+            code: secondPairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Admin Box',
+            platform: 'linux',
+            arch: 'x64',
+        });
+        await tx.execute(
+            `INSERT INTO organization_mcp_servers (
+                id, "teamId", "spaceId", "scopeKey", name, "nameLower", transport, enabled, url, "createdByUserId", "createdAt", "updatedAt"
+            ) VALUES ($1,$2,NULL,'','AdminTool','admintool','http',1,'https://admin.example.com',$3,100,100)`,
+            ['mcp_admin_tool', org.id, alice.user.id]
+        );
+        return { alice, bob, org, personalTeam, machine: paired.machine, adminMachine: secondPaired.machine };
+    });
+    await initial.close();
+
+    const path = join(directory, 'backend.sqlite');
+    const old = new Database(path);
+    const serviceUserIds = (
+        old.query('SELECT userId FROM organization_service_users').all() as { userId: string }[]
+    ).map(row => row.userId);
+    old.exec(`
+        PRAGMA foreign_keys=ON;
+        DROP TABLE organization_service_users;
+        DROP INDEX organization_resource_access_resource;
+        DROP INDEX organization_resource_members_user;
+        DROP TABLE organization_resource_members;
+        DROP TABLE organization_resource_access;
+        DROP TABLE organization_resource_epochs;
+        CREATE TABLE organization_resource_access (
+            teamId TEXT NOT NULL REFERENCES teams(id),
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+            resourceId TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),
+            updatedAt INTEGER NOT NULL,
+            PRIMARY KEY(teamId, resourceType, resourceId)
+        );
+        CREATE INDEX organization_resource_access_resource ON organization_resource_access(resourceType, resourceId);
+        CREATE TABLE organization_resource_members (
+            teamId TEXT NOT NULL,
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+            resourceId TEXT NOT NULL,
+            userId TEXT NOT NULL REFERENCES users(id),
+            PRIMARY KEY(teamId, resourceType, resourceId, userId),
+            FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE
+        );
+        CREATE INDEX organization_resource_members_user ON organization_resource_members(teamId, userId);
+        CREATE TABLE organization_resource_epochs (
+            teamId TEXT NOT NULL,
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),
+            resourceId TEXT NOT NULL,
+            epoch INTEGER NOT NULL,
+            PRIMARY KEY(teamId, resourceType, resourceId)
+        );
+        INSERT INTO organization_resource_access VALUES ('${setup.org.id}', 'machine', '${setup.machine.id}', 'owner', 100);
+        INSERT INTO organization_resource_access VALUES ('${setup.org.id}', 'machine', '${setup.adminMachine.id}', 'admins', 100);
+        INSERT INTO organization_resource_access VALUES ('${setup.org.id}', 'mcp', 'mcp_admin_tool', 'admins', 100);
+        PRAGMA user_version=51;
+    `);
+    for (const userId of serviceUserIds) {
+        old.run('DELETE FROM memberships WHERE userId=?', [userId]);
+        old.run('DELETE FROM users WHERE id=?', [userId]);
+    }
+    old.close();
+
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(versionOf(path)).toBe(52);
+    expect(versionOf(store.upgradeBackup!)).toBe(51);
+    const ownerShare = await store.db.read(tx =>
+        store.resourceAccess.getAccess(tx, setup.alice.credential.principal, setup.org.id, 'machine', setup.machine.id)
+    );
+    expect(ownerShare.mode).toBe('automations');
+    const adminMachineShare = await store.db.read(tx =>
+        store.resourceAccess.getAccess(
+            tx,
+            setup.alice.credential.principal,
+            setup.org.id,
+            'machine',
+            setup.adminMachine.id
+        )
+    );
+    expect(adminMachineShare).toMatchObject({ mode: 'selected', userIds: [setup.alice.user.id] });
+    const adminMcpShare = await store.db.read(tx =>
+        store.resourceAccess.getAccess(tx, setup.alice.credential.principal, setup.org.id, 'mcp', 'mcp_admin_tool')
+    );
+    expect(adminMcpShare).toMatchObject({ mode: 'selected', userIds: [setup.alice.user.id] });
+    expect(
+        await store.db.read(async tx => ({
+            bobMachine: await store.resourceAccess.canUseResource(
+                tx,
+                setup.org.id,
+                'machine',
+                setup.adminMachine.id,
+                setup.bob.user.id
+            ),
+            bobMcp: await store.resourceAccess.canUseResource(
+                tx,
+                setup.org.id,
+                'mcp',
+                'mcp_admin_tool',
+                setup.bob.user.id
+            ),
+            aliceMcp: await store.resourceAccess.canUseResource(
+                tx,
+                setup.org.id,
+                'mcp',
+                'mcp_admin_tool',
+                setup.alice.user.id
+            ),
+        }))
+    ).toEqual({ bobMachine: false, bobMcp: false, aliceMcp: true });
+    const serviceRows = withSqlite(store, db =>
+        db.query('SELECT teamId, serviceKind FROM organization_service_users ORDER BY teamId').all()
+    ) as { teamId: string; serviceKind: string }[];
+    expect(serviceRows.some(row => row.teamId === setup.org.id && row.serviceKind === 'automations')).toBe(true);
+    expect(serviceRows.some(row => row.teamId === setup.personalTeam)).toBe(false);
     expect(withSqlite(store, db => db.query('PRAGMA foreign_key_check').all())).toEqual([]);
 });

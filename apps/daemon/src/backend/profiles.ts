@@ -5,6 +5,7 @@ import { databaseNumber } from './database';
 import { BackendError } from './errors';
 import { explicitLocale } from './locale';
 import { nameOf } from './names';
+import { listOrganizationServiceUsers } from './store/serviceUsers';
 
 import type {
     BackendBrowserProfile,
@@ -12,6 +13,7 @@ import type {
     BackendPrincipal,
     BackendProfileAvatar,
     BackendProfileAvatarUpdate,
+    BackendServiceUserKind,
     BackendUser,
 } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from './database';
@@ -180,26 +182,39 @@ export class BackendProfiles {
     async identityUser(tx: BackendTransaction, userId: string): Promise<BackendUser | undefined> {
         const row = (await one(
             tx,
-            'SELECT u.id,u.name,e.email FROM users u LEFT JOIN account_emails e ON e."userId"=u.id WHERE u.id=$1',
+            `SELECT u.id, u.name, e.email, osu."serviceKind"
+             FROM users u
+             LEFT JOIN account_emails e ON e."userId"=u.id
+             LEFT JOIN organization_service_users osu ON osu."userId"=u.id
+             WHERE u.id=$1`,
             [userId]
-        )) as Omit<BackendBrowserProfile, 'avatar'> | null;
+        )) as (Omit<BackendBrowserProfile, 'avatar'> & { serviceKind: BackendServiceUserKind | null }) | null;
         if (!row) return undefined;
-        return { id: row.id, name: row.name, email: row.email, avatar: await this.avatar(tx, userId) };
+        return {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            avatar: await this.avatar(tx, userId),
+            ...(row.serviceKind && { serviceKind: row.serviceKind }),
+        };
     }
-    /** The people of an Organization with their verified emails. For its administrators only: `memberships` refuses anyone else. */
+    /** The people and built-in service accounts of an Organization. For its administrators only: `memberships` refuses anyone else. */
     async members(
         tx: BackendTransaction,
         actor: BackendPrincipal,
         teamId: string
-    ): Promise<{ memberships: BackendMembership[]; users: BackendUser[] }> {
+    ): Promise<{ memberships: BackendMembership[]; users: BackendUser[]; serviceUsers: BackendUser[] }> {
         const memberships = await this.store.memberships(tx, actor, teamId);
-        const users = await Promise.all(
-            (await this.store.users(tx, actor, teamId)).map(async user => ({
-                ...user,
-                ...(await this.identityUser(tx, user.id)),
-            }))
-        );
-        return { memberships, users };
+        const [users, serviceUsers] = await Promise.all([
+            Promise.all(
+                (await this.store.users(tx, actor, teamId)).map(async user => ({
+                    ...user,
+                    ...(await this.identityUser(tx, user.id)),
+                }))
+            ),
+            listOrganizationServiceUsers(tx, teamId),
+        ]);
+        return { memberships, users, serviceUsers };
     }
     async update(
         tx: BackendTransaction,

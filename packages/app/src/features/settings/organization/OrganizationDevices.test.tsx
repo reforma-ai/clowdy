@@ -118,7 +118,7 @@ describe('Organization devices', () => {
         expect(Modal.opened).toHaveLength(1);
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain(m.org_devices_edit_title());
     });
-    it('attaches an owned device with owner-only access in one dialog', async () => {
+    it('attaches an owned device with automations-only access in one dialog', async () => {
         await draw(true, [], [machine({ id: 'owned', name: 'Studio Mac', controllerRequired: true })]);
         await press(buttonNamed(container, m.org_devices_add()));
         await settle();
@@ -128,6 +128,7 @@ describe('Organization devices', () => {
             rows: 1,
             dialogs: 0,
         });
+        expect(container.textContent).toContain(m.resource_access_automations());
         expect(buttonNamed(container, m.org_devices_add())).toBeUndefined();
     });
     it('does not offer to add a device with Remote access off', async () => {

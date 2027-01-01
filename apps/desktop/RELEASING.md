@@ -66,7 +66,7 @@ Without working Apple secrets the `macos` job warns "Unsigned macOS build" and s
 
 ## 4. OTA bundles from then on
 
-When a Stable release approves a compatible desktop or Linux change, **Release OTA bundle** builds the pinned bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. The OTA prerelease keeps the current and previous desktop archives available. GitHub Latest identifies the newest shell release.
+When a Stable release approves a compatible desktop or Linux change, **Release Stable OTA** builds the pinned bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. The OTA prerelease keeps the current and previous desktop archives available. GitHub Latest identifies the newest shell release.
 
 Each published bundle also has Linux x64 and arm64 server archives and a signed `server-manifest-<number>.json`. The shell release holds the bootstrap copies. Stable OTA also publishes those exact assets to `server-<number>`, which is the location used by saved Linux installers and version-pinned installs. The publisher uploads the Linux assets before it announces the OTA bundle. Desktop cleanup keeps the Linux mirrors associated with retained Stable OTA bundles. The existing OTA signing key signs the server manifest, and the build runs before the private key is supplied.
 

@@ -14,7 +14,6 @@ import { formatDuration } from '../shared/time';
 import { titleWhenCut } from '../shared/titleWhenCut';
 import { useNow } from '../shared/useNow';
 import { WorkingIndicator } from '../shared/WorkingIndicator';
-import toolStyles from './ToolCard.module.css';
 import { firstString } from './toolView';
 import styles from './WorkspaceSetupCard.module.css';
 
@@ -137,95 +136,23 @@ function totalOf(steps: readonly WorkspaceSetupStep[]): number | undefined {
     return starts.length > 0 && ends.length > 0 ? Math.max(...ends) - Math.min(...starts) : undefined;
 }
 
-/** The worktree is ready: one quiet line of the turn, like a tool call, that opens to the steps and the log. */
-function ReadyLine({ call, branch, log }: { call: WorkspaceSetupCall; branch?: string; log: string }) {
-    const [open, setOpen] = useState(false);
-    const { steps } = call.setup;
-    const total = totalOf(steps);
-    const unfinished = steps.some(({ kind, state }) => kind === 'command' && state === 'skipped');
-
-    return (
-        <Collapsible className={toolStyles.root} data-state="done" open={open} onOpenChange={setOpen}>
-            <CollapsibleTrigger as="button" className={toolStyles.header}>
-                <span className={toolStyles.icon} aria-hidden>
-                    <WorktreeFolder />
-                </span>
-                <span className={toolStyles.headerText}>
-                    <Text className={styles.readyTitle}>
-                        {unfinished ? m.desktop_worktree_step_unfinished() : m.desktop_worktree_step_prepared()}
-                    </Text>
-                    {branch && (
-                        <code className={toolStyles.chip} onPointerEnter={titleWhenCut(branch)}>
-                            {branch}
-                        </code>
-                    )}
-                </span>
-                {total !== undefined && (
-                    <Text variant="sm" color="secondary" className={styles.time}>
-                        {took(total)}
-                    </Text>
-                )}
-                <ChevronDown className={cn('chevron', 'next', toolStyles.chevron)} aria-expanded={open} aria-hidden />
-            </CollapsibleTrigger>
-            <CollapsibleMotionContent className={toolStyles.collapse}>
-                <div className={cn(toolStyles.content, styles.readyContent)}>
-                    <Steps call={call} active={false} />
-                    {log && <pre className={toolStyles.pre}>{log}</pre>}
-                </div>
-            </CollapsibleMotionContent>
-        </Collapsible>
-    );
-}
-
-export interface WorkspaceSetupCardProps {
+function SetupDetails({
+    call,
+    running,
+    loose,
+    actions,
+    log,
+}: {
     call: WorkspaceSetupCall;
-    /** The stream's run is going: a step that still runs is live, not left unfinished. */
-    active: boolean;
-    /** What fixes a failure, as buttons in the order they stand (`WorkspaceSetupActions`). */
+    running: boolean;
+    loose?: string;
     actions?: ReactNode;
-}
-
-/**
- * How the chat's worktree is prepared: a card with a row for each step while it goes and when it failed, with the reason under the step that did, what to do about
- * it and the whole log. Once the worktree is ready nobody needs the card, and it is a line.
- */
-export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCardProps) {
+    log: string;
+}) {
     const [showsLog, setShowsLog] = useState(false);
-    const branch = firstString(call.input, ['branch']);
-    const log = typeof call.output === 'string' ? call.output : '';
-
-    if (call.state === 'done') return <ReadyLine call={call} branch={branch} log={log} />;
-
-    const running = call.state === 'running' && active;
-    const stopped = !running && (call.state === 'running' || call.error === STOPPED_TOOL);
-    const title = running
-        ? m.desktop_worktree_step_preparing()
-        : stopped
-          ? m.desktop_worktree_step_stopped()
-          : m.desktop_worktree_step_failed();
-    // A failure between two steps (a config that cannot be read, a folder that is gone) belongs to no row.
-    const loose = !running && !stopped && !call.setup.steps.some(({ state }) => state === 'error') ? call.error : '';
 
     return (
-        // A group, not a `section`: a labelled section is a landmark, and a chat holds many cards.
-        <div className={styles.card} role="group" aria-label={title}>
-            <div className={styles.head}>
-                <WorktreeFolder className={styles.headIcon} aria-hidden />
-                {running ? (
-                    <Shimmer as="span" className={styles.title} duration={1}>
-                        {title}
-                    </Shimmer>
-                ) : (
-                    <Text weight="medium" className={styles.title}>
-                        {title}
-                    </Text>
-                )}
-                {branch && (
-                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
-                        {branch}
-                    </code>
-                )}
-            </div>
+        <>
             <div className={styles.body}>
                 <Steps call={call} active={running} />
                 {loose && (
@@ -252,6 +179,106 @@ export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCard
                 </div>
             )}
             {log && showsLog && <pre className={styles.log}>{log}</pre>}
+        </>
+    );
+}
+
+/** The worktree is ready: the same card as while it ran, folded to its header until opened, with the log behind its own toggle. */
+function ReadyCard({ call, branch, log }: { call: WorkspaceSetupCall; branch?: string; log: string }) {
+    const [open, setOpen] = useState(false);
+    const { steps } = call.setup;
+    const total = totalOf(steps);
+    const unfinished = steps.some(({ kind, state }) => kind === 'command' && state === 'skipped');
+    const title = unfinished ? m.desktop_worktree_step_unfinished() : m.desktop_worktree_step_prepared();
+
+    return (
+        <Collapsible
+            className={cn(styles.card, styles.collapsible)}
+            data-state="done"
+            open={open}
+            onOpenChange={setOpen}
+            role="group"
+            aria-label={title}
+        >
+            <CollapsibleTrigger as="button" className={cn(styles.head, styles.headTrigger)}>
+                <WorktreeFolder className={styles.headIcon} aria-hidden />
+                <Text weight="medium" className={styles.title}>
+                    {title}
+                </Text>
+                <span className={styles.headMeta}>
+                    {branch && (
+                        <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                            {branch}
+                        </code>
+                    )}
+                    {total !== undefined && (
+                        <Text variant="sm" color="secondary" className={styles.time}>
+                            {took(total)}
+                        </Text>
+                    )}
+                    <ChevronDown className={cn('chevron', styles.chevron)} aria-expanded={open} aria-hidden />
+                </span>
+            </CollapsibleTrigger>
+            <CollapsibleMotionContent>
+                <div className={styles.panel}>
+                    <SetupDetails call={call} running={false} log={log} />
+                </div>
+            </CollapsibleMotionContent>
+        </Collapsible>
+    );
+}
+
+export interface WorkspaceSetupCardProps {
+    call: WorkspaceSetupCall;
+    /** The stream's run is going: a step that still runs is live, not left unfinished. */
+    active: boolean;
+    /** What fixes a failure, as buttons in the order they stand (`WorkspaceSetupActions`). */
+    actions?: ReactNode;
+}
+
+/**
+ * How the chat's worktree is prepared: a card with a row for each step while it goes and when it failed, with the reason under the step that did, what to do about
+ * it and the whole log. Once the worktree is ready it keeps the same card, folded to its header until opened, with the log behind its toggle.
+ */
+export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCardProps) {
+    const branch = firstString(call.input, ['branch']);
+    const log = typeof call.output === 'string' ? call.output : '';
+
+    if (call.state === 'done') return <ReadyCard call={call} branch={branch} log={log} />;
+
+    const running = call.state === 'running' && active;
+    const stopped = !running && (call.state === 'running' || call.error === STOPPED_TOOL);
+    const title = running
+        ? m.desktop_worktree_step_preparing()
+        : stopped
+          ? m.desktop_worktree_step_stopped()
+          : m.desktop_worktree_step_failed();
+    // A failure between two steps (a config that cannot be read, a folder that is gone) belongs to no row.
+    const loose = !running && !stopped && !call.setup.steps.some(({ state }) => state === 'error') ? call.error : '';
+
+    return (
+        // A group, not a `section`: a labelled section is a landmark, and a chat holds many cards.
+        <div className={styles.card} role="group" aria-label={title}>
+            <div className={styles.head}>
+                <WorktreeFolder className={styles.headIcon} aria-hidden />
+                {running ? (
+                    <Shimmer as="span" className={styles.title} duration={1}>
+                        {title}
+                    </Shimmer>
+                ) : (
+                    <Text weight="medium" className={styles.title}>
+                        {title}
+                    </Text>
+                )}
+                {branch && (
+                    <span className={styles.headMeta}>
+                        <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                            {branch}
+                        </code>
+                    </span>
+                )}
+            </div>
+            <SetupDetails call={call} running={running} loose={loose} actions={actions} log={log} />
         </div>
     );
 }

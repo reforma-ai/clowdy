@@ -165,7 +165,12 @@ describe('organization and Space shared MCP execution', () => {
         });
         f.repo({ repo_visible: { command: 'repo-tool' } });
         await f.create({ name: 'member_shared', transport: 'stdio', command: 'shared-tool' });
-        await f.create({ name: 'admin_only', transport: 'stdio', command: 'admin-tool', access: { mode: 'admins' } });
+        await f.create({
+            name: 'admin_only',
+            transport: 'stdio',
+            command: 'admin-tool',
+            access: { mode: 'selected', userIds: [f.alice.user.id] },
+        });
         const mcp = f.h.daemon.services.mcp;
         expect(
             (await mcp.serversForProjectAsync(f.project, undefined, f.member, f.execution))
@@ -252,7 +257,12 @@ describe('organization and Space shared MCP execution', () => {
         f.settings.upsert(undefined, { name: 'owner_global', transport: 'stdio', command: 'owner-tool' });
         f.settings.upsert(f.project.id, { name: 'owner_space', transport: 'stdio', command: 'owner-space-tool' });
         await f.create({ name: 'member_shared', transport: 'stdio', command: 'shared-tool' });
-        await f.create({ name: 'admin_only', transport: 'stdio', command: 'admin-tool', access: { mode: 'admins' } });
+        await f.create({
+            name: 'admin_only',
+            transport: 'stdio',
+            command: 'admin-tool',
+            access: { mode: 'selected', userIds: [f.alice.user.id] },
+        });
         f.repo({ repo_visible: { command: 'repo-tool' } });
         const created = await executeCommandAsync(
             f.h.daemon.services,

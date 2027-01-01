@@ -28,7 +28,12 @@ import {
     ORGANIZATION_RESOURCE_ACCESS_SCHEMA,
     USER_MACHINE_PREFERENCES_SCHEMA,
 } from './machineSchema';
-import { MCP_SCHEMA, ORGANIZATION_RESOURCE_ACCESS_V45_SCHEMA } from './mcpSchema';
+import {
+    MCP_SCHEMA,
+    ORGANIZATION_RESOURCE_ACCESS_V45_SCHEMA,
+    ORGANIZATION_RESOURCE_ACCESS_V52_SCHEMA,
+    ORGANIZATION_SERVICE_USERS_SCHEMA,
+} from './mcpSchema';
 import { MEMORY_SCHEMA } from './memorySchema';
 import { PUSH_DELIVERIES_SCHEMA, PUSH_SCHEMA, PUSH_STATUS_SCHEMA, WEB_PUSH_SCHEMA } from './push/schema';
 import {
@@ -41,7 +46,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 51;
+export const SCHEMA_VERSION = 52;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -936,6 +941,55 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 51) {
+        const backup = join(directory, `backend.v51-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 51) return;
+            db.exec(ORGANIZATION_SERVICE_USERS_SCHEMA);
+            backfillOrganizationAutomationsUsers(db);
+            db.exec(`
+                DROP INDEX IF EXISTS organization_resource_access_resource;
+                DROP INDEX IF EXISTS organization_resource_members_user;
+                ALTER TABLE organization_resource_members RENAME TO organization_resource_members_v51;
+                ALTER TABLE organization_resource_access RENAME TO organization_resource_access_v51;
+                ALTER TABLE organization_resource_epochs RENAME TO organization_resource_epochs_v51;
+                ${ORGANIZATION_RESOURCE_ACCESS_V52_SCHEMA}
+                INSERT INTO organization_resource_access (teamId, resourceType, resourceId, mode, updatedAt)
+                    SELECT teamId, resourceType, resourceId,
+                        CASE
+                            WHEN mode = 'owner' AND resourceType = 'machine' THEN 'automations'
+                            WHEN mode IN ('owner', 'admins') THEN 'selected'
+                            ELSE mode
+                        END,
+                        updatedAt
+                    FROM organization_resource_access_v51;
+                INSERT INTO organization_resource_members (teamId, resourceType, resourceId, userId)
+                    SELECT teamId, resourceType, resourceId, userId FROM organization_resource_members_v51;
+                INSERT OR IGNORE INTO organization_resource_members (teamId, resourceType, resourceId, userId)
+                    SELECT a.teamId, a.resourceType, a.resourceId, m.userId
+                    FROM organization_resource_access_v51 a
+                    JOIN memberships m ON m.teamId = a.teamId AND m.role = 'admin'
+                    JOIN users u ON u.id = m.userId AND u.disabledAt IS NULL
+                    WHERE a.mode = 'admins'
+                      AND NOT EXISTS (SELECT 1 FROM organization_service_users osu WHERE osu.userId = m.userId);
+                INSERT INTO organization_resource_epochs (teamId, resourceType, resourceId, epoch)
+                    SELECT teamId, resourceType, resourceId, epoch FROM organization_resource_epochs_v51;
+                DROP TABLE organization_resource_members_v51;
+                DROP TABLE organization_resource_access_v51;
+                DROP TABLE organization_resource_epochs_v51;
+            `);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 51, to: 52, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=52');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -954,7 +1008,8 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         addAccountLocales(db);
     }
     db.exec(MACHINE_SCHEMA);
-    db.exec(ORGANIZATION_RESOURCE_ACCESS_V45_SCHEMA);
+    db.exec(ORGANIZATION_SERVICE_USERS_SCHEMA);
+    db.exec(ORGANIZATION_RESOURCE_ACCESS_V52_SCHEMA);
     db.exec(USER_MACHINE_PREFERENCES_SCHEMA);
     db.exec(MCP_SCHEMA);
     db.exec(USAGE_SCHEMA);
@@ -991,6 +1046,36 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     `);
     db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     return { db, upgradeBackup };
+}
+
+function backfillOrganizationAutomationsUsers(db: Database): void {
+    const teams = db
+        .query(
+            `SELECT t.id
+             FROM teams t
+             WHERE NOT EXISTS (SELECT 1 FROM personal_organizations p WHERE p.teamId = t.id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM organization_service_users osu
+                   WHERE osu.teamId = t.id AND osu.serviceKind = 'automations'
+               )
+             ORDER BY t.id`
+        )
+        .all() as { id: string }[];
+    for (const { id: teamId } of teams) {
+        const userId = randomUUID();
+        db.run('INSERT INTO users (id, name) VALUES (?, ?)', [userId, 'Automations']);
+        db.run('INSERT INTO organization_service_users (teamId, serviceKind, userId) VALUES (?, ?, ?)', [
+            teamId,
+            'automations',
+            userId,
+        ]);
+        db.run('INSERT INTO memberships (teamId, userId, role, spaceAccess) VALUES (?, ?, ?, ?)', [
+            teamId,
+            userId,
+            'member',
+            'all',
+        ]);
+    }
 }
 
 function backfillBacklogStatuses(db: Database): void {

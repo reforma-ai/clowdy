@@ -641,7 +641,7 @@ function fixtureMcpServers() {
             if (method === 'DELETE') return 'invalid';
             if (method === 'PUT') {
                 const input = body as BackendMcpServerInput['access'];
-                if (!input || !['owner', 'admins', 'all', 'selected'].includes(input.mode)) return 'invalid';
+                if (!input || !['all', 'selected'].includes(input.mode)) return 'invalid';
                 apply(server, { access: input });
             } else if (method !== 'GET') return 'invalid';
             return {
@@ -829,6 +829,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
                     { teamId: TEAM.id, userId: ME.id, role: 'admin', spaceAccess: 'all' },
                     { teamId: TEAM.id, userId: 'user_anna', role: 'member', spaceAccess: 'all' },
                 ],
+                serviceUsers: [{ id: 'svc_automations', name: 'Automations', serviceKind: 'automations' }],
             });
         if (method === 'GET' && path === `/v1/organizations/${TEAM.id}/machines`)
             return answer(
@@ -849,7 +850,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
                 return answer({ ok: true });
             }
             if (method === 'PUT') {
-                const input = body as { mode: 'owner' | 'admins' | 'all' | 'selected'; userIds?: string[] };
+                const input = body as { mode: 'automations' | 'all' | 'members' | 'selected'; userIds?: string[] };
                 target.organizationShares = [
                     ...(target.organizationShares ?? []).filter(share => share.teamId !== teamId),
                     { teamId, mode: input.mode, userIds: input.userIds ?? [], canUse: true, canManage: true },

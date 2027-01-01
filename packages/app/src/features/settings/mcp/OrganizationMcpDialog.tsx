@@ -299,7 +299,7 @@ export function OrganizationMcpDialog(props: OrganizationMcpDialogProps) {
                         value={access}
                         onChange={setAccess}
                         loadMembers={props.loadMembers}
-                        hideOwnerMode
+                        resourceType="mcp"
                         isDisabled={pending}
                     />
                     {server?.enabled === false && (
