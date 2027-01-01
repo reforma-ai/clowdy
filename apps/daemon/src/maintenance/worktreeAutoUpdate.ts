@@ -141,6 +141,7 @@ export class WorktreeAutoUpdate {
     #started = false;
     #hasSwept = false;
     #reconfigurePending = false;
+    #intervalMs: number | undefined;
 
     constructor(
         private readonly services: Services,
@@ -155,15 +156,19 @@ export class WorktreeAutoUpdate {
         clearTimeout(this.#timer);
         this.#timer = undefined;
         const intervalMs = this.#configuredIntervalMs();
+        this.#intervalMs = intervalMs;
         if (intervalMs !== undefined) {
             this.#schedule(this.options.firstDelayMs ?? Math.min(DEFAULT_FIRST_DELAY_MS, intervalMs));
         }
     }
 
     reconfigure(): void {
+        if (!this.#started || this.#stopper.signal.aborted) return;
+        const intervalMs = this.#configuredIntervalMs();
+        if (intervalMs === this.#intervalMs) return;
+        this.#intervalMs = intervalMs;
         clearTimeout(this.#timer);
         this.#timer = undefined;
-        if (!this.#started || this.#stopper.signal.aborted) return;
         if (this.#running) {
             this.#reconfigurePending = true;
             return;
@@ -234,7 +239,7 @@ export class WorktreeAutoUpdate {
         const { store } = this.services;
         const fetchedRepos = new Map<string, boolean>();
         const visitedPaths = new Map<string, boolean>();
-        const advancedDefaultRepos = new Map<string, boolean>();
+        const checkedDefaultRepos = new Set<string>();
 
         for (const project of listProjects(store.db)) {
             if (this.#stopper.signal.aborted) return;
@@ -257,12 +262,16 @@ export class WorktreeAutoUpdate {
                 }
                 if (!fetchedRepos.get(repoKey)) continue;
 
-                const mainUpdated = await this.#processMainCheckout(project, folder, repoKey, visitedPaths);
+                const mainUpdated = await this.#processMainCheckout(folder, repoKey, visitedPaths);
 
-                if (!advancedDefaultRepos.has(repoKey)) {
-                    advancedDefaultRepos.set(repoKey, await this.#advanceUncheckedDefaultBranch(folder));
+                if (!checkedDefaultRepos.has(repoKey)) {
+                    checkedDefaultRepos.add(repoKey);
+                    await this.#advanceUncheckedDefaultBranch(folder);
                 }
-                if (advancedDefaultRepos.get(repoKey) === true && !mainUpdated) {
+                if (mainUpdated) {
+                    await this.#notifyUpdated(project.id, { folder, path: folder.path });
+                } else {
+                    // The fetch updated shared refs and the last-fetch time even if the checkout was skipped.
                     this.#emitGitChanged(project.id, folder.id);
                 }
 
@@ -337,7 +346,6 @@ export class WorktreeAutoUpdate {
     }
 
     async #processMainCheckout(
-        project: Project,
         folder: ProjectFolder,
         repoKey: string,
         visitedPaths: Map<string, boolean>
@@ -346,41 +354,33 @@ export class WorktreeAutoUpdate {
         const checkoutKey = await this.#checkoutPathKey(folder.path);
         if (!checkoutKey) return false;
 
-        if (visitedPaths.has(checkoutKey)) {
-            const wasUpdated = visitedPaths.get(checkoutKey) === true;
-            if (wasUpdated) {
-                await this.#notifyUpdated(project.id, place);
-            }
-            return wasUpdated;
-        }
+        const previous = visitedPaths.get(checkoutKey);
+        if (previous !== undefined) return previous;
 
         const updated = await this.#syncCheckout(place, repoKey);
         visitedPaths.set(checkoutKey, updated);
 
-        if (updated) {
-            forgetTreeReads();
-            await this.#notifyUpdated(project.id, place);
-        }
+        if (updated) forgetTreeReads();
         return updated;
     }
 
-    async #advanceUncheckedDefaultBranch(folder: ProjectFolder): Promise<boolean> {
+    async #advanceUncheckedDefaultBranch(folder: ProjectFolder): Promise<void> {
         try {
             const rawDefault = (await baseOf(folder)) ?? (await defaultBranchOf(folder.path));
-            if (!rawDefault) return false;
+            if (!rawDefault) return;
             const defaultBranchName = stripOrigin(rawDefault);
-            if (!defaultBranchName) return false;
+            if (!defaultBranchName) return;
 
             const [originCommit, localCommit] = await Promise.all([
                 commitAt(folder.path, `${REMOTE_HEADS}${defaultBranchName}`),
                 commitAt(folder.path, `${HEADS}${defaultBranchName}`),
             ]);
-            if (!originCommit || !localCommit || originCommit === localCommit) return false;
+            if (!originCommit || !localCommit || originCommit === localCommit) return;
 
             const holder = await checkoutOf(folder.path, defaultBranchName).catch(() => folder.path);
-            if (holder !== undefined) return false;
+            if (holder !== undefined) return;
 
-            const outcome = await tryFastForwardLocalBranch({
+            await tryFastForwardLocalBranch({
                 store: this.services.store,
                 cwd: folder.path,
                 branch: defaultBranchName,
@@ -388,9 +388,8 @@ export class WorktreeAutoUpdate {
                 signal: this.#stopper.signal,
                 environment: this.#environment,
             });
-            return outcome.status === 'advanced';
         } catch {
-            return false;
+            // Another checkout may have started using the branch.
         }
     }
 
