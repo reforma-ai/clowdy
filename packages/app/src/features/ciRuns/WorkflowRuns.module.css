@@ -1,0 +1,136 @@
+.root {
+    --ci-inset: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.root[data-wide] {
+    flex-direction: row;
+}
+
+.main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* The marks stand on the column of the header's, as those of the jobs do. */
+.rail {
+    flex: 0 0 30%;
+    max-width: 15rem;
+    max-height: 26rem;
+    border-inline-end: 1px solid var(--color-secondary-muted-border);
+}
+
+.railList {
+    --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
+    --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
+    --clowdy-listbox-item-start-gap: var(--spacing-sm);
+
+    padding: var(--spacing-xxs) var(--spacing-xs);
+}
+
+/* Runs of one release often differ only in their last words. */
+.railName {
+    padding-block: var(--spacing-xxs);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.bar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-height: var(--spacing-30);
+    padding-inline: var(--ci-inset);
+}
+
+.barTitle,
+.select {
+    flex: 1;
+    min-width: 0;
+}
+
+.jobs {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: min(50vh, 22rem);
+    padding-block-start: var(--spacing-xxs);
+}
+
+.note {
+    padding: var(--spacing-xs) var(--ci-inset);
+}
+
+.pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    min-height: 0;
+    padding-inline: var(--pane-inset, var(--ci-inset));
+}
+
+.pane[data-inline] {
+    --graph-max-height: 17rem;
+
+    /* As over the first workflow, so their names share a line. */
+    padding-block-start: var(--spacing-xxs);
+}
+
+/* Its rows bring the inset themselves, so their marks stand under the start of the heading. */
+.paneJobs {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: min(40vh, 16rem);
+    margin-inline: calc(-1 * var(--ci-inset));
+}
+
+.paneNote {
+    display: block;
+    padding: var(--spacing-xs) var(--ci-inset);
+}
+
+.failure {
+    margin: var(--spacing-xs) var(--ci-inset);
+}
+
+/* The title of a window starts 12px from its edge, and all under it does. */
+.dialogBody {
+    --ci-inset: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+    --pane-inset: var(--spacing-lg);
+
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    min-height: 0;
+    max-height: min(80vh, 48rem);
+    padding-block: var(--spacing-md);
+}
+
+/* The window of a phone keeps the safe areas outside its content. */
+.dialogBody[data-full] {
+    --graph-grow: 1;
+
+    position: absolute;
+    inset: 0;
+    max-height: none;
+}
+
+.dialogBar {
+    display: flex;
+    flex-shrink: 0;
+    padding-inline: var(--pane-inset);
+}
+
+.dialogBody:not([data-full]) .select {
+    max-width: 20rem;
+}

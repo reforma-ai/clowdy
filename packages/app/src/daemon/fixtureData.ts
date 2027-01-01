@@ -35,6 +35,7 @@ import type {
     ChatTaskLink,
     ChatWorkspace,
     ChatWorktreeChoice,
+    CiGraphNode,
     CiJob,
     CiRun,
     CiState,
@@ -4224,7 +4225,7 @@ export function fixtureChatOutputs(): ChatOutput[] {
     ];
 }
 
-/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, a run that passed, and a GitLab pipeline. */
+/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, a run that passed, a GitLab pipeline, and the workflows that a merge started. */
 export function fixtureCiRuns(now: number): ChatCiRun[] {
     const at = (seconds: number) => now + seconds * 1000;
     const steps = (from: number, list: Array<[name: string, seconds: number, state?: CiState]>): CiStep[] => {
@@ -4340,7 +4341,188 @@ export function fixtureCiRuns(now: number): ChatCiRun[] {
             kind: 'checks',
             url: 'https://gitlab.com/example/car-rental/-/merge_requests/206',
         },
+        {
+            ...run('cci_5', 'c-2', {
+                title: '#164 Prepare the stable release',
+                state: 'running',
+                afterMerge: true,
+                mergedInto: 'main',
+                startedAt: at(-600),
+                ...fixtureReleaseWorkflows(now),
+            }),
+            kind: 'checks',
+            url: 'https://github.com/example/car-rental/pull/164',
+        },
     ];
+}
+
+/**
+ * The CI after a merge that starts three workflows at once, as the release of Clowdy does: Stable calls four reusable workflows, and its desktop shell goes on while another Canary
+ * is over. One check belongs to no workflow.
+ */
+export function fixtureReleaseWorkflows(now: number): Pick<CiRun, 'jobs' | 'workflows'> {
+    const at = (seconds: number) => now + seconds * 1000;
+    const job = (
+        id: string,
+        name: string,
+        state: CiState,
+        from = 0,
+        seconds = 0,
+        { does = 'Build and check', waitsFor }: { does?: string; waitsFor?: string[] } = {}
+    ): CiJob => {
+        const started = state !== 'waiting' && state !== 'skipped';
+        const ended = state === 'passed' || state === 'failed';
+        const startedAt = at(from);
+        const checkedOut = at(from + 8);
+        const finishedAt = at(from + seconds);
+
+        return {
+            id,
+            name,
+            state,
+            url: `https://github.com/example/car-rental/actions/runs/1/job/${id}`,
+            ...(started && { startedAt }),
+            ...(ended && { finishedAt }),
+            ...(waitsFor && { waitsFor }),
+            steps: started
+                ? [
+                      { name: 'Check out the code', state: 'passed', startedAt, finishedAt: checkedOut },
+                      { name: does, state, startedAt: checkedOut, ...(ended && { finishedAt }) },
+                  ]
+                : [],
+        };
+    };
+    const node = (id: string, jobIds: string[], needs: string[] = [], name = id): CiGraphNode => ({
+        id,
+        name,
+        needs,
+        jobIds,
+    });
+    /** From `from` on. Without `isOver` the Android build and the TestFlight record still go on, and what needs them waits. */
+    const mobile = (run: string, prefix: string, from: number, isOver: boolean) => {
+        const list: Array<[id: string, needs: string[], after: number, seconds: number, does: string]> = [
+            ['web', [], 0, 83, 'Prepare unsigned Mobile Web OTA'],
+            ['sign-web', ['web'], 85, 41, 'Sign and verify the Mobile Web OTA'],
+            ['android', ['web'], 85, 190, 'Build the Android APK'],
+            ['ios-testflight', ['web'], 85, 230, 'Archive and upload the unified shell to TestFlight'],
+            ['publish-android', ['web', 'android'], 277, 64, 'Sign and verify the Android APK'],
+            ['record-testflight', ['web', 'ios-testflight'], 317, 22, 'Record successful TestFlight upload'],
+            [
+                'publish-web',
+                ['web', 'sign-web', 'publish-android', 'record-testflight'],
+                343,
+                37,
+                'Publish verified Mobile Web OTA',
+            ],
+        ];
+        const goesOn = ['android', 'record-testflight'];
+        const waits: Record<string, string[]> = {
+            'publish-android': ['android'],
+            'publish-web': ['publish-android', 'record-testflight'],
+        };
+
+        return {
+            jobs: list.map(([id, , after, seconds, does]) => {
+                const waitsFor = isOver ? undefined : waits[id]?.map(each => `${prefix}${each}`);
+                const state = waitsFor ? 'waiting' : !isOver && goesOn.includes(id) ? 'running' : 'passed';
+
+                return job(`${run}-${id}`, `${prefix}${id}`, state, from + after, seconds, { does, waitsFor });
+            }),
+            graph: list.map(([id, needs]) => node(id, [`${run}-${id}`], needs)),
+        };
+    };
+    const shell = [
+        job('s-decide', 'desktop-shell / decide', 'passed', -560, 19, { does: 'Check the approved release' }),
+        job('s-macos', 'desktop-shell / macos', 'running', -540, 0, { does: 'Sign and notarize the Mac app' }),
+        job('s-macos-test', 'desktop-shell / macos-test', 'passed', -540, 138, { does: 'Run the tests' }),
+        job('s-windows-test', 'desktop-shell / windows-test', 'passed', -540, 192, { does: 'Run the tests' }),
+        job('s-windows', 'desktop-shell / windows', 'running', -540, 0, { does: 'Build the Windows installer' }),
+        job('s-bootstrap', 'desktop-shell / bootstrap', 'passed', -540, 67, { does: 'Sign the bootstrap bundle' }),
+        job('s-publish', 'desktop-shell / Publish installers and bootstrap', 'waiting', 0, 0, {
+            waitsFor: ['desktop-shell / macos', 'desktop-shell / windows'],
+        }),
+        job('s-publish-ota', 'desktop-shell / Publish the signed bootstrap to Stable OTA', 'waiting', 0, 0, {
+            waitsFor: ['desktop-shell / Publish installers and bootstrap'],
+        }),
+    ];
+    const stableMobile = mobile('sm', 'mobile / ', -560, false);
+    const stable = [
+        job('s-approve', 'approve', 'passed', -600, 31, { does: 'Read the approved release' }),
+        job('s-ota', 'desktop-ota / publish', 'passed', -560, 124, { does: 'Publish the desktop OTA' }),
+        ...shell,
+        job('s-retain', 'Retain Stable desktop and Linux releases', 'waiting', 0, 0, { waitsFor: ['desktop-shell'] }),
+        job('s-cloud', 'cloud / deploy', 'passed', -560, 212, { does: 'Deploy the backend' }),
+        ...stableMobile.jobs,
+    ];
+    const canary = job('c-publish', 'publish', 'running', -580, 0, {
+        does: 'Build archives without the signing key',
+    });
+    const canaryMobile = mobile('cm', '', -600, true);
+    const call = (id: string, children: CiGraphNode[]): CiGraphNode => ({
+        ...node(id, [], ['approve']),
+        children,
+    });
+    const url = (run: string) => `https://github.com/example/car-rental/actions/runs/${run}`;
+    const ids = (jobs: readonly CiJob[]) => jobs.map(each => each.id);
+
+    return {
+        jobs: [...stable, canary, ...canaryMobile.jobs, job('license', 'license/cla', 'passed', -600, 4)],
+        workflows: [
+            {
+                id: '53165855155',
+                name: 'Release Stable',
+                state: 'running',
+                url: url('53165855155'),
+                jobIds: ids(stable),
+                graph: [
+                    node('approve', ['s-approve']),
+                    call('desktop-ota', [node('publish', ['s-ota'])]),
+                    call('desktop-shell', [
+                        node('decide', ['s-decide']),
+                        ...['macos', 'macos-test', 'windows-test', 'windows', 'bootstrap'].map(id =>
+                            node(id, [`s-${id}`], ['decide'])
+                        ),
+                        node(
+                            'publish',
+                            ['s-publish'],
+                            ['decide', 'bootstrap', 'macos', 'macos-test', 'windows', 'windows-test'],
+                            'Publish installers and bootstrap'
+                        ),
+                        node(
+                            'publish-ota',
+                            ['s-publish-ota'],
+                            ['decide', 'publish'],
+                            'Publish the signed bootstrap to Stable OTA'
+                        ),
+                    ]),
+                    node(
+                        'retain-desktop-releases',
+                        ['s-retain'],
+                        ['approve', 'desktop-ota', 'desktop-shell'],
+                        'Retain Stable desktop and Linux releases'
+                    ),
+                    call('cloud', [node('deploy', ['s-cloud'])]),
+                    call('mobile', stableMobile.graph),
+                ],
+            },
+            {
+                id: '53165855212',
+                name: 'Release Canary desktop and Linux',
+                state: 'running',
+                url: url('53165855212'),
+                jobIds: [canary.id],
+                graph: [node('publish', [canary.id])],
+            },
+            {
+                id: '53165855117',
+                name: 'Release Canary mobile',
+                state: 'passed',
+                url: url('53165855117'),
+                jobIds: ids(canaryMobile.jobs),
+                graph: canaryMobile.graph,
+            },
+        ],
+    };
 }
 
 /** The CI behind the counts of a pull request's row: as many jobs in each state as its checks say. */

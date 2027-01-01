@@ -1,0 +1,127 @@
+@reference '@clowdy/styles/rulesets';
+
+.graph {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* The room of the small buttons, so the heading and they share a centre line. */
+.toolbar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+}
+
+.heading {
+    flex: 1;
+    min-width: 0;
+}
+
+.controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-xxs);
+}
+
+.plate {
+    flex: var(--graph-grow, 0) 1 auto;
+    min-height: 0;
+    max-height: var(--graph-max-height, none);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+}
+
+.viewport {
+    overscroll-behavior-x: contain;
+    outline: none;
+}
+
+/* A picture smaller than its room stands in the middle of it. */
+.content {
+    display: grid;
+    place-content: safe center;
+    min-width: 100%;
+    width: max-content;
+}
+
+.plane {
+    cursor: grab;
+}
+
+.plane[data-dragging] {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.picture {
+    position: relative;
+    transform-origin: 0 0;
+}
+
+.edges {
+    position: absolute;
+    inset: 0;
+    fill: none;
+    stroke: var(--color-secondary-muted-content);
+    stroke-width: 1.5;
+    opacity: 0.6;
+    pointer-events: none;
+}
+
+.edges [data-active] {
+    stroke: var(--color-primary);
+}
+
+.node {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    margin: 0;
+    padding: 0 var(--spacing-md);
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    outline: none;
+    background-color: var(--color-surface-float);
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color var(--transition-duration-fast) ease-out;
+}
+
+.node:hover {
+    border-color: var(--color-secondary-border-hover);
+}
+
+.node[data-selected] {
+    border-color: var(--color-primary);
+}
+
+.node:focus-visible {
+    @ruleset focus-ring;
+}
+
+.words {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.unknown,
+.opens {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}

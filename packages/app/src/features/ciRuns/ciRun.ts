@@ -44,7 +44,8 @@ export function checksSummary(checks: GitChecks): string {
     return passing > 0 ? m.desktop_ci_passed() : m.desktop_ci_skipped();
 }
 
-export const finishedJobs = (run: CiRun): number => run.jobs.filter(job => isCiFinished(job.state)).length;
+export const finishedJobs = (run: { jobs: readonly CiJob[] }): number =>
+    run.jobs.filter(job => isCiFinished(job.state)).length;
 
 export const failedJobs = (run: CiRun): CiJob[] => run.jobs.filter(job => job.state === 'failed');
 
