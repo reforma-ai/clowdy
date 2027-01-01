@@ -66,6 +66,18 @@ For an evaluation, start with one representative task and check which fields you
 
 Exit codes are `0` for success, `1` if the daemon refuses the run, the run fails or waiting ends before completion, `2` for invalid arguments and `4` when the local daemon cannot be reached. If the chat needs input, open it in Clowdy to continue. Closing the client or reaching its timeout leaves the chat available in Clowdy. A failed command includes the chat ID if the chat was created.
 
+## Start in the background and collect the reply later
+
+Use `--detach` when another process will monitor the chat. The command prints the chat ID as soon as the daemon accepts the prompt. Add `--json` to receive both the chat and run IDs.
+
+```sh
+CHAT_ID=$(clowdy run --space PROJECT_ID --agent codex --prompt-file task.md --detach)
+clowdy status --space PROJECT_ID --chat "$CHAT_ID" --json
+clowdy wait --space PROJECT_ID --chat "$CHAT_ID" --json
+```
+
+`status` reports the current state of the chat's latest turn or `not_started` for a chat without a run. A successful status lookup exits with `0` even if the turn failed. `wait` returns the stored reply if the turn already finished, or waits for the current turn to finish. With `--events`, it reports new events from the time it connects and ends with the result. You can call `wait` again after it times out or the script disconnects.
+
 ## JSON Lines, JSON-RPC and integrations
 
 JSON Lines puts one JSON value on each line. JSON-RPC defines how a client calls a method and receives a result or error. The local CLI calls the daemon over loopback HTTP and reads run events over Server-Sent Events (SSE), then emits the JSON Lines shown above. The daemon uses JSON-RPC over standard input and output when it communicates with an ACP agent.

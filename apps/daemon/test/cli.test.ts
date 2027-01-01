@@ -127,6 +127,62 @@ describe('local terminal CLI', () => {
         const denied = await invoke(['run', '--json'], { CLOWDY_CLI_AUTH: 'fixture-credential' });
         expect(denied.code).toBe(1);
         expect(JSON.parse(denied.stdout)).toMatchObject({ ok: false, error: { code: 'refused' } });
+        for (const name of ['status', 'wait']) {
+            expect((await invoke([name, '--help'])).code).toBe(0);
+            expect((await invoke([name, '--json'], { CLOWDY_CLI_AUTH: 'fixture-credential' })).code).toBe(1);
+        }
+    });
+
+    test('starts a detached chat and reads its status and result from separate processes', async () => {
+        const gate = latch();
+        const h = await startHarness({}, { engines: scriptEngines(new ScriptEngine(held(gate, 'Detached reply'))) });
+        harnesses.push(h);
+        const project = h.openRepo();
+        const other = h.openRepo('other');
+        const launcher = installShim(h.config.dataDir);
+        const invoke = (...args: string[]) =>
+            run(process.platform === 'win32' ? [process.execPath, CLI_ENTRY, ...args] : [launcher.command, ...args], {
+                env: { CLOWDY_DATA_DIR: h.config.dataDir },
+            });
+        const started = await invoke(
+            'run',
+            '--space',
+            project.id,
+            '--agent',
+            'fake',
+            '--prompt',
+            'Go',
+            '--detach',
+            '--json'
+        );
+        expect(started.code).toBe(0);
+        const { result: ids } = JSON.parse(started.stdout);
+        expect(ids).toEqual({ chatId: expect.any(String), runId: expect.any(String) });
+        await waitFor(() => h.run(ids.runId).status === 'running', 'the detached run to start');
+
+        const target = ['--space', project.id, '--chat', ids.chatId];
+        const status = await invoke('status', ...target, '--json');
+        expect(status.code).toBe(0);
+        expect(JSON.parse(status.stdout)).toEqual({ ok: true, result: { ...ids, status: 'running' } });
+        expect((await invoke('wait', '--space', other.id, '--chat', ids.chatId, '--json')).code).toBe(1);
+        const timedOut = await invoke('wait', ...target, '--timeout', '1', '--json');
+        expect(timedOut.code).toBe(1);
+        expect(JSON.parse(timedOut.stdout)).toMatchObject({ ok: false, ...ids, status: 'running' });
+
+        gate.release();
+        await waitFor(() => h.run(ids.runId).status === 'succeeded', 'the detached run to finish');
+        const collected = await invoke('wait', ...target, '--events');
+        expect(collected.code).toBe(0);
+        expect(
+            collected.stdout
+                .trim()
+                .split('\n')
+                .map(line => JSON.parse(line))
+        ).toEqual([
+            { type: 'started', ...ids },
+            { type: 'status', status: 'succeeded' },
+            { type: 'result', ok: true, result: { ...ids, status: 'succeeded', text: 'Detached reply' } },
+        ]);
     });
 
     test.skipIf(process.platform === 'win32')('starts Desktop only for an unavailable daemon', async () => {

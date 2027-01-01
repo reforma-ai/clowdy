@@ -26,6 +26,7 @@ import type {
     Health,
     ProjectSnapshot,
     RootSnapshot,
+    Run,
     RunStatus,
     StreamItem,
 } from '@clowdy/protocol';
@@ -35,24 +36,42 @@ export const LOCAL_CLI_HELP = `Usage: clowdy <command> [options]
 
 Commands for a local terminal:
   spaces [--json]      List the Spaces on this device
-  run --space ID --agent ID (--prompt TEXT | --prompt-file PATH) [--timeout SECONDS] [--json | --events]
-                       Start a new chat and wait for its reply
+  run --space ID --agent ID (--prompt TEXT | --prompt-file PATH) [--detach | --timeout SECONDS] [--json | --events]
+                       Start a new chat and normally wait for its reply
+  status --space ID --chat ID [--json]
+                       Read the chat's current status
+  wait --space ID --chat ID [--timeout SECONDS] [--json | --events]
+                       Wait for the current turn's reply or read its stored result
 
 The command installed from Desktop Settings starts the daemon if needed.
 Other launchers need a running daemon. Use --prompt-file - for stdin.
 --json prints one result. --events prints JSON Lines for this run, ending with the result.
+--detach prints the chat ID immediately, or both IDs with --json. It cannot be combined with --events.
 --timeout defaults to 600 seconds. Closing the terminal or timing out leaves the chat running.`;
 
 const commonOptions = { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const;
-const runOptions = {
+const statusOptions = { ...commonOptions, space: { type: 'string' }, chat: { type: 'string' } } as const;
+const waitOptions = { timeout: { type: 'string' }, events: { type: 'boolean' } } as const;
+const startOptions = {
     ...commonOptions,
+    ...waitOptions,
+    detach: { type: 'boolean' },
     space: { type: 'string' },
-    agent: { type: 'string' },
     prompt: { type: 'string' },
     'prompt-file': { type: 'string' },
-    timeout: { type: 'string' },
-    events: { type: 'boolean' },
 } as const;
+const localOptions = {
+    spaces: commonOptions,
+    run: { ...startOptions, agent: { type: 'string' } },
+    status: statusOptions,
+    wait: { ...statusOptions, ...waitOptions },
+} as const;
+type LocalOptions = typeof localOptions.run & typeof localOptions.wait;
+type LocalValues = { [Key in keyof LocalOptions]?: LocalOptions[Key]['type'] extends 'string' ? string : boolean };
+
+export function isLocalCliCommand(name: string | undefined): name is keyof typeof localOptions {
+    return name !== undefined && Object.hasOwn(localOptions, name);
+}
 
 // Use a direct HTTP connection. The bearer must never pass through an environment proxy or redirect.
 function loopback(port: number, path: string, token?: string, body?: string, signal = AbortSignal.timeout(10_000)) {
@@ -205,12 +224,17 @@ export async function runLocalCli(args: readonly string[], io: CliIo): Promise<n
     let exit = 2;
     let timeoutSignal: AbortSignal | undefined;
     try {
+        if (!isLocalCliCommand(name)) throw new Error('Unknown local CLI command');
+        // The parser validates the values against the selected command's options.
+        const values = parseArgs({
+            args: rest,
+            options: localOptions[name],
+        }).values as LocalValues;
+        if (values.help) {
+            await io.stdout(LOCAL_CLI_HELP);
+            return 0;
+        }
         if (name === 'spaces') {
-            const { values } = parseArgs({ args: rest, options: commonOptions });
-            if (values.help) {
-                await io.stdout(LOCAL_CLI_HELP);
-                return 0;
-            }
             exit = 4;
             const device = await connect(io.env);
             exit = 1;
@@ -221,56 +245,79 @@ export async function runLocalCli(args: readonly string[], io: CliIo): Promise<n
             return 0;
         }
 
-        const { values } = parseArgs({ args: rest, options: runOptions });
-        if (values.help) {
-            await io.stdout(LOCAL_CLI_HELP);
-            return 0;
-        }
-        const { space, agent, prompt: inlinePrompt, 'prompt-file': promptFile } = values;
+        const { space, chat: chatId, agent, prompt: inlinePrompt, 'prompt-file': promptFile } = values;
         const timeout = Number(values.timeout ?? 600);
-        if (!space || !agent || (inlinePrompt === undefined) === (promptFile === undefined)) {
+        if (name === 'run' && (!space || !agent || (inlinePrompt === undefined) === (promptFile === undefined))) {
             throw new Error('Provide --space, --agent and either --prompt or --prompt-file');
         }
+        if (!space || (name !== 'run' && !chatId)) throw new Error('Provide --space and --chat');
         if (values.events && values.json) throw new Error('Choose either --events or --json');
+        if (values.detach && (values.events || values.timeout !== undefined)) {
+            throw new Error('--detach cannot be combined with --events or --timeout');
+        }
         if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 86_400)
             throw new Error('--timeout must be 1 to 86400 seconds');
         const prompt = promptFile === undefined ? inlinePrompt : await io.readText(promptFile);
-        if (!prompt?.trim()) throw new Error('Provide a non-empty prompt');
+        if (name === 'run' && !prompt?.trim()) throw new Error('Provide a non-empty prompt');
 
         exit = 4;
         const device = await connect(io.env);
         exit = 1;
-        const { cursor } = await get<ProjectSnapshot>(device, ROUTES.projectSnapshot(space));
-        const { chat } = await command<{ chat: Chat }>(device, 'chat.create', {
-            projectId: space,
-            engine: agent,
-            mode: 'default',
-        });
-        ids = { chatId: chat.id };
-        const { runId } = await command<{ runId: string }>(device, 'chat.send', { chatId: chat.id, text: prompt });
-        ids.runId = runId;
+        const snapshot = await get<ProjectSnapshot>(device, ROUTES.projectSnapshot(space));
+        let initialRun: Run | undefined;
+        if (name === 'run') {
+            const { chat } = await command<{ chat: Chat }>(device, 'chat.create', {
+                projectId: space,
+                engine: agent!,
+                mode: 'default',
+            });
+            ids = { chatId: chat.id };
+            const { runId } = await command<{ runId: string }>(device, 'chat.send', { chatId: chat.id, text: prompt! });
+            ids.runId = runId;
+            if (values.detach) {
+                if (values.json) await json({ ok: true, result: ids });
+                else await io.stdout(chat.id);
+                return 0;
+            }
+        } else {
+            const chat = snapshot.chats.find(chat => chat.id === chatId && !chat.parentChatId);
+            if (!chat) throw new Error('The Space has no root chat with that ID');
+            initialRun = snapshot.runs.find(run => run.id === chat.orchestratorRunId);
+            ids = { chatId: chat.id, runId: initialRun?.id };
+        }
+        if (name === 'status') {
+            const currentStatus = initialRun ? shownRunStatus(initialRun) : 'not_started';
+            if (values.json) await json({ ok: true, result: { ...ids, status: currentStatus } });
+            else await io.stdout(currentStatus);
+            return 0;
+        }
+        const { runId } = ids;
+        if (!runId) throw new Error('The chat has not started');
         if (values.events) await json({ type: 'started', ...ids });
-        else if (!values.json) await io.stderr(`Chat ${chat.id}`);
+        else if (!values.json && name === 'run') await io.stderr(`Chat ${ids.chatId}`);
 
+        const readResult = async (run: Run) => {
+            status = shownRunStatus(run);
+            if (values.events) await json({ type: 'status', status });
+            if (status === 'waiting_user') throw new Error('The chat needs your input. Open it in Clowdy to continue');
+            if (!isTerminalRunStatus(status)) return false;
+            if (status !== 'succeeded') throw new Error(run.error ?? `The run ended with status ${status}`);
+            const text = run.result?.trim() || (await lastReply(device, runId));
+            const result = { ...ids, status, text };
+            if (values.events) await json({ type: 'result', ok: true, result });
+            else if (values.json) await json({ ok: true, result });
+            else await io.stdout(result.text);
+            return true;
+        };
+
+        if (initialRun && (await readResult(initialRun))) return 0;
         timeoutSignal = AbortSignal.timeout(timeout * 1000);
-        const path = `${ROUTES.events}?${new URLSearchParams({ cursor: String(cursor), projectId: space })}`;
+        const path = `${ROUTES.events}?${new URLSearchParams({ cursor: String(snapshot.cursor), projectId: space })}`;
         for await (const event of events(await device(path, undefined, timeoutSignal))) {
             if (event.type === 'stream.item' && event.item.runId === runId && values.events) {
                 await json({ type: 'item', item: event.item });
             }
-            if (event.type !== 'run.upserted' || event.run.id !== runId) continue;
-            status = shownRunStatus(event.run);
-            if (values.events) await json({ type: 'status', status });
-            if (status === 'succeeded') {
-                const text = event.run.result?.trim() || (await lastReply(device, runId));
-                const result = { ...ids, status, text };
-                if (values.events) await json({ type: 'result', ok: true, result });
-                else if (values.json) await json({ ok: true, result });
-                else await io.stdout(result.text);
-                return 0;
-            }
-            if (status === 'waiting_user') throw new Error('The chat needs your input. Open it in Clowdy to continue');
-            if (isTerminalRunStatus(status)) throw new Error(event.run.error ?? `The run ended with status ${status}`);
+            if (event.type === 'run.upserted' && event.run.id === runId && (await readResult(event.run))) return 0;
         }
         throw new Error('The daemon event stream ended before the run finished');
     } catch (error) {
