@@ -85,7 +85,17 @@ export async function readSources(checkout: string): Promise<DocsSource[]> {
 
             const nodes = await readDocs(root);
 
-            return hasDocument(nodes) ? [{ id: source.id, label: source.label, root: source.root, nodes }] : [];
+            return hasDocument(nodes)
+                ? [
+                      {
+                          id: source.id,
+                          label: source.label,
+                          ...(source.labelMessage && { labelMessage: source.labelMessage }),
+                          root: source.root,
+                          nodes,
+                      },
+                  ]
+                : [];
         })
     );
 

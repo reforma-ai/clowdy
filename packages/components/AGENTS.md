@@ -35,7 +35,6 @@ Layout and text
 Actions
 - `Button` — `variant` filled|filling|ghost|bordered|transparent|inline, `color`, `size` xs|sm|md|lg|unset, `iconOnly`, `rounded`, `tooltip`, `tooltipDisabled` (keeps the tip shut without rebuilding the button), `disabledReason` (shown while disabled), `isPending` + `spinnerPlacement`, `href`.
 - `SplitButton` — main action plus a menu of related ones (`menu`, `menuLabel`, `wrap`, `fullWidth`).
-- `ConfirmButton` — arms on press, then Confirm + cancel.
 - `CopyButton` — copies `value`; `copyText`, `copyWithFeedback`, `useCopyFeedback`.
 - `ToggleButtonGroup`, `ToggleButtonGroupItem` — segmented control.
 - `List` row controls: `RowControls` (stops a row from taking its buttons' events), `RowActionButton` (`icon` + `label`).

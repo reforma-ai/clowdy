@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem, Menu, MenuItem, MenuTrigger, RowControls } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
@@ -588,12 +587,10 @@ function SecuritySection({
                                                     description={identity.email ?? undefined}
                                                 >
                                                     <RowControls className={styles.inlineActions}>
-                                                        <ConfirmButton
+                                                        <Button
                                                             size="sm"
                                                             variant="filled"
                                                             color="secondary"
-                                                            confirmLabel={m.web_disconnect()}
-                                                            confirmColor="danger"
                                                             isDisabled={
                                                                 pending ||
                                                                 (!signInMethods.password &&
@@ -603,17 +600,27 @@ function SecuritySection({
                                                                             providers.includes(other.provider)
                                                                     ))
                                                             }
-                                                            onConfirm={() =>
-                                                                run(async () => {
-                                                                    await webAuth.request('social/unlink', {
-                                                                        provider: identity.provider,
-                                                                    });
-                                                                    await refreshProviders();
+                                                            onPress={() =>
+                                                                openConfirmModal({
+                                                                    title: m.web_disconnect_title({
+                                                                        provider: PROVIDER_NAMES[identity.provider],
+                                                                    }),
+                                                                    message: m.web_disconnect_message(),
+                                                                    confirmLabel: m.web_disconnect(),
+                                                                    destructive: true,
+                                                                    initialFocus: 'cancel',
+                                                                    onConfirm: () =>
+                                                                        run(async () => {
+                                                                            await webAuth.request('social/unlink', {
+                                                                                provider: identity.provider,
+                                                                            });
+                                                                            await refreshProviders();
+                                                                        }),
                                                                 })
                                                             }
                                                         >
                                                             {m.web_disconnect()}
-                                                        </ConfirmButton>
+                                                        </Button>
                                                     </RowControls>
                                                 </SettingsLayout.Row>
                                             </Slot>

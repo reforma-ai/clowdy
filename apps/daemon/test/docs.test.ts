@@ -82,12 +82,12 @@ describe('document sources', () => {
 
         const [folder] = await docsTree(fx.project);
 
-        expect(folder?.sources.map(({ id, label, root }) => [id, label, root])).toEqual([
-            ['work', 'Work', '.clowdy/work'],
-            ['documents', 'Documents', '.clowdy/docs'],
-            ['briefback', 'Briefback', '.briefback'],
-            ['openspec-specs', 'OpenSpec specs', 'openspec/specs'],
-            ['kiro-steering', 'Kiro steering', '.kiro/steering'],
+        expect(folder?.sources.map(({ id, label, root, labelMessage }) => [id, label, root, labelMessage])).toEqual([
+            ['work', 'Work', '.clowdy/work', { key: 'daemon_104ab9213e28' }],
+            ['documents', 'Documents', '.clowdy/docs', { key: 'daemon_b4e929d8bcfe' }],
+            ['briefback', 'Briefback', '.briefback', { key: 'daemon_efdce651536c' }],
+            ['openspec-specs', 'OpenSpec specs', 'openspec/specs', { key: 'daemon_9e7c415942d4' }],
+            ['kiro-steering', 'Kiro steering', '.kiro/steering', { key: 'daemon_5557740451a0' }],
         ]);
         expect(compact(folder?.sources[2]?.nodes ?? [])).toEqual([
             {

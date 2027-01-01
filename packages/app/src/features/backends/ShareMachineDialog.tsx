@@ -1,8 +1,7 @@
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Switch } from '@clowdy/components/Switch';
@@ -177,28 +176,35 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                                                     </Button>
                                                 )}
                                                 {share && !canManage ? (
-                                                    <ConfirmButton
+                                                    <Button
                                                         variant="filled"
                                                         color="secondary"
                                                         size="sm"
-                                                        confirmVariant="filled"
-                                                        confirmColor="danger"
-                                                        confirmLabel={m.web_confirm_removal()}
                                                         isDisabled={Boolean(pending)}
-                                                        onConfirm={() =>
-                                                            run(org.id, () =>
-                                                                removeResourceAccess(
-                                                                    backends,
-                                                                    connection,
-                                                                    org.id,
-                                                                    'machine',
-                                                                    machine.id
-                                                                )
-                                                            )
+                                                        onPress={() =>
+                                                            openConfirmModal({
+                                                                title: m.desktop_remove_name({ name: machine.name }),
+                                                                message: m.org_devices_remove_description({
+                                                                    organization: org.name,
+                                                                }),
+                                                                confirmLabel: m.common_remove(),
+                                                                destructive: true,
+                                                                initialFocus: 'cancel',
+                                                                onConfirm: () =>
+                                                                    run(org.id, () =>
+                                                                        removeResourceAccess(
+                                                                            backends,
+                                                                            connection,
+                                                                            org.id,
+                                                                            'machine',
+                                                                            machine.id
+                                                                        )
+                                                                    ),
+                                                            })
                                                         }
                                                     >
                                                         {m.resource_access_detach()}
-                                                    </ConfirmButton>
+                                                    </Button>
                                                 ) : (
                                                     <Switch
                                                         size="sm"

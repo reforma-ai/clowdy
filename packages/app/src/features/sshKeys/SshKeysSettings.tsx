@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { CopyButton } from '@clowdy/components/CopyButton';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
@@ -81,18 +81,24 @@ function ManagedKey({
                         {m.desktop_ssh_share_send()}
                     </Button>
                 )}
-                <ConfirmButton
+                <Button
                     variant="ghost"
                     size="sm"
                     className={styles.delete}
-                    confirmVariant="filled"
-                    confirmColor="danger"
-                    confirmLabel={m.desktop_ssh_share_delete_confirm()}
                     isPending={isDeleting}
-                    onConfirm={onDelete}
+                    onPress={() =>
+                        openConfirmModal({
+                            title: m.desktop_ssh_share_delete_title({ name }),
+                            message: m.desktop_ssh_share_delete_message(),
+                            confirmLabel: m.common_delete(),
+                            destructive: true,
+                            initialFocus: 'cancel',
+                            onConfirm: onDelete,
+                        })
+                    }
                 >
                     {m.common_delete()}
-                </ConfirmButton>
+                </Button>
             </div>
         </div>
     );
@@ -185,11 +191,7 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                                     : m.desktop_ssh_share_touch_id_description()
                             }
                         >
-                            {state.biometricAlwaysRequired ? (
-                                <Text variant="sm" color="secondary">
-                                    {m.desktop_ssh_share_biometric_always_on()}
-                                </Text>
-                            ) : (
+                            {!state.biometricAlwaysRequired && (
                                 <Switch
                                     size="sm"
                                     isSelected={state.touchId}
