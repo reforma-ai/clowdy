@@ -372,7 +372,6 @@ export const McpSection = observer(function McpSection() {
                                   resourceId: saved.id,
                                   initialMode: saved.access.mode,
                                   initialUserIds: saved.access.userIds,
-                                  hideOwnerMode: true,
                                   loadMembers,
                                   onSave: async input => {
                                       await setResourceAccess(

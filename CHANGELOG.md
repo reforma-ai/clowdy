@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2027-01-01
+
+- Each non-personal Organization now includes a built-in **Automations** service account. Shared devices default to **Automations only** instead of Only me, drop the **Admins only** mode across devices and Organization MCP servers, and let administrators toggle Automations independently under **All members** and **Selected members** (awaiting integration).
+
 ## 2026-12-31
 
 - Agents on repositories using the Clowdy GitHub App can list pull requests (`clowdy git pr-list`), merge open pull requests (`clowdy git pr-merge`) when authorized by shell approval or Merge when ready, and trigger `workflow_dispatch` GitHub Actions runs (`clowdy git workflow-run`) without needing `gh` signed in (awaiting integration).

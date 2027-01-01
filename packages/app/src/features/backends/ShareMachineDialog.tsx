@@ -106,7 +106,7 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                             const share = shares.find(item => item.teamId === org.id);
                             const canManage = org.role === 'admin' && share?.canManage !== false;
                             const isOwn = machine.ownerUserId === connection.user?.id;
-                            const access = share && resourceAccessSummary(share.mode, share.userIds, isOwn);
+                            const access = share && resourceAccessSummary(share.mode, share.userIds);
                             const description = access
                                 ? canManage
                                     ? access
@@ -215,7 +215,7 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                                                                           org.id,
                                                                           'machine',
                                                                           machine.id,
-                                                                          { mode: 'owner' }
+                                                                          { mode: 'automations' }
                                                                       )
                                                                     : removeResourceAccess(
                                                                           backends,
