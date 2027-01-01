@@ -51,7 +51,6 @@ describe('isSlowRead', () => {
         '/v1/gitlab',
         '/v1/git/github/account',
         '/v1/git/gitlab/account',
-        '/v1/skills/briefback/update',
     ])('names %s', path => {
         expect(isSlowRead('GET', path)).toBe(true);
         expect(isSlowRead('POST', path)).toBe(false);
@@ -60,7 +59,6 @@ describe('isSlowRead', () => {
     it.each([
         '/v1/servers',
         '/v1/skills',
-        '/v1/skills/briefback',
         '/v1/agents',
         '/v1/agents/claude/models',
         '/v1/mcp',

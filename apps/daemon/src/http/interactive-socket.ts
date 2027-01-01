@@ -151,8 +151,6 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/agents'),
     read(`/v1/agents/${ID}/models`),
     read('/v1/skills'),
-    read('/v1/skills/briefback(?:/update)?'),
-    write('POST', '/v1/skills/briefback'),
     read('/v1/mcp'),
     write('POST', '/v1/mcp/(?:provider-config|probe|oauth/(?:start|finish|sign-out))'),
     read('/v1/servers'),

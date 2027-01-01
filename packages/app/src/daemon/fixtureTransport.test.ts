@@ -703,11 +703,11 @@ describe('FixtureTransport', () => {
 
         expect(tree.map(folder => folder.folderId)).toEqual(['fld_car_rental']);
         expect(tree[0].sources.map(({ id, label, root }) => [id, label, root])).toEqual([
-            ['briefback', 'Briefback', '.briefback'],
             ['documents', 'Documents', '.clowdy/docs'],
+            ['briefback', 'Briefback', '.briefback'],
         ]);
 
-        const [briefback, documents] = tree[0].sources;
+        const [documents, briefback] = tree[0].sources;
 
         expect(briefback.nodes.map(node => `${node.kind}:${node.path}`)).toEqual(['dir:weekend-pricing']);
         expect(briefback.nodes[0].children?.map(node => node.path)).toEqual([
@@ -754,8 +754,8 @@ describe('FixtureTransport', () => {
             tree.map(folder => folder.sources.map(source => [source.id, source.nodes.map(node => node.path)]))
         ).toEqual([
             [
-                ['briefback', ['weekend-pricing']],
                 ['documents', ['decisions', 'specs', 'README.md']],
+                ['briefback', ['weekend-pricing']],
             ],
             [['documents', ['decisions', 'endpoints.md']]],
             [],
@@ -1258,8 +1258,8 @@ describe('FixtureTransport', () => {
         const other = (added as { data: { project: { id: string } } }).data.project;
 
         expect((await transport.getDocsTree(other.id))[1].sources.map(source => source.id)).toEqual([
-            'briefback',
             'documents',
+            'briefback',
         ]);
     });
 

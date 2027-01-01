@@ -21,19 +21,15 @@ import {
     presetsForMode,
     resolveActiveId,
     resolveModeConfig,
+    resolveWindowTranslucency,
     type ThemeMode,
 } from '../../colorScheme';
 import {
     applyThemeString,
-    getEffectiveWindowTranslucency,
-    getResolvedThemeMode,
-    resetModeWindowTranslucency,
     saveCustomTheme,
     setColorSchemePreview,
     setModeThemeSelection,
-    setModeWindowTranslucency,
     useColorSchemeState,
-    useWindowTranslucencyOverrides,
 } from '../../theme';
 import { ColorBarPicker } from './ColorPickerPopover';
 import styles from './ColorSchemeControls.module.css';
@@ -76,16 +72,12 @@ export interface ColorSchemeControlsProps {
  */
 export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
     const schemeState = useColorSchemeState();
-    const translucencyOverrides = useWindowTranslucencyOverrides();
     const [editingMode, setEditingMode] = useState<ThemeMode | null>(null);
     const [pasteTarget, setPasteTarget] = useState<ThemeMode | null>(null);
     const [pasteDraft, setPasteDraft] = useState('');
     const lightRowAnchorRef = useRef<HTMLDivElement>(null);
     const darkRowAnchorRef = useRef<HTMLDivElement>(null);
     const supportsMaterial = window.desktop?.material === true;
-    const resolvedMode = getResolvedThemeMode();
-    const activeTranslucency = getEffectiveWindowTranslucency(resolvedMode);
-    const hasManualTranslucency = translucencyOverrides[resolvedMode] !== undefined;
 
     const activeEditingMode: ThemeMode | null =
         editingMode && (theme === 'system' || theme === editingMode) ? editingMode : null;
@@ -152,6 +144,8 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         const activeConfig = resolveModeConfig(schemeState, mode);
         const savedCustom = schemeState.customThemes[mode];
         const isEditing = activeEditingMode === mode;
+        const modeTranslucency = resolveWindowTranslucency(schemeState, mode);
+        const hasCustomTranslucency = activeId === CUSTOM_THEME_ID && activeConfig.translucency !== undefined;
         const refineLabel =
             activeId === CUSTOM_THEME_ID ? m.desktop_color_scheme_refine() : m.desktop_color_scheme_refine_as_custom();
         const baseSwatches = mode === 'dark' ? DARK_BASE_SWATCHES : LIGHT_BASE_SWATCHES;
@@ -295,6 +289,52 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                     </Text>
                                 </div>
                             </div>
+
+                            {supportsMaterial && (
+                                <div className={styles.editorRow}>
+                                    <Text variant="sm" className={styles.editorLabel}>
+                                        {m.desktop_window_translucency()}
+                                    </Text>
+                                    <div className={styles.editorActions}>
+                                        {hasCustomTranslucency && (
+                                            <Button
+                                                variant="filling"
+                                                size="sm"
+                                                iconOnly
+                                                aria-label={m.desktop_window_translucency_reset()}
+                                                tooltip={m.desktop_window_translucency_reset()}
+                                                onPress={() => {
+                                                    const { translucency: _removed, ...rest } = activeConfig;
+                                                    commitEdit(rest);
+                                                }}
+                                            >
+                                                <Undo />
+                                            </Button>
+                                        )}
+                                        <div className={`${styles.editorControl} ${styles.sliderRow}`}>
+                                            <input
+                                                type="range"
+                                                min={0}
+                                                max={100}
+                                                step={1}
+                                                value={modeTranslucency}
+                                                aria-label={m.desktop_window_translucency()}
+                                                className={styles.slider}
+                                                style={{ '--slider-pct': `${modeTranslucency}%` } as CSSProperties}
+                                                onChange={event =>
+                                                    commitEdit({
+                                                        ...activeConfig,
+                                                        translucency: Number(event.currentTarget.value),
+                                                    })
+                                                }
+                                            />
+                                            <Text variant="sm" color="secondary" className={styles.sliderValue}>
+                                                {modeTranslucency}%
+                                            </Text>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </SettingsLayout.Block>
                 )}
@@ -321,45 +361,6 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                     m.desktop_color_scheme_description(),
                     'appearance.color-scheme'
                 )
-            )}
-
-            {supportsMaterial && (
-                <SettingsLayout.Row
-                    searchId="appearance.window-translucency"
-                    title={m.desktop_window_translucency()}
-                    description={m.desktop_window_translucency_description()}
-                >
-                    <div className={styles.translucencyRow}>
-                        {hasManualTranslucency && (
-                            <Button
-                                variant="filling"
-                                size="sm"
-                                iconOnly
-                                aria-label={m.desktop_window_translucency_reset()}
-                                tooltip={m.desktop_window_translucency_reset()}
-                                onPress={() => resetModeWindowTranslucency(resolvedMode)}
-                            >
-                                <Undo />
-                            </Button>
-                        )}
-                        <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={activeTranslucency}
-                            aria-label={m.desktop_window_translucency()}
-                            className={styles.slider}
-                            style={{ '--slider-pct': `${activeTranslucency}%` } as CSSProperties}
-                            onChange={event =>
-                                setModeWindowTranslucency(resolvedMode, Number(event.currentTarget.value))
-                            }
-                        />
-                        <Text variant="sm" color="secondary" className={styles.translucencyValue}>
-                            {activeTranslucency}%
-                        </Text>
-                    </div>
-                </SettingsLayout.Row>
             )}
 
             <Popover

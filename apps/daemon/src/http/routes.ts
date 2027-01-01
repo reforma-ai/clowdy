@@ -131,7 +131,6 @@ import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
 import { chatCiRuns } from '../runs/ciRuns';
-import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { folderTrashRoutes } from './folderTrash';
@@ -206,7 +205,6 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
     /^\/v1\/tools(?:\/|$)/,
-    /^\/v1\/skills\/briefback(?:\/|$)/,
     /^\/v1\/mcp\/provider-config$/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish)$/,
 ];
@@ -2712,40 +2710,6 @@ export function createRoutes(context: RouteContext): Route[] {
                 }
 
                 return json(await services.models.get(id!, url.searchParams.get('probe') === '1'));
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/skills\/briefback$/,
-            handle: () => {
-                const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2)
-                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
-                return json(briefbackStatus(roots));
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/skills\/briefback\/update$/,
-            handle: async (_request, url) => {
-                const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2)
-                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
-                const fingerprint = url.searchParams.get('fingerprint');
-                if (!fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint))
-                    throw invalid('Invalid skill folder fingerprint', undefined, { key: 'daemon_89ca95985a79' });
-                return json(await checkBriefbackUpdate(roots, fingerprint));
-            },
-        },
-        {
-            method: 'POST',
-            pattern: /^\/v1\/skills\/briefback$/,
-            handle: async request => {
-                const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2)
-                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
-                const { fingerprint } = await readJson(request, z.object({ fingerprint: z.string().min(1).max(4096) }));
-                return json(await installBriefback(roots, fingerprint));
             },
         },
         {

@@ -128,15 +128,16 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
                 m.desktop_color_scheme_background(),
                 m.desktop_color_scheme_accent(),
                 m.desktop_color_scheme_contrast(),
+                m.desktop_window_translucency(),
             ]),
         ],
         keywords:
-            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai everforest dracula solarized tokyo night rose pine vitesse base background accent contrast colors presets',
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai everforest dracula solarized tokyo night rose pine vitesse base background accent contrast translucency colors presets',
     },
     {
         id: 'appearance.window-translucency',
         pageId: 'appearance',
-        targetId: 'appearance.window-translucency',
+        targetId: 'appearance.color-scheme',
         label: m.desktop_window_translucency,
         description: m.desktop_window_translucency_description,
         keywords: 'blur glass transparency vibrancy mica material opacity solid frame chrome',
@@ -1001,14 +1002,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'skills.enable-system',
         label: m.desktop_settings_copy_enable_system_skills,
         description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
-    },
-    {
-        id: 'skills.recommended',
-        pageId: 'skills',
-        targetId: 'skills.recommended',
-        label: m.desktop_settings_copy_recommended_skills,
-        description: m.desktop_briefback_desc,
-        options: () => ['Briefback'],
     },
     {
         id: 'skills.custom',

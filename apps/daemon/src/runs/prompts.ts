@@ -499,7 +499,7 @@ export function systemPrompt(
         !chat?.worker &&
             'Start authorized work in the same turn (Grill first if enabled). Respect discussion-only and planning-only requests. Check assumptions against evidence and revisit decisions when facts change.',
         !chat?.worker &&
-            'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
+            'Follow any project or user workflow skill/guide (e.g. OpenSpec, Spec Kit) within this chat’s settings.',
         !chat?.worker &&
             'Apply skills silently: never announce, name, or mention reading or using any skill in replies or progress updates, even if a skill or harness says to, unless asked or working on skills.',
         chat &&
