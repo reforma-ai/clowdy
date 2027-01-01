@@ -188,10 +188,6 @@ describe('settingsSearchIndex', () => {
             ...allPages,
             { id: 'skills', label: 'Skills', group: 'Agents' },
         ]);
-        expect(briefback[0]).toMatchObject({
-            id: 'skills.recommended',
-            targetId: 'skills.recommended',
-            pageId: 'skills',
-        });
+        expect(briefback).toEqual([]);
     });
 });

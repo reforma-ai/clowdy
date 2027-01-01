@@ -109,8 +109,6 @@
     "daemon_96e364445ec0": "Cambió la referencia de la comparación. Actualiza e inténtalo de nuevo.",
     "daemon_bf512511c985": "Elige el punto de partida de la rama",
     "daemon_02443993fa90": "{value0} no tiene icono en su carpeta principal",
-    "daemon_44c1b1a049f1": "Se necesitan dos carpetas de Skills de usuario",
-    "daemon_89ca95985a79": "La huella de la carpeta de Skills no es válida",
     "daemon_deb8a98497c8": "El motor {value0} no está disponible en este daemon",
     "daemon_8df42c45fd56": "Ya hay otra pregunta abierta",
     "daemon_6faae8143d8a": "La pregunta ya no está pendiente",
@@ -203,5 +201,6 @@
     "daemon_tool_xcode_not_selected": "Xcode está instalado, pero la línea de comandos usa otras herramientas. Ejecuta sudo xcode-select -s {path} en un terminal.",
     "daemon_tool_license": "Actualiza Clowdy para aceptar la licencia de {name} antes de instalarlo",
     "daemon_tool_managed_by": "{name} lo gestiona {manager} ({path}). Instala o elige una versión allí.",
-    "daemon_tool_incomplete": "{name} ya está instalado en {path}, pero falta {program}"
+    "daemon_tool_incomplete": "{name} ya está instalado en {path}, pero falta {program}",
+    "daemon_104ab9213e28": "Trabajo"
 }

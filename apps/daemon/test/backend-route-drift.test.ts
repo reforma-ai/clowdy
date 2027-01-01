@@ -110,7 +110,6 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/servers', 'projectId=prj_1&folderId=fld_1'],
     ['/v1/terminals', 'projectId=prj_1'],
     ['/v1/projects/prj_1/worktree-removal-options', 'folderId=fld_1&workspaceId=wsp_1'],
-    ['/v1/skills/briefback/update', 'fingerprint=abc123'],
     ['/v1/archive-retention/preview', 'value=7'],
     ['/v1/git/space-clone-target', 'spaceId=spc_1&spaceName=Site'],
 ]);

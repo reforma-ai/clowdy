@@ -71,7 +71,7 @@ export const INTERACTIVE_LANES = ['control', 'interactive', 'background'] as con
 export type InteractiveLane = (typeof INTERACTIVE_LANES)[number];
 
 const SLOW_READ =
-    /^\/v1\/(?:projects\/[^/]+\/(?:worktrees|worktree-removal-options|chats\/[^/]+\/pull-requests|git(?:\/(?:pull-requests?|github-access))?)|github(?:\/app)?|gitlab|tools|git\/(?:github|gitlab)\/account|skills\/briefback\/update)$/;
+    /^\/v1\/(?:projects\/[^/]+\/(?:worktrees|worktree-removal-options|chats\/[^/]+\/pull-requests|git(?:\/(?:pull-requests?|github-access))?)|github(?:\/app)?|gitlab|tools|git\/(?:github|gitlab)\/account)$/;
 const MODELS_READ = /^\/v1\/agents\/[^/]+\/models$/;
 
 /**

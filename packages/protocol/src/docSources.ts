@@ -18,12 +18,13 @@ export interface DocSourceDef {
 }
 
 /**
- * The sources a project folder can have, in registry order. Briefback is Clowdy's own format: its plans, research and handoffs are what the work
- * is done from. `.clowdy/docs` is kept as one more source while the format of project documents is open; the agents' skills still write there.
+ * The sources a project folder can have, in registry order: Clowdy's active work and durable documents first,
+ * followed by passive support for external workflow formats.
  */
 export const DOC_SOURCES: readonly DocSourceDef[] = [
-    { id: 'briefback', label: 'Briefback', labelMessage: { key: 'daemon_efdce651536c' }, root: '.briefback' },
+    { id: 'work', label: 'Work', labelMessage: { key: 'daemon_104ab9213e28' }, root: '.clowdy/work' },
     { id: 'documents', label: 'Documents', labelMessage: { key: 'daemon_b4e929d8bcfe' }, root: '.clowdy/docs' },
+    { id: 'briefback', label: 'Briefback', labelMessage: { key: 'daemon_efdce651536c' }, root: '.briefback' },
     {
         id: 'speckit',
         label: 'Spec Kit',
@@ -66,7 +67,7 @@ export const DOC_SOURCES: readonly DocSourceDef[] = [
 ];
 
 /**
- * Top-level dot folders parsed by `DOC_SOURCES` (`.briefback`, `.clowdy`, `.specify`, `.kiro`): shown in the Files tree and
+ * Top-level dot folders parsed by `DOC_SOURCES` (`.clowdy`, `.briefback`, `.specify`, `.kiro`): shown in the Files tree and
  * file search even while hidden files are off, while nested dotfiles inside them still follow the hidden filter.
  */
 export const VISIBLE_DOT_FOLDERS: readonly string[] = [

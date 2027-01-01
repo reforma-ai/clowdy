@@ -14,7 +14,6 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { daemonProjects, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
-import { RecommendedSkill } from './RecommendedSkill';
 import { SkillRow } from './SkillRow';
 import styles from './SkillsSection.module.css';
 import { useSkills } from './useSkills';
@@ -83,7 +82,6 @@ export const SkillsSection = observer(function SkillsSection() {
         <SettingsLayout.Page
             description={m.desktop_settings_copy_skills_give_agents_instructions_for_specific_kinds_of_work()}
         >
-            <RecommendedSkill onInstalled={reload} revision={root.skillsRevision} />
             {warnings.length > 0 && (
                 <Alert color="warning" role="status">
                     <AlertIcon>
