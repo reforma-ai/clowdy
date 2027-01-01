@@ -1,4 +1,4 @@
-name: Release OTA bundle
+name: Release Stable OTA
 # Build and publish the approved Stable OTA and Linux bundle.
 
 on:
