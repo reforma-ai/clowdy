@@ -32,7 +32,7 @@ export function EmptyAsk() {
         const chats = visibleChats([...project.chats.values()], ui.chatOrder);
         return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
     });
-    const [draft] = useState(() => {
+    const [draft, setDraft] = useState(() => {
         const existing = drafts.drafts.find(item => !item.deleting);
         if (existing) return existing;
         const created = drafts.createOrOpen(
@@ -48,13 +48,34 @@ export function EmptyAsk() {
         return drafts.get(created.id)!;
     });
     const current = drafts.get(draft.id) ?? draft;
-    const key = `@new-chat:ask-${project.id}:${draft.id}`;
+    const key = `@new-chat:ask-${project.id}:${current.id}`;
     const { engine, model, effort, fast } = current;
     const sourceWorkspace = source.chat && project.chats.get(source.chat.id)?.workspace;
     const workspace =
-        draft.workspace?.mode === 'existing' && sourceWorkspace?.path === draft.workspace.path
+        current.workspace?.mode === 'existing' && sourceWorkspace?.path === current.workspace.path
             ? sourceWorkspace
             : undefined;
+    const journalFor = (id: string) => ({
+        key: `@new-chat:ask-${project.id}:${id}`,
+        get: () => drafts.get(id),
+        set: (
+            operation: import('@clowdy/protocol').Command | undefined,
+            chat?: import('@clowdy/protocol').Chat,
+            firstMessage?: import('../../stores/NewChatDrafts').NewChatDraft['firstMessage'],
+            attachments?: readonly import('@clowdy/protocol').Attachment[],
+            reply?: import('../../stream/MessageActions').ReplyMessage
+        ) =>
+            drafts.updateOperation(
+                id,
+                operation as import('../../stores/NewChatDrafts').NewChatDraft['operation'],
+                chat,
+                firstMessage,
+                attachments,
+                reply
+            ),
+        clearRefused: () => drafts.clearRefused(id),
+        setReply: (reply?: import('../../stream/MessageActions').ReplyMessage) => drafts.updateReply(id, reply),
+    });
     return (
         <div className={styles.empty}>
             <div className={styles.emptyCenter}>
@@ -75,8 +96,8 @@ export function EmptyAsk() {
                             sideChat: true,
                             draftKey: key,
                             draftDoc: current.doc,
-                            folderId: draft.folderId ?? undefined,
-                            workspace: draft.workspace ?? undefined,
+                            folderId: current.folderId ?? undefined,
+                            workspace: current.workspace ?? undefined,
                             defaults: {
                                 ...startingChoice(newChatDefaults),
                                 ...(engine && { engine }),
@@ -86,7 +107,7 @@ export function EmptyAsk() {
                             ...(workspace && !workspace.ready && { waiting: 'Wait until the worktree is ready' }),
                             onModelPick: choice =>
                                 drafts.updateHandoffChoice(
-                                    draft.id,
+                                    current.id,
                                     choice.engine,
                                     choice.model,
                                     choice.effort,
@@ -94,18 +115,12 @@ export function EmptyAsk() {
                                 ),
                             onDraftChange: doc => {
                                 saveDraft(key, doc);
-                                drafts.updateDoc(draft.id, doc);
+                                drafts.updateDoc(current.id, doc);
                             },
-                            journal: {
-                                key,
-                                get: () => drafts.get(draft.id),
-                                set: (operation, chat, firstMessage, attachments, reply) =>
-                                    drafts.updateOperation(draft.id, operation, chat, firstMessage, attachments, reply),
-                                clearRefused: () => drafts.clearRefused(draft.id),
-                                setReply: reply => drafts.updateReply(draft.id, reply),
-                            },
-                            onStarted: chatId => {
-                                if (!drafts.remove(draft.id)) return false;
+                            journal: journalFor(current.id),
+                            onStarted: (chatId, startedKey) => {
+                                const id = startedKey?.slice(`@new-chat:ask-${project.id}:`.length) ?? current.id;
+                                if (!drafts.remove(id)) return false;
                                 side.add(
                                     chatId,
                                     false,
@@ -115,6 +130,13 @@ export function EmptyAsk() {
                                 return true;
                             },
                             onOpenBoundChat: chatId => side.add(chatId, false),
+                            onRekeyBoundDraft: boundKey => {
+                                const id = boundKey.slice(`@new-chat:ask-${project.id}:`.length);
+                                const next = id ? drafts.rekey(id) : undefined;
+                                if (!next) return undefined;
+                                setDraft(next);
+                                return { key: `@new-chat:ask-${project.id}:${next.id}`, journal: journalFor(next.id) };
+                            },
                         }}
                     />
                 </ContentColumn>

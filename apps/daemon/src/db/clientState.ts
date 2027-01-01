@@ -4,6 +4,7 @@ import {
     chatIdFromReadTargetKey,
     isValidComposerDraftKey,
     MAX_WORKTREE_NAMES_BYTES,
+    newChatAnnotationDraftKey,
     QUESTION_ANSWERED_REASON,
     questionIdFromComposerDraftKey,
     syncedComposerDocHasContent,
@@ -522,6 +523,11 @@ export function listProjectNewChatDrafts(
                    engine, model, effort, fast, task_id, revision, updated_at
             FROM new_chat_drafts
             WHERE project_id = ? AND actor_key = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM annotation_draft_bindings b
+                  WHERE b.project_id = new_chat_drafts.project_id
+                    AND b.draft_id = '@new-chat:' || new_chat_drafts.project_id || ':' || new_chat_drafts.draft_id
+              )
             ORDER BY updated_at DESC, draft_id
         `)
         .all(projectId, actorKey(actor)) as NewChatDraftRow[];
@@ -543,6 +549,11 @@ export function listActorActivityNewChatDrafts(
                    engine, model, effort, fast, task_id, revision, updated_at
             FROM new_chat_drafts
             WHERE actor_key = ?${filter.sql}
+              AND NOT EXISTS (
+                  SELECT 1 FROM annotation_draft_bindings b
+                  WHERE b.project_id = new_chat_drafts.project_id
+                    AND b.draft_id = '@new-chat:' || new_chat_drafts.project_id || ':' || new_chat_drafts.draft_id
+              )
             ORDER BY updated_at DESC, draft_id
         `)
         .all(actorKey(actor), ...filter.params) as NewChatDraftRow[];
@@ -577,6 +588,13 @@ export function upsertNewChatDraft(
         requireProject(store, projectId);
 
         if (!SAFE_ID.test(draftId)) throw invalid('Invalid new-chat draft id');
+
+        const binding = store.db
+            .query('SELECT chat_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?')
+            .get(projectId, newChatAnnotationDraftKey(projectId, draftId)) as { chat_id: string } | null;
+        if (binding) {
+            throw conflict(binding.chat_id ? 'This draft already belongs to a chat' : 'This draft was discarded');
+        }
 
         const key = actorKey(actor);
         const { revision } = store.db

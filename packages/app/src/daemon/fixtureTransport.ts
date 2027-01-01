@@ -30,9 +30,11 @@ import {
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
+    newChatAnnotationDraftKey,
     normalizeAutopilotPolicy,
     normalizeAutopilotProfiles,
     PROTOCOL_VERSION,
+    parseNewChatDraftKey,
     parsePullRequestUrl,
     projectUiOrderInputSchema,
     resolveAutopilotPolicy,
@@ -920,6 +922,13 @@ export class FixtureTransport implements Transport {
         this.#project(projectId);
         if (!/^[A-Za-z0-9_-]{1,200}$/.test(draftId)) {
             throw new TransportError('Invalid new-chat draft id', 400);
+        }
+        const annotationKey = newChatAnnotationDraftKey(projectId, draftId);
+        if (this.#annotationBindings.has(JSON.stringify([projectId, annotationKey]))) {
+            throw new TransportError('This draft already belongs to a chat', 409);
+        }
+        if (this.#discardedAnnotationDrafts.has(`${projectId}\0${annotationKey}`)) {
+            throw new TransportError('This draft was discarded', 409);
         }
 
         const mapKey = `${projectId}\0${draftId}`;
@@ -3506,6 +3515,10 @@ export class FixtureTransport implements Transport {
         if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
             throw new TransportError('A capture is still in progress', 409);
         this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
+        const parsed = parseNewChatDraftKey(projectId, draftId);
+        if (parsed && !parsed.ask && this.#newChatDrafts.delete(`${projectId}\0${parsed.id}`)) {
+            this.#emit(projectId, { type: 'newChatDraft.deleted', draftId: parsed.id });
+        }
     }
 
     async getAnnotationDraft(
@@ -5081,6 +5094,10 @@ export class FixtureTransport implements Transport {
                                 owner: { ...item.owner, draftId: id },
                             })),
                         });
+                    const parsed = parseNewChatDraftKey(chat.projectId, draft);
+                    if (parsed && !parsed.ask && this.#newChatDrafts.delete(`${chat.projectId}\0${parsed.id}`)) {
+                        this.#emit(chat.projectId, { type: 'newChatDraft.deleted', draftId: parsed.id });
+                    }
                 }
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
