@@ -61,6 +61,9 @@ function scrollsSideways(target: EventTarget | null, root: HTMLElement, pull: nu
     return false;
 }
 
+/** Set on a page of the Browser tab. Its own scrolling is out of the app's sight, so a sideways scroll over it is always the page's. */
+const SCROLLS_ITSELF = '[data-scrolls-itself]';
+
 /** CSS pixels per native point: Chromium's page zoom. */
 function zoom(): number {
     return window.innerWidth > 0 && window.outerWidth > 0 ? window.outerWidth / window.innerWidth : 1;
@@ -204,7 +207,7 @@ export function attachHorizontalSwipe(
         if (!record.phase && !record.momentumPhase) {
             if (source === 'native') abort();
             const target = document.elementFromPoint?.(record.x / zoom(), record.y / zoom()) ?? null;
-            if (source === 'wheel' || (target && node.contains(target))) {
+            if (source === 'wheel' || (target && node.contains(target) && !target.closest(SCROLLS_ITSELF))) {
                 if (wheelInput(dx, dy, record.timestamp, target)) holdSwallow();
                 else if (!wheelTail) stopSwallow();
             }
@@ -223,7 +226,7 @@ export function attachHorizontalSwipe(
         }
         if (record.phase & 1) {
             const target = document.elementFromPoint?.(record.x / zoom(), record.y / zoom()) ?? null;
-            if (!target || !node.contains(target) || overlayOpen()) return;
+            if (!target || !node.contains(target) || target.closest(SCROLLS_ITSELF) || overlayOpen()) return;
             tracker = new SwipeTracker();
             source = 'native';
             origin = target;

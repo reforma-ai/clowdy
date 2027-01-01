@@ -2,7 +2,7 @@ import { FileManagerView } from '@clowdy/file-manager/react';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useCommands, useHotkeyScope } from '../../hotkeys';
@@ -42,7 +42,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
-    const viewOnly = root.ui.compact;
+    const compact = root.ui.compact;
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
@@ -71,9 +71,6 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
             : undefined,
     });
 
-    // A phone reads the files and does not edit them. Before the paint, so an editor that takes the keyboard never shows there.
-    useLayoutEffect(() => manager.setViewOnly(viewOnly), [manager, viewOnly]);
-
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.
     useEffect(() => {
         if (manager.tree.showHidden !== treeLayout.showHidden) {
@@ -90,8 +87,8 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
 
         seen.current = { manager, openCount };
         if (previous.manager !== manager) return;
-        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled && !viewOnly) ui.closeSidePanel();
-    }, [manager, openCount, ui, viewOnly]);
+        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled && !compact) ui.closeSidePanel();
+    }, [manager, openCount, ui, compact]);
 
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));
@@ -148,9 +145,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                 onToggleHidden={
                     variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined
                 }
-                sidebarOpen={treeLayout.isOpen(viewOnly)}
+                sidebarOpen={treeLayout.isOpen(compact)}
                 sidebarWidth={treeLayout.width}
-                onSidebarToggle={() => treeLayout.toggle(viewOnly)}
+                onSidebarToggle={() => treeLayout.toggle(compact)}
                 onSidebarWidthChange={width => treeLayout.setWidth(width)}
             />
         </div>

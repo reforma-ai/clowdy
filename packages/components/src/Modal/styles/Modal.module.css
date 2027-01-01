@@ -235,7 +235,11 @@
         min-width: 0 !important;
         max-width: 100% !important;
         height: auto !important;
-        max-height: calc(100% - var(--drawer-handle-height) - env(safe-area-inset-top, 0px)) !important;
+        /* Below the window buttons as well, in a narrow desktop window. */
+        max-height: calc(
+            100% -
+            max(var(--drawer-handle-height) + env(safe-area-inset-top, 0px), var(--titlebar-height, 0px))
+        ) !important;
         margin: 0 !important;
         padding-right: env(safe-area-inset-right, 0px) !important;
         padding-bottom: env(safe-area-inset-bottom, 0px) !important;

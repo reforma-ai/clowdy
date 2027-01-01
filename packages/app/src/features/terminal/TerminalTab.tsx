@@ -11,7 +11,7 @@ import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { StatusDot } from '../../shared';
-import { useProjectState, useProjectUi } from '../../stores';
+import { useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
 import { terminalQuoteReference } from '../chats/codeQuote';
 import { quoteReferenceIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
@@ -191,6 +191,9 @@ const TerminalBar = observer(function TerminalBar({
  * nothing: looking at a place that has no shell starts one, and closing the last one shuts the panel (or starts a new one when the person keeps the panel open). When no shell can be started, a toast says why and the panel shuts.
  * A chat whose worktree is not made yet gets a note, and no shell: there is no place to start one in.
  */
+/** How long a phone stays on the tab before it starts a shell. */
+const SWIPE_PAUSE_MS = 400;
+
 export default function TerminalTab() {
     const project = useProjectState();
     const ui = useProjectUi();
@@ -208,6 +211,9 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: 
     const workspaceId = place.workspace?.id;
     const rootRef = useRef<HTMLDivElement>(null);
     const active = store.activeOf(projectId, folderId, workspaceId);
+    const compact = useOptionalRootStore()?.ui.compact === true;
+    // On a phone the tab is also drawn while a swipe passes over it.
+    const isShown = !compact || (ui.sidePanelOpen && ui.sidePanelTab === 'terminal');
     const shutIfEmpty = useCallback(() => {
         if (store.sessionsOf(projectId, folderId, workspaceId).length > 0) return;
         // With the panel kept open the tab is still never open on nothing: a new shell takes the place of the last one.
@@ -229,11 +235,13 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: 
     });
 
     useEffect(() => {
+        if (!isShown) return;
         // A tab that went before the shells were read has nothing to start for.
         let current = true;
 
-        void store
-            .load(projectId)
+        // Swiping on to the next tool leaves no shell behind.
+        void (compact ? new Promise(resolve => setTimeout(resolve, SWIPE_PAUSE_MS)) : Promise.resolve())
+            .then(() => (current ? store.load(projectId) : undefined))
             .then(() => (current ? store.ensureOne(projectId, folderId, workspaceId) : undefined))
             .then(session => {
                 if (!current || session) return;
@@ -248,7 +256,7 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: 
         return () => {
             current = false;
         };
-    }, [store, ui, projectId, folderId, workspaceId]);
+    }, [store, ui, projectId, folderId, workspaceId, compact, isShown]);
 
     useEffect(() => store.observeProject(projectId), [store, projectId]);
 

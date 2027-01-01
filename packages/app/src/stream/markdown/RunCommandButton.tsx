@@ -15,7 +15,7 @@ export interface RunnableCommands {
 
 export const RunnableCommandsContext = createContext<RunnableCommands>({ allowed: false });
 
-/** Runs the command of a block in the Terminal tab, in the place of the chat it stands in. Draws nothing where that cannot be done (a phone has no such tab). */
+/** Runs the command of a block in the Terminal tab, in the place of the chat it stands in. Draws nothing where that cannot be done. */
 export function RunCommandButton({ command }: { command: string }) {
     const { onRunCommand, machineContentUnavailable } = use(StreamLinksContext);
     const [isStarting, setIsStarting] = useState(false);

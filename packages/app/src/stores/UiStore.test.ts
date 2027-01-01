@@ -2230,19 +2230,19 @@ describe('the window of a phone', () => {
         return ui;
     };
 
-    it('has only the tools a phone can use, and opens no other', () => {
+    it('has every tool but Ask, which has no place beside the chat', () => {
         const ui = phone();
         const project = ui.forProject('p');
 
-        expect(['info', 'changes', 'tasks', 'files', 'docs'].every(tab => ui.hasPanelTab(tab as 'info'))).toBe(true);
-        for (const tab of ['terminal', 'browser', 'sideChats'] as const) {
-            expect(ui.hasPanelTab(tab)).toBe(false);
-            project.openSidePanelTab(tab);
-            expect(project.sidePanelOpen).toBe(false);
-        }
+        for (const tab of ['info', 'changes', 'tasks', 'files', 'docs', 'terminal', 'browser'] as const)
+            expect(ui.hasPanelTab(tab)).toBe(true);
+
+        expect(ui.hasPanelTab('sideChats')).toBe(false);
+        project.openSidePanelTab('sideChats');
+        expect(project.sidePanelOpen).toBe(false);
 
         ui.setCompact(false);
-        expect(ui.hasPanelTab('terminal')).toBe(true);
+        expect(ui.hasPanelTab('sideChats')).toBe(true);
     });
 
     it('starts on the chat and leaves the panel of a wide window as it was', () => {

@@ -434,9 +434,6 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
     return initial;
 }
 
-/** The tools a phone has. The others need a keyboard (Terminal), a wide page (Browser) or a place beside the chat (Ask). */
-const COMPACT_PANEL_TABS: readonly SidePanelTab[] = ['info', 'changes', 'tasks', 'files', 'docs'];
-
 type PanelPlace = Place & { daemonId?: string };
 
 /** What a project's screen asks the window it is in (`UiStore`). */
@@ -2196,7 +2193,7 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
-    /** The mobile shell supplies navigation and limits which tools are available. It follows the screen (`shell/AppShell.tsx`). */
+    /** The mobile shell supplies navigation. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
     mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
@@ -2333,9 +2330,9 @@ export class UiStore {
         this.chatListOpen = open;
     }
 
-    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and a phone has only some of them. Whatever offers a tool asks this first. */
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and Ask has no place beside the chat on a phone. Whatever offers a tool asks this first. */
     hasPanelTab(tab: SidePanelTab): boolean {
-        if (this.compact && !COMPACT_PANEL_TABS.includes(tab)) return false;
+        if (this.compact && tab === 'sideChats') return false;
 
         return tab !== 'browser' || this.browserEnabled();
     }

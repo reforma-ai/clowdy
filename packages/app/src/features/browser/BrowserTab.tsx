@@ -559,7 +559,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                         )}
                     </div>
                 )}
-            <div className={styles.page} ref={host}>
+            <div className={styles.page} ref={host} data-scrolls-itself="">
                 {viewportFit && area.width > 0 && area.height > 0 && !welcomeOpen && !blankTab && !current?.error && (
                     <div
                         className={styles.viewportFrame}

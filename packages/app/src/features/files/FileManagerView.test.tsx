@@ -1118,7 +1118,6 @@ describe('on a phone', () => {
         box.width = 390;
         act(() => root.unmount());
         root = createRoot(container);
-        manager.setViewOnly(true);
     });
 
     afterEach(() => vi.unstubAllGlobals());
@@ -1169,32 +1168,22 @@ describe('on a phone', () => {
         expect(inFront(tree())).toBe(true);
     });
 
-    it('draws a file that is not a field to type in and can take the focus', async () => {
+    it('saves from a button where the keyboard is drawn on the screen', async () => {
         await manager.open('b.ts');
         draw();
         await settle();
 
-        expect(editor()!.getAttribute('contenteditable')).toBe('false');
-        expect(editor()!.getAttribute('tabindex')).toBe('0');
-
-        act(() => manager.setViewOnly(false));
-        await settle();
+        const save = () => container.querySelector<HTMLButtonElement>('button[aria-label="Save"]');
 
         expect(editor()!.getAttribute('contenteditable')).toBe('true');
-    });
+        expect(save()).toBeNull();
 
-    it('offers nothing that changes files in the menu of a row', async () => {
-        draw({ menuItems: () => [{ id: 'copy-path', label: 'Copy path', onAction: vi.fn() }] });
+        act(() => manager.tabs.active!.replaceText('edited\n'));
         await settle();
-        await act(
-            async () =>
-                void container
-                    .querySelector('[role="treeitem"] [class*="row"]')!
-                    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-        );
+        act(() => save()!.click());
+        await settle();
 
-        expect([...document.body.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual([
-            'Copy path',
-        ]);
+        expect(manager.tabs.active!.dirty).toBe(false);
+        expect(save()).toBeNull();
     });
 });

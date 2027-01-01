@@ -9,7 +9,8 @@ import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
-import { CodeSlash, EditPen, Eye, Page } from '@clowdy/icons/14';
+import { CodeSlash, EditPen, Eye, Page, Save } from '@clowdy/icons/14';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useCallback } from 'react';
 
@@ -116,6 +117,21 @@ const EditorTabs = observer(function EditorTabs({
         <TabStrip
             end={
                 <>
+                    {/* A drawn keyboard has no Mod to press with S. */}
+                    <Show when={usesScreenKeyboard() && active?.dirty && active}>
+                        {document => (
+                            <Button
+                                size="sm"
+                                variant="filling"
+                                iconOnly
+                                aria-label={m.common_save()}
+                                tooltip={m.common_save()}
+                                onPress={() => void document.save()}
+                            >
+                                <Save />
+                            </Button>
+                        )}
+                    </Show>
                     <Show when={active?.status === 'text' && active.renderedView && active}>
                         {document => <ViewToggle document={document} readOnly={manager.readonly} />}
                     </Show>
