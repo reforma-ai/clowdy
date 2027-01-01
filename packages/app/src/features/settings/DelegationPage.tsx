@@ -1,10 +1,9 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { Dialog } from '@clowdy/components/Modal';
-import { DialogLayout } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
@@ -781,17 +780,26 @@ export const DelegationPage = observer(function DelegationPage() {
                             <>
                                 {editing.id !== 'default' &&
                                     delegationProfiles(settings ?? {}).some(role => role.id === editing.id) && (
-                                        <ConfirmButton
+                                        <Button
                                             className={styles.removeRole}
                                             color="danger"
                                             variant="ghost"
-                                            onConfirm={() => {
-                                                save(previous => removeDelegationRole(previous, editing.id));
-                                                setEditing(undefined);
-                                            }}
+                                            onPress={() =>
+                                                openConfirmModal({
+                                                    title: m.desktop_settings_delegation_remove_role(),
+                                                    message: m.desktop_settings_delegation_remove_role_message(),
+                                                    confirmLabel: m.common_remove(),
+                                                    destructive: true,
+                                                    initialFocus: 'cancel',
+                                                    onConfirm: () => {
+                                                        save(previous => removeDelegationRole(previous, editing.id));
+                                                        setEditing(undefined);
+                                                    },
+                                                })
+                                            }
                                         >
                                             {m.common_remove()}
-                                        </ConfirmButton>
+                                        </Button>
                                     )}
                                 <Button
                                     color="contrast"

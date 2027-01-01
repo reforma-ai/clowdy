@@ -29,6 +29,10 @@ let transport: FixtureTransport;
 beforeEach(async context => {
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    // The question about a removal is anchored to the role's dialog. Happy DOM gives it no layout box.
+    const bounds = new DOMRect(0, 0, 320, 240);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(bounds);
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
     transport = new FixtureTransport();
     if (context.task.name.includes('an older daemon')) {
         const getSnapshot = transport.getRootSnapshot.bind(transport);
@@ -143,6 +147,19 @@ const increment = (input: HTMLInputElement) =>
         input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
     });
 
+/** Answers the question that Remove opened. */
+const confirmRemoval = async () => {
+    const dialog = await act(() =>
+        vi.waitFor(() => {
+            const opened = document.querySelector('[role="alertdialog"]');
+            if (!opened) throw new Error('The dialog is not open');
+            return opened;
+        })
+    );
+    await press([...dialog.querySelectorAll('button')].find(({ textContent }) => textContent === 'Remove')!);
+    await act(() => vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull()));
+};
+
 describe('delegation settings', () => {
     it('removes and restores built-in roles while keeping Default', async () => {
         const removeButton = () =>
@@ -165,17 +182,15 @@ describe('delegation settings', () => {
             expect.objectContaining({ id: 'advisor', models: [expect.objectContaining({ model: modelId })] })
         );
         await press(button('Configure Advisor'));
-        const remove = removeButton();
-        await press(remove);
-        await press(remove);
+        await press(removeButton());
+        await confirmRemoval();
         await vi.waitFor(async () => {
             expect((await transport.getRootSnapshot()).delegation?.removedBuiltinRoles).toEqual(['advisor']);
             expect(button('Configure Advisor')).toBeUndefined();
         });
         await press(button('Configure Research'));
-        const removeResearch = removeButton();
-        await press(removeResearch);
-        await press(removeResearch);
+        await press(removeButton());
+        await confirmRemoval();
         await vi.waitFor(async () => {
             expect((await transport.getRootSnapshot()).delegation?.removedBuiltinRoles).toEqual([
                 'advisor',
@@ -263,7 +278,7 @@ describe('delegation settings', () => {
         const remove = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Remove'))!;
         await press(remove);
         expect((await transport.getRootSnapshot()).delegation?.profiles).toHaveLength(1);
-        await press(remove);
+        await confirmRemoval();
         await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.profiles).toEqual([]));
     });
 

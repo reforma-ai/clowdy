@@ -2,7 +2,7 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-/** A button's name as it reads now: the label `ConfirmButton` keeps hidden for its other state does not count. */
+/** A button's name as it reads: text hidden from assistive technology does not count. */
 function visibleName(element: Element) {
     const copy = element.cloneNode(true) as Element;
     for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
