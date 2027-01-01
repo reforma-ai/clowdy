@@ -233,7 +233,7 @@ it.each(['notes.md', 'apps/mobile/src/app.ts', 'apps/mobile/android/gradle.prope
     }
 );
 
-it('allows the first Nightly OTA before shell 0.2.0 ships and writes GITHUB_OUTPUT', async () => {
+it('allows the first Canary OTA before shell 0.2.0 ships and writes GITHUB_OUTPUT', async () => {
     const { root } = await fixture();
     const output = path.join(root, 'output');
     vi.stubEnv('GITHUB_OUTPUT', output);

@@ -190,7 +190,7 @@ describe('published release retention', () => {
         expect(vi.mocked(github.deleteAsset).mock.calls).toEqual([['ota', 'bundle-38.tar.gz']]);
     });
 
-    test('keeps Nightly history against each pointer and skips an incomplete previous server release', async () => {
+    test('keeps Canary history against each pointer and skips an incomplete previous server release', async () => {
         vi.mocked(github.listReleases).mockResolvedValue([
             release('v1.0.0'),
             release('server-10'),
@@ -213,7 +213,7 @@ describe('published release retention', () => {
             return linux(Number(tag.slice('server-dev-'.length)));
         });
 
-        await expect(planReleaseRetention('nightly', publicKey)).resolves.toEqual({
+        await expect(planReleaseRetention('canary', publicKey)).resolves.toEqual({
             releases: ['server-dev-71', 'server-dev-69'],
             assets: [{ tag: 'ota-dev', name: 'bundle-44.tar.gz' }],
         });
@@ -223,7 +223,7 @@ describe('published release retention', () => {
         }
     });
 
-    test('cleans Linux Nightly even when Desktop Nightly has never published', async () => {
+    test('cleans Linux Canary even when Desktop Canary has never published', async () => {
         vi.mocked(github.listReleases).mockResolvedValue([release('server-dev-40'), release('server-dev-41')]);
         vi.mocked(github.downloadAsset).mockImplementation(async (_, name) =>
             name.startsWith('server-manifest-') ? serverManifest(name) : announcement(41)
@@ -232,7 +232,7 @@ describe('published release retention', () => {
             tag === 'ota-dev' ? undefined : linux(tag === 'server-dev-41' ? 41 : 40)
         );
 
-        await expect(planReleaseRetention('nightly', publicKey)).resolves.toEqual({ releases: [], assets: [] });
+        await expect(planReleaseRetention('canary', publicKey)).resolves.toEqual({ releases: [], assets: [] });
         expect(github.downloadAsset).not.toHaveBeenCalledWith('ota-dev', 'manifest.json');
     });
 

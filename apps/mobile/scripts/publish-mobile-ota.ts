@@ -275,7 +275,7 @@ export async function publishMobileOta(outdir: string, publicKey: string): Promi
     if (assets === undefined)
         await createPrerelease({
             tag,
-            title: manifest.channel === 'dev' ? 'Nightly mobile web updates' : 'Mobile web updates',
+            title: manifest.channel === 'dev' ? 'Canary mobile web updates' : 'Mobile web updates',
             notes: 'Signed mobile web bundles. Clients wait for minShell before installing a bundle.',
             target: await git(['rev-parse', 'HEAD']),
         });
@@ -392,7 +392,7 @@ export async function checkDevMobileOta(root = repoRoot): Promise<boolean> {
         if (!revision || (await nativeShellChanged(revision, platform, root))) {
             build = false;
             console.log(
-                `::notice::Native mobile shell changed since ${minShell}; waiting for a new shell before publishing Nightly Mobile Web OTA`
+                `::notice::Native mobile shell changed since ${minShell}; waiting for a new shell before publishing Canary Mobile Web OTA`
             );
             break;
         }

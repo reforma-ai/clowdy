@@ -174,7 +174,7 @@ final class WebOtaManager: @unchecked Sendable {
 
     func setChannel(_ channel: WebOtaChannel) throws {
         guard channel == .stable || keys[.dev] != nil else {
-            throw WebOtaError("This app can't use the Nightly channel")
+            throw WebOtaError("This app can't use the Canary channel")
         }
         try update { state in
             state.channel = channel

@@ -2,7 +2,7 @@
 # Installs Clowdy on macOS or the headless server (clowdy-server) on Linux from GitHub Releases:
 #
 #   curl -fsSL https://<site>/install.sh | bash
-#   curl -fsSL https://<site>/install.sh | bash -s -- --channel dev  # Nightly packages, Linux only
+#   curl -fsSL https://<site>/install.sh | bash -s -- --channel dev  # Canary packages, Linux only
 #
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
 # Clowdy.app to /Applications (or ~/Applications). On Linux, it reads the stable release manifests, downloads the

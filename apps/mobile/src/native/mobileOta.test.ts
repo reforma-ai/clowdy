@@ -9,7 +9,7 @@ let native: State;
 let plugin: { [K in keyof WebOtaPlugin]: ReturnType<typeof vi.fn<WebOtaPlugin[K]>> };
 let ota: MobileOta;
 
-/** The shell runs Nightly 200. */
+/** The shell runs Canary 200. */
 beforeEach(() => {
     native = {
         enabled: true,
@@ -87,7 +87,7 @@ describe('mobile web updates', () => {
         });
     });
 
-    it('goes from Nightly to an older Stable at once', async () => {
+    it('goes from Canary to an older Stable at once', async () => {
         await ota.refreshState();
         offer(150);
         const change = ota.setChannel('stable');

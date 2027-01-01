@@ -264,7 +264,7 @@ test('a slow or failed look for updates does not hold back other choices of this
 test('the latest channel wins while this app still looks for updates of an earlier one', async () => {
     const { setReleaseChannel } = desktopOn('dev');
     let finish = () => {};
-    // Queued behind that look, so the app still reports Nightly.
+    // Queued behind that look, so the app still reports Canary.
     setReleaseChannel.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     start();
     arrives('devices-release-channel', 'stable');

@@ -510,7 +510,7 @@ if (import.meta.main) {
         // The last server announcement can be ahead of desktop OTA while a new shell is pending.
         const desktopCurrent = decision.decision === 'skip' || (previous !== undefined && published === previous);
         const skipBuild = complete || (inputsUnchanged && desktopCurrent);
-        if (skipBuild && !complete) console.log('Desktop and Linux release inputs are unchanged since Nightly');
+        if (skipBuild && !complete) console.log('Desktop and Linux release inputs are unchanged since Canary');
         if (process.env.GITHUB_OUTPUT)
             await writeFile(process.env.GITHUB_OUTPUT, `build=${!skipBuild}\n`, { flag: 'a' });
     } else if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir), releaseSource());

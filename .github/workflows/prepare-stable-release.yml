@@ -4,11 +4,11 @@ on:
     workflow_dispatch:
         inputs:
             revision:
-                description: Full SHA of the tested main commit (defaults to the latest successful Desktop Nightly)
+                description: Full SHA of the tested main commit (defaults to the latest successful Desktop Canary)
                 type: string
     workflow_run:
         workflows:
-            - Release Nightly desktop and Linux
+            - Release Canary desktop and Linux
             - Release Stable
         types:
             - completed
@@ -72,16 +72,16 @@ jobs:
                   export GITHUB_SHA="$(git rev-parse HEAD)"
                   if [[ -z "$RELEASE_SOURCE" ]]; then
                       RELEASE_SOURCE="$(gh run list --workflow release-dev.yml --branch main --status success --limit 30 \
-                          --json workflowName,headSha --jq '[.[] | select(.workflowName == "Release Nightly desktop and Linux")][0].headSha // ""')"
+                          --json workflowName,headSha --jq '[.[] | select(.workflowName == "Release Canary desktop and Linux")][0].headSha // ""')"
                   fi
                   if [[ ! "$RELEASE_SOURCE" =~ ^[a-f0-9]{40}$ ]]; then
                       if [[ "$RELEASE_AUTO" == "true" ]]; then
                           echo "changes=false" >> "$GITHUB_OUTPUT"
                           echo "already_approved=true" >> "$GITHUB_OUTPUT"
-                          echo "No successful Desktop Nightly run found on main yet." >> "$GITHUB_STEP_SUMMARY"
+                          echo "No successful Desktop Canary run found on main yet." >> "$GITHUB_STEP_SUMMARY"
                           exit 0
                       fi
-                      echo "::error::Run Desktop Nightly first or enter the full SHA of a tested main commit"
+                      echo "::error::Run Desktop Canary first or enter the full SHA of a tested main commit"
                       exit 1
                   fi
                   export RELEASE_SOURCE RELEASE_PR_BODY="$RUNNER_TEMP/stable-release.md"

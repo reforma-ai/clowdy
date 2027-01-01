@@ -1,4 +1,4 @@
-name: Release Nightly mobile
+name: Release Canary mobile
 
 on:
     workflow_call:
@@ -19,9 +19,9 @@ on:
         branches: [main]
     workflow_dispatch: {}
 
-# Direct runs publish Nightly web bundles only. Stable explicitly selects web and native shells.
+# Direct runs publish Canary web bundles only. Stable explicitly selects web and native shells.
 concurrency:
-    group: release-mobile-${{ inputs.revision && 'stable' || 'nightly' }}
+    group: release-mobile-${{ inputs.revision && 'stable' || 'canary' }}
     queue: max
 
 permissions:
@@ -163,7 +163,7 @@ jobs:
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
               run: |
                   : "${CLOWDY_OTA_PUBLIC_KEY:?Set the Stable OTA public key}"
-                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Nightly OTA public key}"
+                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Canary OTA public key}"
                   stable_key="$(printf '%s' "$CLOWDY_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"
                   dev_key="$(printf '%s' "$CLOWDY_DEV_OTA_PUBLIC_KEY" | base64 | tr -d '\n')"
                   ./gradlew --no-daemon :app:assembleRelease -PclowdySideloadUpdates=true \
@@ -273,7 +273,7 @@ jobs:
                   : "${CLOWDY_BUNDLED_WEB_VERSION:?Set the bundled web version}"
                   : "${CLOWDY_SHELL_VERSION:?Set the mobile shell version}"
                   : "${CLOWDY_OTA_PUBLIC_KEY:?Set the Stable OTA public key}"
-                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Nightly OTA public key}"
+                  : "${CLOWDY_DEV_OTA_PUBLIC_KEY:?Set the Canary OTA public key}"
                   bash apps/mobile/scripts/upload-testflight.sh
               env:
                   VERSION: ${{ needs.web.outputs.version }}
@@ -336,7 +336,7 @@ jobs:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_OTA_SIGNING_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
               run: bun apps/mobile/scripts/publish-mobile-ota.ts --sign "$RUNNER_TEMP/mobile-ota"
-            - name: Sign and verify Nightly Mobile Web OTA
+            - name: Sign and verify Canary Mobile Web OTA
               if: inputs.revision == ''
               env:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_DEV_OTA_SIGNING_KEY }}
@@ -379,7 +379,7 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
               run: bun apps/mobile/scripts/publish-mobile-ota.ts --publish "$RUNNER_TEMP/mobile-ota"
-            - name: Publish verified Nightly Mobile Web OTA and retain current plus previous ZIP
+            - name: Publish verified Canary Mobile Web OTA and retain current plus previous ZIP
               if: inputs.revision == ''
               env:
                   GH_TOKEN: ${{ github.token }}

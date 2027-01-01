@@ -102,7 +102,7 @@ function fakeDesktop(status: UpdateStatus) {
     };
 }
 
-/** A phone whose shell 0.2.0 runs Nightly bundle 6765, with `state` over it. */
+/** A phone whose shell 0.2.0 runs Canary bundle 6765, with `state` over it. */
 function fakeWebOta(state: Partial<MobileWebOta> = {}) {
     const webOta = observable(
         {
@@ -168,7 +168,7 @@ describe('AboutPage', () => {
     it('shows the selected release channel and follows pushed changes', async () => {
         const desktop = fakeDesktop({ ...STATUS, channel: 'dev' });
         await draw();
-        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Nightly');
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Canary');
         await desktop.change({ ...STATUS, channel: 'stable' });
         expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
     });
@@ -185,7 +185,7 @@ describe('AboutPage', () => {
                 .click()
         );
         const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            option => option.textContent === 'Nightly'
+            option => option.textContent === 'Canary'
         )!;
         await act(async () => nightly.click());
         expect(bridge.setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev');
@@ -341,7 +341,7 @@ describe('AboutPage', () => {
         const trigger = container.querySelector<HTMLElement>(
             '[aria-label="Release channel"] button, button[aria-label="Release channel"]'
         )!;
-        expect(trigger.textContent).toContain('Nightly');
+        expect(trigger.textContent).toContain('Canary');
         await act(async () => trigger.click());
         const stable = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
             option => option.textContent === 'Stable'
@@ -420,12 +420,12 @@ describe('AboutPage', () => {
 
         await act(async () => trigger.click());
         const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            option => option.textContent === 'Nightly'
+            option => option.textContent === 'Canary'
         )!;
         await act(async () => nightly.click());
         expect(setChannel).toHaveBeenCalledExactlyOnceWith('dev');
         expect(devicePreferences.values.releaseChannel).toBe('dev');
-        expect(trigger.textContent).toContain('Nightly');
+        expect(trigger.textContent).toContain('Canary');
     });
 
     it('shows About with the Release channel picker in browser and mobile settings once account preferences sync', async () => {
@@ -462,11 +462,11 @@ describe('AboutPage', () => {
 
             await act(async () => trigger.click());
             const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-                option => option.textContent === 'Nightly'
+                option => option.textContent === 'Canary'
             )!;
             await act(async () => nightly.click());
             expect(devicePreferences.values.releaseChannel).toBe('dev');
-            expect(trigger.textContent).toContain('Nightly');
+            expect(trigger.textContent).toContain('Canary');
         } finally {
             act(() => runInAction(stopAccount));
         }

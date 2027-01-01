@@ -1173,8 +1173,8 @@ describe('channel changes', () => {
     const dev = { publicKey: stranger.publicKey, feed: DEV, bootstrapFeed: '' };
     const stable = { publicKey: release.publicKey, feed: FEED };
 
-    /** Runs a confirmed Nightly `version`, as after an ordinary update. */
-    async function onNightly(app: Machine, version: number) {
+    /** Runs a confirmed Canary `version`, as after an ordinary update. */
+    async function onCanary(app: Machine, version: number) {
         app.publish(version, { source: DEV, key: stranger.privateKey });
         await (await app.launch(dev)).ota.check();
         const running = await app.launch(dev);
@@ -1183,9 +1183,9 @@ describe('channel changes', () => {
         return running;
     }
 
-    test('goes from Nightly to an older Stable across a restart, and only forward from there', async () => {
+    test('goes from Canary to an older Stable across a restart, and only forward from there', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         app.publish(150);
 
         await ota.setChannel(stable);
@@ -1206,7 +1206,7 @@ describe('channel changes', () => {
 
     test('goes back after a restart when the switch was made offline', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         await ota.setChannel(stable);
 
         const next = await app.launch();
@@ -1217,7 +1217,7 @@ describe('channel changes', () => {
 
     test('refuses an older bundle of the same channel, also after a switch there and back', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         app.publish(190, { source: DEV, key: stranger.privateKey });
         await expect(ota.check()).resolves.toBeNull();
 
@@ -1229,7 +1229,7 @@ describe('channel changes', () => {
 
     test('refuses an older Stable that speaks another protocol, needs a newer shell or was rejected', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         await ota.setChannel(stable);
 
         app.publish(150, { protocol: PROTOCOL + 1 });
@@ -1249,9 +1249,9 @@ describe('channel changes', () => {
         await expect(ota.check()).resolves.toBe(151);
     });
 
-    test('an older Stable that does not start goes back to Nightly and is not installed again', async () => {
+    test('an older Stable that does not start goes back to Canary and is not installed again', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         app.publish(150);
         await ota.setChannel(stable);
         await ota.check();
@@ -1269,9 +1269,9 @@ describe('channel changes', () => {
         await expect(back.ota.check()).resolves.toBe(151);
     });
 
-    test('an older Stable whose daemon does not start goes back to Nightly', async () => {
+    test('an older Stable whose daemon does not start goes back to Canary', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         app.publish(150);
         await ota.setChannel(stable);
         await ota.check();
@@ -1281,7 +1281,7 @@ describe('channel changes', () => {
         expect((await app.launch()).bundle.version).toBe(200);
     });
 
-    /** Stable 150 worked, Nightly 200 came and migrated the database, and the user went back to Stable 150. */
+    /** Stable 150 worked, Canary 200 came and migrated the database, and the user went back to Stable 150. */
     async function roundTrip() {
         const app = machine();
         const first = await installAndConfirm(app, 150);
@@ -1304,10 +1304,10 @@ describe('channel changes', () => {
         return { app, older };
     }
 
-    test('returns to Nightly when a Stable that worked before cannot open the migrated database', async () => {
+    test('returns to Canary when a Stable that worked before cannot open the migrated database', async () => {
         const { app } = await roundTrip();
 
-        // The computer restarts, and with it goes Nightly's daemon, which had kept running.
+        // The computer restarts, and with it goes Canary's daemon, which had kept running.
         await expect((await app.launch()).ota.daemonFailed()).resolves.toBe(true);
         expect(app.relaunch).toHaveBeenCalledOnce();
         expect(await app.state()).toMatchObject({ current: 200, tooOld: 150, rejected: [] });
@@ -1322,7 +1322,7 @@ describe('channel changes', () => {
         }
         expect(app.relaunch).toHaveBeenCalledOnce();
 
-        // The next Stable gets one try, also when it is older than Nightly.
+        // The next Stable gets one try, also when it is older than Canary.
         app.publish(160);
         await expect((await app.launch()).ota.check()).resolves.toBe(160);
         await (await app.launch()).ota.daemonFailed();
@@ -1350,7 +1350,7 @@ describe('channel changes', () => {
         expect(await app.state()).toMatchObject({ current: 160, previous: 150 });
     });
 
-    test('returns to Nightly also when the next Stable already waits for a restart', async () => {
+    test('returns to Canary also when the next Stable already waits for a restart', async () => {
         const { app, older } = await roundTrip();
         app.publish(160);
         await expect(older.ota.check()).resolves.toBe(160);
@@ -1359,7 +1359,7 @@ describe('channel changes', () => {
         expect((await app.launch()).bundle.version).toBe(200);
     });
 
-    test('takes Nightly again from a Stable whose daemon has not come up', async () => {
+    test('takes Canary again from a Stable whose daemon has not come up', async () => {
         const { app, older } = await roundTrip();
         await older.ota.setChannel(dev);
         await expect(older.ota.check()).resolves.toBe(200);
@@ -1367,9 +1367,9 @@ describe('channel changes', () => {
         expect((await app.launch(dev)).bundle.version).toBe(200);
     });
 
-    test('keeps Nightly to go back to until the daemon of an older Stable has come up', async () => {
+    test('keeps Canary to go back to until the daemon of an older Stable has come up', async () => {
         const app = machine();
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         await ota.daemonUp(200);
         app.publish(150);
         await ota.setChannel(stable);
@@ -1379,7 +1379,7 @@ describe('channel changes', () => {
         // The check that `ready()` lets through.
         await older.ota.check();
 
-        // Nightly's daemon still runs, so nothing shows yet that Stable's can open the database.
+        // Canary's daemon still runs, so nothing shows yet that Stable's can open the database.
         app.publish(160);
         await expect(older.ota.check()).resolves.toBe(160);
         expect(await app.state()).toMatchObject({ current: 160, previous: 200 });
@@ -1389,7 +1389,7 @@ describe('channel changes', () => {
 
     test("an older Stable runs over the app's own copy, until a newer shell brings its own", async () => {
         const app = machine({ ownVersion: 180 });
-        const { ota } = await onNightly(app, 200);
+        const { ota } = await onCanary(app, 200);
         app.publish(150);
         await ota.setChannel(stable);
         await ota.check();

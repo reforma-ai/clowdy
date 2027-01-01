@@ -1,6 +1,6 @@
 # Release Clowdy for Android and iOS
 
-Clowdy uses one native shell, `app.clowdy.mobile`, on Android and iOS. The shell embeds a fallback web bundle and the public keys for both update channels. Users select Stable or Nightly web updates inside the same app, with the same app data.
+Clowdy uses one native shell, `app.clowdy.mobile`, on Android and iOS. The shell embeds a fallback web bundle and the public keys for both update channels. Users select Stable or Canary web updates inside the same app, with the same app data.
 
 When you merge a [Stable release PR](../../GITFLOW.md#releases), the [mobile release workflow](../../.github/workflows/release-mobile.yml) builds the approved targets from the pinned source revision. The planner lists **Mobile Web OTA**, **Android shell** and **iOS shell** separately. Web changes publish without rebuilding native shells. Native platform files, Capacitor configuration and native dependency changes require a shell build. The planner compares each platform against its published receipt and bumps `apps/mobile/package.json` when changed native inputs need a new shell version. A shared shell version bump rebuilds every enabled platform so both meet the new OTA minimum.
 
@@ -8,9 +8,9 @@ The shell version comes from `apps/mobile/package.json`. APK and TestFlight mark
 
 ## Mobile Web OTA
 
-Stable publishes signed `manifest.json` and `mobile-bundle-<version>.zip` to [mobile-ota](https://github.com/reforma-ai/clowdy/releases/tag/mobile-ota). **Release Nightly mobile** runs on each push to `main` and by manual dispatch, checks mobile web inputs since the published version, and publishes changed web bundles to [mobile-ota-dev](https://github.com/reforma-ai/clowdy/releases/tag/mobile-ota-dev). Nightly builds no APK or TestFlight shell.
+Stable publishes signed `manifest.json` and `mobile-bundle-<version>.zip` to [mobile-ota](https://github.com/reforma-ai/clowdy/releases/tag/mobile-ota). **Release Canary mobile** runs on each push to `main` and by manual dispatch, checks mobile web inputs since the published version, and publishes changed web bundles to [mobile-ota-dev](https://github.com/reforma-ai/clowdy/releases/tag/mobile-ota-dev). Canary builds no APK or TestFlight shell.
 
-Both feeds reuse the desktop OTA keys. Set repository variables `CLOWDY_OTA_PUBLIC_KEY` and `CLOWDY_DEV_OTA_PUBLIC_KEY`, and environment secrets `CLOWDY_OTA_SIGNING_KEY` and `CLOWDY_DEV_OTA_SIGNING_KEY` in `desktop-release`. Keep Stable and Nightly keys distinct. Web builds and archive preparation run without signing secrets. A separate job in `desktop-release` signs the prepared bundle, then publishes without the signing key. Native shells embed both public keys, encoded as single-line Base64 PEM in Android build properties and iOS metadata.
+Both feeds reuse the desktop OTA keys. Set repository variables `CLOWDY_OTA_PUBLIC_KEY` and `CLOWDY_DEV_OTA_PUBLIC_KEY`, and environment secrets `CLOWDY_OTA_SIGNING_KEY` and `CLOWDY_DEV_OTA_SIGNING_KEY` in `desktop-release`. Keep Stable and Canary keys distinct. Web builds and archive preparation run without signing secrets. A separate job in `desktop-release` signs the prepared bundle, then publishes without the signing key. Native shells embed both public keys, encoded as single-line Base64 PEM in Android build properties and iOS metadata.
 
 A bundle's `minShell` is the package shell version at its pinned revision. If a Stable release includes native shells and web OTA, the workflow publishes the shells first. Clients wait for a compatible shell before installing web OTA. Each feed uploads its archive before advancing its signed manifest, then keeps the current and one previous archive. Desktop release retention leaves these feeds alone.
 

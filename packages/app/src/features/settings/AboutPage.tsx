@@ -150,7 +150,7 @@ const UpdatesSection = observer(function UpdatesSection() {
                             }}
                             items={[
                                 { id: 'stable', label: 'Stable' },
-                                { id: 'dev', label: 'Nightly' },
+                                { id: 'dev', label: 'Canary' },
                             ]}
                         >
                             {item => <ListBoxItem id={item.id}>{item.label}</ListBoxItem>}

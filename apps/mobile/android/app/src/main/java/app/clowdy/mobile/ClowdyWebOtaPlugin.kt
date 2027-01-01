@@ -66,7 +66,7 @@ class ClowdyWebOtaPlugin : Plugin() {
     @PluginMethod
     fun setChannel(call: PluginCall) = task(call) {
         val channel = requireNotNull(call.getString("channel")) { "Missing OTA channel" }
-        require(channel != "dev" || canSelectDev) { "Nightly web updates are unavailable in this build" }
+        require(channel != "dev" || canSelectDev) { "Canary web updates are unavailable in this build" }
         manager.changeChannel(channel)
         call.resolve(state())
     }
