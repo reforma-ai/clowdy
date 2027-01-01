@@ -37,7 +37,13 @@ const CHAT_WORKTREES = [
 ] as const;
 
 /** The person's own defaults for worktrees, the same on every device: where a new chat starts and the branch prefix. Shown in both Worktrees and Source control settings. */
-export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard({ children }: { children?: ReactNode }) {
+export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard({
+    beforePrefix,
+    children,
+}: {
+    beforePrefix?: ReactNode;
+    children?: ReactNode;
+}) {
     return (
         <SettingsLayout.Card>
             <SettingsLayout.Row
@@ -58,6 +64,7 @@ export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard({ chi
                     {option => <ListBoxItem id={option.id} text={option.label} />}
                 </Select>
             </SettingsLayout.Row>
+            {beforePrefix}
             <BranchPrefixRow />
             {children}
         </SettingsLayout.Card>

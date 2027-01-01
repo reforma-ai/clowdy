@@ -57,6 +57,7 @@ public class StatusNotificationsTest {
         assertEquals("warning", StatusNotifications.dotTone("completion"));
         assertEquals("warning", StatusNotifications.dotTone("reply"));
         assertEquals("accent", StatusNotifications.dotTone("attention"));
+        assertEquals("accent", StatusNotifications.dotTone("ssh-approval"));
         assertEquals("danger", StatusNotifications.dotTone("failure"));
         assertNull(StatusNotifications.dotTone("unknown"));
         assertNull(StatusNotifications.dotTone(null));
@@ -64,8 +65,15 @@ public class StatusNotificationsTest {
         assertEquals(R.drawable.ic_status_dot_warning, StatusNotifications.dot("completion"));
         assertEquals(R.drawable.ic_status_dot_warning, StatusNotifications.dot("reply"));
         assertEquals(R.drawable.ic_status_dot_accent, StatusNotifications.dot("attention"));
+        assertEquals(R.drawable.ic_status_dot_accent, StatusNotifications.dot("ssh-approval"));
         assertEquals(R.drawable.ic_status_dot_danger, StatusNotifications.dot("failure"));
         assertEquals(0, StatusNotifications.dot("unknown"));
         assertEquals(0, StatusNotifications.dot(null));
+    }
+
+    @Test public void sshApprovalStaysOutOfTheUnreadLedger() {
+        assertFalse(StatusNotifications.isChatActivity("ssh-approval"));
+        for (String kind : new String[] {"completion", "reply", "attention", "failure"})
+            assertTrue(StatusNotifications.isChatActivity(kind));
     }
 }

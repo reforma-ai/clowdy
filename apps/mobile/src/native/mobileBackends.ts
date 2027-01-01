@@ -21,12 +21,22 @@ import {
     BACKEND_PROTOCOL_VERSION,
     type BackendIdentity,
     DEFAULT_CLOUD_BACKEND_URL,
+    SSH_RELAY_MAX_FRAME_BYTES,
+    SSH_RELAY_OPERATION,
+    SSH_RELAY_REST,
+    SSH_RELAY_SUBPROTOCOL,
+    type SshRelayDesktopMessage,
+    type SshRelayDeviceMessage,
+    sshRelayDeviceMessageSchema,
     supportsWorkspace,
+    terminalTokenProtocol,
+    type WorkspaceCapabilities,
     workspaceCapabilitiesOf,
 } from '@clowdy/protocol';
 
 import { ClowdyNative, type ClowdyNativePlugin } from './clowdyNative';
 import { nativeFetch } from './nativeFetch';
+import { NativeWebSocket } from './nativeWebSocket';
 
 import type { FetchRequest } from '@clowdy/app/daemon/requestScheduler';
 
@@ -38,6 +48,9 @@ const REFUSED = new Set([
     '/v1/client-trust/physical-requests',
     '/v1/client-trust/physical-code',
 ]);
+const MACHINE_ID = /^[A-Za-z0-9_-]{1,200}$/;
+const RELAY_HANDSHAKE_TIMEOUT_MS = 12_000;
+const RELAY_MAX_BUFFERED_BYTES = SSH_RELAY_MAX_FRAME_BYTES * 4;
 const secretKey = (id: string) => `clowdy:backend:${id}`;
 const record = (value: unknown): Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -52,8 +65,44 @@ interface SavedConnection {
     expiresAt?: number;
 }
 
+/** A connected device of the user whose programs can use the SSH keys of this phone. */
+export interface SshRelayTarget {
+    readonly daemonId: string;
+    readonly machineId: string;
+    /** The account and machine behind `daemonId`. What was allowed for one is not for another. */
+    readonly deviceKey: string;
+    /** Absent until the machine directory was read. */
+    readonly name?: string;
+    readonly revision: number;
+    /** Aborts when the device goes away or its capabilities change. */
+    readonly connected: AbortSignal;
+}
+
+export interface SshRelay {
+    send(message: SshRelayDesktopMessage): void;
+    /** What was sent before still goes out. */
+    close(): void;
+}
+
+export interface SshRelayHandlers {
+    /** Called as the channel opens, before its first message. */
+    onOpen(relay: SshRelay): void;
+    onMessage(message: SshRelayDeviceMessage): void;
+    /** Called once for a channel that was open, however it ends. */
+    onClose(): void;
+}
+
+interface ConnectedWorkspace {
+    connectionId: string;
+    machineId: string;
+    deviceKey: string;
+    capabilities: WorkspaceCapabilities;
+    connected: AbortController;
+}
+
 export interface MobileBackendsOptions {
     fetch?: FetchRequest;
+    WebSocket?: typeof WebSocket;
     preferences?: Pick<typeof Preferences, 'get' | 'set' | 'remove'>;
     secrets?: Pick<ClowdyNativePlugin, 'secretGet' | 'secretSet' | 'secretDelete'>;
     cloudUrl?: string;
@@ -144,6 +193,10 @@ export class MobileBackendsBridge {
     readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     readonly #workspaceListeners = new Set<(event: { daemonId: string; status: BackendWorkspaceStatus }) => void>();
     readonly #workspaceStatuses = new Map<string, BackendWorkspaceStatus>();
+    readonly #connectedWorkspaces = new Map<string, ConnectedWorkspace>();
+    /** Names from the machine directory, by daemon ID. */
+    readonly #machineNames = new Map<string, string>();
+    readonly #sshRelayListeners = new Set<() => void>();
     #loaded?: Promise<void>;
     #persisting: Promise<void> = Promise.resolve();
     #starting: Promise<void> = Promise.resolve();
@@ -277,6 +330,10 @@ export class MobileBackendsBridge {
     }
     #emit(): void {
         for (const listener of this.#listeners) listener(this.#snapshot());
+        this.#emitSshRelay();
+    }
+    #emitSshRelay(): void {
+        for (const listener of this.#sshRelayListeners) listener();
     }
     #emitSignIn(): void {
         for (const listener of this.#signInListeners) listener(this.#signIn?.pending ?? null);
@@ -292,6 +349,13 @@ export class MobileBackendsBridge {
         return next;
     }
     #workspace(daemonId: string, status: BackendWorkspaceStatus): void {
+        // A probe of a connected device says nothing yet, so its channels stay open meanwhile.
+        if (status !== 'connected' && status !== 'connecting') {
+            const workspace = this.#connectedWorkspaces.get(daemonId);
+            this.#connectedWorkspaces.delete(daemonId);
+            workspace?.connected.abort();
+            if (workspace) this.#emitSshRelay();
+        }
         if (this.#workspaceStatuses.get(daemonId) === status) return;
         this.#workspaceStatuses.set(daemonId, status);
         for (const listener of this.#workspaceListeners) listener({ daemonId, status });
@@ -498,11 +562,9 @@ export class MobileBackendsBridge {
         const response = await this.#authorized(req);
         if (!(response instanceof Response)) return response;
         if (!response.ok) return this.#failure(response);
-        return {
-            ok: true,
-            status: response.status,
-            body: response.status === 204 ? (undefined as T) : ((await response.json().catch(() => undefined)) as T),
-        };
+        const body = response.status === 204 ? undefined : await response.json().catch(() => undefined);
+        if (req.method === 'GET' && req.path === '/v1/machines') this.#keepMachineNames(req.connectionId, body);
+        return { ok: true, status: response.status, body: body as T };
     }
     async #readBinary(req: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
         const response = await this.#authorized(req);
@@ -573,6 +635,8 @@ export class MobileBackendsBridge {
               : probe.error === 'incompatible'
                 ? 'incompatible'
                 : 'offline';
+        if (status === 'connected' && capabilities)
+            this.#keepWorkspace(daemonId, { connection: current, machineId, capabilities });
         this.#workspace(daemonId, status);
         if (!probe.ok && probe.status === 401) throw new Error('Sign in again to connect to this machine');
         return {
@@ -583,6 +647,165 @@ export class MobileBackendsBridge {
             backendTunnel: true,
             ...(capabilities && { capabilities }),
         };
+    }
+    #deviceKey({ backendId, user }: BackendConnection, machineId: string): string | undefined {
+        return backendId && user ? `${backendId}:${user.id}:${machineId}` : undefined;
+    }
+    #keepWorkspace(
+        daemonId: string,
+        {
+            connection: { id },
+            machineId,
+            capabilities,
+        }: { connection: BackendConnection; machineId: string; capabilities: WorkspaceCapabilities }
+    ): void {
+        const current = this.#connections.get(id);
+        const deviceKey = current && this.#deviceKey(current, machineId);
+        const known = this.#connectedWorkspaces.get(daemonId);
+        const isSame =
+            known?.deviceKey === deviceKey && JSON.stringify(known?.capabilities) === JSON.stringify(capabilities);
+        if (!deviceKey || (known && isSame)) return;
+        this.#connectedWorkspaces.set(daemonId, {
+            connectionId: id,
+            machineId,
+            deviceKey,
+            capabilities,
+            connected: new AbortController(),
+        });
+        known?.connected.abort();
+        this.#emitSshRelay();
+    }
+    #keepMachineNames(connectionId: string, machines: unknown): void {
+        if (!Array.isArray(machines)) return;
+        let changed = false;
+        for (const machine of machines) {
+            const { id, name } = record(machine);
+            if (typeof id !== 'string' || !MACHINE_ID.test(id) || typeof name !== 'string' || !name) continue;
+            const daemonId = enrolledDaemonId(connectionId, id);
+            if (this.#machineNames.get(daemonId) === name) continue;
+            this.#machineNames.set(daemonId, name);
+            changed = true;
+        }
+        if (changed) this.#emitSshRelay();
+    }
+    /** Connected devices that can ask for the SSH keys of this phone. */
+    sshRelayTargets(): SshRelayTarget[] {
+        return [...this.#connectedWorkspaces].flatMap(([daemonId, workspace]) => {
+            const { connectionId, machineId, deviceKey, capabilities, connected } = workspace;
+            const current = this.#connections.get(connectionId);
+            if (
+                current?.status !== 'connected' ||
+                this.#mismatched.has(connectionId) ||
+                this.#deviceKey(current, machineId) !== deviceKey ||
+                !capabilities.operations.includes(SSH_RELAY_OPERATION)
+            )
+                return [];
+            const name = this.#machineNames.get(daemonId);
+            return [
+                {
+                    daemonId,
+                    machineId,
+                    deviceKey,
+                    revision: capabilities.revision,
+                    connected: connected.signal,
+                    ...(name && { name }),
+                },
+            ];
+        });
+    }
+    /** Called when `sshRelayTargets` may have changed. */
+    onSshRelayChange(listener: () => void): () => void {
+        this.#sshRelayListeners.add(listener);
+        return () => void this.#sshRelayListeners.delete(listener);
+    }
+    /** Connects to a machine known only by its ID, as in a push. False when that is worth another try. */
+    async ensureMachine(machineId: string): Promise<boolean> {
+        if (!MACHINE_ID.test(machineId)) return true;
+        await this.#load();
+        const results = await Promise.all(
+            [...this.#connections.keys()].map(async id => {
+                let current = this.#get(id);
+                if (current.status === 'signedOut' || this.#mismatched.has(id)) return 'absent';
+                if (current.status !== 'connected') current = await this.#retry(id);
+                if (current.status !== 'connected') return current.status === 'unreachable' ? 'retry' : 'absent';
+                if (!this.#machineNames.has(enrolledDaemonId(id, machineId))) {
+                    const machines = await this.#request<unknown>({
+                        connectionId: id,
+                        method: 'GET',
+                        path: '/v1/machines',
+                    });
+                    if (!machines.ok) return 'retry';
+                    const isListed =
+                        Array.isArray(machines.body) && machines.body.some(machine => record(machine).id === machineId);
+                    if (!isListed) return 'absent';
+                }
+                const { status } = await this.#ensureWorkspace({ connectionId: id, machineId });
+                return status === 'offline' ? 'retry' : 'found';
+            })
+        ).catch(() => ['retry']);
+        return results.includes('found') || !results.includes('retry');
+    }
+    /** Opens the channel on which one device asks for signatures. It closes on anything it does not expect, and does not reconnect by itself. */
+    async openSshRelay(daemonId: string, handlers: SshRelayHandlers, signal: AbortSignal): Promise<void> {
+        const find = () => this.sshRelayTargets().find(target => target.daemonId === daemonId);
+        const target = find();
+        const workspace = this.#connectedWorkspaces.get(daemonId);
+        if (!target || !workspace) throw new Error('This device does not offer the channel');
+        const { connectionId } = workspace;
+        const token = await this.#token(connectionId);
+        if (signal.aborted || !token || find()?.connected !== target.connected)
+            throw new Error('The connection to this device changed');
+        if (!target.name) void this.#request({ connectionId, method: 'GET', path: '/v1/machines' });
+        const base = this.#get(connectionId).url.replace(/^http/, 'ws');
+        const url = `${base}/v1/machines/${encodeURIComponent(target.machineId)}/daemon/v1/${SSH_RELAY_REST}`;
+        // The native socket takes the token out of the protocols and sends it, with the backend protocol, as a header.
+        const Socket = this.#options.WebSocket ?? NativeWebSocket;
+        const socket = new Socket(url, [SSH_RELAY_SUBPROTOCOL, terminalTokenProtocol(token)]);
+        await new Promise<void>((resolve, reject) => {
+            let state: 'connecting' | 'open' | 'closed' = 'connecting';
+            const close = () => {
+                if (state === 'closed') return;
+                const wasOpen = state === 'open';
+                state = 'closed';
+                clearTimeout(timer);
+                signal.removeEventListener('abort', close);
+                target.connected.removeEventListener('abort', close);
+                socket.close(1000);
+                if (wasOpen) handlers.onClose();
+                else reject(new Error('The device channel did not open'));
+            };
+            const timer = setTimeout(close, RELAY_HANDSHAKE_TIMEOUT_MS);
+            signal.addEventListener('abort', close, { once: true });
+            target.connected.addEventListener('abort', close, { once: true });
+            socket.onerror = close;
+            socket.onclose = close;
+            socket.onopen = () => {
+                if (state !== 'connecting') return;
+                if (socket.protocol !== SSH_RELAY_SUBPROTOCOL) return close();
+                state = 'open';
+                clearTimeout(timer);
+                handlers.onOpen({
+                    send: message => {
+                        if (state !== 'open') return;
+                        if (socket.bufferedAmount > RELAY_MAX_BUFFERED_BYTES) return close();
+                        socket.send(JSON.stringify(message));
+                    },
+                    close,
+                });
+                resolve();
+            };
+            socket.onmessage = ({ data }) => {
+                if (state !== 'open') return;
+                let message: SshRelayDeviceMessage;
+                try {
+                    if (typeof data !== 'string' || data.length > SSH_RELAY_MAX_FRAME_BYTES) return close();
+                    message = sshRelayDeviceMessageSchema.parse(JSON.parse(data));
+                } catch {
+                    return close();
+                }
+                handlers.onMessage(message);
+            };
+        });
     }
     wakeSignInPoll(): void {
         this.#signIn?.wake?.();

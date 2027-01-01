@@ -30,6 +30,8 @@ const MAX_REGISTRATIONS = 10;
 /** Pushes of one machine in a minute. More than that is a machine gone wrong, not news. */
 const MAX_PUSHES = 30;
 const WINDOW_MS = 60_000;
+/** An SSH login waits about this long for its signature. */
+const SSH_APPROVAL_TTL_SECONDS = 90;
 /** How long a removal is sent again with a snapshot, for a phone that missed it. */
 const REMOVED_KEPT_MS = 7 * 24 * 60 * 60_000;
 
@@ -152,7 +154,8 @@ const WEB_LIVE = `FROM web_push_registrations r
     JOIN machines m ON m."ownerUserId"=s."userId" AND m."revokedAt" IS NULL
     WHERE s."expiresAt">$1`;
 
-const asksForAttention = ({ kind }: BackendPushEvent) => kind === 'attention' || kind === 'failure';
+const asksForAttention = ({ kind }: BackendPushEvent) =>
+    kind === 'attention' || kind === 'failure' || kind === 'ssh-approval';
 
 /** The choice the app makes for its own notifications (`notifyActivity.ts`). */
 function wants({ scope, replies }: Pick<PushRow, 'scope' | 'replies'>, event: BackendPushEvent): boolean {
@@ -166,6 +169,7 @@ const BODIES = {
     reply: messages.desktop_notification_status_replied,
     attention: messages.desktop_notification_status_attention,
     failure: messages.desktop_notification_status_failed,
+    'ssh-approval': messages.desktop_notification_status_ssh_approval,
 };
 
 /** Phones registered for pushes, and what machines have to tell them. */
@@ -508,6 +512,7 @@ export class BackendPush {
 
     private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
         if (!this.platforms.length && !this.providers.web) return;
+        if (event.kind === 'ssh-approval') return this.wakeForSsh(machineId, event);
         const { projectId, chatId, kind, title, spaceName, eventId } = event;
         // Preparation is the first database operation, keeping socket order even while providers wait.
         const { rows, webRows, revision } = await this.prepare(machineId, () =>
@@ -570,6 +575,39 @@ export class BackendPush {
                 if (result === 'gone') webGone.push(row);
             })
         );
+        await this.forgetAllGone(gone, webGone);
+    }
+
+    /**
+     * Wakes the owner's phones to sign with an SSH key. Sharing keys is switched on at the phone itself, so the choices for chat notifications do not count. It is about no
+     * chat: nothing is kept in `push_deliveries`, where the next snapshot of unread chats would take it away.
+     */
+    private async wakeForSsh(
+        machineId: BackendMachineId,
+        { projectId, chatId, kind, title, eventId }: BackendPushEvent
+    ): Promise<void> {
+        const rows = await this.store.db.read(tx =>
+            queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [Date.now(), machineId])
+        );
+        const gone: PushRow[] = [];
+        await Promise.all(
+            rows.map(async row => {
+                const result = await this.providers[row.platform]?.send(row, {
+                    title,
+                    body: BODIES[kind]({}, { locale: row.locale }),
+                    data: { projectId, chatId, machineId },
+                    sound: true,
+                    kind,
+                    ttlSeconds: SSH_APPROVAL_TTL_SECONDS,
+                    ...(eventId && { eventId }),
+                });
+                if (result === 'gone') gone.push(row);
+            })
+        );
+        await this.forgetAllGone(gone);
+    }
+
+    private async forgetAllGone(gone: PushRow[], webGone: WebPushRow[] = []): Promise<void> {
         if (!gone.length && !webGone.length) return;
         await this.store.db.write(async tx => {
             for (const { sessionId, endpoint, updatedAt } of webGone)

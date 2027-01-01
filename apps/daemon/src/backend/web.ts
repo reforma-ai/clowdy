@@ -61,7 +61,7 @@ const CONTENT_POLICY = [
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob: https://gravatar.com",
-    "connect-src 'self' ws: wss:",
+    "connect-src 'self' blob: ws: wss:",
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
     "manifest-src 'self'",

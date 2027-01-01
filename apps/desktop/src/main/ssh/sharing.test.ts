@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
     decodeSshAgentKeys,
+    encodeOpenSshPublicKey,
     SSH_AGENT,
     SSH_APPROVAL_TIMEOUT_MS,
     type SshRelayDesktopMessage,
@@ -184,6 +185,19 @@ it('lists the shared keys and refuses the others', async () => {
     // Adding or removing keys.
     refused(await client.ask(Uint8Array.of(19)));
     expect(f.shown).toEqual([]);
+});
+
+it('gives the public half of each key, and has none to create or delete', async () => {
+    fixture();
+    const { keys } = await sharing.state();
+    expect(keys.map(({ publicKey }) => publicKey)).toEqual([
+        encodeOpenSshPublicKey(key.blob, keys[0]!.name),
+        encodeOpenSshPublicKey(hiddenKey.blob, keys[1]!.name),
+    ]);
+    expect(keys[0]!.publicKey).toMatch(/^ssh-ed25519 [\w+/=]+ work$/);
+    await sharing.update({ type: 'createKey' });
+    const after = await sharing.update({ type: 'deleteKey', fingerprint: keys[0]!.fingerprint });
+    expect(after.keys).toEqual(keys);
 });
 
 it('asks with what the server proved, and signs with the bindings of the client', async () => {

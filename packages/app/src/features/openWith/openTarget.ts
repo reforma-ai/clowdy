@@ -43,6 +43,7 @@ export type OpenActionId =
     | 'files'
     | 'browser'
     | 'terminal'
+    | 'download'
     | 'copyPath'
     | 'copyRelative'
     | 'editor'
@@ -86,6 +87,8 @@ export interface OpenActionsInput {
     inTerminal?: () => void;
     /** Shows the target in a page of the built-in Browser tab (a file the browser shows as it is: `isBrowsableFile`); without it there is no such item. */
     inBrowser?: () => void;
+    /** Downloads the target file to this device (shown only for remote files and files, never folders); without it there is no such item. */
+    download?: () => void;
     effects: OpenEffects;
 }
 
@@ -162,6 +165,7 @@ export function openActions({
     inFiles,
     inTerminal,
     inBrowser,
+    download,
     effects,
 }: OpenActionsInput): OpenAction[] {
     const { path, relative, kind } = target;
@@ -182,6 +186,8 @@ export function openActions({
 
     if (inTerminal && kind === 'directory')
         add('inside', 'terminal', m.desktop_connections_open_in_terminal(), inTerminal);
+
+    if (download && kind === 'file') add('inside', 'download', m.desktop_settings_copy_download(), download);
 
     add('copy', 'copyPath', m.desktop_workspace_copy_path(), () => effects.copy(path), undefined, false);
 

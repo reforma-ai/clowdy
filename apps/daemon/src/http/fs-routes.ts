@@ -1,14 +1,17 @@
+import { realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, resolve, sep } from 'node:path';
 import { FS_VERSION_HEADER, MAX_FS_FILE_BYTES } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { assertProjectAccess, requestActor } from '../actor';
+import { assertMachineOwner, assertProjectAccess, requestActor } from '../actor';
 import { withGitReadSignal } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { invalid, notFound } from '../errors';
-import { resolveWrittenPath } from '../fs/resolve-path';
+import { readFileBytes } from '../fs/content';
+import { fsFailure, isBelow, reasoned } from '../fs/paths';
+import { expandWrittenPath, ownerAllowedRoots, resolveAllowedRoots, resolveWrittenPath } from '../fs/resolve-path';
 import { MAX_BATCH } from '../fs/service';
 import { readSafeImage } from '../imageFiles';
 import { declaredLength, readJson } from './body';
@@ -83,12 +86,59 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
 
                 const { place } = placed(request, id, folderId, workspaceId);
                 const actor = requestActor(context, request);
-                // Everyone who comes through the relay stays in the folder: the owner on another device and the members of the Space.
-                const confineToRoot = !actor.owner || actor.workerScope !== undefined;
+                const options = !actor.owner
+                    ? { confineToRoot: true }
+                    : actor.workerScope !== undefined
+                      ? { allowedRoots: ownerAllowedRoots(place.path) }
+                      : undefined;
 
-                return Response.json(await resolveWrittenPath(place.path, written, { confineToRoot }), {
+                return Response.json(await resolveWrittenPath(place.path, written, options), {
                     headers: { 'cache-control': 'no-store' },
                 });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/path\/file$/,
+            handle: async (request, url, [id]) => {
+                const { folderId, workspaceId } = target(url);
+                const written = url.searchParams.get('path');
+
+                if (!written) throw invalid('The path is invalid');
+
+                const actor = requestActor(context, request);
+                assertMachineOwner(actor, 'Only the machine owner can download files outside the project folder');
+                const { place } = placed(request, id, folderId, workspaceId);
+                const candidate = expandWrittenPath(place.path, written);
+                const label = basename(written) || written;
+
+                let real: string;
+                try {
+                    real = await realpath(candidate);
+                } catch (error) {
+                    const code = (error as NodeJS.ErrnoException).code;
+                    if (code === 'ENOENT' || code === 'ENOTDIR') throw notFound('File', label);
+                    throw fsFailure(error, label);
+                }
+
+                const allowedRealRoots = await resolveAllowedRoots(ownerAllowedRoots(place.path));
+                if (!allowedRealRoots.some(root => isBelow(root, real))) {
+                    throw invalid('The path is outside the allowed folders', reasoned('outside', { path: label }));
+                }
+
+                try {
+                    const { bytes } = await readFileBytes(real, label, fs.maxFileBytes);
+                    return new Response(bytes, {
+                        headers: {
+                            'content-type': 'application/octet-stream',
+                            'x-content-type-options': 'nosniff',
+                            'content-security-policy': 'sandbox',
+                            'cache-control': 'no-store',
+                        },
+                    });
+                } catch (error) {
+                    throw fsFailure(error, label);
+                }
             },
         },
         {

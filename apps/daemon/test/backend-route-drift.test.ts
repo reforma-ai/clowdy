@@ -81,6 +81,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/fs/watch-socket', 'folderId=fld_1'],
     ['/v1/projects/prj_1/fs/find', 'folderId=fld_1&query=app'],
     ['/v1/projects/prj_1/path/resolve', 'folderId=fld_1&path=src/app.ts'],
+    ['/v1/projects/prj_1/path/file', 'folderId=fld_1&path=docs/a.txt'],
     ['/v1/projects/prj_1/path/image', 'folderId=fld_1&path=docs/a.png'],
     ['/v1/projects/prj_1/folder-removal', 'folderId=fld_1'],
     ['/v1/projects/prj_1/annotation-draft-state', 'draftId=cht_1'],

@@ -81,6 +81,9 @@ function harness(
         },
     };
     const onTap = vi.fn();
+    const onSshApprovalTap = vi.fn();
+    const onSshApprovalReceived = vi.fn();
+    const onActiveChange = vi.fn();
     const controllerOptions: MobilePushOptions = {
         platform: options.platform ?? 'android',
         isPushConfigured: vi.fn(async () => ({ configured: options.configured ?? true })),
@@ -91,6 +94,9 @@ function harness(
         getLocale: () => locale.get(),
         preferences,
         onTap,
+        onSshApprovalTap,
+        onSshApprovalReceived,
+        onActiveChange,
         takeSyncNeeded: async () => {
             const needed = syncNeeded;
             syncNeeded = false;
@@ -106,6 +112,9 @@ function harness(
         requests,
         listeners,
         onTap,
+        onSshApprovalTap,
+        onSshApprovalReceived,
+        onActiveChange,
         setSyncNeeded: () => {
             syncNeeded = true;
         },
@@ -129,6 +138,53 @@ function harness(
 }
 
 describe('mobile push registration and lifecycle', () => {
+    it('reports an SSH request that arrives without a tap, and no chat', () => {
+        const env = harness();
+        const stop = env.controller.start();
+        const receive = env.listeners.get('pushNotificationReceived')!;
+        receive({ data: { projectId: 'ssh-approval', chatId: 'ssh-approval', machineId: 'm1' } });
+        receive({ data: { projectId: 'project', chatId: 'chat', machineId: 'm2' } });
+        receive({});
+        expect(env.onSshApprovalReceived.mock.calls).toEqual([['m1']]);
+        expect(env.onSshApprovalTap).not.toHaveBeenCalled();
+        stop();
+    });
+
+    it('tells when pushes of a device begin and cease to arrive', async () => {
+        const env = harness();
+        const stop = env.controller.start();
+        const state = () => env.controller.pushStateForDaemon('enrolled:cloud:m1');
+        await vi.waitFor(() => expect(env.push.register).toHaveBeenCalled());
+        expect(state()).toBeUndefined();
+        expect(env.onActiveChange).not.toHaveBeenCalled();
+        env.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(state()).toBe(true));
+        expect(env.onActiveChange).toHaveBeenCalledTimes(1);
+        env.setPermission('denied');
+        await env.controller.onResume();
+        expect(state()).toBe(false);
+        expect(env.onActiveChange).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
+    it('hands a tapped SSH request to the key sharing and opens no chat for it', () => {
+        const env = harness({ platform: 'ios' });
+        const stop = env.controller.start();
+        const tap = (data: object, actionId = 'tap') =>
+            env.listeners.get('pushNotificationActionPerformed')!({ actionId, notification: { id: 'p1', data } });
+        const approval = { projectId: 'ssh-approval', chatId: 'ssh-approval' };
+        tap({ ...approval, machineId: 'm1' });
+        tap(approval);
+        tap({ kind: 'ssh-approval', machineId: 'm2' });
+        tap({ ...approval, machineId: 'm3' }, 'dismiss');
+        expect(env.onSshApprovalTap.mock.calls).toEqual([['m1'], [undefined], ['m2']]);
+        expect(env.onTap).not.toHaveBeenCalled();
+        tap({ projectId: 'project', chatId: 'chat', machineId: 'm1' });
+        expect(env.onTap).toHaveBeenCalledWith({ projectId: 'project', chatId: 'chat' });
+        expect(env.onSshApprovalTap).toHaveBeenCalledTimes(3);
+        stop();
+    });
+
     it('forces one unchanged Android registration after a native delivery gap', async () => {
         const env = harness();
         const stop = env.controller.start();

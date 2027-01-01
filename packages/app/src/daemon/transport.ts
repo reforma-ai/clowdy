@@ -719,6 +719,8 @@ export interface Transport {
     resolvePath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<ResolvedPath>;
     /** Reads an image file inside the workspace (or the owner's system temp folder) for Markdown preview. */
     getImageAtPath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<Blob>;
+    /** Reads a file inside the workspace, home folder, or system temp folder for owner download. */
+    getFileAtPath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<Blob>;
     /**
      * One folder of the project as a file system, for the file manager to browse and edit; the daemon checks every path against the folder. Nothing is asked until the file system is used.
      * With a `workspaceId` (a worktree of that folder, made) it is the worktree's files, not the folder's own checkout's.

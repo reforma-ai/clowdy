@@ -389,7 +389,7 @@ export type BackendWorkerMessage =
     | { type: 'result'; id: string; ok: false; error: string }
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
     | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] }
-    /** Only while `push-state` is active. Sent once and not kept: a push that is late is worth nothing. */
+    /** Only while `push-state` is active, except `ssh-approval`, which chat notification choices do not govern. Sent once and not kept: a push that is late is worth nothing. */
     | { type: 'push'; id: string; event: BackendPushEvent }
     /** Transient routing metadata only. Older backends ignore these envelopes. */
     | { type: 'push-remove'; id: string; event: BackendPushRemoval }
@@ -403,8 +403,8 @@ export type BackendServerMessage =
     /** Whether the machine's owner has a phone that takes pushes. Sent after `welcome` and on each change, only to a worker with the `push` capability. */
     | { type: 'push-state'; active: boolean };
 
-export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure'] as const;
-/** `reply` is an answer of a chat whose nested agents still work. */
+export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure', 'ssh-approval'] as const;
+/** `reply` is an answer of a chat whose nested agents still work. `ssh-approval` wakes a phone to sign with its SSH key and is about no chat. */
 export type BackendPushKind = (typeof BACKEND_PUSH_KINDS)[number];
 export const MAX_PUSH_TITLE_LENGTH = 200;
 /** What a phone is told about a chat. The backend passes its title and Space name on and never stores or logs them. */

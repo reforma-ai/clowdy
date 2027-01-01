@@ -35,6 +35,7 @@ import { backends } from '../backends/backendsStore';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
 import { notificationPreferences } from '../notifications/notificationPreferences';
+import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { AccountPage } from './account/AccountPage';
@@ -390,17 +391,19 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const hasManagedSession = root.ownSessions.some(session => !(window.desktop && session === root.primarySession));
     const hasReleaseChannel =
         Boolean(window.desktop?.setReleaseChannel) || devicePreferences.isShared || hasManagedSession;
+    const hasSshKeys = Boolean(sshKeySharing.bridge);
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
                 if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) {
+                    if (candidate.id === 'security') return hasSshKeys;
                     return candidate.id === 'about' && (hasAppVersion || hasReleaseChannel);
                 }
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel]
+        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel, hasSshKeys]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);
@@ -420,7 +423,9 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   compact: ui.compact,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasWorkPlace: Boolean(backends.bridge?.setRemoteDevicesPaused),
-                  hasSshKeys: Boolean(!root.isWebPage && window.desktop?.sshKeys),
+                  hasSshKeys,
+                  // Of the web pages only the phone app has keys to lend.
+                  isPhoneSshKeys: root.isWebPage,
                   hasReleaseChannel,
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),

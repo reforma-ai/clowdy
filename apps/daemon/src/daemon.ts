@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { isTerminalRunStatus, MAX_PUSH_TITLE_LENGTH, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
 import {
@@ -329,6 +331,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                       directory: join(config.dataDir, 'ssh'),
                       local: () => gitEnvironment.ownAgent(),
                       chatTitle: chatId => getChat(store.db, chatId)?.title,
+                      advertisedFile: join(config.dataDir, 'ssh-advertised-keys.json'),
+                      onWake: () =>
+                          backendWorker?.push({
+                              projectId: 'ssh-approval',
+                              chatId: 'ssh-approval',
+                              kind: 'ssh-approval',
+                              thread: false,
+                              title: hostname().slice(0, MAX_PUSH_TITLE_LENGTH) || 'Clowdy',
+                              eventId: `ssh-approval:${randomUUID()}`,
+                          }),
                   })
                 : undefined;
         // One environment for every write, so the signing agent found for a commit is the one a push uses.

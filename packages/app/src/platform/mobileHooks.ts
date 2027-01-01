@@ -47,6 +47,8 @@ export interface MobilePlatformHooks {
     openExternalUrl?: (url: string) => Promise<void> | void;
     /** Offers the file to save or share. False when the person dismissed the sheet, which is no error. */
     saveOrShareFile?: (file: { name: string; mediaType: string; bytes: Uint8Array }) => Promise<boolean>;
+    /** Opens the system's share sheet with the text. False when the person dismissed it, which is no error. */
+    shareText?: (options: { text: string; title?: string }) => Promise<boolean>;
     writeClipboard?: (text: string) => Promise<void>;
     notifications?: MobileNotifications;
     /** Present on regular mobile browser tabs so Settings can guide Home Screen PWA installation and link to the native mobile app. */

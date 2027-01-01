@@ -3340,6 +3340,16 @@ export class FixtureTransport implements Transport {
         return new Blob([file.text], { type: /\.svg$/i.test(resolved.relative) ? 'image/svg+xml' : 'text/plain' });
     }
 
+    async getFileAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        const resolved = await this.resolvePath(projectId, place, path);
+        if (resolved.kind !== 'file' || resolved.relative === null) throw new TransportError('File not found', 404);
+        const file = await this.fileSystem(projectId, place.folderId, place.workspaceId).read(
+            resolved.relative,
+            signal
+        );
+        return file.kind === 'binary' ? file.blob : new Blob([file.text], { type: 'application/octet-stream' });
+    }
+
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
         const project = this.#project(projectId);
         const folder = project.folders.find(candidate => candidate.id === folderId);

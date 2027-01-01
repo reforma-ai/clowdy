@@ -26,6 +26,17 @@ function parsePushAppId(value: unknown): PushAppId | null {
         : null;
 }
 
+const SSH_APPROVAL = 'ssh-approval';
+
+/** Whether a notification with this data asks to open the app for an SSH signature. */
+export function isSshApproval({ projectId, kind }: Record<string, unknown>): boolean {
+    return projectId === SSH_APPROVAL || kind === SSH_APPROVAL;
+}
+
+function machineIdOf({ machineId }: Record<string, unknown>): string | undefined {
+    return (typeof machineId === 'string' && machineId.trim()) || undefined;
+}
+
 export interface MobilePushBackends {
     list(): Promise<BackendConnection[]>;
     request<T = unknown>(req: BackendRequest): Promise<BackendResponse<T>>;
@@ -46,6 +57,12 @@ export interface MobilePushOptions {
     getLocale?: () => string;
     preferences?: Pick<NotificationPreferences, 'scope' | 'intermediateReply' | 'completionSound' | 'attentionSound'>;
     onTap?: (target: NotificationTarget) => void;
+    /** A device waits for a signature with an SSH key of this phone. That push is about no chat. */
+    onSshApprovalTap?: (machineId?: string) => void;
+    /** The same push came without a tap. On Android that happens in the background too, while the app still runs. */
+    onSshApprovalReceived?: (machineId?: string) => void;
+    /** `pushStateForDaemon` may have changed. */
+    onActiveChange?: () => void;
     takeSyncNeeded?: () => Promise<boolean>;
 }
 
@@ -60,6 +77,9 @@ export class MobilePushController {
     readonly #getLocale: () => string;
     readonly #preferences: NonNullable<MobilePushOptions['preferences']>;
     readonly #onTap: (target: NotificationTarget) => void;
+    readonly #onSshApprovalTap: (machineId?: string) => void;
+    readonly #onSshApprovalReceived: (machineId?: string) => void;
+    readonly #onActiveChange: () => void;
     readonly #takeSyncNeeded: () => Promise<boolean>;
 
     readonly #handles: PluginListenerHandle[] = [];
@@ -98,6 +118,9 @@ export class MobilePushController {
         this.#getLocale = options.getLocale ?? getLocale;
         this.#preferences = options.preferences ?? notificationPreferences;
         this.#onTap = options.onTap ?? (() => undefined);
+        this.#onSshApprovalTap = options.onSshApprovalTap ?? (() => undefined);
+        this.#onSshApprovalReceived = options.onSshApprovalReceived ?? (() => undefined);
+        this.#onActiveChange = options.onActiveChange ?? (() => undefined);
         this.#takeSyncNeeded = options.takeSyncNeeded ?? (async () => (await ClowdyNative.takePushSyncNeeded()).needed);
     }
 
@@ -122,13 +145,23 @@ export class MobilePushController {
             })
         );
         // Consume foreground push events so Android does not retain them indefinitely.
-        this.#listen(this.#push.addListener('pushNotificationReceived', () => undefined));
+        this.#listen(
+            this.#push.addListener('pushNotificationReceived', notification => {
+                const data = record(notification?.data);
+                if (!this.#disposed && isSshApproval(data)) this.#onSshApprovalReceived(machineIdOf(data));
+            })
+        );
         this.#listen(
             this.#push.addListener('pushNotificationActionPerformed', ({ actionId, notification }) => {
                 if (this.#disposed || actionId !== 'tap') return;
                 const data = record(notification?.data);
                 const projectId = typeof data.projectId === 'string' ? data.projectId.trim() : '';
                 const chatId = typeof data.chatId === 'string' ? data.chatId.trim() : '';
+                if (isSshApproval(data)) {
+                    this.#onSshApprovalTap(machineIdOf(data));
+                    if (this.#platform !== 'android') void this.clearDeliveredForChat(SSH_APPROVAL);
+                    return;
+                }
                 if (!projectId || !chatId) return;
                 this.#onTap({ projectId, chatId });
                 // Android auto-cancels the tapped notification, then the visible-chat hook records its cursor.
@@ -188,6 +221,20 @@ export class MobilePushController {
         const parsed = parseEnrolledDaemonId(daemonId);
         if (!parsed) return false;
         return this.#active.get(parsed.connectionId) === true;
+    }
+
+    /** Whether pushes of the enrolled daemon reach this phone. Nothing while its backend has not answered yet. */
+    pushStateForDaemon(daemonId: string): boolean | undefined {
+        if (this.#permission === 'not-granted') return false;
+        const parsed = parseEnrolledDaemonId(daemonId);
+        return parsed ? this.#active.get(parsed.connectionId) : false;
+    }
+
+    #setActive(connectionId: string, active: boolean | undefined): void {
+        if (this.#active.get(connectionId) === active) return;
+        if (active === undefined) this.#active.delete(connectionId);
+        else this.#active.set(connectionId, active);
+        this.#onActiveChange();
     }
 
     async onPermissionGranted(): Promise<void> {
@@ -262,6 +309,7 @@ export class MobilePushController {
     async #handlePermissionNotGranted(): Promise<void> {
         this.#permission = 'not-granted';
         this.#active.clear();
+        this.#onActiveChange();
         this.#lastSent.clear();
         this.#needsRetry.clear();
         this.#legacyRegistrations.clear();
@@ -329,7 +377,7 @@ export class MobilePushController {
     }
 
     #dropConnectionState(connectionId: string): void {
-        this.#active.delete(connectionId);
+        this.#setActive(connectionId, undefined);
         this.#lastSent.delete(connectionId);
         this.#needsRetry.delete(connectionId);
         this.#legacyRegistrations.delete(connectionId);
@@ -443,7 +491,7 @@ export class MobilePushController {
             } catch {
                 if (this.#disposed || this.#sequence.get(connection.id) !== seq || this.#permission !== 'granted')
                     return;
-                this.#active.set(connection.id, false);
+                this.#setActive(connection.id, false);
                 this.#lastSent.delete(connection.id);
                 this.#needsRetry.add(connection.id);
                 return;
@@ -456,12 +504,12 @@ export class MobilePushController {
             if (response.ok) {
                 if (legacyRegistration) this.#legacyRegistrations.add(connection.id);
                 else this.#legacyRegistrations.delete(connection.id);
-                this.#active.set(connection.id, response.body?.active === true);
+                this.#setActive(connection.id, response.body?.active === true);
                 this.#lastSent.set(connection.id, key);
                 this.#needsRetry.delete(connection.id);
                 this.#everRegistered.add(connection.id);
             } else {
-                this.#active.set(connection.id, false);
+                this.#setActive(connection.id, false);
                 this.#lastSent.delete(connection.id);
                 this.#needsRetry.add(connection.id);
             }

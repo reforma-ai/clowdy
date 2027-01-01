@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
-import { resolveWrittenPath } from '../src/fs/resolve-path';
+import { ownerAllowedRoots, resolveWrittenPath } from '../src/fs/resolve-path';
 import { openFolder, put } from './fs-helpers';
 import { cleanTempDirs, Harness, startHarness, tempDir } from './helpers';
 
@@ -151,6 +151,89 @@ describe('path resolution', () => {
             await expect(resolveWrittenPath(folder.dir, 'escape/secret.txt', { confineToRoot: true })).rejects.toThrow(
                 'The path is outside the project folder'
             );
+        }
+    });
+
+    test('allowedRoots resolves paths in place, home, and temp, and refuses paths outside them', async () => {
+        const folder = openFolder(h, { 'inside.txt': 'ok' });
+        const tmpFile = join(tmpdir(), `clowdy-allowed-${Date.now()}-${Math.random().toString(16).slice(2)}.bin`);
+        writeFileSync(tmpFile, Buffer.from([1, 2, 3, 4]));
+        const roots = ownerAllowedRoots(folder.dir);
+        try {
+            expect(await resolveWrittenPath(folder.dir, 'inside.txt', { allowedRoots: roots })).toMatchObject({
+                kind: 'file',
+                relative: 'inside.txt',
+            });
+            expect(await resolveWrittenPath(folder.dir, tmpFile, { allowedRoots: roots })).toMatchObject({
+                kind: 'file',
+                relative: null,
+            });
+            expect(await resolveWrittenPath(folder.dir, '~', { allowedRoots: roots })).toMatchObject({
+                kind: 'directory',
+                relative: null,
+            });
+            if (process.platform !== 'win32') {
+                await expect(resolveWrittenPath(folder.dir, '/etc/hosts', { allowedRoots: roots })).rejects.toThrow(
+                    'The path is outside the allowed folders'
+                );
+                await expect(
+                    resolveWrittenPath(folder.dir, '/etc/definitely-missing-clowdy-file', { allowedRoots: roots })
+                ).rejects.toThrow('The path is outside the allowed folders');
+            }
+        } finally {
+            rmSync(tmpFile, { force: true });
+        }
+    });
+});
+
+describe('GET /v1/projects/:id/path/file', () => {
+    const fileUrl = (folder: OpenFolder, path: string, extra: Record<string, string> = {}) =>
+        `/v1/projects/${folder.project.id}/path/file?${new URLSearchParams({ folderId: folder.folderId, path, ...extra })}`;
+
+    test('downloads project, home, and temp files for the owner and refuses directories, missing, and outside paths', async () => {
+        const folder = openFolder(h, { 'docs/notes.txt': 'hello project' });
+        const tmpFile = join(tmpdir(), `clowdy-path-file-${Date.now()}-${Math.random().toString(16).slice(2)}.p12`);
+        const homeFile = join(
+            homedir(),
+            `.clowdy-path-file-test-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`
+        );
+        const binary = Buffer.from([0x00, 0x30, 0x82, 0x0a, 0xff]);
+        writeFileSync(tmpFile, binary);
+        writeFileSync(homeFile, 'from home');
+
+        try {
+            const insideRes = await h.fetch(fileUrl(folder, 'docs/notes.txt'));
+            expect(insideRes.status).toBe(200);
+            expect(insideRes.headers.get('content-type')).toBe('application/octet-stream');
+            expect(insideRes.headers.get('x-content-type-options')).toBe('nosniff');
+            expect(insideRes.headers.get('content-security-policy')).toBe('sandbox');
+            expect(await insideRes.text()).toBe('hello project');
+
+            const tmpRes = await h.fetch(fileUrl(folder, tmpFile));
+            expect(tmpRes.status).toBe(200);
+            expect(Buffer.from(await tmpRes.arrayBuffer())).toEqual(binary);
+
+            const homeRel = `~/${relative(homedir(), homeFile).split('\\').join('/')}`;
+            const homeRes = await h.fetch(fileUrl(folder, homeRel));
+            expect(homeRes.status).toBe(200);
+            expect(await homeRes.text()).toBe('from home');
+
+            expect((await h.fetch(fileUrl(folder, 'docs'))).status).toBe(400);
+            expect((await h.fetch(fileUrl(folder, 'docs/missing.txt'))).status).toBe(404);
+            expect((await h.fetch(fileUrl(folder, '//attacker/share/a.txt'))).status).toBe(400);
+            if (process.platform !== 'win32') {
+                expect((await h.fetch(fileUrl(folder, '/etc/hosts'))).status).toBe(400);
+                const link = join(tmpdir(), `clowdy-path-escape-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+                symlinkSync('/etc/hosts', link);
+                try {
+                    expect((await h.fetch(fileUrl(folder, link))).status).toBe(400);
+                } finally {
+                    rmSync(link, { force: true });
+                }
+            }
+        } finally {
+            rmSync(tmpFile, { force: true });
+            rmSync(homeFile, { force: true });
         }
     });
 });

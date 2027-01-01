@@ -11,7 +11,9 @@ import { Folder, Globe } from '@clowdy/icons/14';
 import { use, useEffect, useState } from 'react';
 
 import { isWebPage } from '../../bridge/browser';
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
+import { canDownloadOutsidePath, downloadOutsideFile } from '../../features/files/downloadFile';
 import { openInFiles } from '../../features/files/openInFiles';
 import {
     AbsentMenu,
@@ -110,7 +112,7 @@ function ResolvedMenu({
         kind: result?.kind ?? kind,
     };
     if (result?.kind && result.relative !== null) return <ExistingMenu target={target} onClose={onClose} />;
-    if (result?.kind) return <OutsideMenu path={result.path} kind={result.kind} onClose={onClose} />;
+    if (result?.kind) return <OutsideMenu path={result.path} kind={result.kind} place={place} onClose={onClose} />;
     if (result && searchable(path) && kind === 'file')
         return <MissingMenu target={target} path={path} onClose={onClose} />;
     return (
@@ -184,14 +186,30 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
 }
 
 /** Actions for an existing path outside the current tree. */
-function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['kind']; onClose: () => void }) {
+function OutsideMenu({
+    path,
+    kind,
+    place,
+    onClose,
+}: {
+    path: string;
+    kind: OpenTarget['kind'];
+    place: Place;
+    onClose: () => void;
+}) {
+    const project = useProjectState();
     const apps = useOpenApps();
     const openInBrowser = useOpenFileInBrowser();
+    const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const actions = openActions({
         target: { path, relative: '', kind },
         programs: chosenPrograms(apps),
         effects: openEffects,
         inBrowser: openInBrowser && (() => openInBrowser(path)),
+        download:
+            kind === 'file' && canDownloadOutsidePath(transport)
+                ? () => void downloadOutsideFile(transport, project.id, place, path)
+                : undefined,
     });
     const run = (key: string) => {
         onClose();

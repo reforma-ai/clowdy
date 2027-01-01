@@ -127,4 +127,20 @@ describe("what the Files tree's row menu is given to open a row in", () => {
         expect(done.copy).toHaveBeenNthCalledWith(1, '/Users/dev/app/src/index.ts');
         expect(done.copy).toHaveBeenNthCalledWith(2, 'src/index.ts');
     });
+
+    it('adds Download for a file row when download is given, and leaves it out for a folder row', () => {
+        const download = vi.fn();
+        const [item, ...rest] = itemsOf([FILE], { download });
+
+        expect(labels([item!, ...rest])).toEqual([
+            ['Download', undefined],
+            ['Copy path', ['Absolute path', 'Relative path']],
+            ['Open in…', ['Open in Cursor', 'Show in Finder', 'Open in GitHub']],
+        ]);
+        expect(item!.icon).not.toBeUndefined();
+
+        item!.onAction();
+        expect(download).toHaveBeenCalledExactlyOnceWith('src/index.ts');
+        expect(labels(itemsOf([DIRECTORY], { download })).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
+    });
 });

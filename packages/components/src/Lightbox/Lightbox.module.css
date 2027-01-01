@@ -281,6 +281,7 @@
         height: auto;
         max-height: var(--lightbox-image-max-height);
         user-select: none;
+        -webkit-touch-callout: none;
     }
 
     /* A very tall image fits the width and extends the overlay’s scroll area. */

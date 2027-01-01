@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { Gallery } from '@clowdy/icons/14';
+import { ArrowDown, Gallery } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import {
     createContext,
@@ -16,8 +16,10 @@ import {
 import { Box } from '../Box';
 import { For } from '../For';
 import { Image } from '../Image';
+import { Menu, MenuItem } from '../List';
 import { Dialog } from '../Modal';
 import { useModalContext } from '../Modal/hooks/useModalProvider';
+import { Popover, PopoverScroll, useContextMenu } from '../Popover';
 import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import { Text } from '../Text';
@@ -45,15 +47,18 @@ export type LightboxImage = {
     error?: string;
     /** Checks whether a cached image can still be opened when it becomes the active slide. */
     verify?: { check: (signal: AbortSignal) => Promise<void>; error: string };
+    /** Downloads this image from its context menu (right-click or long-press). */
+    onDownload?: () => void;
 };
 
 export type LightboxOpenPayload = LightboxImage & {
     gallery?: readonly LightboxImage[];
+    onImageDownload?: (image: LightboxImage) => void;
 };
 
 const LightboxHostContext = createContext<((payload: LightboxOpenPayload) => void) | null>(null);
 
-export type LightboxProps = LightboxImage & {
+export type LightboxProps = Omit<LightboxImage, 'onDownload'> & {
     /**
      * Images the viewer can step through, in order. The one whose `id` (or `src`) matches opens first.
      * Omit it, or leave the opened image out of it, to show a single image.
@@ -64,6 +69,8 @@ export type LightboxProps = LightboxImage & {
     onOpenChange?: (open: boolean) => void;
     /** Called when the active gallery image changes while open (including on open), so callers can load it lazily. */
     onSelect?: (image: LightboxImage, index: number) => void;
+    /** Downloads the active image from its context menu (right-click or long-press). */
+    onDownload?: (image: LightboxImage) => void;
     /** Build the trigger; call `open` from `onPress` (e.g. {@link Attachment}, {@link Pressable}). */
     children?: (open: LightboxOpen) => ReactNode;
 };
@@ -100,12 +107,14 @@ export const Lightbox = observer(function Lightbox({
     isOpen: isOpenProp,
     onOpenChange,
     onSelect,
+    onDownload,
     children,
 }: LightboxProps) {
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
     // The image stepped to, kept only for the image it was opened from.
     const [stepped, setStepped] = useState<{ from: string; key: string }>();
     const viewerRef = useRef<HTMLDivElement>(null);
+    const contextMenu = useContextMenu();
     const onSelectRef = useRef(onSelect);
     onSelectRef.current = onSelect;
     const hostOpen = use(LightboxHostContext);
@@ -127,12 +136,23 @@ export const Lightbox = observer(function Lightbox({
     );
     const open = useCallback(() => {
         if (isHosted) {
-            hostOpen({ id, src, thumbSrc, alt, label, description, error, verify, gallery });
+            hostOpen({
+                id,
+                src,
+                thumbSrc,
+                alt,
+                label,
+                description,
+                error,
+                verify,
+                gallery,
+                onImageDownload: onDownload,
+            });
             return;
         }
 
         setOpen(true);
-    }, [isHosted, hostOpen, id, src, thumbSrc, alt, label, description, error, verify, gallery, setOpen]);
+    }, [isHosted, hostOpen, id, src, thumbSrc, alt, label, description, error, verify, gallery, onDownload, setOpen]);
 
     const openKey = imageKey({ id, src });
     const fallbackImage: LightboxImage = { id, src, thumbSrc, alt, label, description, error, verify };
@@ -142,7 +162,16 @@ export const Lightbox = observer(function Lightbox({
     const index = images.findIndex(image => imageKey(image) === selected);
     const current = images[index] ?? fallbackImage;
     const currentKey = imageKey(current);
+    const downloadCurrent = current.onDownload
+        ? current.onDownload
+        : onDownload
+          ? () => onDownload(current)
+          : undefined;
     const show = useCallback((next: string) => setStepped({ from: openKey, key: next }), [openKey]);
+
+    useEffect(() => {
+        contextMenu.close();
+    }, [isOpen, currentKey, contextMenu.close]);
 
     const currentRef = useRef(current);
     currentRef.current = current;
@@ -162,7 +191,7 @@ export const Lightbox = observer(function Lightbox({
     }, [isOpen, currentKey]);
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || contextMenu.isOpen) {
             return;
         }
 
@@ -200,7 +229,7 @@ export const Lightbox = observer(function Lightbox({
         document.addEventListener('keydown', onKeyDown, true);
 
         return () => document.removeEventListener('keydown', onKeyDown, true);
-    }, [isOpen, index, images, show]);
+    }, [isOpen, contextMenu.isOpen, index, images, show]);
 
     if (isHosted) {
         return <>{children?.(open)}</>;
@@ -266,13 +295,19 @@ export const Lightbox = observer(function Lightbox({
                     <div className={styles.picture} data-described={current.description ? '' : undefined}>
                         <div className={styles.scroller} data-slot="lightbox-scroller">
                             {current.verify ? (
-                                <VerifiedLightboxStage key={currentKey} image={current} active={isOpen} />
+                                <VerifiedLightboxStage
+                                    key={currentKey}
+                                    image={current}
+                                    active={isOpen}
+                                    onContextMenu={downloadCurrent ? contextMenu.areaProps.onContextMenu : undefined}
+                                />
                             ) : (
                                 <LightboxStage
                                     key={currentKey}
                                     src={current.src}
                                     alt={current.alt}
                                     error={current.error}
+                                    onContextMenu={downloadCurrent ? contextMenu.areaProps.onContextMenu : undefined}
                                 />
                             )}
                         </div>
@@ -291,13 +326,43 @@ export const Lightbox = observer(function Lightbox({
                     </div>
                 </LightboxViewer>
             </Dialog>
+            <Show when={contextMenu.isOpen && downloadCurrent}>
+                <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                    <PopoverScroll>
+                        <Menu
+                            aria-label={m.common_file_actions()}
+                            size="sm"
+                            onAction={key => {
+                                contextMenu.close();
+                                if (key === 'download') downloadCurrent?.();
+                            }}
+                        >
+                            <MenuItem
+                                id="download"
+                                icon={<ArrowDown aria-hidden="true" />}
+                                textValue={m.common_download()}
+                            >
+                                {m.common_download()}
+                            </MenuItem>
+                        </Menu>
+                    </PopoverScroll>
+                </Popover>
+            </Show>
         </>
     );
 });
 
 Lightbox.displayName = 'Lightbox';
 
-function VerifiedLightboxStage({ image, active }: { image: LightboxImage; active: boolean }) {
+function VerifiedLightboxStage({
+    image,
+    active,
+    onContextMenu,
+}: {
+    image: LightboxImage;
+    active: boolean;
+    onContextMenu?: (event: MouseEvent) => void;
+}) {
     const verify = image.verify;
     const [result, setResult] = useState<{ verify: typeof verify; valid: boolean }>();
 
@@ -322,6 +387,7 @@ function VerifiedLightboxStage({ image, active }: { image: LightboxImage; active
             alt={image.alt}
             src={valid ? image.src : undefined}
             error={valid === false ? verify?.error : image.error}
+            onContextMenu={onContextMenu}
         />
     );
 }
@@ -346,9 +412,11 @@ function LightboxViewer({ ref, children }: { ref: RefObject<HTMLDivElement | nul
 export function LightboxHost({
     children,
     onOpenImagesChange,
+    onDownload,
 }: {
     children: ReactNode;
     onOpenImagesChange?: (srcs: readonly string[]) => void;
+    onDownload?: (image: LightboxImage) => void;
 }) {
     const [active, setActive] = useState<LightboxOpenPayload | null>(null);
     const open = useCallback((payload: LightboxOpenPayload) => {
@@ -393,6 +461,7 @@ export function LightboxHost({
                 error={active?.error}
                 verify={active?.verify}
                 gallery={active?.gallery}
+                onDownload={active?.onImageDownload ?? onDownload}
                 isOpen={active !== null}
                 onOpenChange={next => {
                     if (!next) {
@@ -422,10 +491,12 @@ const LightboxStage = observer(function LightboxStage({
     src,
     alt,
     error,
+    onContextMenu,
 }: {
     src?: string;
     alt: string;
     error?: string;
+    onContextMenu?: (event: MouseEvent) => void;
 }) {
     const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
     const [isSmall, setIsSmall] = useState(false);
@@ -535,6 +606,7 @@ const LightboxStage = observer(function LightboxStage({
                     aria-disabled={!canToggleZoom || undefined}
                     aria-description={canToggleZoom ? (isZoomed ? m.common_zoom_out() : m.common_zoom_in()) : undefined}
                     onClick={toggleZoom}
+                    onContextMenu={onContextMenu}
                 >
                     <img
                         draggable={false}
