@@ -1,15 +1,22 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
-import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
+import {
+    enrolledDaemonId,
+    LOCAL_DAEMON_ID,
+    parseEnrolledDaemonId,
+    parseSshDaemonId,
+    sshDaemonId,
+} from '../bridge/daemons';
 import { createUnavailableTransport } from './config';
 import { HttpTransport, type HttpTransportOptions } from './httpTransport';
 
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { RemoteDaemonBinding } from '../bridge/remote';
 import type { DaemonSession } from '../stores/DaemonSession';
 import type { Transport } from './transport';
 
-export type DaemonEntryKind = 'local' | 'enrolled';
+export type DaemonEntryKind = 'local' | 'enrolled' | 'ssh';
 export type DaemonEntryStatus = 'connecting' | 'connected' | 'offline' | 'revoked' | 'unavailable' | 'failed';
 
 export interface DaemonEntry {
@@ -18,6 +25,7 @@ export interface DaemonEntry {
     readonly connectionId?: string;
     readonly machineId?: string;
     readonly backendId?: string;
+    readonly environmentId?: string;
     transport: Transport;
     status: DaemonEntryStatus;
     error?: string;
@@ -28,6 +36,8 @@ export interface DaemonRegistryOptions {
     primaryId?: string;
     registerPrimary?: boolean;
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
+    ensureSshDaemon?: (environmentId: string) => Promise<RemoteDaemonBinding>;
+    createSshTransport?: (binding: RemoteDaemonBinding) => Transport;
     wrapTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
 }
@@ -93,6 +103,9 @@ export class DaemonRegistry {
     readonly primaryId: string;
     readonly primary: Transport;
     readonly #ensureWorkspace?: DaemonRegistryOptions['ensureWorkspace'];
+    readonly #ensureSshDaemon?: DaemonRegistryOptions['ensureSshDaemon'];
+    readonly #createSshTransport: (binding: RemoteDaemonBinding) => Transport;
+    readonly #sshRevisions = new Map<string, number>();
     readonly #wrap: (transport: Transport) => Transport;
     readonly #createEnrolledTransport: (binding: BackendWorkspaceBinding) => Transport;
     readonly #pending = new Map<string, Promise<DaemonEntry>>();
@@ -109,6 +122,10 @@ export class DaemonRegistry {
         this.primary = primary;
         this.primaryId = primaryId;
         this.#ensureWorkspace = options.ensureWorkspace;
+        this.#ensureSshDaemon = options.ensureSshDaemon;
+        this.#createSshTransport =
+            options.createSshTransport ??
+            (binding => new HttpTransport({ url: binding.url, token: binding.token, isLocal: false }));
         this.#wrap = options.wrapTransport ?? (t => t);
         this.#createEnrolledTransport = options.createEnrolledTransport ?? enrolledTransport;
         if (options.registerPrimary !== false) {
@@ -197,6 +214,62 @@ export class DaemonRegistry {
         return open;
     }
 
+    /** Opens a saved SSH environment directly, without requiring a backend account. */
+    openSsh(environmentId: string): Promise<DaemonEntry> {
+        if (this.#disposed) return Promise.reject(new Error('DaemonRegistry is disposed'));
+        if (this.#enrolledPaused) return Promise.reject(new Error('Remote device connections are paused'));
+        const daemonId = sshDaemonId(environmentId);
+        const existing = this.entries.get(daemonId);
+        if (existing?.status === 'connected' && !this.#unavailableOwners.has(existing.transport))
+            return Promise.resolve(existing);
+        const inflight = this.#pending.get(daemonId);
+        if (inflight) return inflight;
+        const open = this.#openSsh(environmentId, daemonId).finally(() => {
+            if (this.#pending.get(daemonId) === open) this.#pending.delete(daemonId);
+        });
+        this.#pending.set(daemonId, open);
+        return open;
+    }
+
+    async #openSsh(environmentId: string, daemonId: string): Promise<DaemonEntry> {
+        if (!this.#ensureSshDaemon) throw new Error('SSH daemon transport bridge is unavailable');
+        const revision = this.#enrolledRevision;
+        const environmentRevision = this.#sshRevisions.get(environmentId) ?? 0;
+        const binding = await this.#ensureSshDaemon(environmentId);
+        if (this.#disposed) throw new Error('DaemonRegistry is disposed');
+        if (revision !== this.#enrolledRevision || environmentRevision !== (this.#sshRevisions.get(environmentId) ?? 0))
+            throw new Error('The remote device connection changed');
+        const previous = this.entries.get(daemonId);
+        const reusable = previous && !this.#unavailableOwners.has(previous.transport);
+        const transport = reusable ? previous.transport : this.#wrap(this.#createSshTransport(binding));
+        if (reusable && binding.status === 'connected') moveTransport(transport, binding);
+        const entry: DaemonEntry = {
+            daemonId,
+            kind: 'ssh',
+            environmentId,
+            transport,
+            status: binding.status,
+            ...(binding.error && { error: binding.error }),
+        };
+        runInAction(() => {
+            this.entries.set(daemonId, entry);
+            this.#unavailable.delete(daemonId);
+        });
+        return entry;
+    }
+
+    /** Removes a direct route, including any open that has not settled yet. */
+    dropSsh(environmentId: string): void {
+        const daemonId = sshDaemonId(environmentId);
+        this.#sshRevisions.set(environmentId, (this.#sshRevisions.get(environmentId) ?? 0) + 1);
+        this.#pending.delete(daemonId);
+        this.sessions.get(daemonId)?.dispose();
+        this.sessions.delete(daemonId);
+        this.entries.get(daemonId)?.transport.close?.();
+        this.entries.delete(daemonId);
+        this.#unavailable.delete(daemonId);
+    }
+
     async #openEnrolled(
         daemonId: string,
         connectionId: string,
@@ -260,7 +333,11 @@ export class DaemonRegistry {
         if (!paused) return;
         this.#pending.clear();
         for (const [id, entry] of this.entries) {
-            if (entry.kind !== 'enrolled') continue;
+            if (entry.kind === 'local') continue;
+            if (entry.kind === 'ssh') {
+                this.dropSsh(entry.environmentId!);
+                continue;
+            }
             entry.transport.close?.();
             this.entries.delete(id);
             this.#unavailable.delete(id);
@@ -331,17 +408,18 @@ export class DaemonRegistry {
         if (this.#enrolledPaused || this.#excluded.has(daemonId)) return;
         const entry = this.entries.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
+        const ssh = parseSshDaemonId(daemonId);
         const mapped = entryStatus(status);
         error ??= status === 'incompatible' ? m.desktop_conversation_workspace_connection_requires_update() : undefined;
         runInAction(() => {
             if (entry) {
                 this.entries.set(daemonId, { ...entry, status: mapped, error });
-            } else if (parsed) {
+            } else if (parsed || ssh) {
                 this.entries.set(daemonId, {
                     daemonId,
-                    kind: 'enrolled',
-                    connectionId: parsed.connectionId,
-                    machineId: parsed.machineId,
+                    kind: ssh ? 'ssh' : 'enrolled',
+                    ...(parsed && { connectionId: parsed.connectionId, machineId: parsed.machineId }),
+                    ...(ssh && { environmentId: ssh.environmentId }),
                     transport: this.#unavailableTransport(daemonId, statusMessage(mapped, error)),
                     status: mapped,
                     error,

@@ -3,6 +3,7 @@ import { reaction, when } from 'mobx';
 
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
+import { LOCAL_DAEMON_ID } from './bridge/daemons';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { enrolledTransport } from './daemon/registry';
 import { backends, desktopBackends } from './features/backends';
@@ -77,7 +78,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const transport = await createTransport(config.kind === 'daemon' ? { ...config, isLocal: true } : config);
 
     const stopFollowing = window.desktop?.onDaemonChange(address => {
-        if (config.kind === 'none') location.reload();
+        if (config.kind === 'none' && (!address.daemonId || address.daemonId === LOCAL_DAEMON_ID)) location.reload();
         else if (windowRoot) windowRoot.applyDaemonChange(address);
         else earlyMoves.set(address.daemonId ?? '', address);
     });
@@ -113,9 +114,11 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         backends,
         primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
         ensureWorkspace: bridge?.ensureWorkspace,
+        ensureSshDaemon: (window.desktop?.remote ?? fixtureBridge)?.ensureDaemon,
         remoteDevicesPaused: remoteDevicesPaused ?? initialRemoteDevicesPaused,
     });
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
+    const stopSshSync = root.watchDirectSshDaemons();
     const stopWatchingLinks = root.watchLinks();
     const stopSharedRefresh = root.startSharedRefresh();
     const stopOutboxes = root.watchOutboxes();
@@ -209,6 +212,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopNotificationFailures?.();
         stopUpdates?.();
         stopDictation();
+        stopSshSync();
         remote.stop();
         stopSshKeys();
         backendsStarted.stop();

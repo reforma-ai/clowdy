@@ -12,7 +12,14 @@ import {
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, toJS, when } from 'mobx';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../bridge/backends';
-import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
+import {
+    enrolledDaemonId,
+    isValidDaemonId,
+    LOCAL_DAEMON_ID,
+    parseEnrolledDaemonId,
+    parseSshDaemonId,
+    sshDaemonId,
+} from '../bridge/daemons';
 import { createUnavailableTransport } from '../daemon/config';
 import { DaemonRegistry, moveTransport } from '../daemon/registry';
 import {
@@ -148,6 +155,7 @@ import type {
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { RemoteDaemonBinding, RemoteEnvironment } from '../bridge/remote';
 import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
@@ -215,6 +223,7 @@ export type SyncStatus = 'connected' | 'reconnecting';
 interface SelectedProjectRecord {
     projectId: ProjectId;
     daemonId: string;
+    handoff?: boolean;
 }
 
 interface ProjectUiOrderSyncEntry {
@@ -456,6 +465,7 @@ export interface RootStoreOptions {
     /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
     backends?: Backends;
     primaryDaemonId?: string;
+    ensureSshDaemon?: (environmentId: string) => Promise<RemoteDaemonBinding>;
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapEnrolledTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
@@ -611,9 +621,57 @@ export class RootStore {
         return this.#backends?.activeRemote?.id ?? this.#backends?.connected[0]?.id;
     }
 
+    /** Spaces held directly by connected SSH devices without an account Space link (including after pairing). */
+    get directSshProjects(): Project[] {
+        const seen = new Set(this.projects.map(project => project.id));
+        const sharedLinks = new Set(
+            this.allSharedSpaces.map(choice => `${choice.connection.backendId}:${choice.space.id}`)
+        );
+        const projects: Project[] = [];
+        for (const peer of this.enrolled.values()) {
+            const isDirectSsh = Boolean(parseSshDaemonId(peer.daemonId));
+            const isPairedSsh = Boolean(
+                !isDirectSsh &&
+                    peer.backendId &&
+                    peer.machineId &&
+                    this.#pairedSshEnvironment(peer.backendId, peer.machineId)
+            );
+            if (
+                (!isDirectSsh && !isPairedSsh) ||
+                peer.phase !== 'ready' ||
+                this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
+            )
+                continue;
+            for (const project of peer.projects) {
+                if (seen.has(project.id)) continue;
+                if (
+                    project.personal &&
+                    this.projects.some(candidate => candidate.personal) &&
+                    project.id !== this.selectedProjectId
+                )
+                    continue;
+                if (
+                    peer.spaceLinks.some(
+                        link =>
+                            link.projectId === project.id &&
+                            (isPairedSsh || sharedLinks.has(`${link.backendId}:${link.spaceId}`))
+                    )
+                )
+                    continue;
+                seen.add(project.id);
+                projects.push(project);
+            }
+        }
+        return projects;
+    }
+
     /** Every accessible Space, including those outside the active organization. */
     get allNavigationProjects(): Project[] {
-        return [...this.projects, ...this.allSharedSpaces.map(choice => this.sharedProject(choice))];
+        return [
+            ...this.projects,
+            ...this.directSshProjects,
+            ...this.allSharedSpaces.map(choice => this.sharedProject(choice)),
+        ];
     }
 
     /** Activity follows all accessible Spaces in saved order, including those hidden from the switcher. */
@@ -625,7 +683,7 @@ export class RootStore {
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
-            return this.inSpaceOrder([...this.projects, ...shared]);
+            return this.inSpaceOrder([...this.projects, ...this.directSshProjects, ...shared]);
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
@@ -633,7 +691,7 @@ export class RootStore {
             if (teamId !== undefined) return teamId === this.activeOrganizationId;
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
-        return this.inSpaceOrder([...scopedLocal, ...shared]);
+        return this.inSpaceOrder([...scopedLocal, ...(activeOrg?.personal ? this.directSshProjects : []), ...shared]);
     }
 
     /** The organization the Space belongs to in the account. Absent for a Space that is only on this device, and before its account was read. */
@@ -1561,7 +1619,9 @@ export class RootStore {
         this.#start = Promise.resolve();
         const stored = this.selectedProjectId ? undefined : readSelectedProject(this.#storage);
         if (stored) {
-            const isRemote = !this.remoteDevicesPaused && Boolean(parseEnrolledDaemonId(stored.daemonId));
+            const isRemote =
+                !this.remoteDevicesPaused &&
+                Boolean(parseEnrolledDaemonId(stored.daemonId) || parseSshDaemonId(stored.daemonId));
             const pending = isRemote ? stored : { ...stored, daemonId: UNRESOLVED_DAEMON_ID };
             this.pendingSelection = pending;
             this.selectedProjectId = pending.projectId;
@@ -1611,6 +1671,20 @@ export class RootStore {
     }
 
     /** Shows the Space that is waited for as soon as it is there, or the first one when none is chosen. Every read that can bring one ends here. */
+    #migrateProjectUi(fromId: ProjectId, toId: ProjectId, daemonId: string): void {
+        if (fromId === toId) return;
+        const previous = this.ui.forProject(fromId);
+        const next = this.ui.forProject(toId);
+        const view = previous.view;
+        const draft = view.draftId && previous.newChatDrafts.get(view.draftId);
+        if (draft && !next.newChatDrafts.get(draft.id)) {
+            next.newChatDrafts.drafts = [...next.newChatDrafts.drafts, { ...draft, daemonId }];
+            next.newChatDrafts.updateDoc(draft.id, draft.doc);
+        }
+        next.show(view);
+        if (this.ui.settingsProjectId === fromId) this.ui.setSettingsProject(toId, this.ui.settingsProjectLabel);
+    }
+
     #settleSelection(): void {
         if (!this.#start || this.disposed) return;
         runInAction(() => {
@@ -1620,6 +1694,9 @@ export class RootStore {
                 const isRemote = pending.daemonId !== UNRESOLVED_DAEMON_ID;
                 const wanted = this.#pendingProjectId(pending);
                 if (wanted) {
+                    if (pending.handoff && wanted !== pending.projectId) {
+                        this.#migrateProjectUi(pending.projectId, wanted, pending.daemonId);
+                    }
                     this.selectProject(wanted, { instant: true, ...(isRemote && { daemonId: pending.daemonId }) });
                     return;
                 }
@@ -1633,6 +1710,21 @@ export class RootStore {
                 if (first) this.selectProject(first.id, { instant: true, remember: isGone });
                 return;
             }
+            if (this.selectedProjectId && !this.allNavigationProjects.some(p => p.id === this.selectedProjectId)) {
+                for (const peer of this.enrolled.values()) {
+                    if (peer.phase !== 'ready' || !peer.projects.some(p => p.id === this.selectedProjectId)) continue;
+                    if (!this.#linkOfSession(peer, this.selectedProjectId)) continue;
+                    const linkedId = this.uiProjectIdFor(this.selectedProjectId, [peer]);
+                    if (
+                        linkedId !== this.selectedProjectId &&
+                        this.allNavigationProjects.some(p => p.id === linkedId)
+                    ) {
+                        this.#migrateProjectUi(this.selectedProjectId, linkedId, peer.daemonId);
+                        this.selectProject(linkedId, { instant: true, daemonId: peer.daemonId });
+                        return;
+                    }
+                }
+            }
             if (!this.selectedProjectId && this.phase === 'ready') {
                 const first = this.#firstProject();
                 if (first) this.selectProject(first.id, { instant: true });
@@ -1640,15 +1732,23 @@ export class RootStore {
         });
     }
 
-    #pendingProjectId({ projectId, daemonId }: SelectedProjectRecord): ProjectId | undefined {
+    #pendingProjectId({ projectId, daemonId, handoff }: SelectedProjectRecord): ProjectId | undefined {
         const inAccount = this.allSharedSpaces.some(choice => keyOf(choice) === projectId);
         if (daemonId === UNRESOLVED_DAEMON_ID)
             return inAccount || this.projects.some(project => project.id === projectId) ? projectId : undefined;
         const session = this.daemons.sessions.get(daemonId);
         if (session?.phase === 'ready') {
             if (inAccount) return projectId;
+            if (
+                session.projects.some(project => project.id === projectId) &&
+                (parseSshDaemonId(daemonId) ||
+                    (!this.#linkOfSession(session, projectId) &&
+                        this.directSshProjects.some(project => project.id === projectId)))
+            )
+                return projectId;
             if (!this.#linkOfSession(session, projectId)) return undefined;
             const id = this.uiProjectIdFor(projectId, [session]);
+            if (handoff && !this.allNavigationProjects.some(project => project.id === id)) return undefined;
             return this.projectById(id) && id;
         }
         // The device is out of reach: a Space of the account shows its tasks all the same.
@@ -1924,6 +2024,8 @@ export class RootStore {
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #hasEnrolledFactory: boolean;
+    readonly #ensureSshDaemon: RootStoreOptions['ensureSshDaemon'];
+    readonly #openingSsh = new Map<string, Promise<EnrolledDaemonSession>>();
     #spaceSwitch: ((apply: () => void) => void) | undefined;
     #stopPendingOpen: (() => void) | undefined;
     #openVersion = 0;
@@ -1939,6 +2041,7 @@ export class RootStore {
             backends,
             primaryDaemonId,
             ensureWorkspace,
+            ensureSshDaemon,
             wrapEnrolledTransport,
             createEnrolledTransport,
             remoteDevicesPaused = false,
@@ -1960,6 +2063,7 @@ export class RootStore {
         this.#explicitWebAuth = webAuth;
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
+        this.#ensureSshDaemon = ensureSshDaemon;
         this.#storage = storage;
         this.#readHiddenSpaces();
         this.#hiddenDevices = new HiddenDevicesStore(storage);
@@ -1973,6 +2077,7 @@ export class RootStore {
             primaryId: primaryDaemonId,
             registerPrimary: !cloudOnly,
             ensureWorkspace,
+            ensureSshDaemon,
             wrapTransport: wrapEnrolledTransport,
             createEnrolledTransport,
         });
@@ -2253,7 +2358,8 @@ export class RootStore {
                             if (!activeConnections.has(id)) dropped.add(id);
                         }
                         for (const peer of this.enrolled.values()) {
-                            if (!activeConnections.has(peer.connectionId)) dropped.add(peer.connectionId);
+                            if (peer.connectionId && !activeConnections.has(peer.connectionId))
+                                dropped.add(peer.connectionId);
                         }
                         for (const entry of this.daemons.entries.values()) {
                             if (
@@ -2716,7 +2822,7 @@ export class RootStore {
         return [...this.daemons.sessions.values()].filter(session => {
             if (session.phase !== 'ready' || this.daemons.entryOf(session.daemonId)?.status !== 'connected')
                 return false;
-            if (session === this.primarySession) return true;
+            if (session === this.primarySession || parseSshDaemonId(session.daemonId)) return true;
             const enrolled = parseEnrolledDaemonId(session.daemonId);
             const machines = enrolled && this.#backends?.directories.get(enrolled.connectionId)?.machines;
             return machines?.find(({ id }) => id === enrolled?.machineId)?.workspace?.access === 'owner';
@@ -2854,7 +2960,7 @@ export class RootStore {
         writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);
         const gone = new Set<string>();
         for (const peer of this.enrolled.values()) {
-            if (this.#isConnectionGone(peer.connectionId)) gone.add(peer.connectionId);
+            if (peer.connectionId && this.#isConnectionGone(peer.connectionId)) gone.add(peer.connectionId);
         }
         for (const entry of this.daemons.entries.values()) {
             if (entry.kind === 'enrolled' && entry.connectionId && this.#isConnectionGone(entry.connectionId)) {
@@ -3394,6 +3500,12 @@ export class RootStore {
         if (daemonId === this.daemons.primaryId) {
             return thisComputerName();
         }
+        const ssh = parseSshDaemonId(daemonId);
+        if (ssh)
+            return (
+                remoteEnvironments.environments.find(env => env.id === ssh.environmentId)?.name ??
+                m.desktop_connections_remote_device()
+            );
         const parsed = parseEnrolledDaemonId(daemonId);
         if (parsed) {
             const machine = this.#backends?.directories
@@ -3406,6 +3518,8 @@ export class RootStore {
 
     /** A remembered device that is no longer in its backend's successfully read machine list, or whose backend connection is signed out or gone. */
     isRemovedDevice(daemonId: string): boolean {
+        const ssh = parseSshDaemonId(daemonId);
+        if (ssh) return !remoteEnvironments.environments.some(env => env.id === ssh.environmentId);
         const status = this.daemons.entryOf(daemonId)?.status;
         if (status === 'connected' || status === 'connecting') return false;
         const parsed = parseEnrolledDaemonId(daemonId);
@@ -3486,6 +3600,12 @@ export class RootStore {
 
     /** The operating system of a daemon's device, and its Linux distribution, as far as they are known. */
     daemonSystem(daemonId: string): DeviceSystem {
+        const direct = parseSshDaemonId(daemonId);
+        if (direct) {
+            const env = remoteEnvironments.environments.find(env => env.id === direct.environmentId);
+            const distro = env && sshDistroOf(env, remoteEnvironments.statusOf(env.id));
+            return { platform: 'linux', ...(distro && { distro }) };
+        }
         if (daemonId === this.daemons.primaryId) return { platform: localPlatform() };
         const parsed = parseEnrolledDaemonId(daemonId);
         if (!parsed) return {};
@@ -3662,12 +3782,19 @@ export class RootStore {
         return [...(cloud ? [cloud] : []), ...connected.filter(conn => conn.id !== CLOUD_BACKEND_CONNECTION_ID)];
     }
 
-    /** Orders unordered remote choices like Settings > Cloud & Devices (Cloud first, then paired SSH), then applies saved `deviceOrder`. */
+    /** Orders unordered remote choices like Settings > Devices (Cloud first, then paired SSH), then applies saved `deviceOrder`. */
     #sortRemoteChoices<T extends { daemonId: string; machineId?: string; backendId?: string }>(
         choices: readonly T[]
     ): T[] {
         const defaultOrdered = choices
             .map((choice, index) => {
+                const direct = parseSshDaemonId(choice.daemonId);
+                if (direct)
+                    return {
+                        choice,
+                        index,
+                        sshIndex: remoteEnvironments.environments.findIndex(env => env.id === direct.environmentId),
+                    };
                 const parsed = parseEnrolledDaemonId(choice.daemonId);
                 const machineId = choice.machineId ?? parsed?.machineId;
                 const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
@@ -3690,12 +3817,14 @@ export class RootStore {
 
     /** Canonical identity key merging paired SSH and Cloud routes for the same physical machine. */
     deviceIdentityKey(backendId?: string | null, machineId?: string): string | undefined {
+        if (machineId && parseSshDaemonId(machineId)) return machineId;
         const ssh = this.#pairedSshEnvironment(backendId, machineId);
         return ssh ? `ssh:${ssh.id}` : machineId;
     }
 
     /** Keys used to match a device against `deviceOrder`, spanning paired SSH and Cloud registrations. */
     deviceOrderKeys(choice: { daemonId: string; machineId?: string; backendId?: string }): string | readonly string[] {
+        if (parseSshDaemonId(choice.daemonId)) return choice.daemonId;
         const parsed = parseEnrolledDaemonId(choice.daemonId);
         const machineId = choice.machineId ?? parsed?.machineId;
         const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
@@ -3730,7 +3859,7 @@ export class RootStore {
         const localChoices: CreateMachineChoice[] = this.cloudOnly
             ? []
             : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
-        if (!this.#backends || this.remoteDevicesPaused) return localChoices;
+        if (this.remoteDevicesPaused) return localChoices;
         const byKey = new Map<string, CreateMachineChoice>();
         for (const conn of this.#remoteConnections()) {
             if (options?.backendId && conn.backendId !== options.backendId) continue;
@@ -3748,6 +3877,18 @@ export class RootStore {
                     machineId: machine.id,
                     ...(conn.backendId && { backendId: conn.backendId }),
                 });
+            }
+        }
+        if (!this.isWebPage && !options?.backendId && this.#ensureSshDaemon) {
+            for (const env of remoteEnvironments.environments) {
+                const daemonId = sshDaemonId(env.id);
+                if (
+                    remoteEnvironments.statusOf(env.id).state !== 'connected' ||
+                    this.#activeSshPair(env) ||
+                    byKey.has(daemonId)
+                )
+                    continue;
+                byKey.set(daemonId, { daemonId, name: env.name, isLocal: false });
             }
         }
         const remoteChoices = this.#sortRemoteChoices([...byKey.values()]);
@@ -4602,9 +4743,11 @@ export class RootStore {
         let session: DaemonSession | undefined;
         let known: Project | undefined;
         try {
-            const target = daemonId ?? this.daemons.primaryId;
+            let target = daemonId ?? this.daemons.primaryId;
             const enrolled = parseEnrolledDaemonId(target);
             if (enrolled) await this.openEnrolledDaemon(enrolled);
+            const ssh = parseSshDaemonId(target);
+            if (ssh) target = (await this.openSshDaemon(ssh.environmentId)).daemonId;
             session = this.sessionForTransport(this.daemons.transportOf(target));
             if (!session || session.phase !== 'ready' || this.daemons.entryOf(target)?.status !== 'connected') {
                 throw new Error(m.desktop_settings_space_remote_unavailable());
@@ -4618,7 +4761,11 @@ export class RootStore {
                       )
                     : undefined;
             const backends = this.#backends;
-            const createOnBackend = !localOnly || Boolean(session.connectionId);
+            const directWithoutAccount =
+                parseSshDaemonId(session.daemonId) &&
+                !session.connectionId &&
+                (!backends?.activeRemote || !isConnected(backends.activeRemote));
+            const createOnBackend = Boolean(session.connectionId) || (!localOnly && !directWithoutAccount);
             if (backends?.available && createOnBackend && !known) {
                 const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');
@@ -4973,6 +5120,15 @@ export class RootStore {
     /** Retries opening (and ensuring, when a Space needs provisioning) an enrolled daemon, including after a cold offline start. */
     async retryEnrolledDaemon(daemonId: string, uiProjectId?: ProjectId, folderIds?: readonly string[]): Promise<void> {
         if (this.remoteDevicesPaused) return;
+        const ssh = parseSshDaemonId(daemonId);
+        if (ssh) {
+            try {
+                await this.openSshDaemon(ssh.environmentId);
+            } catch (error) {
+                this.applyWorkspaceStatus({ daemonId, status: 'offline', error: displayError(error) });
+            }
+            return;
+        }
         const revision = this.#remoteDevicesRevision;
         const session = this.enrolled.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
@@ -5046,6 +5202,174 @@ export class RootStore {
                 await this.ensureEnrolledSpace(item);
             }
         }
+    }
+
+    /** The paired route replaces a standalone tunnel only while that account can actually reach the device. */
+    #activeSshPair(
+        env: RemoteEnvironment
+    ): { connectionId: string; machineId: string; backendId?: string } | undefined {
+        for (const conn of this.#backends?.connected ?? []) {
+            const machineId = conn.backendId && env.remoteMachineIds?.[conn.backendId];
+            if (
+                machineId &&
+                this.#backends?.directories.get(conn.id)?.machines.some(machine => machine.id === machineId)
+            ) {
+                return { connectionId: conn.id, machineId, ...(conn.backendId && { backendId: conn.backendId }) };
+            }
+        }
+        return undefined;
+    }
+
+    #dropSshPeer(environmentId: string, replacement = this.daemons.primaryId): void {
+        const daemonId = sshDaemonId(environmentId);
+        const peer = this.enrolled.get(daemonId);
+        if (replacement !== this.daemons.primaryId) {
+            if (
+                this.selectedProjectId &&
+                peer?.projects.some(project => project.id === this.selectedProjectId) &&
+                !this.projects.some(project => project.id === this.selectedProjectId)
+            ) {
+                this.pendingSelection = { projectId: this.selectedProjectId, daemonId: replacement, handoff: true };
+                writeSelectedProject(this.#storage, this.selectedProjectId, replacement);
+            }
+            this.ui.renameDevice(daemonId, replacement);
+            if (this.pendingSelection?.daemonId === daemonId)
+                this.pendingSelection = { ...this.pendingSelection, daemonId: replacement };
+        }
+        if (this.ui.settingsDaemonId === daemonId) this.ui.setSettingsDaemonId(replacement);
+        if (peer) this.#disposePeer(peer);
+        this.enrolled.delete(daemonId);
+        this.#openingSsh.delete(daemonId);
+        this.#openingEnrolledTokens.delete(daemonId);
+        this.daemons.dropSsh(environmentId);
+    }
+
+    /** Keeps standalone SSH sessions in step with tunnels and hands them to an account when pairing becomes available. */
+    watchDirectSshDaemons(): () => void {
+        if (this.isWebPage || !this.#ensureSshDaemon) return () => undefined;
+        const stop = reaction(
+            () => ({
+                paused: this.remoteDevicesPaused,
+                environments: remoteEnvironments.environments.map(env => ({
+                    env,
+                    status: remoteEnvironments.statusOf(env.id),
+                    paired: this.#activeSshPair(env),
+                })),
+            }),
+            ({ paused, environments }) => {
+                if (this.disposed) return;
+                const known = new Set(environments.map(({ env }) => env.id));
+                const standalone = new Set([
+                    ...this.enrolled.keys(),
+                    ...this.#openingSsh.keys(),
+                    ...this.daemons.entries.keys(),
+                ]);
+                for (const daemonId of standalone) {
+                    const ssh = parseSshDaemonId(daemonId);
+                    if (ssh && !known.has(ssh.environmentId)) this.#dropSshPeer(ssh.environmentId);
+                }
+                for (const { env, status, paired } of environments) {
+                    const daemonId = sshDaemonId(env.id);
+                    if (paired) {
+                        const replacement = enrolledDaemonId(paired.connectionId, paired.machineId);
+                        const hadPeer = this.enrolled.has(daemonId) || this.#openingSsh.has(daemonId);
+                        this.#dropSshPeer(env.id, replacement);
+                        if (hadPeer && !paused) void this.openEnrolledDaemon(paired).catch(() => undefined);
+                    } else if (!paused && status.state === 'connected') {
+                        void this.openSshDaemon(env.id).catch(() => undefined);
+                    } else if (!paused && this.enrolled.has(daemonId)) {
+                        this.applyWorkspaceStatus({
+                            daemonId,
+                            status:
+                                status.state === 'reconnecting' || status.state === 'connecting'
+                                    ? 'connecting'
+                                    : 'offline',
+                            ...(status.state === 'failed' && { error: status.message }),
+                        });
+                    }
+                }
+            },
+            { fireImmediately: true }
+        );
+        this.#disposeCallbacks.add(stop);
+        return () => {
+            stop();
+            this.#disposeCallbacks.delete(stop);
+        };
+    }
+
+    /** Opens a saved SSH host directly, including its snapshot, active Spaces and feed, without an account. */
+    openSshDaemon(environmentId: string): Promise<EnrolledDaemonSession> {
+        if (this.disposed || this.isWebPage || this.remoteDevicesPaused)
+            return Promise.reject(new Error(m.desktop_connections_remote_devices_paused()));
+        const daemonId = sshDaemonId(environmentId);
+        const pending = this.#openingSsh.get(daemonId);
+        if (pending) return pending;
+        const env = remoteEnvironments.environments.find(env => env.id === environmentId);
+        if (!env) return Promise.reject(new Error(m.desktop_settings_device_unavailable()));
+        const paired = this.#activeSshPair(env);
+        if (paired) return this.openEnrolledDaemon(paired);
+        const existing = this.enrolled.get(daemonId);
+        if (existing?.phase === 'ready' && this.daemons.entryOf(daemonId)?.status === 'connected')
+            return Promise.resolve(existing);
+        const token = Symbol('opening-ssh');
+        this.#openingEnrolledTokens.set(daemonId, token);
+        const opening = (async () => {
+            const entry = await this.daemons.openSsh(environmentId);
+            if (
+                this.disposed ||
+                this.remoteDevicesPaused ||
+                this.#openingEnrolledTokens.get(daemonId) !== token ||
+                !remoteEnvironments.environments.some(env => env.id === environmentId)
+            )
+                throw new Error('The remote device connection changed');
+            const currentEnv = remoteEnvironments.environments.find(env => env.id === environmentId)!;
+            const pair = this.#activeSshPair(currentEnv);
+            if (pair) {
+                this.#dropSshPeer(environmentId, enrolledDaemonId(pair.connectionId, pair.machineId));
+                return this.openEnrolledDaemon(pair);
+            }
+            let peer = this.enrolled.get(daemonId);
+            if (peer && peer.transport !== entry.transport) {
+                this.#disposePeer(peer);
+                peer = undefined;
+            }
+            if (!peer) {
+                peer = new DaemonSession(
+                    daemonId,
+                    'ssh',
+                    entry.transport,
+                    this.#gatedTransport(daemonId),
+                    undefined,
+                    undefined,
+                    undefined,
+                    this.#storage
+                ) as EnrolledDaemonSession;
+                runInAction(() => {
+                    this.enrolled.set(daemonId, peer!);
+                    this.daemons.registerSession(peer as DaemonSession);
+                });
+            }
+            if (entry.status !== 'connected') {
+                this.applyWorkspaceStatus({
+                    daemonId,
+                    status: entry.status === 'connecting' ? 'connecting' : 'offline',
+                    error: entry.error,
+                });
+                return peer;
+            }
+            await this.#reloadSession(peer as DaemonSession);
+            if (this.enrolled.get(daemonId) !== peer || this.daemons.entryOf(daemonId)?.transport !== peer.transport)
+                throw new Error('The remote device connection changed');
+            return peer;
+        })().finally(() => {
+            runInAction(() => {
+                if (this.#openingSsh.get(daemonId) === opening) this.#openingSsh.delete(daemonId);
+                if (this.#openingEnrolledTokens.get(daemonId) === token) this.#openingEnrolledTokens.delete(daemonId);
+            });
+        });
+        this.#openingSsh.set(daemonId, opening);
+        return opening;
     }
 
     /** Opens (or reuses) a live enrolled daemon session, loads its snapshot & active Space states, and subscribes to its feed. */
@@ -5203,6 +5527,20 @@ export class RootStore {
     }
 
     async #restorePendingEnrolledSelection(pending: SelectedProjectRecord): Promise<void> {
+        const ssh = parseSshDaemonId(pending.daemonId);
+        if (ssh) {
+            try {
+                await this.openSshDaemon(ssh.environmentId);
+                this.#settleSelection();
+            } catch (error) {
+                this.applyWorkspaceStatus({
+                    daemonId: pending.daemonId,
+                    status: 'offline',
+                    error: displayError(error),
+                });
+            }
+            return;
+        }
         const parsed = parseEnrolledDaemonId(pending.daemonId);
         if (!parsed) return;
         const token = Symbol('restore');
@@ -5462,6 +5800,7 @@ export class RootStore {
             batchEffects
         );
         if (data.type === 'project.spaceLink.changed') {
+            this.#settleSelection();
             const state = session.states.get(event.projectId);
             if (state) this.#syncSessionSource(session, state);
             if (batchEffects) batchEffects.sharedRefresh = true;
@@ -5710,6 +6049,7 @@ export class RootStore {
 
         for (const peer of this.enrolled.values()) this.#disposePeer(peer);
         this.enrolled.clear();
+        this.#openingSsh.clear();
         this.#openingEnrolledTokens.clear();
         this.#restoringPendingTokens.clear();
         this.#enrolledEnsuring.clear();

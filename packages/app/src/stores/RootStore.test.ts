@@ -2424,3 +2424,336 @@ describe('RootStore resync', () => {
         }
     });
 });
+
+describe('direct SSH daemon sessions', () => {
+    const daemonId = `ssh:${BUILD.id}`;
+    const connected = { state: 'connected' as const, serverVersion: '1', protocol: 1, distro: 'debian' };
+
+    async function setup(options: { storage?: KeyValueStorage; backends?: Backends } = {}) {
+        remoteEnvironments.apply({ environments: [BUILD], statuses: { [BUILD.id]: connected } });
+        const data = createFixtureData();
+        // Different devices have different project IDs, including their own Personal Space.
+        const remoteData = JSON.parse(
+            JSON.stringify(data)
+                .replaceAll('p-car', 'remote-car')
+                .replaceAll('p-clowdy', 'remote-clowdy')
+                .replaceAll('p-personal', 'remote-personal')
+        ) as typeof data;
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), {
+            isLocal: false,
+            setAddress: vi.fn(),
+            close: vi.fn(),
+        });
+        const ensure = vi.fn(async () => ({
+            daemonId,
+            environmentId: BUILD.id,
+            url: 'http://127.0.0.1:49999',
+            token: 'ssh-token',
+            status: 'connected' as const,
+        }));
+        const root = new RootStore(new FixtureTransport(), {
+            storage: options.storage ?? memoryStorage(),
+            backends: options.backends,
+            ensureSshDaemon: ensure,
+            wrapEnrolledTransport: () => remote,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49998',
+                token: 'paired-token',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+        await root.load();
+        return { root, remote, ensure, remoteData };
+    }
+
+    afterEach(() => {
+        remoteEnvironments.apply({ environments: [], statuses: {} });
+    });
+
+    it('opens one signed-out SSH session with its projects, active states and device identity', async () => {
+        const { root, remote, ensure, remoteData } = await setup();
+        try {
+            const [peer, duplicate] = await Promise.all([root.openSshDaemon(BUILD.id), root.openSshDaemon(BUILD.id)]);
+            await settle();
+            expect(peer).toBe(duplicate);
+            expect(ensure).toHaveBeenCalledTimes(1);
+            expect(peer.phase).toBe('ready');
+            expect(root.ownSessions).toContain(peer);
+            expect(root.daemons.entryOf(daemonId)?.kind).toBe('ssh');
+            expect(root.daemonLabel(daemonId)).toBe(BUILD.name);
+            expect(root.daemonSystem(daemonId)).toEqual({ platform: 'linux', distro: 'debian' });
+            expect(root.isRemovedDevice(daemonId)).toBe(false);
+            expect(root.deviceOrderKeys({ daemonId })).toBe(daemonId);
+            const projects = remoteData.projects.filter(project => !project.personal);
+            expect(root.directSshProjects.map(project => project.id)).toEqual(
+                expect.arrayContaining(projects.map(project => project.id))
+            );
+            expect(root.directSshProjects.some(project => project.personal)).toBe(false);
+            expect(root.allNavigationProjects).toEqual(expect.arrayContaining(root.directSshProjects));
+            expect(root.navigationProjects).toEqual(expect.arrayContaining(root.directSshProjects));
+            const project = projects[0]!;
+            root.selectProject(project.id, { daemonId, instant: true });
+            await settle();
+            expect(peer.states.has(project.id)).toBe(true);
+            expect(root.spaceMachineChoices(project.id).find(choice => choice.daemonId === daemonId)).toMatchObject({
+                linked: true,
+                online: true,
+            });
+            expect(root.availableCreateMachines()).toContainEqual({ daemonId, name: BUILD.name, isLocal: false });
+            expect(
+                root.availableCreateMachines({ backendId: 'account' }).some(choice => choice.daemonId === daemonId)
+            ).toBe(false);
+            root.applyDaemonChange({ daemonId, url: 'http://127.0.0.1:50000', token: 'rotated' });
+            expect(remote.setAddress).toHaveBeenCalledWith({ url: 'http://127.0.0.1:50000', token: 'rotated' });
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('creates a Space directly on SSH even when a Cloud bridge is available but signed out', async () => {
+        const backends = new Backends();
+        backends.bridge = mockBackends([CLOUD_OUT]);
+        backends.connections = [CLOUD_OUT];
+        backends.loaded = true;
+        const { root, remote } = await setup({ backends });
+        const command = vi.spyOn(remote, 'command');
+        try {
+            const result = await root.addProject({ name: 'SSH only', folders: [] }, { daemonId, localOnly: false });
+            expect(result.ok).toBe(true);
+            expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'project.add', name: 'SSH only' }));
+            const request = command.mock.calls.find(([input]) => input.type === 'project.add')?.[0];
+            expect(request).not.toHaveProperty('backend');
+            if (result.ok)
+                expect(root.directSshProjects.some(project => project.id === result.data.project.id)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('tracks reconnect, failure, removal and pause without replacing cached Space state', async () => {
+        const { root, remote, remoteData } = await setup();
+        const stop = root.watchDirectSshDaemons();
+        try {
+            const peer = await root.openSshDaemon(BUILD.id);
+            const project = remoteData.projects.find(project => !project.personal)!;
+            root.selectProject(project.id, { daemonId, instant: true });
+            await settle();
+            const cached = peer.states.get(project.id);
+            remoteEnvironments.apply({
+                environments: [BUILD],
+                statuses: { [BUILD.id]: { state: 'reconnecting', since: 1, reason: 'Tunnel lost' } },
+            });
+            expect(root.daemons.entryOf(daemonId)?.status).toBe('connecting');
+            expect(peer.states.get(project.id)).toBe(cached);
+            remoteEnvironments.apply({
+                environments: [BUILD],
+                statuses: { [BUILD.id]: { state: 'failed', failure: 'unreachable', message: 'Host is offline' } },
+            });
+            expect(root.daemons.entryOf(daemonId)?.status).toBe('offline');
+            expect(peer.loadError).toBe('Host is offline');
+            remoteEnvironments.apply({ environments: [BUILD], statuses: { [BUILD.id]: connected } });
+            await root.openSshDaemon(BUILD.id);
+            expect(root.enrolled.get(daemonId)).toBe(peer);
+            root.applyRemoteDevicesPaused(true);
+            expect(root.enrolled.has(daemonId)).toBe(false);
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+            expect(root.availableCreateMachines().some(choice => choice.daemonId === daemonId)).toBe(false);
+            root.applyRemoteDevicesPaused(false);
+            await root.openSshDaemon(BUILD.id);
+            remoteEnvironments.apply({ environments: [], statuses: {} });
+            expect(root.enrolled.has(daemonId)).toBe(false);
+            expect(root.isRemovedDevice(daemonId)).toBe(true);
+            expect(remote.close).toHaveBeenCalled();
+        } finally {
+            stop();
+            root.dispose();
+        }
+    });
+
+    it('hands SSH to a connected paired account and keeps Settings, drafts and hidden-device identity', async () => {
+        const backends = new Backends();
+        backends.loaded = true;
+        backends.workerStatus = 'ready';
+        const { root, remote, remoteData } = await setup({ backends });
+        const stop = root.watchDirectSshDaemons();
+        try {
+            const peer = await root.openSshDaemon(BUILD.id);
+            const projectId = remoteData.projects.find(project => !project.personal)!.id;
+            root.selectProject(projectId, { daemonId, instant: true });
+            await settle();
+            let linked = false;
+            const snapshot = remote.getRootSnapshot.bind(remote);
+            vi.spyOn(remote, 'getRootSnapshot').mockImplementation(async () => ({
+                ...(await snapshot()),
+                spaceLinks: linked ? [{ projectId, backendId: CLOUD_IN.backendId!, spaceId: 'ssh_space' }] : [],
+            }));
+            root.ui.setSettingsDaemonId(daemonId);
+            root.ui.forProject(projectId).openDraft([], null, null, null, daemonId);
+            root.setDeviceHidden(projectId, daemonId, true);
+            const paired = { ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: 'ssh_machine' } };
+            // A remembered pair in a signed-out account must not suppress the direct route.
+            runInAction(() => {
+                backends.connections = [CLOUD_OUT];
+            });
+            remoteEnvironments.apply({ environments: [paired], statuses: { [BUILD.id]: connected } });
+            expect(root.enrolled.get(daemonId)).toBe(peer);
+            runInAction(() => {
+                backends.connections = [CLOUD_IN];
+                backends.directories.set(CLOUD_IN.id, {
+                    teams: [],
+                    machines: [
+                        {
+                            id: 'ssh_machine',
+                            name: BUILD.name,
+                            ownerUserId: CLOUD_IN.user!.id,
+                            platform: 'linux',
+                            arch: 'arm64',
+                            online: true,
+                            lastSeenAt: null,
+                            capabilities: null,
+                            workspace: { access: 'owner' },
+                        },
+                    ],
+                });
+            });
+            await settle();
+            const replacement = 'enrolled:cloud:ssh_machine';
+            expect(root.enrolled.has(daemonId)).toBe(false);
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+            expect(root.enrolled.get(replacement)?.phase).toBe('ready');
+            expect(root.ui.settingsDaemonId).toBe(replacement);
+            expect(root.ui.forProject(projectId).draftDaemonId).toBe(replacement);
+            expect(root.isDeviceHidden(projectId, replacement)).toBe(true);
+            expect(root.deviceIdentityKey(CLOUD_IN.backendId, 'ssh_machine')).toBe(daemonId);
+            expect(root.selectedProjectId).toBe(projectId);
+            expect(root.pendingRemoteSelection).toBeUndefined();
+            expect(root.allNavigationProjects.some(project => project.id === projectId)).toBe(true);
+            backends.bridge = mockBackends([CLOUD_IN], {
+                'GET /v1/spaces': ok([{ id: 'ssh_space', name: 'SSH Space', teamId: 'ssh_team' }]),
+                'GET /v1/teams': ok([{ id: 'ssh_team', name: 'Personal', role: 'admin', personal: true }]),
+            });
+            await root.refreshSharedSpaces(true);
+            expect(root.selectedProjectId).toBe(projectId);
+            linked = true;
+            root.applyDaemonChange({ daemonId: replacement, url: 'http://127.0.0.1:49998', token: 'paired' });
+            await settle();
+            const sharedId = keyOf({
+                connection: CLOUD_IN,
+                space: { id: 'ssh_space', name: 'SSH Space', teamId: 'ssh_team' },
+            });
+            expect(root.selectedProjectId).toBe(sharedId);
+            expect(root.pendingRemoteSelection).toBeUndefined();
+            expect(root.ui.forProject(sharedId).draftDaemonId).toBe(replacement);
+            expect(root.ui.forProject(sharedId).draftId).toBe(root.ui.forProject(projectId).draftId);
+
+            expect(
+                root
+                    .availableCreateMachines()
+                    .filter(choice => !choice.isLocal)
+                    .map(choice => choice.daemonId)
+            ).toEqual([replacement]);
+        } finally {
+            stop();
+            root.dispose();
+        }
+    });
+
+    it('reopens after pause and resume while the original SSH binding is still pending', async () => {
+        const { root, ensure } = await setup();
+        const deferred = Promise.withResolvers<Awaited<ReturnType<typeof ensure>>>();
+        ensure.mockImplementationOnce(() => deferred.promise);
+        const stop = root.watchDirectSshDaemons();
+        try {
+            expect(ensure).toHaveBeenCalledTimes(1);
+            root.applyRemoteDevicesPaused(true);
+            root.applyRemoteDevicesPaused(false);
+            const peer = await root.openSshDaemon(BUILD.id);
+            expect(ensure).toHaveBeenCalledTimes(2);
+            expect(peer.phase).toBe('ready');
+            deferred.resolve({
+                daemonId,
+                environmentId: BUILD.id,
+                url: 'http://127.0.0.1:1',
+                token: 'stale',
+                status: 'connected',
+            });
+            await settle();
+            expect(root.enrolled.get(daemonId)).toBe(peer);
+            expect(root.daemons.entryOf(daemonId)?.status).toBe('connected');
+        } finally {
+            stop();
+            root.dispose();
+        }
+    });
+
+    it('omits Spaces already represented locally or in the account and retains selected SSH Personal', async () => {
+        const { root } = await setup();
+        try {
+            const peer = await root.openSshDaemon(BUILD.id);
+            const personal = peer.projects.find(project => project.personal)!;
+            runInAction(() => {
+                root.selectedProjectId = personal.id;
+            });
+            expect(root.directSshProjects).toContain(personal);
+            const project = peer.projects.find(project => !project.personal)!;
+            runInAction(() => {
+                peer.spaceLinks = [{ projectId: project.id, backendId: CLOUD_IN.backendId!, spaceId: 'paired_space' }];
+                root.sharedSpaces = [
+                    { connection: CLOUD_IN, space: { id: 'paired_space', name: project.name, teamId: 'personal' } },
+                ];
+            });
+            expect(root.directSshProjects.some(candidate => candidate.id === project.id)).toBe(false);
+            runInAction(() => {
+                peer.projects = [...peer.projects, root.projects.find(project => !project.personal)!];
+            });
+            expect(root.directSshProjects.some(candidate => candidate.id === FIXTURE_PROJECT_ID)).toBe(false);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows a retryable offline error when a remembered SSH host cannot produce its first binding', async () => {
+        remoteEnvironments.apply({ environments: [BUILD], statuses: {} });
+        const storage = memoryStorage({
+            'clowdy:selected-project': JSON.stringify({ projectId: 'remote-car', daemonId }),
+        });
+        const ensure = vi.fn(async () => {
+            throw new Error('SSH host is unreachable');
+        });
+        const root = new RootStore(new FixtureTransport(), { storage, ensureSshDaemon: ensure });
+        try {
+            await root.load();
+            await settle();
+            expect(root.pendingRemoteSelection).toMatchObject({
+                daemonId,
+                status: 'offline',
+                error: 'SSH host is unreachable',
+            });
+            await root.retryPendingSelection();
+            expect(ensure).toHaveBeenCalledTimes(2);
+            expect(root.pendingRemoteSelection?.status).toBe('offline');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('restores a remembered standalone SSH Space without a backend link', async () => {
+        const storage = memoryStorage();
+        const first = await setup({ storage });
+        const peer = await first.root.openSshDaemon(BUILD.id);
+        const project = peer.projects.find(project => !project.personal)!;
+        first.root.selectProject(project.id, { daemonId, instant: true });
+        first.root.dispose();
+        const second = await setup({ storage });
+        try {
+            await second.root.openSshDaemon(BUILD.id);
+            await settle();
+            expect(second.root.selectedProjectId).toBe(project.id);
+            expect(second.root.projectBindings(project.id).some(binding => binding.daemonId === daemonId)).toBe(true);
+        } finally {
+            second.root.dispose();
+        }
+    });
+});
