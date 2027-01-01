@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
+import { ArrowRight, ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { isCiFinished } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -67,6 +67,14 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                         <PullRequestStatus state={pr.state} />
                         {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
                     </Text>
+                    {pr.head && pr.base && (
+                        <Text variant="xs" color="secondary" className={styles.branches} data-pr-branches>
+                            <span className={styles.branchHead}>{pr.head}</span>
+                            <ArrowRight size={10} className={styles.branchArrow} aria-hidden="true" />
+                            <span className={styles.srOnly}> → </span>
+                            <span className={styles.branchBase}>{pr.base}</span>
+                        </Text>
+                    )}
                     {warning && (
                         <Text variant="xs" color="warning">
                             {warning}

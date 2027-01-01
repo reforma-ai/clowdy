@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .header {
     display: flex;
     flex-shrink: 0;
@@ -86,6 +88,40 @@
 .number {
     flex-shrink: 0;
     white-space: nowrap;
+}
+
+.branches {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.branchHead,
+.branchBase {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.branchHead {
+    flex: 0 1 auto;
+}
+
+.branchBase {
+    flex: 0 0 auto;
+    max-width: 45%;
+}
+
+.branchArrow {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.srOnly {
+    @ruleset visually-hidden;
 }
 
 .summary {

@@ -91,6 +91,7 @@ describe('the pull request of a branch in the chat list', () => {
         expect(badge().textContent).toBe('');
         expect(card()?.textContent).toContain('Charge a weekend surcharge');
         expect(card()?.textContent).toContain('PR #128');
+        expect(card()?.querySelector('[data-pr-branches]')?.textContent).toBe('clowdy/ab12cd34 → main');
         const commits = card()?.querySelector<HTMLElement>('[data-pr-commits]');
         const status = card()?.querySelector<HTMLElement>('[data-state="open"]');
         expect(commits?.textContent).toBe('2');
