@@ -161,6 +161,8 @@ interface LiveRun {
     /** What the running turn was told, so a retry before the session id is known can say it again. */
     prompt?: string;
     promptAttachments?: string[];
+    /** An attempt that gave no sign of progress left its initial steers in the queue for the retry. */
+    retryPendingSteers?: boolean;
     /** The run's own signal (a cancel, a daemon stop): a message delivered to the session waits for its slot under it. */
     signal?: AbortSignal;
     /** What ends the session: the run's signal, the turn's abort, the daemon's stop. */
@@ -308,13 +310,21 @@ function promptWorkspace(project: Project, chat: Chat | undefined, cwd: string):
 
 const firstLine = (text: string) => text.split('\n')[0].trim().slice(0, 300);
 
+export interface PendingPrompt {
+    work: RunWork;
+    /** Holds the added messages in the queue until the turn produces output or ends. */
+    reserve(): (delivered: boolean) => void;
+}
+
 /**
  * Drives runs: takes a run through its slot, feeds the engine session one turn at a time, maps its events to stream items, and settles the run's
  * status. A session whose agent keeps background work open outlives its turn (`waiting_background`), and a message goes into it; any other turn ends
  * its session, and the next message starts a new turn of the same conversation. Everything durable goes through `RunService` and the stream writer.
  */
 export class RunDriver {
-    /** Called once a turn's engine session has started, with the run's id: messages steered while the run had no session can go to it now. */
+    /** Gives the chat queue a chance to add steers to a pending first prompt before opening its engine session. */
+    onPendingPrompt: (run: Run, work: RunWork) => PendingPrompt | undefined = () => undefined;
+    /** Called once a turn's engine session has started, so any remaining steers can go to it. */
     onTurnStarted: (runId: string) => void = () => undefined;
     /**
      * Called inside the transaction in which a turn of a chat's orchestrator ended at a `done` and left the run `succeeded` or `waiting_background` (also a turn
@@ -766,9 +776,10 @@ export class RunDriver {
             }
 
             for (;;) {
+                const combineSteers = live.retryPendingSteers || runs.require(runId).activeSince === undefined;
                 await runs.acquireSlot(runId, signal);
 
-                const retry = await this.turn(runId, live, signal, failures);
+                const retry = await this.turn(runId, live, signal, failures, combineSteers);
 
                 if (!retry) {
                     return;
@@ -1018,7 +1029,8 @@ export class RunDriver {
         runId: string,
         live: LiveRun,
         signal: AbortSignal,
-        failures: number
+        failures: number,
+        combineSteers: boolean
     ): Promise<Retry | undefined> {
         const { store, runs, engines, config } = this.deps;
         // The stream as it is before this turn adds its own lines: what the agent was told so far.
@@ -1099,19 +1111,27 @@ export class RunDriver {
             throw missingEngine(run.engine);
         }
 
-        const work = getRunWork(store.db, runId);
+        signal.throwIfAborted();
+        const pendingWork = getRunWork(store.db, runId);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const delegated =
-            ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
+            ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && pendingWork.strictModel);
         const surroundings = this.surroundings(
             run,
-            work,
+            pendingWork,
             ownChat,
             promptChat(store, ownChat),
             gitDir,
             memory,
             mcpServers
         );
+        const pending =
+            combineSteers &&
+            pendingWork.nextPrompt !== undefined &&
+            !this.isCompactCommand(run.engine, pendingWork.nextPrompt)
+                ? this.onPendingPrompt(run, pendingWork)
+                : undefined;
+        const work = pending?.work ?? pendingWork;
         const composed = this.composeTurn(run, work, ownChat);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []
@@ -1264,10 +1284,23 @@ export class RunDriver {
                 ...(lost && pendingAnswers.length === 0 && { lostBackground: null }),
             })
         );
-        this.onTurnStarted(runId);
+        let finishSteers = pending?.reserve();
 
         try {
-            const result = await this.consume(run, session, writer, live);
+            if (!finishSteers) this.onTurnStarted(runId);
+            const result = await this.consume(
+                run,
+                session,
+                writer,
+                live,
+                finishSteers &&
+                    (() => {
+                        const delivered = finishSteers;
+                        finishSteers = undefined;
+                        delivered?.(true);
+                        this.onTurnStarted(runId);
+                    })
+            );
 
             if (live.idleLease) return undefined;
 
@@ -1353,20 +1386,31 @@ export class RunDriver {
             }
 
             // Keep an undelivered bootstrap if the provider failed before opening its fresh session.
+            const recoverWork = finishSteers ? pendingWork : work;
             if (
                 this.live.get(runId) === live &&
                 !signal.aborted &&
                 !runs.require(runId).sessionId &&
-                work.nextPrompt &&
+                recoverWork.nextPrompt &&
                 lastSessionHandoffSeq(store.db, runId)
             ) {
                 store.tx(() =>
-                    setRunWork(store.db, runId, { nextPrompt: work.nextPrompt, nextAttachments: work.nextAttachments })
+                    setRunWork(store.db, runId, {
+                        nextPrompt: recoverWork.nextPrompt,
+                        nextAttachments: recoverWork.nextAttachments,
+                    })
                 );
             }
 
             throw error;
         } finally {
+            live.retryPendingSteers = finishSteers !== undefined;
+            if (finishSteers) {
+                // The retry and the queue must agree about which input is still pending.
+                live.prompt = pendingWork.nextPrompt;
+                live.promptAttachments = pendingWork.nextAttachments;
+                finishSteers(false);
+            }
             if (live.idleTimer) clearTimeout(live.idleTimer);
             ended.removeEventListener('abort', onEnded);
             // Whatever the agent and its sub-agents left running ends with the session: a Stop or a failure mid-call would otherwise leave the call shimmering.
@@ -1728,7 +1772,8 @@ export class RunDriver {
         run: Run,
         session: EngineSession,
         writer: TurnWriter,
-        live: LiveRun
+        live: LiveRun,
+        onPromptProgress?: () => void
     ): Promise<string | undefined> {
         const { runs } = this.deps;
         const native = live.native as NativeAgents;
@@ -1763,6 +1808,10 @@ export class RunDriver {
                         event.state === 'running' &&
                         event.agentId === undefined &&
                         !isQuestionTool(event.name));
+                if (advances && !live.ended?.aborted && onPromptProgress) {
+                    onPromptProgress();
+                    onPromptProgress = undefined;
+                }
                 if (advances && !live.questionPause && runs.statusOf(run.id) === 'waiting_user') {
                     const questionId = runs.prepareLiveQuestion(run.id);
                     if (questionId) {

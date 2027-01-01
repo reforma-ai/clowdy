@@ -63,23 +63,24 @@
 
 /* The branch gives way first; a title that would leave it no room wraps. */
 .title {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
     max-width: 65%;
     font-weight: 500;
 }
 
 .headMeta {
     display: flex;
-    flex: 0 1 auto;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-8);
-    min-width: 0;
     margin-left: auto;
 }
 
 .branch {
     @ruleset typography-text-code-sm;
 
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     color: var(--color-secondary-muted-text);
@@ -206,6 +207,7 @@
 .logToggle {
     @ruleset typography-text-sm;
 
+    flex-shrink: 0;
     gap: var(--spacing-4);
     min-height: var(--spacing-30);
     margin-block: calc((var(--spacing-18) - var(--spacing-30)) / 2);
