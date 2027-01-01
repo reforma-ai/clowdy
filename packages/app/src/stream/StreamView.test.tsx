@@ -46,6 +46,34 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
+it('keeps an early reply visible after work completes and folds the test status', async () => {
+    const reply = 'Merging the release PR publishes Stable.';
+    const progress = 'The rename is in place and tests are running.';
+    const report = 'Renamed Nightly to Canary.';
+    const messages = [
+        item(1, { kind: 'user', text: 'How do I publish Stable?' }),
+        item(2, { kind: 'user', text: 'Also rename Nightly to Canary' }),
+        item(3, { kind: 'assistant', text: reply, done: true, presentation: 'reply' }),
+        item(4, { kind: 'tool', toolCallId: 'edit', name: 'Read', input: {}, state: 'done' }),
+        item(5, { kind: 'assistant', text: progress, done: true, presentation: 'progress' }),
+        item(6, { kind: 'tool', toolCallId: 'test', name: 'Bash', input: { command: 'bun run test' }, state: 'done' }),
+        item(7, { kind: 'assistant', text: report, done: true, presentation: 'reply' }),
+    ];
+    await act(async () => root.render(<StreamView items={messages} active />));
+    expect(container.textContent).toContain(progress);
+
+    await act(async () => root.render(<StreamView items={messages} active={false} />));
+    expect(container.textContent).toContain(reply);
+    expect(container.textContent).toContain(report);
+    expect(container.textContent).not.toContain(progress);
+    expect(worked()).toBeDefined();
+
+    await act(async () => worked()?.click());
+    expect(container.textContent).toContain(progress);
+    expect(container.querySelectorAll('[data-message-id="i-3"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-message-id="i-7"]')).toHaveLength(1);
+});
+
 describe('message navigation', () => {
     it('opens the source of a sent reply card', async () => {
         const open = vi.fn();
