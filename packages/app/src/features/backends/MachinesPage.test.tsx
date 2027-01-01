@@ -275,7 +275,7 @@ describe('Machines page', () => {
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('This device');
         expect(buttonNamed(thisMacCard as HTMLElement, m.common_rename())).toBeDefined();
-        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).toBeNull();
     });
 
     it('falls back to friendly hardware model title when unpaired and ignores raw Apple identifiers', async () => {

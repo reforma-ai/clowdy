@@ -24,11 +24,12 @@ import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, connectionStatus, isThisComputer, needsCredential } from './backendsView';
 import { CloudSignInHero, SignInButton } from './CloudSignInHero';
-import { ManageAdministration } from './ManageAdministration';
 import { SignInWaiting } from './SignInWaiting';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
+
+import type { WebAuthBridge } from '../../bridge/webAuth';
 
 /** Tracks browser sign-in progress and cancellation for one existing connection. */
 function useConnectionSignIn(bridge: BackendsBridge, connectionId: string, onBeforeSignIn?: () => Promise<void>) {
@@ -83,11 +84,17 @@ function removeBackend(bridge: BackendsBridge, connection: BackendConnection): v
 }
 
 /** Asks, then ends the sign-in and, with it, this computer's enrollment. The connection stays. */
-function signOut(bridge: BackendsBridge, connection: BackendConnection, isWebPage = false): void {
+function signOut(
+    bridge: BackendsBridge,
+    connection: BackendConnection,
+    isWebPage = false,
+    store = backends,
+    webAuth?: WebAuthBridge
+): void {
     const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
-    const directory = backends.directories.get(connection.id);
+    const directory = store.directories.get(connection.id);
     const thisDevice = directory?.machines.find(machine =>
-        isThisComputer(machine, connection.backendId, backends.worker.memberships)
+        isThisComputer(machine, connection.backendId, store.worker.memberships)
     );
 
     openConfirmModal({
@@ -104,7 +111,12 @@ function signOut(bridge: BackendsBridge, connection: BackendConnection, isWebPag
         destructive: true,
         errorIn: 'dialog',
         onConfirm: async () => {
-            await bridge.signOut(connection.id);
+            if (webAuth && webAuth.session.backendId === connection.backendId) {
+                await webAuth.request('logout', {});
+                webAuth.onSignedOut();
+            } else {
+                await bridge.signOut(connection.id);
+            }
         },
     });
 }
@@ -312,7 +324,6 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
           : connection.url;
     const needsSignIn = !ssh && connection.status === 'unauthorized';
     const enterCredential = needsCredential(connection);
-    const canManage = !ssh && connection.status === 'connected';
     const canRetry =
         connection.status !== 'connected' && connection.status !== 'starting' && connection.status !== 'unavailable';
     const canSignOut =
@@ -331,8 +342,9 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
         }
     };
 
-    const hasActions = canManage || needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
+    const hasActions = needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
     const root = useOptionalRootStore();
+    const store = root?.backends ?? backends;
 
     return (
         <SettingsLayout.Card as="section" aria-label={name}>
@@ -367,19 +379,6 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                     </div>
                     {hasActions && (
                         <div className={styles.cloudAccountActions}>
-                            {canManage && (
-                                <ManageAdministration
-                                    bridge={bridge}
-                                    connectionId={connection.id}
-                                    label={
-                                        isCloud
-                                            ? m.desktop_connections_manage_account()
-                                            : m.desktop_connections_manage_server()
-                                    }
-                                    inApp={root?.isWebPage}
-                                    rounded
-                                />
-                            )}
                             {needsSignIn && (
                                 <SignInButton
                                     signingIn={signingIn}
@@ -434,7 +433,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                                     color="secondary"
                                     size="sm"
                                     rounded
-                                    onPress={() => signOut(bridge, connection, root?.isWebPage)}
+                                    onPress={() => signOut(bridge, connection, root?.isWebPage, store, root?.webAuth)}
                                 >
                                     {m.desktop_connections_sign_out()}
                                 </Button>
@@ -454,9 +453,23 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
     );
 }
 
+/** Whether `CloudSection` renders a sign-out button on its account card right now. */
+export function hasCloudCardSignOut(store = backends): boolean {
+    if (!store.bridge || !store.loaded) return false;
+    const cloud = store.connections.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID);
+    const active = store.activeRemote ?? cloud;
+    return Boolean(
+        active &&
+            active.status !== 'signedOut' &&
+            !active.ssh &&
+            (active.status === 'connected' || active.status === 'unauthorized')
+    );
+}
+
 /** Unified Cloud section allowing either Clowdy Cloud or a single self-hosted server in its place. */
 export const CloudSection = observer(function CloudSection({ standalone = false }: { standalone?: boolean }) {
-    const { bridge, loaded, readFailed, connections, activeRemote } = backends;
+    const store = useOptionalRootStore()?.backends ?? backends;
+    const { bridge, loaded, readFailed, connections, activeRemote } = store;
     const custom =
         (activeRemote && activeRemote.id !== CLOUD_BACKEND_CONNECTION_ID ? activeRemote : undefined) ??
         [...connections].reverse().find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
@@ -497,7 +510,7 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
     if (active && active.status !== 'signedOut') {
         const title = active.id === CLOUD_BACKEND_CONNECTION_ID ? CLOUD_BACKEND_NAME : active.name;
         return (
-            <SettingsLayout.Section title={title}>
+            <SettingsLayout.Section title={title} searchId="account.cloud">
                 <CloudAccountCard bridge={bridge} connection={active} />
             </SettingsLayout.Section>
         );
@@ -515,6 +528,7 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
     return (
         <SettingsLayout.Section
             title={activeMode === 'custom' ? m.desktop_connections_self_hosted() : CLOUD_BACKEND_NAME}
+            searchId="account.cloud"
             action={
                 cloud && (
                     <Text variant="sm">
@@ -542,7 +556,7 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
 });
 
 /**
- * Settings > Cloud & Devices (cloud slice): rendered inside `MachinesPage` and standalone in tests.
+ * Settings > Account (cloud slice): rendered inside `AccountPage` and standalone in tests.
  */
 export function BackendsPage() {
     return (

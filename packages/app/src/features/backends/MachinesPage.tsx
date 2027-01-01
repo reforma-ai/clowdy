@@ -27,7 +27,6 @@ import { DatabaseMaintenanceRow } from '../settings/DatabaseMaintenanceRow';
 import { DeviceSettingsSection } from '../settings/SettingsDaemonScope';
 import { SleepModeRow } from '../settings/SleepModeRow';
 import styles from './Backends.module.css';
-import { CloudSection } from './BackendsPage';
 import {
     disableRemoteControl,
     enableRemoteControl,
@@ -750,7 +749,6 @@ export const MachinesPage = observer(function MachinesPage() {
                     />
                 </SettingsLayout.Card>
             )}
-            <CloudSection />
             {!root?.cloudOnly && (
                 <SettingsLayout.Section title={m.desktop_connections_this_device()} searchId="machines.this-device">
                     <SettingsLayout.Card as="section" aria-label={headline}>

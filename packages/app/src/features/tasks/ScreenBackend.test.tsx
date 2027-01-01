@@ -270,7 +270,7 @@ describe('A link that arrives after the window started', () => {
         stop();
     });
 
-    it('offers a Sign in button that opens Cloud & Devices when the Space backend is signed out', async () => {
+    it('offers a Sign in button that opens Account when the Space backend is signed out', async () => {
         await mountLinked();
 
         backends.connections = backends.connections.map(connection =>
@@ -284,7 +284,7 @@ describe('A link that arrives after the window started', () => {
         expect(signInButton).toBeDefined();
         await click(signInButton);
         expect(page.store.ui.settingsOpen).toBe(true);
-        expect(page.store.ui.settingsPage).toBe('machines');
+        expect(page.store.ui.settingsPage).toBe('account');
     });
 });
 
