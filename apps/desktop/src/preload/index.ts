@@ -43,6 +43,7 @@ const remote: RemoteBridge = {
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
+    ensureDaemon: id => invokePlain(REMOTE_CHANNELS.ensureDaemon, id),
     disconnect: id => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect, id),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),

@@ -697,6 +697,12 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.connect(id);
     });
 
+    ipcMain.handle(REMOTE_CHANNELS.ensureDaemon, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return remote.ensureDaemon(id);
+    });
+
     ipcMain.handle(REMOTE_CHANNELS.disconnect, (event, id: unknown) => {
         assertTrustedSender(event, trustedOrigin);
 
