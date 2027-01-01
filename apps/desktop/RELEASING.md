@@ -50,7 +50,9 @@ Then move `ota-private.pem` into your password manager and delete the file. The 
 
 ## 3. Prepare a Stable release
 
-In **Actions → Prepare Stable release → Run workflow**, select `main`. Leave **revision** empty for the latest successful Desktop Nightly or enter the full SHA of another tested `main` commit. Open the PR from the run summary, review its targets, then merge it. The PR pins the release even if a later feature lands on `main` while it is open. If the tested revision predates a newly published shell, test a newer revision before preparing the next Stable release. Stable only publishes when the release changeset reaches `main` through a merge.
+**Prepare Stable release** runs automatically on `main` whenever **Release Nightly desktop and Linux** or **Release Stable** succeeds, and maintains one rolling PR on `stable-release/pending` for the latest successful Desktop Nightly. While a **Release Stable** run is in progress, automatic preparation skips so no duplicate PR opens prematurely. Once **Release Stable** succeeds, it refreshes the rolling PR (or closes stale release PRs when no unpublished changes remain).
+
+You can still run **Actions → Prepare Stable release → Run workflow** on `main` manually. Leave **revision** empty for the latest successful Desktop Nightly or enter the full SHA of another tested `main` commit (the next automatic run updates the same rolling PR once a newer Nightly succeeds). Open the rolling PR, review its targets, then merge it with a merge commit. The PR pins the release even if a later feature lands on `main` while it is open. If the tested revision predates a newly published shell, test a newer revision before preparing the next Stable release. Stable publishes and deploys `cloud.clowdy.app` only when the release changeset reaches `main` through a merge.
 
 For the preparation workflow to open a PR, allow GitHub Actions to create PRs in the repository's Actions settings. Alternatively supply a repository secret named `CLOWDY_RELEASE_PR_TOKEN` with access to create a branch and open a PR. Existing release environments continue to supply artifact signing credentials.
 
@@ -166,7 +168,7 @@ The app shows this channel as **Nightly**. Its ID, workflow and assets keep the 
 **Release Nightly desktop and Linux** runs on each push to `main` and by manual dispatch on
 `main`. Both releases use the triggering revision, and unchanged release inputs
 can reuse the last published build. Desktop Nightly uses the compatible published shell and
-Linux Nightly publishes independently. Cloud Preview has its own workflow.
+Linux Nightly publishes independently. Cloud (`cloud.clowdy.app`) deploys on approved Stable releases.
 
 Configure the `desktop-release` environment to allow the default branch for the
 push and manual jobs. Set variable

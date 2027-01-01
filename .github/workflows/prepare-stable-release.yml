@@ -6,79 +6,159 @@ on:
             revision:
                 description: Full SHA of the tested main commit (defaults to the latest successful Desktop Nightly)
                 type: string
+    workflow_run:
+        workflows:
+            - Release Nightly desktop and Linux
+            - Release Stable
+        types:
+            - completed
+        branches:
+            - main
 
 permissions:
     actions: read
     contents: write
     pull-requests: write
 
-concurrency:
-    group: prepare-stable-release
-    queue: max
-
 jobs:
     prepare:
-        if: github.repository == 'reforma-ai/clowdy' && github.ref == 'refs/heads/main'
+        if: >-
+            github.repository == 'reforma-ai/clowdy' &&
+            ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+            (github.event_name == 'workflow_run' &&
+                github.event.workflow_run.conclusion == 'success' &&
+                github.event.workflow_run.head_branch == 'main'))
+        concurrency:
+            group: prepare-stable-release
+            cancel-in-progress: false
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: main
                   fetch-depth: 0
                   persist-credentials: false
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json
+            - name: Check for an active Stable release
+              id: gate
+              if: github.event_name == 'workflow_run'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  active="$(gh run list --workflow release-stable.yml --branch main --limit 10 \
+                      --json databaseId,status --jq '[.[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "requested" or .status == "pending")][0].databaseId // ""')"
+                  if [[ -n "$active" ]]; then
+                      echo "skip=true" >> "$GITHUB_OUTPUT"
+                      printf 'Skipped automatic Stable PR preparation while Release Stable run %s is active.\n' "$active" >> "$GITHUB_STEP_SUMMARY"
+                  else
+                      echo "skip=false" >> "$GITHUB_OUTPUT"
+                  fi
             - run: bun install --frozen-lockfile
+              if: steps.gate.outputs.skip != 'true'
             - name: Select and plan the release
               id: plan
+              if: steps.gate.outputs.skip != 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
                   RELEASE_SOURCE: ${{ inputs.revision }}
+                  RELEASE_AUTO: ${{ github.event_name == 'workflow_run' }}
                   ANDROID_ENABLED: ${{ vars.CLOWDY_ANDROID_RELEASE == 'true' }}
                   IOS_ENABLED: ${{ vars.CLOWDY_TESTFLIGHT_RELEASE == 'true' }}
               run: |
                   set -euo pipefail
+                  export GITHUB_SHA="$(git rev-parse HEAD)"
                   if [[ -z "$RELEASE_SOURCE" ]]; then
                       RELEASE_SOURCE="$(gh run list --workflow release-dev.yml --branch main --status success --limit 30 \
                           --json workflowName,headSha --jq '[.[] | select(.workflowName == "Release Nightly desktop and Linux")][0].headSha // ""')"
                   fi
                   if [[ ! "$RELEASE_SOURCE" =~ ^[a-f0-9]{40}$ ]]; then
+                      if [[ "$RELEASE_AUTO" == "true" ]]; then
+                          echo "changes=false" >> "$GITHUB_OUTPUT"
+                          echo "already_approved=true" >> "$GITHUB_OUTPUT"
+                          echo "No successful Desktop Nightly run found on main yet." >> "$GITHUB_STEP_SUMMARY"
+                          exit 0
+                      fi
                       echo "::error::Run Desktop Nightly first or enter the full SHA of a tested main commit"
                       exit 1
                   fi
                   export RELEASE_SOURCE RELEASE_PR_BODY="$RUNNER_TEMP/stable-release.md"
                   echo "source=$RELEASE_SOURCE" >> "$GITHUB_OUTPUT"
                   bun apps/desktop/scripts/stable-release.ts prepare
-            - name: Open the release pull request
-              if: steps.plan.outputs.changes == 'true'
+            - name: Sync the rolling release pull request
+              if: steps.gate.outputs.skip != 'true' && steps.plan.outputs.changes == 'true'
               env:
                   GH_TOKEN: ${{ secrets.CLOWDY_RELEASE_PR_TOKEN || github.token }}
                   SOURCE: ${{ steps.plan.outputs.source }}
                   REQUEST: ${{ steps.plan.outputs.request }}
               run: |
                   set -euo pipefail
-                  branch="stable-release/$SOURCE"
-                  url="$(gh pr list --state open --base main --head "$branch" --json url --jq '.[0].url // ""')"
-                  if [[ -z "$url" ]]; then
-                      gh auth setup-git
-                      git config user.name 'github-actions[bot]'
-                      git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-                      git add -- "$REQUEST" apps/desktop/package.json bun.lock
-                      if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
-                          git fetch origin "refs/heads/$branch"
-                          prepared="$(git write-tree)"
-                          if [[ "$(git rev-parse FETCH_HEAD^{tree})" != "$prepared" || "$(git show -s --format=%P FETCH_HEAD)" != "$SOURCE" ]]; then
-                              echo "::error::The existing release branch differs from this plan. Review the branch before preparing again."
-                              exit 1
-                          fi
-                      else
-                          status=$?
-                          if [[ "$status" != 2 ]]; then
-                              exit "$status"
-                          fi
-                          git commit -m "chore(release): prepare stable from ${SOURCE:0:12}"
-                          git push origin "HEAD:refs/heads/$branch"
+                  branch="stable-release/pending"
+                  title="Release Stable from ${SOURCE:0:12}"
+                  gh auth setup-git
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  git add -- "$REQUEST" apps/desktop/package.json bun.lock
+                  prepared="$(git write-tree)"
+                  push_branch=true
+                  if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
+                      git fetch origin "refs/heads/$branch"
+                      if [[ "$(git rev-parse FETCH_HEAD^{tree})" == "$prepared" && "$(git show -s --format=%P FETCH_HEAD)" == "$SOURCE" ]]; then
+                          push_branch=false
                       fi
-                      url="$(gh pr create --base main --head "$branch" --title "Release Stable from ${SOURCE:0:12}" --body-file "$RUNNER_TEMP/stable-release.md")"
+                  else
+                      status=$?
+                      if [[ "$status" != 2 ]]; then
+                          exit "$status"
+                      fi
                   fi
+                  if [[ "$push_branch" == "true" ]]; then
+                      git commit -m "chore(release): prepare stable from ${SOURCE:0:12}"
+                      git push --force origin "HEAD:refs/heads/$branch"
+                  fi
+                  existing="$(gh pr list --state open --base main --head "$branch" --limit 100 --json number,url,title,body,isCrossRepository \
+                      --jq '[.[] | select(.isCrossRepository == false)][0] // empty')"
+                  if [[ -n "$existing" ]]; then
+                      pr_number="$(jq -r '.number' <<< "$existing")"
+                      url="$(jq -r '.url' <<< "$existing")"
+                      current_title="$(jq -r '.title' <<< "$existing")"
+                      current_body="$(jq -r '.body' <<< "$existing")"
+                      next_body="$(cat "$RUNNER_TEMP/stable-release.md")"
+                      if [[ "$current_title" != "$title" || "$current_body" != "$next_body" ]]; then
+                          gh pr edit "$pr_number" --title "$title" --body-file "$RUNNER_TEMP/stable-release.md"
+                      fi
+                  else
+                      url="$(gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/stable-release.md")"
+                  fi
+                  legacy_prs="$(gh pr list --state open --base main --limit 100 --json number,headRefName,isCrossRepository \
+                      --jq '.[] | select(.isCrossRepository == false and (.headRefName | startswith("stable-release/") and . != "stable-release/pending")) | "\(.number)\t\(.headRefName)"')"
+                  while IFS=$'\t' read -r old_number old_branch; do
+                      [[ -n "$old_number" ]] || continue
+                      gh pr close "$old_number" --comment "Superseded by $url"
+                      if git ls-remote --exit-code origin "refs/heads/$old_branch" > /dev/null; then
+                          git push origin --delete "$old_branch"
+                      fi
+                  done <<< "$legacy_prs"
                   printf '\n[Review and merge the Stable release](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+            - name: Close stale release pull requests
+              if: >-
+                  steps.gate.outputs.skip != 'true' &&
+                  inputs.revision == '' &&
+                  steps.plan.outputs.changes == 'false' &&
+                  steps.plan.outputs.already_approved != 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.CLOWDY_RELEASE_PR_TOKEN || github.token }}
+              run: |
+                  set -euo pipefail
+                  gh auth setup-git
+                  stale_prs="$(gh pr list --state open --base main --limit 100 --json number,headRefName,isCrossRepository \
+                      --jq '.[] | select(.isCrossRepository == false and (.headRefName | startswith("stable-release/"))) | "\(.number)\t\(.headRefName)"')"
+                  while IFS=$'\t' read -r old_number old_branch; do
+                      [[ -n "$old_number" ]] || continue
+                      gh pr close "$old_number" --comment "No unpublished Stable changes remain on main."
+                      if git ls-remote --exit-code origin "refs/heads/$old_branch" > /dev/null; then
+                          git push origin --delete "$old_branch"
+                      fi
+                  done <<< "$stale_prs"
