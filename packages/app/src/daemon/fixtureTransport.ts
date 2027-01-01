@@ -15,6 +15,7 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_GLOBAL_PERMISSION,
+    DEFAULT_RUN_CONCURRENCY,
     DEFAULT_SLEEP_MODE,
     DEFAULT_WORKTREE_CLEANUP_DELAY,
     folderNames,
@@ -467,6 +468,7 @@ export class FixtureTransport implements Transport {
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
     #memory: NonNullable<RootSnapshot['memory']> = { enabled: true, personalBackendId: null };
     #workflowMaxConcurrentAgents = 8;
+    #runConcurrency = { ...DEFAULT_RUN_CONCURRENCY, maxProcesses: 24 };
     #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
         maxThreadDepth: 3,
         maxActiveThreads: 30,
@@ -811,6 +813,7 @@ export class FixtureTransport implements Transport {
             delegation: this.#delegation,
             memory: this.#memory,
             threadLimits: this.#threadLimits,
+            runConcurrency: this.#runConcurrency,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
     }
@@ -5714,6 +5717,9 @@ export class FixtureTransport implements Transport {
                 return ok({ value: command.value });
             case 'settings.setThreadLimit':
                 this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
+                return ok({ value: command.value });
+            case 'settings.setRunConcurrency':
+                this.#runConcurrency = { ...this.#runConcurrency, [command.key]: command.value };
                 return ok({ value: command.value });
             case 'settings.setDelegation':
                 this.#delegation = structuredClone(command.settings);

@@ -14,8 +14,9 @@ import {
  * Revision 7 removes the worktree of a chat with an archive, and takes the choices of `workspaceRemoval`.
  * Revision 8 accepts the commands marked `since: 8`.
  * Revision 9 takes `advertise` and the `clientId` of `hello` on the SSH key relay. An older device closes the channel on either.
+ * Revision 10 accepts `settings.setRunConcurrency`.
  */
-export const WORKSPACE_CONTRACT_REVISION = 9;
+export const WORKSPACE_CONTRACT_REVISION = 10;
 /** From this revision a device takes `git.previous` in the folders of a Space. */
 export const PREVIOUS_ADDRESSES_REVISION = 5;
 /** From this revision a device takes the profile of the member a request comes from. */

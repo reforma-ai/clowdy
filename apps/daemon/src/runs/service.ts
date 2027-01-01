@@ -11,7 +11,7 @@ import {
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { readBrowserSiteAccess, readLocalWork } from '../db/appSettings';
+import { readBrowserSiteAccess, readLocalWork, readRunConcurrency, writeRunConcurrency } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { deleteQuestionDrafts } from '../db/clientState';
 import {
@@ -69,6 +69,7 @@ import type {
     QuestionEntryAnswer,
     QuestionNoteInput,
     Run,
+    RunConcurrency,
     RunContext,
     RunStatus,
     RunUsage,
@@ -178,6 +179,7 @@ export class RunService {
      */
     stopCommand: (runId: string, itemId: string) => (() => void) | undefined = () => undefined;
     private scheduler: Scheduler;
+    private concurrencyOverrides: Partial<RunConcurrency>;
     private controllers = new Map<string, AbortController>();
     private answers = new Map<string, (answer: QuestionAnswer) => void>();
     /** Runs with a question card open: a run asks one question at a time, because a reply wakes the run and a second open card could no longer be answered. */
@@ -205,6 +207,7 @@ export class RunService {
         readonly attachments: AttachmentsService,
         agents: AgentRegistry
     ) {
+        this.concurrencyOverrides = readRunConcurrency(store.db);
         this.limits = new EngineLimits(config.engineCaps, {
             defaultCap: config.defaultEngineCap,
             store: {
@@ -213,14 +216,46 @@ export class RunService {
             },
             jitterMs: config.timings.pauseJitterMs,
         });
+        this.limits.setProviderCap(this.savedProviderCap);
         this.scheduler = new Scheduler(
             store,
-            config,
+            () => this.maxRuns,
             this.limits,
             agents,
             runId => this.setStatus(runId, 'running'),
             (runId, reason, usageLimitUntil) => this.setStatus(runId, 'queued', { reason, usageLimitUntil })
         );
+    }
+
+    private get maxRuns(): number {
+        return Math.min(this.concurrencyOverrides.maxRuns ?? this.config.maxRuns, this.config.maxProcesses);
+    }
+
+    private get savedProviderCap(): number | undefined {
+        const saved = this.concurrencyOverrides.maxRunsPerProvider;
+        return saved === undefined ? undefined : Math.min(saved, this.config.maxProcesses);
+    }
+
+    get runConcurrency(): RunConcurrency & { maxProcesses: number } {
+        return {
+            maxRuns: this.maxRuns,
+            maxRunsPerProvider:
+                this.savedProviderCap ?? Math.min(this.config.defaultEngineCap, this.config.maxProcesses),
+            maxProcesses: this.config.maxProcesses,
+        };
+    }
+
+    setRunConcurrency(key: keyof RunConcurrency, value: number): number {
+        if (value > this.config.maxProcesses) {
+            throw invalid(`This device allows up to ${this.config.maxProcesses} agent processes`);
+        }
+        writeRunConcurrency(this.store.db, key, value);
+        this.store.afterCommit(() => {
+            this.concurrencyOverrides[key] = value;
+            if (key === 'maxRunsPerProvider') this.limits.setProviderCap(value);
+            this.scheduler.tick();
+        });
+        return value;
     }
 
     require(runId: string): Run {

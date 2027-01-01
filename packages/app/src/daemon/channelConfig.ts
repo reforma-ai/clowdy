@@ -14,6 +14,8 @@ export interface TransportCapabilities {
     pathFile?: boolean;
     /** The relay on the way takes `chat.retrySetup`. */
     setupRetry?: boolean;
+    /** The relay on the way takes `settings.setRunConcurrency`. */
+    runConcurrencySettings?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

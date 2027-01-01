@@ -15,6 +15,7 @@ import {
 } from './domain';
 import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
 import { quoteReferencesSchema } from './quotes';
+import { RUN_CONCURRENCY_MAX } from './runConcurrency';
 
 import type { AutopilotLevelProfiles } from './domain';
 import type { MessageDescriptor } from './messages';
@@ -1422,6 +1423,12 @@ export const commandSchema = z.discriminatedUnion('type', [
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
     z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),
+    z.object({
+        ...base,
+        type: z.literal('settings.setRunConcurrency'),
+        key: z.enum(['maxRuns', 'maxRunsPerProvider']),
+        value: z.number().int().min(1).max(RUN_CONCURRENCY_MAX),
+    }),
     z.object({
         ...base,
         type: z.literal('settings.setThreadLimit'),

@@ -626,6 +626,7 @@ describe('ordinary workspace command admission', () => {
             { requestId: 'set-delegation', type: 'settings.setDelegation', settings: { preferParentProvider: true } },
             { requestId: 'set-workflow-c', type: 'settings.setWorkflowConcurrency', value: 4 },
             { requestId: 'set-thread-lim', type: 'settings.setThreadLimit', key: 'maxThreadDepth', value: 4 },
+            { requestId: 'set-run-lim', type: 'settings.setRunConcurrency', key: 'maxRuns', value: 12 },
             { requestId: 'set-branch-pfx', type: 'settings.setBranchPrefix', prefix: 'dev' },
             { requestId: 'set-memory-val', type: 'settings.setMemory', enabled: true },
             { requestId: 'set-wt-start-1', type: 'settings.setWorktreeStart', value: 'base' },
@@ -690,7 +691,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(9);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(10);
+        expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true })).toBe(2);
