@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { type ActorContext, LOCAL_OWNER_ACTOR } from '../src/actor';
 import { executeCommandAsync } from '../src/commands';
@@ -53,7 +53,9 @@ function pushToOrigin(origin: string, branch: string, files: Record<string, stri
     git(scratch, 'clone', '-q', '--branch', branch, origin, '.');
     configureIdentity(scratch);
     for (const [file, content] of Object.entries(files)) {
-        writeFileSync(join(scratch, file), content);
+        const path = join(scratch, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content);
     }
     git(scratch, 'add', '.');
     git(scratch, 'commit', '-q', '-m', message);
@@ -549,7 +551,7 @@ describe('WorktreeAutoUpdate', () => {
         expect(readFileSync(join(workspace.path, 'README.md'), 'utf8')).toBe('worktree edit\n');
     });
 
-    test('skips dirty checkouts with modified tracked or untracked files', async () => {
+    test('fetches while tracked edits or staged additions block integration', async () => {
         const h = await startHarness();
         harnesses.push(h);
         const { project, folder, repo, origin } = await openOriginProject(h);
@@ -559,9 +561,9 @@ describe('WorktreeAutoUpdate', () => {
         const mainBefore = git(repo, 'rev-parse', 'HEAD');
         const wtBefore = git(workspace.path, 'rev-parse', 'HEAD');
 
-        // Dirty main checkout with uncommitted modification; dirty worktree with untracked file.
         writeFileSync(join(repo, 'README.md'), 'dirty tracked edit\n');
-        writeFileSync(join(workspace.path, 'untracked.txt'), 'untracked\n');
+        writeFileSync(join(workspace.path, 'staged.txt'), 'staged\n');
+        git(workspace.path, 'add', 'staged.txt');
 
         const upstreamTip = pushToOrigin(origin, 'main', { 'upstream.txt': 'fresh\n' }, 'Upstream commit');
         const cursorBefore = h.store.headCursor();
@@ -583,6 +585,65 @@ describe('WorktreeAutoUpdate', () => {
                 .filter(event => event.data.type === 'git.changed')
                 .map(event => event.data)
         ).toEqual([{ type: 'git.changed', folderId: folder.id }]);
+    });
+
+    test.each([
+        { kind: 'untracked', update: 'fast-forward' },
+        { kind: 'ignored', update: 'fast-forward' },
+        { kind: 'ignored', update: 'merge commit' },
+        { kind: 'ignored nested checkout', update: 'merge commit' },
+    ])('preserves a conflicting $kind file during a $update', async ({ kind, update }) => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        if (update === 'merge commit') {
+            writeFileSync(join(repo, 'README.md'), 'committed local change\n');
+            git(repo, 'commit', '-qam', 'Advance the local branch');
+        }
+        const start = git(repo, 'rev-parse', 'HEAD');
+        const nested = kind === 'ignored nested checkout';
+        const path = nested ? 'ignored/nested/local.txt' : 'local.txt';
+        if (kind !== 'untracked') {
+            writeFileSync(join(repo, '.git', 'info', 'exclude'), nested ? 'ignored/\n' : 'local.txt\n');
+        }
+        const localFile = join(repo, path);
+        if (nested) {
+            const nestedRepo = dirname(localFile);
+            mkdirSync(nestedRepo, { recursive: true });
+            git(nestedRepo, 'init', '-q');
+        }
+        writeFileSync(localFile, 'keep the local copy\n');
+        const upstreamTip = pushToOrigin(origin, 'main', { [path]: 'incoming\n' }, 'Add file on origin');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(repo, 'rev-parse', 'origin/main')).toBe(upstreamTip);
+        expect(git(repo, 'rev-parse', 'HEAD')).toBe(start);
+        expect(readFileSync(localFile, 'utf8')).toBe('keep the local copy\n');
+        expect(hasMergeHead(repo)).toBe(false);
+    });
+
+    test('checks both ignored directories when their names differ only by case', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        writeFileSync(join(repo, 'README.md'), 'committed local change\n');
+        git(repo, 'commit', '-qam', 'Advance the local branch');
+        const start = git(repo, 'rev-parse', 'HEAD');
+        git(repo, 'config', 'core.ignoreCase', 'true');
+        writeFileSync(join(repo, '.git', 'info', 'exclude'), 'Foo/\nfoo/\n');
+        mkdirSync(join(repo, 'Foo'), { recursive: true });
+        mkdirSync(join(repo, 'foo'), { recursive: true });
+        const localFile = join(repo, 'Foo', 'local.txt');
+        writeFileSync(localFile, 'keep the local copy\n');
+        writeFileSync(join(repo, 'foo', 'other.txt'), 'unrelated\n');
+        const upstreamTip = pushToOrigin(origin, 'main', { 'Foo/local.txt': 'incoming\n' }, 'Add file on origin');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(repo, 'rev-parse', 'origin/main')).toBe(upstreamTip);
+        expect(git(repo, 'rev-parse', 'HEAD')).toBe(start);
+        expect(readFileSync(localFile, 'utf8')).toBe('keep the local copy\n');
     });
 
     test('skips checkout with an active orchestrator run', async () => {
@@ -683,13 +744,14 @@ describe('WorktreeAutoUpdate', () => {
         expect(readFileSync(join(repo, 'smart.txt'), 'utf8')).toBe('enabled\n');
     });
 
-    test('keeps its timer through unchanged settings and merges both origin branches into the clean main checkout', async () => {
+    test('keeps its timer through unchanged settings and brings both origin branches into next with an untracked file', async () => {
         const h = await startHarness();
         harnesses.push(h);
         const { repo, origin } = await openOriginProject(h);
         writeGitAutoSync(h.store.db, false);
         git(repo, 'switch', '-q', '-c', 'next');
         git(repo, 'push', '-q', '-u', 'origin', 'next');
+        writeFileSync(join(repo, 'scratch.txt'), 'keep this file\n');
         const nextTip = pushToOrigin(origin, 'next', { 'from-next.txt': 'next\n' }, 'Advance next');
         const baseTip = pushToOrigin(origin, 'main', { 'from-main.txt': 'main\n' }, 'Advance main');
 
@@ -701,9 +763,45 @@ describe('WorktreeAutoUpdate', () => {
                 const commits = git(repo, 'rev-list', 'HEAD').split('\n');
                 return commits.includes(nextTip) && commits.includes(baseTip);
             }, 'background update to bring in both origin tips despite unchanged settings');
+            expect(git(repo, 'status', '--porcelain')).toBe('?? scratch.txt');
+            expect(readFileSync(join(repo, 'scratch.txt'), 'utf8')).toBe('keep this file\n');
         } finally {
             clearInterval(resaves);
             await updater.stop();
+        }
+    });
+
+    test('keeps the fetch schedule when the preceding sweep takes time', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        writeFileSync(join(repo, 'README.md'), 'local edit that prevents integration\n');
+        const originalHead = git(repo, 'rev-parse', 'HEAD');
+
+        const fetchStarts: number[] = [];
+        let firstFetchDone = false;
+        const realNetwork = h.daemon.services.gitRemote.network;
+        const runOnNetwork = realNetwork.run.bind(realNetwork);
+        const delayFirstFetch = spyOn(realNetwork, 'run').mockImplementation(async (target, kind, env, run) => {
+            fetchStarts.push(performance.now());
+            const result = await runOnNetwork(target, kind, env, run);
+            if (fetchStarts.length === 1) {
+                firstFetchDone = true;
+                await Bun.sleep(550);
+            }
+            return result;
+        });
+        const updater = new WorktreeAutoUpdate(h.daemon.services, { firstDelayMs: 25, intervalMs: 1000 });
+        updater.start();
+        try {
+            await waitFor(() => firstFetchDone, 'first scheduled fetch to finish');
+            const upstreamTip = pushToOrigin(origin, 'main', { 'new.txt': 'fresh\n' }, 'Advance origin');
+            await waitFor(() => git(repo, 'rev-parse', 'origin/main') === upstreamTip, 'second scheduled fetch');
+            expect(fetchStarts[1]! - fetchStarts[0]!).toBeLessThan(1450);
+            expect(git(repo, 'rev-parse', 'HEAD')).toBe(originalHead);
+        } finally {
+            await updater.stop();
+            delayFirstFetch.mockRestore();
         }
     });
 

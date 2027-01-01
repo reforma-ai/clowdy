@@ -17,6 +17,7 @@ import { prepareSshEnv } from '../git/cloneEngine';
 import { writeLine } from '../git/commit';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from '../git/githubRemote';
 import { rememberFetch } from '../git/lastFetch';
+import { protectIgnoredFiles } from '../git/mergeFiles';
 import { runGitWrite } from '../git/remote';
 import {
     baseOf,
@@ -130,8 +131,8 @@ async function revCounts(
 }
 
 /**
- * Periodically fetches `origin` once per repository and applies conflict-free local updates to clean, idle main checkouts
- * and active/standalone worktrees. Pulls the tracked branch before merging the base and pushes existing branches when Sync is enabled.
+ * Periodically fetches `origin` once per repository and updates idle checkouts without overwriting local changes.
+ * Pulls the tracked branch before merging the base and pushes existing branches when Sync is enabled.
  */
 export class WorktreeAutoUpdate {
     readonly #environment: WriteEnvironment;
@@ -219,12 +220,17 @@ export class WorktreeAutoUpdate {
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => {
             this.#timer = undefined;
+            const startedAt = performance.now();
             void this.sweep()
                 .catch(error => console.warn('[clowdy] Worktree auto-update failed:', error))
                 .finally(() => {
                     if (this.#started && !this.#stopper.signal.aborted && !this.#timer) {
                         const nextMs = this.#configuredIntervalMs();
-                        if (nextMs !== undefined) this.#schedule(nextMs);
+                        if (nextMs !== undefined) {
+                            // Keep the cadence measured from the start of a sweep. Skip ticks that elapsed while it ran.
+                            const elapsed = performance.now() - startedAt;
+                            this.#schedule(nextMs - (elapsed % nextMs));
+                        }
                     }
                 });
         }, ms);
@@ -560,7 +566,8 @@ export class WorktreeAutoUpdate {
         return (
             this.#configuredIntervalMs() !== undefined &&
             (await operationUnderWay(cwd)) === undefined &&
-            (await countChanges(cwd)) === 0 &&
+            // Git rejects merges that would overwrite an untracked path. Tracked and staged changes still block the update.
+            (await countChanges(cwd, { includeUntracked: false })) === 0 &&
             (!target?.ref || (await commitAt(cwd, target.ref)) === target.commit) &&
             (await gitAnswer(cwd, ['symbolic-ref', '--quiet', 'HEAD'])) === `${HEADS}${branch}` &&
             (await commitAt(cwd, 'HEAD')) === commit
@@ -617,6 +624,7 @@ export class WorktreeAutoUpdate {
             if (check.timedOut || check.error !== undefined) return undefined;
             if (check.code === 1) return 'conflict';
             if (check.code !== 0) return undefined;
+            await protectIgnoredFiles(cwd, commit, check.stdout.trim(), branch, target.name);
         }
 
         const mergeArgs = [

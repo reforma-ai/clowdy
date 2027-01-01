@@ -597,7 +597,7 @@ describe('Machines page', () => {
         });
         await press(buttonNamed(container, 'Connect device'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Cloud & Devices');
+        expect(text(document.body)).toContain('Settings > Devices');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Enter an existing pairing code');
 

@@ -32,7 +32,7 @@ import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { parseBrowsingDataChoice } from '../shared/browsingData';
 import { COMPUTER_ACCESS_CHANNELS } from '../shared/computerAccess';
-import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../shared/daemons';
+import { LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseSshDaemonId, sshDaemonId } from '../shared/daemons';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
     destinationOf,
@@ -47,6 +47,7 @@ import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BackendService, createBackendService } from './backends';
+import { BrowserRouteError } from './backends/service';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import {
     attachAnnotationSurface,
@@ -839,6 +840,16 @@ function start(): void {
                 browserEgress: process.platform === 'darwin',
                 daemonChanged: (environmentId, address) => {
                     backendsRef?.updateSshDaemonAddress(environmentId, address);
+                    BrowserWindow.getAllWindows()
+                        .filter(
+                            window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin)
+                        )
+                        .forEach(window =>
+                            window.webContents.send(IPC_CHANNELS.daemonChanged, {
+                                ...address,
+                                daemonId: sshDaemonId(environmentId),
+                            })
+                        );
                 },
                 daemonDisconnected: environmentId => {
                     backendsRef?.unregisterSshDaemon(environmentId);
@@ -997,9 +1008,45 @@ function start(): void {
 
         const routedBrowsers = new DeviceBrowsers({
             routes: {
-                state: daemonId => backends.browserRouteState(daemonId),
-                deviceKey: daemonId => backends.browserDeviceKey(daemonId),
-                open: (daemonId, signal) => backends.openBrowserRoute(daemonId, signal),
+                state: daemonId => {
+                    const ssh = parseSshDaemonId(daemonId);
+                    return ssh
+                        ? remote.browserRouteByEnvironment(ssh.environmentId).state
+                        : backends.browserRouteState(daemonId);
+                },
+                deviceKey: daemonId => {
+                    const ssh = parseSshDaemonId(daemonId);
+                    return ssh ? remote.browserDeviceKey(ssh.environmentId) : backends.browserDeviceKey(daemonId);
+                },
+                open: async (daemonId, signal) => {
+                    const ssh = parseSshDaemonId(daemonId);
+                    if (!ssh) return backends.openBrowserRoute(daemonId, signal);
+                    signal.throwIfAborted();
+                    const route = remote.browserRouteByEnvironment(ssh.environmentId);
+                    const deviceKey = remote.browserDeviceKey(ssh.environmentId);
+                    if (route.state !== 'available' || !deviceKey) {
+                        throw route.state === 'unsupported' || !deviceKey
+                            ? new BrowserRouteError('unsupported', 'This device has no native browser route')
+                            : new BrowserRouteError('unavailable', 'The browser route to this device is not ready');
+                    }
+                    const lifetime = AbortSignal.any([signal, route.carrier.signal]);
+                    try {
+                        const proxy = await route.carrier.openProxy(lifetime);
+                        if (lifetime.aborted) {
+                            await proxy.close();
+                            lifetime.throwIfAborted();
+                        }
+                        return { deviceKey, proxy };
+                    } catch (error) {
+                        signal.throwIfAborted();
+                        if (error instanceof BrowserRouteError) throw error;
+                        const lost =
+                            remote.browserRouteByEnvironment(ssh.environmentId).state === 'unsupported'
+                                ? 'unsupported'
+                                : 'unavailable';
+                        throw new BrowserRouteError(lost, 'The browser route to this device is not ready');
+                    }
+                },
             },
             openProfile: openDeviceBrowserProfile,
             createViews: (window, partition, daemonId, notify, notifyAnnotation) =>
@@ -1248,7 +1295,7 @@ function start(): void {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
             },
-            // Resolve requested daemon cleanly by daemonId; enrolled ids never fall back to local.
+            // Resolve requested daemon cleanly by daemonId; remote ids never fall back to local.
             getDaemon: async (daemonId?: string) => {
                 if (daemonId === undefined || daemonId === LOCAL_DAEMON_ID) {
                     const info = await attachDaemon(context);
@@ -1256,6 +1303,11 @@ function start(): void {
                 }
                 if (parseEnrolledDaemonId(daemonId)) {
                     const addr = backends.workspaceAddress(daemonId);
+                    return addr && { ...addr, daemonId };
+                }
+                const ssh = parseSshDaemonId(daemonId);
+                if (ssh) {
+                    const addr = remote.address(ssh.environmentId);
                     return addr && { ...addr, daemonId };
                 }
                 return undefined;
