@@ -10,21 +10,66 @@
     border-bottom: 1px solid var(--color-surface-border);
 }
 
+/* Interactive header inside the touch popover: plate bleeds 6px outward so its text stays on the card's 12px grid. */
+.headerButton {
+    --clowdy-button-justify: flex-start;
+
+    display: flex;
+    width: calc(100% + var(--spacing-12));
+    max-width: none;
+    margin: calc(-1 * var(--spacing-6));
+    padding: calc(var(--spacing-6) - 1px);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    text-align: start;
+    white-space: normal;
+    font-weight: 400;
+}
+
+.headerButtonContent {
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.openIcon {
+    flex-shrink: 0;
+    margin-top: calc((var(--leading-sm) - var(--spacing-14)) / 2);
+    color: var(--color-secondary-muted-text);
+    transition: color var(--transition-duration-fast);
+}
+
+.headerButton:is([data-hovered='true'], [data-pressed='true']) .openIcon {
+    color: var(--color-text);
+}
+
 /* On the middle of the first line of the title. */
 .site {
     flex-shrink: 0;
     margin-top: calc((var(--leading-sm) - var(--spacing-14)) / 2);
 }
 
-.copy {
+.copy,
+.details {
     display: flex;
-    flex: 1;
     flex-direction: column;
     gap: var(--spacing-xs);
     min-width: 0;
 }
 
+.copy {
+    flex: 1;
+}
+
+.titleRow {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
 .title {
+    flex: 1;
+    min-width: 0;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;

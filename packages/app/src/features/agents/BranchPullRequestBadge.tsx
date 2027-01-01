@@ -3,8 +3,10 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
+import { useMediaQuery } from '@clowdy/lib';
 import { parsePullRequestUrl } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Dialog } from 'react-aria-components';
 
 import { HoverCard } from '../../shared/HoverCard';
 import { baseDisplayName } from '../changes/baseName';
@@ -64,6 +66,10 @@ export function BranchPullRequestBadge({
 }) {
     const [row, setRow] = useState<HTMLElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
+    const [previewOpen, setPreviewOpen] = useState(false);
+    const badgeRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const noHover = useMediaQuery('(hover: none)');
+    const isNarrow = useMediaQuery('(max-width: 767px)');
     // Observe the row even before the badge has anything to render.
     const setAnchor = useCallback((anchor: HTMLSpanElement | null) => {
         setRow(anchor?.closest<HTMLElement>('[role="row"]') ?? anchor?.parentElement ?? null);
@@ -107,19 +113,32 @@ export function BranchPullRequestBadge({
             ? upstreamAhead
             : undefined;
     const showingAheadButton = Boolean(visible && aheadMenu && (unpushedCount !== undefined || ahead));
+    const projectId = branchKey?.projectId ?? linked?.chat.projectId;
+    const showingPreviewButton = Boolean(visible && target && projectId && !showingAheadButton);
     const onOpenChangeRef = useRef(aheadMenu?.onOpenChange);
     onOpenChangeRef.current = aheadMenu?.onOpenChange;
     const onMenuOpenChange = useCallback((open: boolean) => {
         setMenuOpen(open);
         onOpenChangeRef.current?.(open);
     }, []);
+    const onPreviewOpenChange = useCallback((open: boolean) => {
+        setPreviewOpen(open);
+        onOpenChangeRef.current?.(open);
+    }, []);
     const closeMenu = useCallback(() => onMenuOpenChange(false), [onMenuOpenChange]);
+    const closePreview = useCallback(() => onPreviewOpenChange(false), [onPreviewOpenChange]);
     useEffect(() => {
         if (!showingAheadButton && menuOpen) {
             setMenuOpen(false);
             onOpenChangeRef.current?.(false);
         }
     }, [showingAheadButton, menuOpen]);
+    useEffect(() => {
+        if (!showingPreviewButton && previewOpen) {
+            setPreviewOpen(false);
+            onOpenChangeRef.current?.(false);
+        }
+    }, [showingPreviewButton, previewOpen]);
     useEffect(() => () => onOpenChangeRef.current?.(false), []);
     if (!visible) return null;
     const marker = (branchKey || linked) && <span ref={setAnchor} hidden />;
@@ -200,16 +219,20 @@ export function BranchPullRequestBadge({
         fact?.value?.provider ?? (parsePullRequestUrl(target.url)?.provider === 'gitlab' ? 'gitlab' : undefined);
     const summary = `${PULL_REQUEST_STATE_LABEL[state]} ${pullRequestNumber(target.number, provider)}`;
     const stale = ofChat ? ofChat.stale : fact?.stale;
-    const projectId = branchKey?.projectId ?? linked?.chat.projectId;
     const prDetails = [summary, unpushedLabel, stale ? m.desktop_git_request_last_known_status() : undefined]
         .filter(Boolean)
         .join(', ');
     const placeNote = crossWorktree ? m.desktop_conversation_thread_works_in_a_different_worktree() : undefined;
+    const openRequest = () => {
+        if (previewOpen) closePreview();
+        openEffects.openUrl(target.url);
+    };
 
     return (
         <>
             {marker}
             <Button
+                ref={badgeRef}
                 variant={unpushedCount ? 'transparent' : 'filling'}
                 color="secondary"
                 size={unpushedCount ? 'unset' : 'xs'}
@@ -220,15 +243,24 @@ export function BranchPullRequestBadge({
                 data-upstream-ahead={unpushedCount ? true : undefined}
                 data-pr-state={state}
                 data-stale={stale || undefined}
+                data-open={previewOpen || undefined}
                 aria-label={placeNote ? `${placeNote}\n${prDetails}` : prDetails}
-                onPress={() => openEffects.openUrl(target.url)}
+                aria-haspopup={projectId && (noHover || previewOpen) ? 'dialog' : undefined}
+                aria-expanded={projectId && (noHover || previewOpen) ? previewOpen : undefined}
+                onPress={event => {
+                    if (projectId && (noHover || event.pointerType === 'touch')) {
+                        onPreviewOpenChange(!previewOpen);
+                        return;
+                    }
+                    openEffects.openUrl(target.url);
+                }}
             >
                 {unpushedCount ? (
                     <CommitCountBadge ahead={unpushedCount} tone="warning" />
                 ) : (
                     <MergeInto size={12} aria-hidden="true" />
                 )}
-                {projectId && (
+                {projectId && !noHover && !previewOpen && (
                     <HoverCard rowSelector="[data-pr-state]" placement="right" wide closeOnPress>
                         <PullRequestPreview
                             projectId={projectId}
@@ -241,6 +273,34 @@ export function BranchPullRequestBadge({
                     </HoverCard>
                 )}
             </Button>
+            {projectId && previewOpen && (
+                <Popover
+                    triggerRef={badgeRef}
+                    isOpen={previewOpen}
+                    onOpenChange={onPreviewOpenChange}
+                    shouldCloseOnInteractOutside={element => !badgeRef.current?.contains(element)}
+                    placement={isNarrow ? 'bottom end' : 'right'}
+                    offset={6}
+                    spacing="none"
+                    className={styles.previewPopover}
+                >
+                    <Dialog
+                        className={styles.previewDialog}
+                        aria-label={prDetails}
+                        onContextMenu={event => event.stopPropagation()}
+                    >
+                        <PullRequestPreview
+                            projectId={projectId}
+                            pr={target}
+                            provider={provider}
+                            stale={stale}
+                            warning={unpushedLabel}
+                            note={placeNote}
+                            onOpen={openRequest}
+                        />
+                    </Dialog>
+                </Popover>
+            )}
         </>
     );
 }

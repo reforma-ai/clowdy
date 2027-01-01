@@ -78,6 +78,10 @@
     gap: var(--spacing-xxs);
 }
 
+.actionControls:not(:has(.rowAction, .pullRequests)) {
+    display: none;
+}
+
 .rowAction {
     pointer-events: auto;
 }
@@ -149,9 +153,29 @@
 }
 
 /* A row's activity dot keeps the idle position; the place or PR is available beside the actions. It stays while its card, which describes it, is open: the pointer may be on the card. */
-.chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-selected]))
-    .pullRequests[data-hover-only]:not([aria-describedby]) {
-    display: none;
+@media (hover: hover) {
+    .chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-selected]))
+        .pullRequests[data-hover-only]:not([aria-describedby], [aria-expanded='true']) {
+        display: none;
+    }
+}
+
+/* Touch devices have no hover: chat and sub-agent rows omit inline hover buttons and rely on long press, leaving the full width for titles, status, and tappable PR badges. */
+@media (hover: none) {
+    :is(.chatRow, .archivable) .rowAction {
+        display: none;
+    }
+
+    :is(.chatRow, .archivable):not([data-renaming])
+        [slot='endAffix']:has(> .chatActions):not(:has(.archiveStatus, .pullRequests)) {
+        position: absolute;
+        inset-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+    }
+
+    .chatRow:not(:is(:focus-within, [data-open], [data-selected]))
+        .pullRequests[data-hover-only]:not([data-pr-state], [aria-describedby], [aria-expanded='true']) {
+        display: none;
+    }
 }
 
 .newChat {
@@ -234,7 +258,7 @@
     margin-inline-start: calc(var(--spacing-4) * -1);
 }
 
-.chatRow:has(.archiveStatus) {
+.chatRow:has(.archiveStatus, .pullRequests) {
     padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
 }
 

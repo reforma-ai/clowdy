@@ -237,6 +237,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
               })
         : undefined;
     const openContextMenu = (event: MouseEvent) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         event.stopPropagation();
         contextMenu.areaProps.onContextMenu(event);
     };
