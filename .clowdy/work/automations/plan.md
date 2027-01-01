@@ -2,7 +2,7 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [mockup](mockup.html).
 
-Status: waiting for the user's approval. No stage starts before it. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
+Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 and 37). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
 ## Rules for every stage
 
@@ -26,7 +26,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
 | 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, `shell/activity*`, notifications |
 
 1. - [ ] Internal service identity that can prepare a Space and start one chat
-   - [ ] Separate grant for automation chats, with no terminal, files or other chats
+   - [ ] Separate grant for automation chats and the threads under them, with no terminal, files or other chats
    - [ ] Note on the device's settings that Space members direct agents there
 2. - [ ] Commit name of the account
    - [ ] Push, PR, comment and merge through the Organization's connection with no person signed in
@@ -36,7 +36,8 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
    - [ ] Delivery as its own last action, with its own retry
 4. - [ ] Worktree per run, Script and Agent steps, context and results
-   - [ ] Review step: reviewers at once on one commit, findings as data, built like the workers in `workflows/workers.ts`
+   - [ ] One orchestrator chat per run that knows all steps, other agents as its threads, step events in its chat
+   - [ ] Review step: reviewers at once on one commit, findings as data, on a worker layer shared with `workflows/workers.ts`
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
    - [ ] Checks in the report, screenshots on the device, Checks section in the PR
@@ -45,7 +46,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
    - [ ] Return to an earlier Agent step in its own chat with the reason, draft PR after the third
-   - [ ] Rounds of review: answers to findings, the same reviewers again, early stop on a dispute or no change
+   - [ ] Rounds of review: answers to findings, fixes by reviewers in turn, the same reviewers again, early stop on a dispute or no change
 6. - [ ] Mockup of the additions, accepted by the user before the code
    - [ ] Entry button, runs list, run screen, form, phone layout
    - [ ] Automation chats out of the main list and search
@@ -111,7 +112,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 
 ## Needed from the user
 
-- Approval of this plan
 - Before the code of stage 6: a look at the mockup of the additions
 - Before stage 13: new permissions and event delivery for the Clowdy GitHub App, and a test repository
 - Before stage 14: a GitLab test project
