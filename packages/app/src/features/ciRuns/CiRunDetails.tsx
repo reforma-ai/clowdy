@@ -354,6 +354,7 @@ export function CiFailure({
         <div
             className={cn(styles.log, className)}
             data-brief={brief || undefined}
+            data-native-context-menu=""
             role="group"
             aria-label={m.desktop_ci_why_failed({ job: shown.name })}
         >

@@ -118,7 +118,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
     }
 
     return (
-        <ComposerBanner role="group" aria-label={title}>
+        <ComposerBanner bannerBlock="workProgress" role="group" aria-label={title}>
             <Collapsible as="Fragment" open={expanded} onOpenChange={setExpanded}>
                 {({ state }) => (
                     <>

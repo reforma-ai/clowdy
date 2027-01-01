@@ -1,32 +1,124 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip, type ChipTone } from '@clowdy/components/Chip';
 import { CollapsibleMotionContent } from '@clowdy/components/Collapsible';
-import { GridList, GridListItem } from '@clowdy/components/List';
+import { GridList, GridListItem, Menu, MenuItem } from '@clowdy/components/List';
+import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
-import { ChevronDown } from '@clowdy/icons/14';
+import * as m from '@clowdy/i18n/messages';
+import { ChevronDown, EyeOff } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { use, useCallback, useId, useRef, useState } from 'react';
 import { Focusable } from 'react-aria-components';
 
+import { useOptionalRootStore } from '../../stores';
 import styles from './ComposerBanner.module.css';
+import { composerBannerPreferences, type SummaryBlock } from './composerBannerPreferences';
 import motionStyles from './SummaryListMotion.module.css';
 import { ComposerBannerVariantContext } from './summaryContext';
 
 import type { ButtonProps } from '@clowdy/components/Button';
-import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
+import type { DragEvent, HTMLAttributes, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 export { useCloseSummary } from './summaryContext';
 
-/** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
-export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+function isBannerMenuTarget(event: MouseEvent | KeyboardEvent): boolean {
+    const target = event.target;
+    return (
+        !event.defaultPrevented &&
+        target instanceof Element &&
+        event.currentTarget.contains(target) &&
+        !target.closest('input, textarea, [data-native-context-menu]') &&
+        !(target instanceof HTMLElement && target.isContentEditable)
+    );
+}
+
+/** The plate above the message box or at the end of a conversation that status rows sit on. */
+export function ComposerBanner({
+    bannerBlock,
+    className,
+    children,
+    onContextMenu,
+    onKeyDownCapture,
+    ...props
+}: HTMLAttributes<HTMLDivElement> & {
+    /** Identifies the Chat banners setting controlled by right-click / long-press Hide. */
+    bannerBlock?: SummaryBlock;
+}) {
     const variant = use(ComposerBannerVariantContext);
+    const root = useOptionalRootStore();
+    const contextMenu = useContextMenu();
+    const canHide = bannerBlock !== undefined && variant !== 'popover';
+
+    const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+        onContextMenu?.(event);
+        if (!canHide || !isBannerMenuTarget(event)) return;
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(event.target as Node, true)) return;
+        contextMenu.areaProps.onContextMenu(event);
+    };
+
+    const handleKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+        onKeyDownCapture?.(event);
+        if (!canHide) return;
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        if (!isBannerMenuTarget(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const { left, bottom } = (event.target as Element).getBoundingClientRect();
+        contextMenu.openAt(left, bottom, event.currentTarget.ownerDocument);
+    };
+
+    const hideBanner = () => {
+        if (!bannerBlock) return;
+        contextMenu.close();
+        composerBannerPreferences.setVisibility(bannerBlock, 'hidden');
+        toast.info({
+            title: m.desktop_chat_banner_hidden_title(),
+            message: m.desktop_chat_banner_hidden_message(),
+            ...(root && {
+                action: {
+                    label: m.desktop_workspace_settings(),
+                    onPress: () => root.ui.openSettings('chat', 'chat.above-composer'),
+                },
+            }),
+        });
+    };
 
     return (
-        <div className={cn(styles.root, className)} data-variant={variant} {...props}>
-            {children}
-        </div>
+        <>
+            <div
+                className={cn(styles.root, className)}
+                data-variant={variant}
+                onContextMenu={canHide || onContextMenu ? handleContextMenu : undefined}
+                onKeyDownCapture={canHide || onKeyDownCapture ? handleKeyDownCapture : undefined}
+                {...props}
+            >
+                {children}
+            </div>
+            {canHide && contextMenu.isOpen && (
+                <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                    <PopoverScroll>
+                        <Menu
+                            aria-label={m.desktop_settings_copy_above_the_composer()}
+                            size="sm"
+                            autoFocus="first"
+                            onAction={key => {
+                                if (key === 'hide') hideBanner();
+                            }}
+                        >
+                            <MenuItem
+                                id="hide"
+                                icon={<EyeOff aria-hidden="true" />}
+                                text={m.desktop_chat_banner_hide()}
+                            />
+                        </Menu>
+                    </PopoverScroll>
+                </Popover>
+            )}
+        </>
     );
 }
 

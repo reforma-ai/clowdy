@@ -133,7 +133,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
         );
 
     return (
-        <ComposerBanner role="group" aria-label={m.desktop_conversation_chat_tasks()}>
+        <ComposerBanner bannerBlock="tasks" role="group" aria-label={m.desktop_conversation_chat_tasks()}>
             <Collapsible as="Fragment" defaultOpen={false}>
                 {({ state }) => (
                     <>

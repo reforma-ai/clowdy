@@ -454,7 +454,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
         );
 
     return (
-        <ComposerBanner role="group" aria-label={m.desktop_conversation_work_in_progress()}>
+        <ComposerBanner bannerBlock="agents" role="group" aria-label={m.desktop_conversation_work_in_progress()}>
             {rows.length > 0 && <AgentsHeader chatId={chat.id} count={rows.length} />}
             {rows.length > 0 && (
                 <ComposerBannerRows>

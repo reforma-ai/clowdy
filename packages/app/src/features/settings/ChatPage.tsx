@@ -90,6 +90,14 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
             return m.desktop_settings_chat_show_ci_desc();
         },
     },
+    lastRun: {
+        get title() {
+            return m.desktop_settings_chat_show_last_run();
+        },
+        get description() {
+            return m.desktop_settings_chat_show_last_run_desc();
+        },
+    },
 };
 const VISIBILITY: { id: BannerVisibility; label: string }[] = [
     {

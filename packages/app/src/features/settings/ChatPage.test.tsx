@@ -49,6 +49,7 @@ const BLOCK_TITLES: Record<SummaryBlock, string> = {
     tasks: 'Show tasks',
     workProgress: 'Show work progress',
     ci: 'Show CI runs',
+    lastRun: 'Show last run changes',
 };
 const blockSelect = (block: SummaryBlock) => named<HTMLElement>(container, 'button', BLOCK_TITLES[block])!;
 const press = (target: HTMLElement) =>
@@ -181,8 +182,9 @@ describe('ChatPage', () => {
     });
 
     it('offers a visibility selector for each block', () => {
-        expect(container.textContent).toContain('Above the composer');
+        expect(container.textContent).toContain('Chat banners');
         expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
+            'Always',
             'Always',
             'Always',
             'Always',
@@ -196,6 +198,7 @@ describe('ChatPage', () => {
             "Show the chat's tasks and their progress above the message box",
             'Show the step checklist above the message box',
             "Show the chat's CI runs at the end of the conversation",
+            'Show changed files from the last run at the end of the conversation',
         ]) {
             expect(container.textContent).toContain(line);
             expect(container.textContent).not.toContain(`${line}.`);
@@ -209,12 +212,14 @@ describe('ChatPage', () => {
             'Hide',
             'Always',
             'Always',
+            'Always',
         ]);
         expect(new ComposerBannerPreferences(window.localStorage).above).toEqual({
             agents: 'always',
             tasks: 'hidden',
             workProgress: 'always',
             ci: 'always',
+            lastRun: 'always',
         });
     });
 

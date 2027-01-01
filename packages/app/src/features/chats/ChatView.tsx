@@ -375,7 +375,10 @@ export function ChatView({
                                 'ci',
                                 summaryColumn && infoPanelPreferences.isShown('changes')
                             ) && <CiRuns chat={chat} run={run} writable={writable} />}
-                            <LastRunBanner chat={chat} run={run} stream={stream} />
+                            {composerBannerPreferences.isShownAbove(
+                                'lastRun',
+                                summaryColumn && infoPanelPreferences.isShown('lastRun')
+                            ) && <LastRunBanner chat={chat} run={run} stream={stream} />}
                         </>
                     }
                     ownAnswer={
