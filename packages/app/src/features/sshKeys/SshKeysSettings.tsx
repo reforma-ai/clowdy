@@ -6,7 +6,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Plus } from '@clowdy/icons/14';
+import { Devices, FingerprintScan, Lock, Plus, ShieldCheck } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -29,6 +29,14 @@ function ruleTitle(rule: SshRule): string {
 function biometricTitle(label: SshSharingState['biometricLabel']): string {
     if (label === 'faceId') return m.desktop_ssh_share_face_id();
     return label === 'biometrics' ? m.desktop_ssh_share_biometrics() : m.desktop_ssh_share_touch_id();
+}
+
+function keyIcon(source: SshSharedKey['source']) {
+    return source === 'secretive' || source === 'secure-enclave' || source === 'strongbox' ? (
+        <ShieldCheck size={16} />
+    ) : (
+        <Lock size={16} />
+    );
 }
 
 async function sharePublicKey(text: string, title: string): Promise<void> {
@@ -149,7 +157,9 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
             >
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        icon={<Devices size={16} />}
                         title={m.desktop_ssh_share_allow()}
+                        description={m.desktop_ssh_share_allow_description()}
                         footer={
                             outdated.length > 0 && (
                                 <Text variant="sm" color="secondary">
@@ -167,6 +177,7 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                     </SettingsLayout.Row>
                     {state.enabled && state.touchIdAvailable && (
                         <SettingsLayout.Row
+                            icon={<FingerprintScan size={16} />}
                             title={biometricTitle(state.biometricLabel)}
                             description={
                                 state.biometricAlwaysRequired
@@ -200,6 +211,7 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                                 return (
                                     <SettingsLayout.Row
                                         key={fingerprint}
+                                        icon={keyIcon(source)}
                                         title={name}
                                         description={`${sshKeySourceName(source)}, ${type}`}
                                         footer={
