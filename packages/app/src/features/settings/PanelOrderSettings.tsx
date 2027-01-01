@@ -47,18 +47,6 @@ export const PanelOrderSettings = observer(function PanelOrderSettings() {
                     </Select>
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    searchId="appearance.always-show-chat-info"
-                    title={m.desktop_settings_copy_always_show_chat_info()}
-                    description={m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open()}
-                >
-                    <Switch
-                        aria-label={m.desktop_settings_copy_always_show_chat_info()}
-                        size="sm"
-                        isSelected={alwaysShow}
-                        onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
-                    />
-                </SettingsLayout.Row>
-                <SettingsLayout.Row
                     searchId="appearance.close-panel-with-last-tab"
                     title={m.desktop_settings_copy_close_panel_with_last_tab()}
                     description={m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat()}
@@ -68,6 +56,18 @@ export const PanelOrderSettings = observer(function PanelOrderSettings() {
                         size="sm"
                         isSelected={closeWithLastTab.enabled}
                         onChange={enabled => closeWithLastTab.setEnabled(enabled)}
+                    />
+                </SettingsLayout.Row>
+                <SettingsLayout.Row
+                    searchId="appearance.always-show-chat-info"
+                    title={m.desktop_settings_copy_always_show_chat_info()}
+                    description={m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open()}
+                >
+                    <Switch
+                        aria-label={m.desktop_settings_copy_always_show_chat_info()}
+                        size="sm"
+                        isSelected={alwaysShow}
+                        onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
                     />
                 </SettingsLayout.Row>
             </SettingsLayout.Card>

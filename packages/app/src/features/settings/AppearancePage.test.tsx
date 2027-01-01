@@ -94,7 +94,7 @@ describe('AppearancePage', () => {
     it('places the always-show-info switch in the side panel section and saves changes', () => {
         const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
         const section = heading.closest('section')!;
-        const toggle = section.querySelector<HTMLInputElement>('[role="switch"]')!;
+        const toggle = named<HTMLInputElement>(section, 'input', 'Always show chat info')!;
         expect(toggle).not.toBeNull();
         expect(toggle.checked).toBe(true);
         act(() => toggle.click());
