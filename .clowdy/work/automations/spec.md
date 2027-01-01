@@ -55,15 +55,22 @@ Set once for the automation: device, folder, existing checkout or new worktree, 
 
 Steps run in order, and the next one starts only after success. A step can also return work or wait for approval (below).
 
+**One chat per run** (36). A run has one root chat, the orchestrator. Every other agent of the run, reviewers included, is a thread under it. With the same-chat setting the next run for the task or PR continues this chat.
+
+- The orchestrator gets the task and the list of all steps of the automation. It decides whether to do the work itself or to hand it to its own threads.
+- Clowdy moves the run from step to step and starts the configured reviewers (37). The orchestrator cannot skip a step, call it passed, or message or stop a reviewer that Clowdy started.
+- Every start, end and result of a step appears in the orchestrator's chat as it happens, for people and for the agent.
+- Within its own step the orchestrator may start anything it can start today, an agent-written workflow included.
+
 **Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
 
-**Agent** starts an ordinary Clowdy chat with the instruction, the context and a neutral orchestrator, which calls the roles it needs. AI assignees of the task arrive as the team, not as one merged prompt. The step chooses a new chat (**Default**) or the previous Agent step's chat (15).
+**Agent** gives an instruction and the context. The first one goes to the orchestrator. A later one goes to the orchestrator too (**Default**), or to a separate agent in a thread of its own (15). AI assignees of the task arrive as the team, not as one merged prompt.
 
 An Agent step ends with an explicit report (7): success, failure or needs a person, with a summary and optional data. Without one there is a single reminder, then the step fails.
 
 **Review** (34) starts one to five reviewers at once. Each has a role and an instruction, for example code review and security review. Clowdy chooses and starts them, so the agent that did the work has no say in who checks it or what they are told.
 
-- **Round.** Clowdy commits the work, and every reviewer reads that same commit at the same time. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. Each works in its own new chat.
+- **Round.** Clowdy commits the work, and every reviewer reads that same commit at the same time. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. Each works in a new thread under the orchestrator.
 - **Findings.** A reviewer returns a list: where, why, and one of three marks. **Fix myself**, **return** to the agent, or **suggestion**. The reviewer's instruction says in plain words what belongs where, for example "fix serious mistakes and obvious bugs yourself, return what is disputable". There is no separate rule builder.
 - **Fix myself** exists only when the step allows reviewers to fix (35). While reading, nobody edits. When all have finished, those with something to fix do it one after another in the same folder, each with its own commit. Two reviewers therefore never overwrite each other. Without that permission reviewers only read, and if the folder changed Clowdy puts the commit back and says so in the run.
 - **Return.** All returned findings go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why. Only the reviewer who raised a finding can close it.

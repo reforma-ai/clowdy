@@ -39,5 +39,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 33 | Scheduled work goes into one chat, and the agent decides what to do when its earlier result is not handled yet | No fixed rule to skip or to open another PR |
 | 34 | A Review step set up in the automation starts several independent reviewers at once after the agent, for example code review and security review, and returns their findings to it | Asked for by the user. Accepted with its stop rules in `spec.md`: Clowdy counts after each round, a dispute goes to a person at once, and 3 repeats end in a draft PR |
 | 35 | A Review step can let its reviewers fix things themselves. What they fix and what they return is written in plain words in their instruction | The user wants serious mistakes and obvious bugs fixed at once and disputable points returned. Reviewers read at the same time and fix in turn |
+| 36 | A run has one root chat, the orchestrator. It knows all steps of the automation and decides whether to work itself or through its own threads. All other agents of the run are threads under it | Replaces a root chat per step. Changes 15: a "new chat" for a later Agent step is a thread under the orchestrator |
+| 37 | Clowdy moves the steps and decides when a review circle is over. The orchestrator sees everything | |
 
-Nothing that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.
+Open: when the orchestrator is woken during a review. The user chose "after each reviewer" and asked to be argued with. Proposed: each end is shown at once, and the orchestrator is woken when all have finished, or at once when a reviewer fails.
+
+Proposed on the question of running automations through agent-written workflow scripts: share the layer that runs workers as threads and checks their structured results (`apps/daemon/src/workflows/workers.ts`), and keep the steps of a run as Clowdy's own state. The script engine has no wait for a person, no return to an existing chat and no shell. It allows 24 hours per run and 1 hour per agent, and a restart begins an interrupted agent from scratch.
+
+Nothing else that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.
