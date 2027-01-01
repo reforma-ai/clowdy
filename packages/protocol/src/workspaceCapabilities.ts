@@ -13,12 +13,15 @@ import {
  * Revision 6 takes the operations marked `memberSince: 6` from a member, and the member's profile with each request.
  * Revision 7 removes the worktree of a chat with an archive, and takes the choices of `workspaceRemoval`.
  * Revision 8 accepts the commands marked `since: 8`.
+ * Revision 9 takes `advertise` and the `clientId` of `hello` on the SSH key relay. An older device closes the channel on either.
  */
-export const WORKSPACE_CONTRACT_REVISION = 8;
+export const WORKSPACE_CONTRACT_REVISION = 9;
 /** From this revision a device takes `git.previous` in the folders of a Space. */
 export const PREVIOUS_ADDRESSES_REVISION = 5;
 /** From this revision a device takes the profile of the member a request comes from. */
 export const MEMBER_PROFILE_REVISION = 6;
+/** From this revision a device remembers the SSH keys a client advertises, and can wake that client to sign. */
+export const SSH_RELAY_ADVERTISE_REVISION = 9;
 /** A device below this cannot be used at all. */
 const REQUIRED_REVISION = 1;
 export const WORKSPACE_INCOMPATIBLE_ERROR = 'incompatible';

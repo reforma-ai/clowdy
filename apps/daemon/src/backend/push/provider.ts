@@ -17,6 +17,8 @@ export interface PushMessage {
     spaceName?: string;
     revision?: number;
     eventId?: string;
+    /** How long the provider keeps trying, `PUSH_TTL_SECONDS` when not given. */
+    ttlSeconds?: number;
 }
 
 export interface PushRemoval {
