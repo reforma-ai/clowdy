@@ -17,6 +17,7 @@ import { ToolBridge } from '../src/engine/acp/bridge';
 import { imageTools } from '../src/runs/image-tools';
 import { memoryTools } from '../src/runs/memory-tools';
 import { planUpdateTool } from '../src/runs/plan-tool';
+import { lastTurnText } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
@@ -48,6 +49,84 @@ const bridges: ToolBridge[] = [];
 afterEach(async () => {
     bridges.splice(0).forEach(bridge => bridge.stop());
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+describe('local terminal CLI', () => {
+    test('lists Spaces and starts a new chat through the generated launcher without session credentials', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const project = h.openRepo();
+        h.ok('agent.add', { id: 'local-fixture', name: 'Fixture', command: process.execPath, args: [FAKE_AGENT] });
+        const launcher = installShim(h.config.dataDir);
+        const invoke = (args: string[]) =>
+            run(process.platform === 'win32' ? [process.execPath, CLI_ENTRY, ...args] : [launcher.command, ...args], {
+                env: { CLOWDY_DATA_DIR: h.config.dataDir, HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: '' },
+            });
+
+        const list = await invoke(['spaces', '--json']);
+        expect(list.code).toBe(0);
+        expect(JSON.parse(list.stdout).result).toContainEqual({ id: project.id, name: 'repo' });
+
+        const completed = await invoke([
+            'run',
+            '--space',
+            project.id,
+            '--agent',
+            'local-fixture',
+            '--prompt',
+            'say Headless fixture finished',
+            '--events',
+        ]);
+        expect(completed.stderr).toBe('');
+        expect(completed.code).toBe(0);
+        const events = completed.stdout
+            .trim()
+            .split('\n')
+            .map(line => JSON.parse(line));
+        const started = events[0];
+        expect(started).toMatchObject({ type: 'started' });
+        expect(events.some(event => event.type === 'item' && event.item.runId === started.runId)).toBe(true);
+        const reply = lastTurnText(h.store.db, started.runId);
+        expect(reply).toMatch(/\S/);
+        expect(events.at(-1)).toMatchObject({
+            type: 'result',
+            ok: true,
+            result: {
+                chatId: started.chatId,
+                runId: started.runId,
+                status: 'succeeded',
+                text: reply,
+            },
+        });
+        expect(getChat(h.store.db, started.chatId)).toMatchObject({ projectId: project.id });
+
+        const timedOut = await invoke([
+            'run',
+            '--space',
+            project.id,
+            '--agent',
+            'local-fixture',
+            '--prompt',
+            'sleep 2000\nsay After timeout',
+            '--timeout',
+            '1',
+            '--json',
+        ]);
+        expect(timedOut.code).toBe(1);
+        const failed = JSON.parse(timedOut.stdout);
+        expect(failed).toMatchObject({ ok: false, error: { message: expect.stringContaining('Timed out') } });
+        await waitFor(() => h.run(failed.runId).status === 'succeeded', 'the run after the terminal stopped waiting');
+    });
+
+    test('separates local terminal commands from agent credentials and does not need a daemon for help', async () => {
+        const invoke = (args: string[], env?: Record<string, string>) =>
+            run([process.execPath, CLI_ENTRY, ...args], { env });
+        expect((await invoke(['--help'])).stdout).toContain('run --space');
+        expect((await invoke(['run', '--json'])).code).toBe(2);
+        const denied = await invoke(['run', '--json'], { CLOWDY_CLI_AUTH: 'fixture-credential' });
+        expect(denied.code).toBe(1);
+        expect(JSON.parse(denied.stdout)).toMatchObject({ ok: false, error: { code: 'refused' } });
+    });
 });
 
 interface Ran {
