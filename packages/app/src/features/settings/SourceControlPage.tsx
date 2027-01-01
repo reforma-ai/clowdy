@@ -75,14 +75,6 @@ const AUTO_UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ id: GitAutoUpdateInterval; l
     },
 ];
 
-/** The worktree choices a daemon acts on. With an account they are the same on every device, and belong with the preferences of the person. */
-const DeviceWorktreeRows = () => (
-    <>
-        <WorktreeStartRow />
-        <WorktreeCleanupRow />
-    </>
-);
-
 /** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
 const DeviceSourceControl = observer(function DeviceSourceControl() {
     const root = useRootStore();
@@ -364,7 +356,8 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
             {!devicePreferences.isShared && (
                 <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
                     <SettingsLayout.Card>
-                        <DeviceWorktreeRows />
+                        <WorktreeStartRow />
+                        <WorktreeCleanupRow />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
@@ -388,10 +381,19 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 title={m.desktop_settings_window_section()}
                 description={m.desktop_settings_window_section_description()}
             >
-                <WorktreeDefaultsCard>
+                <WorktreeDefaultsCard
+                    beforePrefix={
+                        devicePreferences.isShared &&
+                        isDeviceReady && (
+                            <SettingsDaemonScope isPart>
+                                <WorktreeStartRow />
+                            </SettingsDaemonScope>
+                        )
+                    }
+                >
                     {devicePreferences.isShared && isDeviceReady && (
                         <SettingsDaemonScope isPart>
-                            <DeviceWorktreeRows />
+                            <WorktreeCleanupRow />
                         </SettingsDaemonScope>
                     )}
                 </WorktreeDefaultsCard>

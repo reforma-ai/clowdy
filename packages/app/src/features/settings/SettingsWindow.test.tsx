@@ -281,7 +281,7 @@ describe('Settings', () => {
 
         expect(titleOf()).toBe('Worktrees');
         expect(named(container, 'input', 'Branch prefix')).not.toBeNull();
-        expect(named(container, 'button', 'Start from')).not.toBeNull();
+        expect(named(container, 'button', 'New worktree from')).not.toBeNull();
         const checkout = named<HTMLElement>(container, 'button', 'New chat worktree')!;
         try {
             await press(checkout);
@@ -294,7 +294,7 @@ describe('Settings', () => {
             await press(option('Source Control'));
             expect(titleOf()).toBe('Source Control');
             expect(named(container, 'input', 'Branch prefix')).not.toBeNull();
-            expect(named(container, 'button', 'Start from')).not.toBeNull();
+            expect(named(container, 'button', 'New worktree from')).not.toBeNull();
             expect(named<HTMLElement>(container, 'button', 'New chat worktree')?.textContent).toBe('New worktree');
         } finally {
             act(() => newChatDefaults.setWorktree('current'));
