@@ -78,10 +78,15 @@
 
     /* Direct child only — nested Scrollable has its own .root; descendant .scrollbar must not react to ancestor hover. */
     .root.hover > .scrollbar,
-    .root.inDrag > .scrollbar,
-    .scrollbar:hover,
-    .scrollbar:active {
+    .root.inDrag > .scrollbar {
         opacity: 1;
+    }
+
+    @media (hover: hover) {
+        .scrollbar:hover,
+        .scrollbar:active {
+            opacity: 1;
+        }
     }
 
     .scrollbarV {
@@ -129,9 +134,18 @@
         min-width: var(--spacing-8);
     }
 
-    .scrollbarV:hover::before,
-    .scrollbarH:hover::before {
-        background: var(--scrollbar-thumb-bg-hover);
+    @media (hover: hover) {
+        .scrollbarV:hover::before,
+        .scrollbarH:hover::before {
+            background: var(--scrollbar-thumb-bg-hover);
+        }
+    }
+
+    /* Touch devices have no hover: hide the custom thumb so it never flashes or intercepts edge gestures. */
+    @media (any-hover: none) {
+        .scrollbar {
+            display: none;
+        }
     }
 
     /* Overflow: `data-scroll-show-*="true"` set in `draw()` — survives React `className` updates. */

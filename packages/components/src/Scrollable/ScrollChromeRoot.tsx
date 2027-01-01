@@ -4,7 +4,7 @@ import { mergeProps } from 'react-aria';
 import { useMergedRef } from '../hooks/useMergedRef';
 import styles from './Scrollable.module.css';
 
-import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
+import type { CSSProperties, HTMLAttributes, PointerEvent, ReactNode, Ref } from 'react';
 
 export type ScrollChromeRootProps = {
     children: ReactNode;
@@ -15,8 +15,8 @@ export type ScrollChromeRootProps = {
     edgeFade?: boolean | string;
     ref?: Ref<HTMLDivElement | null>;
     rootPointerHandlers: {
-        onPointerEnter: () => void;
-        onPointerLeave: () => void;
+        onPointerEnter: (e: PointerEvent) => void;
+        onPointerLeave: (e: PointerEvent) => void;
     };
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children'>;
 

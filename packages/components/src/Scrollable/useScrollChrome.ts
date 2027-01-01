@@ -32,8 +32,8 @@ export type UseScrollChromeResult = {
     redraw: () => void;
     handlePointerDown: (e: React.PointerEvent) => void;
     rootPointerHandlers: {
-        onPointerEnter: () => void;
-        onPointerLeave: () => void;
+        onPointerEnter: (e: React.PointerEvent) => void;
+        onPointerLeave: (e: React.PointerEvent) => void;
     };
 };
 
@@ -257,6 +257,10 @@ export function useScrollChrome({
 
     const handlePointerDown = useCallback(
         (e: React.PointerEvent) => {
+            if (e.pointerType === 'touch') {
+                return;
+            }
+
             const isVertical = (e.target as HTMLElement).classList.contains(styles.scrollbarV);
 
             startDrag(e, isVertical);
@@ -296,11 +300,19 @@ export function useScrollChrome({
 
     const rootPointerHandlers = useMemo(
         () => ({
-            onPointerEnter: () => {
+            onPointerEnter: (e: React.PointerEvent) => {
+                if (e.pointerType === 'touch') {
+                    return;
+                }
+
                 chromeRef.current.hovered = true;
                 applyChromeClasses();
             },
-            onPointerLeave: () => {
+            onPointerLeave: (e: React.PointerEvent) => {
+                if (e.pointerType === 'touch') {
+                    return;
+                }
+
                 chromeRef.current.hovered = false;
                 applyChromeClasses();
             },
