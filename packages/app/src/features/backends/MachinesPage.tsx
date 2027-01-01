@@ -1,21 +1,22 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { CopyButton } from '@clowdy/components/CopyButton';
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
-import { Switch } from '@clowdy/components/Switch';
+import { Switch, SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Business, Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Business, Desktop, Devices, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
+import { enrolledDaemonId } from '../../bridge/daemons';
 import { TransportError } from '../../daemon/transport';
 import { useNow } from '../../shared/useNow';
 import { useOptionalRootStore } from '../../stores';
@@ -60,7 +61,7 @@ import {
 } from './ServerAutoUpdateMenu';
 import { openShareMachineDialog } from './ShareMachineDialog';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
-import { deviceChoices } from './useDevice';
+import { connectedTransport, deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
 
@@ -97,6 +98,7 @@ type RemoteDeviceItem =
       };
 
 const POLL_MS = 10_000;
+const WORKING_POLL_MS = 5_000;
 
 function RemoteDevicesSection({
     connection,
@@ -320,6 +322,7 @@ export const MachinesPage = observer(function MachinesPage() {
     const [togglingRemote, setTogglingRemote] = useState(false);
     const [organizations, setOrganizations] = useState<Record<string, BackendBrowserOrganization[]>>({});
     const [pendingPreference, setPendingPreference] = useState<string>();
+    const [workingDaemons, setWorkingDaemons] = useState<Record<string, boolean>>({});
     const connectionKey = JSON.stringify(
         backends.connected.map(connection => [connection.id, connection.backendId, connection.user?.id, connection.url])
     );
@@ -428,6 +431,48 @@ export const MachinesPage = observer(function MachinesPage() {
     const ownedMachines = ownedMachinesOf(remoteConnections);
     // A device with Remote access off cannot be used from here.
     const remoteMachines = ownedMachines.filter(({ machine }) => machine.controllerRequired === true);
+    const connectedPeerIds = root
+        ? remoteMachines
+              .map(({ connection, machine }) => enrolledDaemonId(connection.id, machine.id))
+              .filter(daemonId => Boolean(connectedTransport(root, daemonId)))
+        : [];
+    const connectedPeerKey = connectedPeerIds.join(',');
+
+    useEffect(() => {
+        if (!root || !connectedPeerKey) {
+            setWorkingDaemons(current => (Object.keys(current).length > 0 ? {} : current));
+            return;
+        }
+        const ids = connectedPeerKey.split(',');
+        const idSet = new Set(ids);
+        setWorkingDaemons(current => {
+            const entries = Object.entries(current).filter(([id]) => idSet.has(id));
+            return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+        });
+        const request = new AbortController();
+        const read = () => {
+            for (const daemonId of ids) {
+                const transport = connectedTransport(root, daemonId);
+                if (!transport) continue;
+                void transport.getHealth(request.signal).then(
+                    ({ activeRuns }) => {
+                        if (request.signal.aborted) return;
+                        const working = Boolean(activeRuns);
+                        setWorkingDaemons(current =>
+                            current[daemonId] === working ? current : { ...current, [daemonId]: working }
+                        );
+                    },
+                    () => undefined
+                );
+            }
+        };
+        read();
+        const timer = setInterval(read, WORKING_POLL_MS);
+        return () => {
+            request.abort();
+            clearInterval(timer);
+        };
+    }, [root, connectedPeerKey]);
     /** The devices of the last read of a backend that does not answer now: shown, with nothing to ask of them. */
     const awayMachines = ownedMachinesOf(awayConnections).filter(({ machine }) => machine.controllerRequired === true);
     const unreadAway = awayConnections.find(({ id }) => !backends.directories.has(id));
@@ -519,9 +564,35 @@ export const MachinesPage = observer(function MachinesPage() {
             ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
         });
 
+    const isMachineWorking = (connection: BackendConnection, target: BackendMachineView): boolean => {
+        if (!root) return false;
+        const daemonId = enrolledDaemonId(connection.id, target.id);
+        return (
+            root.hasWorkingChatsOnDevice(daemonId) ||
+            (Boolean(connectedTransport(root, daemonId)) && Boolean(workingDaemons[daemonId]))
+        );
+    };
+
     const toggleAccount = async (connection: BackendConnection, target: BackendMachineView, enabled: boolean) => {
+        if (pendingPreference !== undefined) return;
+        if (!enabled && isMachineWorking(connection, target)) {
+            toast.error({ message: m.device_sharing_disable_active_chats() });
+            return;
+        }
         setPendingPreference(target.id);
         try {
+            if (!enabled && root) {
+                const daemonId = enrolledDaemonId(connection.id, target.id);
+                const transport = connectedTransport(root, daemonId);
+                if (transport) {
+                    const health = await transport.getHealth().catch(() => undefined);
+                    if ((health?.activeRuns ?? 0) > 0) {
+                        setWorkingDaemons(current => (current[daemonId] ? current : { ...current, [daemonId]: true }));
+                        toast.error({ message: m.device_sharing_disable_active_chats() });
+                        return;
+                    }
+                }
+            }
             await setAccountMachinePreference(backends, connection, target.id, enabled);
         } catch (error) {
             toast.error({ message: reasonOf(error) });
@@ -530,24 +601,62 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
-    const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
-        <Tooltip
-            content={isAway(connection) ? awayReason(connection) : m.device_sharing_use_account_tooltip()}
-            placement="top"
-            nonInteractiveTrigger
-        >
-            <span style={{ display: 'inline-flex' }}>
-                <Switch
-                    size="sm"
-                    aria-label={m.device_sharing_use_device({ device: target.name })}
-                    isSelected={target.accountEnabled !== false}
-                    isPending={pendingPreference === target.id}
-                    isDisabled={pendingPreference !== undefined || isAway(connection)}
-                    onChange={enabled => void toggleAccount(connection, target, enabled)}
+    const accountToggleState = (connection: BackendConnection, target: BackendMachineView) => {
+        const enabled = target.accountEnabled !== false;
+        const away = isAway(connection);
+        const blockedByActiveChats = enabled && isMachineWorking(connection, target);
+        const isPending = pendingPreference === target.id;
+        const isDisabled = pendingPreference !== undefined || away || blockedByActiveChats;
+        const tooltip = away
+            ? awayReason(connection)
+            : blockedByActiveChats
+              ? m.device_sharing_disable_active_chats()
+              : m.device_sharing_use_account_tooltip();
+        return { enabled, isPending, isDisabled, tooltip };
+    };
+
+    const accountActions = (connection: BackendConnection, target: BackendMachineView) => {
+        const { enabled, isPending, isDisabled, tooltip } = accountToggleState(connection, target);
+        return (
+            <Tooltip content={tooltip} placement="top" nonInteractiveTrigger>
+                <span style={{ display: 'inline-flex' }}>
+                    <Switch
+                        size="sm"
+                        aria-label={m.device_sharing_use_device({ device: target.name })}
+                        isSelected={enabled}
+                        isPending={isPending}
+                        isDisabled={isDisabled}
+                        onChange={next => void toggleAccount(connection, target, next)}
+                    />
+                </span>
+            </Tooltip>
+        );
+    };
+
+    const accountMenuItem = (connection: BackendConnection, target: BackendMachineView) => {
+        const { enabled, isPending, isDisabled, tooltip } = accountToggleState(connection, target);
+        return (
+            <MenuSection
+                aria-label={m.device_sharing_use_on_account()}
+                selectionMode="multiple"
+                selectedKeys={enabled ? ['use-on-account'] : []}
+                onSelectionChange={() => {
+                    if (!isDisabled) void toggleAccount(connection, target, !enabled);
+                }}
+            >
+                <MenuItem
+                    id="use-on-account"
+                    text={m.device_sharing_use_on_account()}
+                    icon={<Devices />}
+                    shouldCloseOnSelect={false}
+                    isDisabled={isDisabled}
+                    aria-busy={isPending || undefined}
+                    title={tooltip}
+                    endAffix={<SwitchIndicator isSelected={enabled} isPending={isPending} />}
                 />
-            </span>
-        </Tooltip>
-    );
+            </MenuSection>
+        );
+    };
 
     const turnOnRemoteControl = async (connection: BackendConnection) => {
         setTogglingRemote(true);
@@ -699,7 +808,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                             >
                                                 <More size={14} aria-hidden />
                                             </Button>
-                                            <Popover placement="bottom end" width={220}>
+                                            <Popover placement="bottom end">
                                                 <Menu
                                                     aria-label={`${headline} actions`}
                                                     size="md"
@@ -894,6 +1003,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                             entry.paired &&
                                             accountActions(entry.paired.connection, entry.paired.machine)
                                         }
+                                        accountMenuItem={
+                                            entry.paired &&
+                                            accountMenuItem(entry.paired.connection, entry.paired.machine)
+                                        }
                                         cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
                                         cloudUpdate={
                                             updateTarget &&
@@ -991,12 +1104,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 >
                                                     <More size={14} aria-hidden />
                                                 </Button>
-                                                <Popover placement="bottom end" width={220}>
+                                                <Popover placement="bottom end">
                                                     <Menu
                                                         aria-label={`${item.name} actions`}
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
+                                                            if (key === 'use-on-account') return;
                                                             if (key === 'organizations') {
                                                                 shareMachine(connection, item);
                                                             } else if (key === 'rename') {
@@ -1019,6 +1133,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 <MenuSeparator />
                                                             </>
                                                         )}
+                                                        {accountMenuItem(connection, item)}
                                                         {canShare(connection, item) && (
                                                             <MenuItem
                                                                 id="organizations"

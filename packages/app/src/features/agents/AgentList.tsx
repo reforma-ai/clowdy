@@ -421,7 +421,14 @@ export function AgentList({
         map.set(key, list);
     };
 
+    const hiddenDeviceIds = new Set(
+        loadedBindings
+            .filter(binding => root.isDeviceHidden(project.id, binding.daemonId))
+            .map(binding => binding.daemonId)
+    );
+
     for (const binding of loadedBindings) {
+        if (hiddenDeviceIds.has(binding.daemonId)) continue;
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = new Set<FolderId>();
@@ -748,6 +755,9 @@ export function AgentList({
     let totalSimpleRows = 0;
 
     for (const binding of loadedBindings) {
+        if (hiddenDeviceIds.has(binding.daemonId)) continue;
+        const bDrafts = draftItems.filter(draft => bindingOfDraft(draft) === binding);
+        for (const draft of bDrafts) deviceDrafts.add(draft);
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
@@ -761,8 +771,6 @@ export function AgentList({
                       return !folderId || !hiddenIds.has(folderId);
                   })
                 : bChats;
-        const bDrafts = draftItems.filter(draft => bindingOfDraft(draft) === binding);
-        for (const draft of bDrafts) deviceDrafts.add(draft);
         const visibleBDrafts =
             hiddenIds.size > 0
                 ? bDrafts.filter(draft => {
@@ -938,13 +946,27 @@ export function AgentList({
         });
     }
 
+    const visibleLoadedBindings = loadedBindings.filter(binding => !hiddenDeviceIds.has(binding.daemonId));
+    const hasHiddenLostDevices = bindings.some(
+        binding =>
+            binding.wentOffline &&
+            !binding.state?.backendOnly &&
+            binding.state?.status !== 'ready' &&
+            !root.isRemovedDevice(binding.daemonId) &&
+            root.isDeviceHidden(project.id, binding.daemonId)
+    );
+    const hasHiddenDevices = hiddenDeviceIds.size > 0 || hasHiddenLostDevices;
     const allFoldersHidden =
-        loadedBindings.length > 0 &&
-        loadedBindings.every(
+        visibleLoadedBindings.length > 0 &&
+        visibleLoadedBindings.every(
             binding =>
                 binding.state.project.folders.length > 0 &&
                 (hiddenByDaemon.get(binding.daemonId)?.size ?? 0) === binding.state.project.folders.length
         );
+    const allDevicesHidden =
+        hasHiddenDevices &&
+        visibleLoadedBindings.length === 0 &&
+        lostProjectBindings(root, bindings, project).length === 0;
 
     if (
         !groupedByWorktree &&
@@ -1982,13 +2004,17 @@ export function AgentList({
                         renderEmptyState={() =>
                             isSyncing ? null : (
                                 <PanelEmptyRow>
-                                    {allFoldersHidden
-                                        ? m.desktop_space_all_folders_hidden()
-                                        : hasReadyDevice || hasNoFolders
-                                          ? m.desktop_workspace_no_chats_yet()
-                                          : canSetUpHere
-                                            ? m.desktop_space_not_here()
-                                            : m.desktop_conversation_chats_unavailable()}
+                                    {allDevicesHidden
+                                        ? m.desktop_space_all_devices_hidden()
+                                        : allFoldersHidden && hasHiddenDevices
+                                          ? m.desktop_space_all_hidden()
+                                          : allFoldersHidden
+                                            ? m.desktop_space_all_folders_hidden()
+                                            : hasReadyDevice || hasNoFolders
+                                              ? m.desktop_workspace_no_chats_yet()
+                                              : canSetUpHere
+                                                ? m.desktop_space_not_here()
+                                                : m.desktop_conversation_chats_unavailable()}
                                 </PanelEmptyRow>
                             )
                         }

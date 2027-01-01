@@ -40,6 +40,12 @@ export interface HiddenFolderItem {
     chats: HiddenFolderChat[];
 }
 
+export interface HiddenDeviceItem {
+    daemonId: string;
+    machineName: string;
+    chats: HiddenFolderChat[];
+}
+
 export interface HiddenDeviceSection {
     daemonId: string;
     machineName: string;
@@ -123,12 +129,18 @@ export function loadedProjectBindings(
 
 /** The devices that have the Space but whose chats are gone from the window since they went offline: they keep a heading that says so. */
 export function lostProjectBindings(
-    root: Pick<RootStore, 'isRemovedDevice' | 'isFolderHidden'>,
+    root: Pick<RootStore, 'isRemovedDevice' | 'isFolderHidden' | 'isDeviceHidden'>,
     bindings: readonly DaemonProjectBinding[],
     spaceProject: ProjectState
 ): DaemonProjectBinding[] {
     return bindings.filter(({ daemonId, project, state, wentOffline }) => {
-        if (!wentOffline || state?.backendOnly || state?.status === 'ready' || root.isRemovedDevice(daemonId))
+        if (
+            !wentOffline ||
+            state?.backendOnly ||
+            state?.status === 'ready' ||
+            root.isRemovedDevice(daemonId) ||
+            root.isDeviceHidden(spaceProject.id, daemonId)
+        )
             return false;
         const { folders } = project;
         const isHidden =
@@ -192,7 +204,7 @@ export function higherTone(current: StatusTone | undefined, candidate: StatusTon
     return TONE_PRIORITY.indexOf(candidate) < TONE_PRIORITY.indexOf(current) ? candidate : current;
 }
 
-/** Collects hidden folders grouped by device along with their chats and rolled-up activity dot tone. */
+/** Collects hidden devices and hidden folders grouped by device along with their chats and rolled-up activity dot tone. */
 export function collectHiddenFolders({
     root,
     spaceProject,
@@ -206,21 +218,21 @@ export function collectHiddenFolders({
     bindings?: readonly DaemonProjectBinding[];
     machineChoices?: readonly DaemonMachineChoice[];
 }): {
+    devices: HiddenDeviceItem[];
     sections: HiddenDeviceSection[];
     activityTone: StatusTone | undefined;
     activityLive: boolean;
     totalFolders: number;
+    totalHidden: number;
 } {
-    if (spaceProject.project.personal) {
-        return { sections: [], activityTone: undefined, activityLive: false, totalFolders: 0 };
-    }
+    const allBindings = bindings ?? root.projectBindings(spaceProject.id);
+    const loadedBindings = loadedProjectBindings(root, allBindings, machineChoices);
+    const loadedIds = new Set(loadedBindings.map(binding => binding.daemonId));
 
-    const loadedBindings = loadedProjectBindings(
-        root,
-        bindings ?? root.projectBindings(spaceProject.id),
-        machineChoices
-    );
-
+    const hiddenDeviceCandidates: (DaemonProjectBinding & {
+        machineName: string;
+        chats: HiddenFolderChat[];
+    })[] = [];
     const sections: HiddenDeviceSection[] = [];
     let activityTone: StatusTone | undefined;
     let activityLive = false;
@@ -228,6 +240,36 @@ export function collectHiddenFolders({
 
     for (const binding of loadedBindings) {
         const bState = binding.state;
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const agentsByRoot = nativeAgentsByRoot(bState.runs.values());
+        const agentsOf = (target: Chat): readonly Run[] =>
+            (target.orchestratorRunId !== undefined && agentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
+        const chatCompletions = root.activity.chatCompletionsForDaemon(binding.daemonId);
+
+        if (root.isDeviceHidden(spaceProject.id, binding.daemonId)) {
+            const chats: HiddenFolderChat[] = [];
+            for (const chat of bChats) {
+                const activity = chatActivityOf({
+                    chat,
+                    state: bState,
+                    agentsOf,
+                    ui,
+                    chatCompletions,
+                });
+                activityTone = higherTone(activityTone, activity.tone);
+                if (activity.isLive) activityLive = true;
+                chats.push(activity);
+            }
+            hiddenDeviceCandidates.push({
+                ...binding,
+                machineName: root.daemonLabel(binding.daemonId),
+                chats,
+            });
+            continue;
+        }
+
+        if (spaceProject.project.personal) continue;
+
         const bFolders = bState.project.folders;
         const names = folderNames(bFolders);
         const hiddenEntries: { folder: ProjectFolder; name: string; keys: string[]; chats: HiddenFolderChat[] }[] = [];
@@ -247,12 +289,6 @@ export function collectHiddenFolders({
         });
 
         if (hiddenEntries.length === 0) continue;
-
-        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
-        const agentsByRoot = nativeAgentsByRoot(bState.runs.values());
-        const agentsOf = (target: Chat): readonly Run[] =>
-            (target.orchestratorRunId !== undefined && agentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
-        const chatCompletions = root.activity.chatCompletionsForDaemon(binding.daemonId);
 
         for (const chat of bChats) {
             const folderId = groupFolderOf(bState.chats, bFolders, chat.id) ?? mainFolder(bState.project)?.id;
@@ -283,5 +319,33 @@ export function collectHiddenFolders({
         });
     }
 
-    return { sections, activityTone, activityLive, totalFolders };
+    for (const binding of allBindings) {
+        if (
+            loadedIds.has(binding.daemonId) ||
+            !binding.wentOffline ||
+            binding.state?.backendOnly ||
+            binding.state?.status === 'ready' ||
+            root.isRemovedDevice(binding.daemonId) ||
+            !root.isDeviceHidden(spaceProject.id, binding.daemonId)
+        )
+            continue;
+        hiddenDeviceCandidates.push({
+            ...binding,
+            machineName: root.daemonLabel(binding.daemonId),
+            chats: [],
+        });
+    }
+
+    const devices: HiddenDeviceItem[] = sortBindingsByDevice(root, hiddenDeviceCandidates, machineChoices).map(
+        ({ daemonId, machineName, chats }) => ({ daemonId, machineName, chats })
+    );
+
+    return {
+        devices,
+        sections,
+        activityTone,
+        activityLive,
+        totalFolders,
+        totalHidden: devices.length + totalFolders,
+    };
 }

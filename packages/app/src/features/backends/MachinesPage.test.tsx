@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { parseRemoteState } from '../../bridge/remoteState';
+import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
@@ -2777,5 +2778,146 @@ describe('Machines page', () => {
         });
         await act(async () => void (await new Promise(resolve => setTimeout(resolve, 650))));
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(m.device_sharing_use_account_tooltip());
+    });
+
+    it('duplicates Use on this account in Cloud and paired SSH device menus', async () => {
+        let enabled = true;
+        await draw([CLOUD_IN], [MINE, OTHER], [], {
+            'GET /v1/machines': () => ok([MINE, { ...OTHER, accountEnabled: enabled }]),
+            'PUT /v1/machines/machine_other/account-preference': request => {
+                enabled = (request.body as { enabled: boolean }).enabled;
+                return ok({ enabled });
+            },
+        });
+
+        const rowToggle = () =>
+            container.querySelector<HTMLInputElement>(
+                `input[aria-label="${m.device_sharing_use_device({ device: OTHER.name })}"]`
+            )!;
+        expect(rowToggle().checked).toBe(true);
+
+        await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
+        await settle();
+        const menuToggle = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="use-on-account"]')!;
+        expect(menuToggle()).not.toBeNull();
+        expect(menuToggle().textContent).toContain(m.device_sharing_use_on_account());
+        expect(menuToggle().getAttribute('aria-checked')).toBe('true');
+
+        await press(menuToggle());
+        await settle();
+        expect(enabled).toBe(false);
+        expect(rowToggle().checked).toBe(false);
+        expect(menuToggle().getAttribute('aria-checked')).toBe('false');
+
+        // Re-enable from the menu too.
+        await press(menuToggle());
+        await settle();
+        expect(enabled).toBe(true);
+        expect(rowToggle().checked).toBe(true);
+        expect(menuToggle().getAttribute('aria-checked')).toBe('true');
+
+        // Paired SSH row also duplicates the toggle in its menu.
+        const sshBridge = mockBridge({
+            environments: [{ ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id } }],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const startedRemote = remoteEnvironments.start(sshBridge);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await settle();
+        await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
+        await settle();
+        const sshMenuToggle = document.body.querySelector<HTMLElement>(
+            '[role="menuitemcheckbox"][data-key="use-on-account"]'
+        )!;
+        expect(sshMenuToggle).not.toBeNull();
+        await press(sshMenuToggle);
+        await settle();
+        expect(enabled).toBe(false);
+    });
+
+    it('blocks turning off a remote device in Settings while active chats are running on it', async () => {
+        let enabled = true;
+        let activeRuns = 1;
+        const putSpy = vi.fn((request: { body?: unknown }) => {
+            enabled = (request.body as { enabled: boolean }).enabled;
+            return ok({ enabled });
+        });
+        await draw([CLOUD_IN], [MINE, OTHER], [], {
+            'GET /v1/machines': () => ok([MINE, { ...OTHER, accountEnabled: enabled }]),
+            'PUT /v1/machines/machine_other/account-preference': putSpy,
+        });
+        const remoteData = createFixtureData();
+        for (const run of remoteData.runs) run.status = 'succeeded';
+        const remoteTransport = new FixtureTransport({ data: remoteData });
+        const baseHealth = await remoteTransport.getHealth();
+        vi.spyOn(remoteTransport, 'getHealth').mockImplementation(async () => ({ ...baseHealth, activeRuns }));
+
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+        const rootStore = new RootStore(daemon.transport, {
+            backends: store(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                connectionId,
+                machineId,
+                backendId: CLOUD_IN.backendId!,
+                url: 'https://cloud.clowdy.app',
+                token: 't',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        await rootStore.openEnrolledDaemon({
+            connectionId: CLOUD_IN.id,
+            machineId: OTHER.id,
+            backendId: CLOUD_IN.backendId!,
+        });
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={rootStore}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        const rowToggle = () =>
+            container.querySelector<HTMLInputElement>(
+                `input[aria-label="${m.device_sharing_use_device({ device: OTHER.name })}"]`
+            )!;
+        await vi.waitFor(() => expect(rowToggle().disabled).toBe(true));
+
+        await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
+        await settle();
+        const menuToggle = document.body.querySelector<HTMLElement>(
+            '[role="menuitemcheckbox"][data-key="use-on-account"]'
+        )!;
+        expect(menuToggle.getAttribute('aria-disabled')).toBe('true');
+        expect(menuToggle.getAttribute('title')).toBe(m.device_sharing_disable_active_chats());
+        await press(menuToggle);
+        await settle();
+        expect(putSpy).not.toHaveBeenCalled();
+
+        // Disconnecting clears the stale active-run lock immediately.
+        const daemonId = `enrolled:${CLOUD_IN.id}:${OTHER.id}`;
+        await act(async () => {
+            rootStore.applyWorkspaceStatus({ daemonId, status: 'offline' });
+        });
+        await vi.waitFor(() => expect(rowToggle().disabled).toBe(false));
+
+        // Reconnecting after active runs finish keeps the toggle unlocked and lets it turn off.
+        activeRuns = 0;
+        await act(async () => {
+            rootStore.applyWorkspaceStatus({ daemonId, status: 'connected' });
+        });
+        await settle();
+        expect(rowToggle().disabled).toBe(false);
+        await act(async () => rowToggle().click());
+        await settle();
+        expect(putSpy).toHaveBeenCalledTimes(1);
+        expect(enabled).toBe(false);
+        rootStore.dispose();
     });
 });

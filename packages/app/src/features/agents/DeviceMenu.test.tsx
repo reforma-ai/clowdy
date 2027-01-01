@@ -232,6 +232,7 @@ describe('DeviceMenu in sidebar device headers', () => {
         const ObservedList = observer(() => {
             const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
             void ui.collapsedDevices.length;
+            for (const binding of bindings) void root.isDeviceHidden(FIXTURE_PROJECT_ID, binding.daemonId);
             return (
                 <RootStoreProvider value={root}>
                     <ProjectUiProvider value={ui}>
@@ -770,5 +771,83 @@ describe('DeviceMenu in sidebar device headers', () => {
         });
         await openMenu();
         expect(menuItemByKey('reconnect')).toBeNull();
+    });
+
+    it('hides a remote device in this Space with undo, and disables hiding while a chat is running', async () => {
+        const infoSpy = vi.spyOn(toast, 'info');
+        await mountSidebar();
+
+        const remoteBinding = root
+            .projectBindings(FIXTURE_PROJECT_ID)
+            .find(binding => binding.daemonId === 'enrolled:team:machine_build')!;
+        const remoteState = remoteBinding.state!;
+
+        // Make sure all runs on the remote device in this Space are terminal first -> Hide device is enabled.
+        act(() => {
+            runInAction(() => {
+                for (const run of remoteState.runs.values()) {
+                    remoteState.runs.set(run.id, { ...run, status: 'succeeded' });
+                }
+            });
+        });
+
+        const openMenu = async () => {
+            const more = deviceHeader().querySelector<HTMLButtonElement>(
+                `button[aria-label="Build box ${m.desktop_connections_device_actions()}"]`
+            )!;
+            await press(more);
+            await settle();
+        };
+
+        await openMenu();
+        const hideItem = menuItemByKey('hide');
+        expect(hideItem).not.toBeNull();
+        expect(hideItem?.getAttribute('aria-disabled')).toBeNull();
+
+        await press(hideItem!);
+        await settle();
+
+        expect(root.isDeviceHidden(FIXTURE_PROJECT_ID, 'enrolled:team:machine_build')).toBe(true);
+        expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).toBeNull();
+        expect(infoSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message: m.desktop_space_device_hidden_notice({ name: 'Build box' }),
+            })
+        );
+
+        // Undo from the toast brings the device back to the sidebar.
+        const undoAction = infoSpy.mock.calls.at(-1)?.[0]?.action;
+        act(() => undoAction?.onPress());
+        await settle();
+        expect(root.isDeviceHidden(FIXTURE_PROJECT_ID, 'enrolled:team:machine_build')).toBe(false);
+        expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).not.toBeNull();
+
+        // Mark a non-archived chat's run as running -> Hide device becomes disabled with an explanation.
+        const firstChat = [...remoteState.chats.values()].find(chat => chat.archivedAt === undefined)!;
+        act(() => {
+            runInAction(() => {
+                remoteState.runs.set('run_active_test', {
+                    id: 'run_active_test',
+                    rootRunId: 'run_active_test',
+                    chatId: firstChat.id,
+                    projectId: remoteState.id,
+                    role: 'orchestrator',
+                    name: 'Orchestrator',
+                    summary: 'Working',
+                    engine: 'claude',
+                    status: 'running',
+                    createdAt: 1000,
+                    startedAt: 1000,
+                });
+                remoteState.chats.set(firstChat.id, { ...firstChat, orchestratorRunId: 'run_active_test' });
+            });
+        });
+
+        await openMenu();
+        const disabledHide = menuItemByKey('hide');
+        expect(disabledHide).not.toBeNull();
+        expect(disabledHide?.getAttribute('aria-disabled')).toBe('true');
+        expect(disabledHide?.getAttribute('title')).toBe(m.desktop_space_device_hide_active_chats());
+        infoSpy.mockRestore();
     });
 });

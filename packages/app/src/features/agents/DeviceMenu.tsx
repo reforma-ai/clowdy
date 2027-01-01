@@ -2,11 +2,12 @@ import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { EditPen, LinkBroken, NewChat, Plug, Refresh, Settings } from '@clowdy/icons/14';
+import { EditPen, EyeOff, LinkBroken, NewChat, Plug, Refresh, Settings } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
 import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { type ProjectState, useProjectUi, useRootStore } from '../../stores';
+import { hasWorkingChatsInProjectState } from '../../stores/RootStore';
 import { backends } from '../backends/backendsStore';
 import { canManageCloudServerUpdates, findLocalMachineTarget } from '../backends/backendsView';
 import {
@@ -19,6 +20,7 @@ import { fallbackNewChatWorkspace, newChatDefaults } from '../chats/newChatDefau
 import { fieldsOf, inputOf, NAME_MAX_LENGTH } from '../remote/environmentFields';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
+import { showsDeviceHeader } from './hiddenFoldersView';
 
 import type { DaemonEntryStatus } from '../../daemon/registry';
 
@@ -263,6 +265,23 @@ export const DeviceMenu = observer(function DeviceMenu({
         }
     };
 
+    const canHideDevice = showsDeviceHeader(root.cloudOnly, { isLocal });
+    const hasWorkingChats =
+        canHideDevice &&
+        status === 'connected' &&
+        (hasWorkingChatsInProjectState(deviceState) || root.hasWorkingChatsOnDevice(daemonId, project.id));
+
+    const hideDevice = () => {
+        root.setDeviceHidden(project.id, daemonId, true);
+        toast.info({
+            message: m.desktop_space_device_hidden_notice({ name: machineName }),
+            action: {
+                label: m.desktop_conversation_undo(),
+                onPress: () => root.setDeviceHidden(project.id, daemonId, false),
+            },
+        });
+    };
+
     const settingsTargetId = isLocal
         ? root.cloudOnly
             ? undefined
@@ -285,6 +304,7 @@ export const DeviceMenu = observer(function DeviceMenu({
                     else if (key === 'rename') renameAction?.();
                     else if (key === 'connect' || key === 'disconnect' || key === 'reconnect') connectionAction?.run();
                     else if (key === 'legacy-update') void runLegacySshUpdate();
+                    else if (key === 'hide') hideDevice();
                     else if (key === 'settings') root.ui.openDeviceSettings(settingsTargetId);
                 }}
             >
@@ -309,6 +329,15 @@ export const DeviceMenu = observer(function DeviceMenu({
                         id="legacy-update"
                         icon={<Refresh />}
                         text={m.desktop_connections_check_for_server_updates()}
+                    />
+                )}
+                {canHideDevice && (
+                    <MenuItem
+                        id="hide"
+                        icon={<EyeOff />}
+                        text={m.desktop_space_device_hide()}
+                        isDisabled={hasWorkingChats}
+                        title={hasWorkingChats ? m.desktop_space_device_hide_active_chats() : undefined}
                     />
                 )}
                 <MenuSeparator />
