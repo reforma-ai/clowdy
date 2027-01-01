@@ -6,6 +6,7 @@ import { MAX_GENERATED_IMAGE_BYTES, prepareToolImages, replaceToolImages } from 
 import { recordImageOutputs } from '../domain/chatOutputs';
 import { appendItem, rewriteItem } from '../domain/items';
 import { isImageGenerationTool } from '../imageFiles';
+import { assistantPresentation } from './assistant-presentation';
 
 import type { MessageSource, Run, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { EngineEvent } from '../engine/types';
@@ -37,8 +38,8 @@ function promptOf(input: unknown): string {
 
 /**
  * Turns one turn's engine events into stream items. Streaming text updates a single `assistant` item in place,
- * throttled, and a thought is a `reasoning` item that streams the same way; a tool call is one item that changes state. Anything that is not text ends
- * the open message, and anything that is not a thought ends the open thought, so a thought, a message and a call are items of their own. Each item is kept as
+ * throttled, and a thought is a `reasoning` item that streams the same way. A new tool call ends the open message or thought. An update to an existing
+ * call changes its own item without interrupting the current text. Each item is kept as
  * it was published, so writing it again reads nothing back (`rewriteItem`).
  */
 export class TurnWriter {
@@ -52,8 +53,8 @@ export class TurnWriter {
     private heardAt = Date.now();
     /** The last message that was written out whole, if it said something and came with the agent's own id of it: what `takePoint` hands over. */
     private answer?: { seq: number; ref: string };
-    /** The last message item that was written out whole, with what it says: the one a mark that comes after a thought cut its message short belongs to. */
-    private closed?: { seq: number; text: string };
+    /** The last closed message, for a rewind point whose id arrives after a thought cut its text short. */
+    private closed?: { seq: number; reply: boolean };
     private flushedAt = 0;
     private timer?: ReturnType<typeof setTimeout>;
     /** Each call's item as it was last published, and what it holds now. */
@@ -62,7 +63,8 @@ export class TurnWriter {
     constructor(
         private store: Store,
         private run: Pick<Run, 'id' | 'projectId'>,
-        private throttleMs = TEXT_THROTTLE_MS
+        private throttleMs = TEXT_THROTTLE_MS,
+        readonly chatReplies = false
     ) {}
 
     /**
@@ -93,7 +95,7 @@ export class TurnWriter {
         // A thought cut the message short before its mark came (the mappers close a message when the prompt ends, after a thought that came last): the
         // mark names the item that holds the message's last piece, so the turn keeps its rewind point.
         if (done && delta === '' && messageId !== undefined && !this.message && this.closed) {
-            this.answer = this.closed.text.trim() !== '' ? { seq: this.closed.seq, ref: messageId } : undefined;
+            this.answer = this.closed.reply ? { seq: this.closed.seq, ref: messageId } : undefined;
 
             return;
         }
@@ -146,11 +148,11 @@ export class TurnWriter {
     }
 
     tool(event: Extract<EngineEvent, { type: 'tool' }>): void {
-        this.end();
+        const known = this.tools.get(event.toolCallId);
+        if (!known) this.end();
         this.heardAt = Date.now();
 
         this.store.tx(() => {
-            const known = this.tools.get(event.toolCallId);
             const generates = isImageGenerationTool(event.name);
             const prepared =
                 event.images === undefined
@@ -251,6 +253,20 @@ export class TurnWriter {
         }
     }
 
+    /** Publish the start of a progress update before an asynchronous note without breaking its marker. */
+    beforeBackgroundNote(): void {
+        if (
+            this.chatReplies &&
+            this.message &&
+            assistantPresentation(this.message.text, false).presentation === 'progress'
+        ) {
+            this.flush(false);
+            return;
+        }
+
+        this.end();
+    }
+
     private schedule(): void {
         if (this.timer) {
             return;
@@ -294,16 +310,27 @@ export class TurnWriter {
             return;
         }
 
-        message.item = this.write(message.item, { kind: 'assistant', text: message.text, done });
+        const body: Extract<StreamItemBody, { kind: 'assistant' }> = {
+            kind: 'assistant',
+            done,
+            ...(this.chatReplies ? assistantPresentation(message.text, done) : { text: message.text }),
+        };
+        if (body.text === '' && message.item === undefined) {
+            if (done) {
+                this.answer = undefined;
+                this.closed = undefined;
+            }
+            return;
+        }
+
+        message.item = this.write(message.item, body);
 
         const { seq } = message.item;
 
         if (done) {
-            this.answer =
-                message.messageId !== undefined && message.text.trim() !== ''
-                    ? { seq, ref: message.messageId }
-                    : undefined;
-            this.closed = { seq, text: message.text };
+            const reply = body.presentation !== 'progress' && body.text.trim() !== '';
+            this.answer = message.messageId !== undefined && reply ? { seq, ref: message.messageId } : undefined;
+            this.closed = { seq, reply };
         }
 
         this.flushedAt = Date.now();

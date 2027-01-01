@@ -487,7 +487,7 @@ describe('steering', () => {
         // The message the agent was writing ends at the bubble; what it says next follows it.
         expect(bodies(runId)).toEqual([
             { kind: 'user', text: 'Start' },
-            { kind: 'assistant', text: 'before 1', done: true },
+            { kind: 'assistant', text: 'before 1', done: true, presentation: 'reply' },
             { kind: 'user', text: 'Use the blue one' },
         ]);
         expect(engine.steered).toEqual(['Use the blue one']);
@@ -495,7 +495,12 @@ describe('steering', () => {
         release(1);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
-        expect(bodies(runId).at(-1)).toEqual({ kind: 'assistant', text: ' after 1', done: true });
+        expect(bodies(runId).at(-1)).toEqual({
+            kind: 'assistant',
+            text: ' after 1',
+            done: true,
+            presentation: 'reply',
+        });
         expect(engine.turns).toHaveLength(1);
     });
 
@@ -919,7 +924,7 @@ describe('stop and send for an agent that cannot steer', () => {
         // What the stopped turn had said stays, closed, before the bubble.
         expect(bodies(runId).slice(0, 3)).toEqual([
             { kind: 'user', text: 'Start' },
-            { kind: 'assistant', text: 'before 1', done: true },
+            { kind: 'assistant', text: 'before 1', done: true, presentation: 'reply' },
             { kind: 'user', text: 'second' },
         ]);
         expect(engine.steered).toEqual([]);

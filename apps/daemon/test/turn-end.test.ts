@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { listItems } from '../src/db/items';
 import { getRun } from '../src/db/runs';
+import { lastTurnText } from '../src/runs/threads';
 import {
     cleanTempDirs,
     latch,
@@ -54,6 +55,53 @@ const call = (toolCallId: string, state: 'running' | 'done', agentId?: string): 
 
 const states = (bodies: Extract<StreamItemBody, { kind: 'tool' }>[]) =>
     bodies.map(body => [body.toolCallId, body.state, body.error]);
+
+test('persists ordinary replies and folds only standalone progress updates', async () => {
+    const { h, runId } = await setup(async function* () {
+        yield { type: 'text', delta: 'Merging the release PR publishes Stable.', done: true };
+        yield call('tests', 'running');
+        yield { type: 'background', items: [{ id: 'bg-tests', kind: 'command', title: 'Check releases' }] };
+        yield { type: 'text', delta: ':::pro', done: false };
+        yield { type: 'text', delta: 'gress\nTests are', done: false };
+        yield call('tests', 'done');
+        yield { type: 'background', items: [] };
+        yield { type: 'text', delta: ' running\n:::', done: true };
+        yield { type: 'text', delta: ':::progress\nThe rename is underway.', done: true };
+        yield { type: 'text', delta: ':::progress\nStill checking\n:::\nYou need to install the new APK.', done: true };
+        yield { type: 'done' };
+    });
+
+    await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
+    const messages = listItems(h.store.db, runId, 0)
+        .map(item => item.body)
+        .filter(body => body.kind === 'assistant');
+    expect(messages).toEqual([
+        { kind: 'assistant', text: 'Merging the release PR publishes Stable.', presentation: 'reply', done: true },
+        { kind: 'assistant', text: 'Tests are running', presentation: 'progress', done: true },
+        { kind: 'assistant', text: ':::progress\nThe rename is underway.', presentation: 'reply', done: true },
+        {
+            kind: 'assistant',
+            text: ':::progress\nStill checking\n:::\nYou need to install the new APK.',
+            presentation: 'reply',
+            done: true,
+        },
+    ]);
+});
+
+test('a progress-only ending does not replace the reply in the turn report', async () => {
+    const reply = 'Merging the release PR publishes Stable.';
+    const progress = ':::progress\nWaiting for the build\n:::';
+    const { h, runId } = await setup(async function* () {
+        yield { type: 'text', delta: reply, done: true };
+        yield { type: 'text', delta: progress, done: true, messageId: 'progress-point' };
+        yield { type: 'done', result: progress };
+    });
+
+    await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
+    expect(lastTurnText(h.store.db, runId)).toBe(reply);
+    expect(getRun(h.store.db, runId)?.result).toBeUndefined();
+    expect(listItems(h.store.db, runId, 0).at(-1)?.canFork).toBeUndefined();
+});
 
 describe('a turn that ends with calls still running', () => {
     test('Stop fails the calls the agent never finished, so none is shown running afterwards', async () => {

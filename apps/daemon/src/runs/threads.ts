@@ -123,7 +123,9 @@ export function threadState(run: Run | undefined): ThreadState {
  */
 export function lastTurnText(db: Database, runId: string, after = 0): string | undefined {
     return listItems(db, runId, Math.max(lastUserSeq(db, runId), after))
-        .flatMap(item => (item.body.kind === 'assistant' && item.body.text.trim() ? [item.body.text.trim()] : []))
+        .flatMap(({ body }) =>
+            body.kind === 'assistant' && body.presentation !== 'progress' && body.text.trim() ? [body.text.trim()] : []
+        )
         .at(-1);
 }
 

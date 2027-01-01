@@ -44,6 +44,7 @@ import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
+import { assistantPresentation } from './assistant-presentation';
 import { conversationRecord, sessionHandoffRecord } from './history';
 import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './limits';
 import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
@@ -1172,7 +1173,13 @@ export class RunDriver {
 
         const turnAbort = new AbortController();
         const ended = AbortSignal.any([signal, turnAbort.signal, this.stopping.signal]);
-        const writer = new TurnWriter(store, run);
+        const interactiveChat = run.role === 'orchestrator' && run.chatId ? getChat(store.db, run.chatId) : undefined;
+        const writer = new TurnWriter(
+            store,
+            run,
+            undefined,
+            interactiveChat !== undefined && interactiveChat.workflowRunId === undefined
+        );
         const native = new NativeAgents(store, runs, run, () => typeof live.session?.stopItem === 'function');
 
         live.engine = run.engine;
@@ -1939,7 +1946,12 @@ export class RunDriver {
                             runs.setSessionId(run.id, sessionId.slice(prefix.length));
                         }
                         live.promptSuggestion = event.promptSuggestion ?? event.latePromptSuggestion;
-                        result = event.result;
+                        result =
+                            writer.chatReplies &&
+                            event.result !== undefined &&
+                            assistantPresentation(event.result, true).presentation === 'progress'
+                                ? undefined
+                                : event.result;
                         answered = true;
                         this.settleFinished(run, live, writer, native);
 
@@ -1948,8 +1960,8 @@ export class RunDriver {
                             runs.setContext(run.id, context, true);
                         }
 
-                        if (!(await this.onDone(run, live, session, writer, native, event))) {
-                            return event.result;
+                        if (!(await this.onDone(run, live, session, writer, native, { ...event, result }))) {
+                            return result;
                         }
 
                         break;
@@ -2068,8 +2080,8 @@ export class RunDriver {
 
     /**
      * What a snapshot lost stayed away, because the agent did something after it (an answer, a call of its own, the end of the turn or of the session):
-     * a note names each item, after what the agent said so far, and the sub-agents of those items end. What the agent says next is a new message. What a
-     * sub-agent says or does is not that: it is the item that may come back. Gives the items it wrote a note for, and whether the person stopped each.
+     * a note names each item, after what the agent said so far, and the sub-agents of those items end. An open progress update can finish after the note.
+     * What a sub-agent says or does is not a change to its item, which may come back. Gives the items it wrote a note for, and whether the person stopped each.
      */
     private settleFinished(
         run: Run,
@@ -2088,7 +2100,7 @@ export class RunDriver {
         native.settle();
 
         return store.tx(() => {
-            writer.end();
+            writer.beforeBackgroundNote();
 
             return finished.map(item => {
                 // An item that the person stopped did not finish.
