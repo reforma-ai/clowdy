@@ -22,7 +22,6 @@ import {
 } from 'react';
 
 import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
-import { ChatDiagramStyleContext, diagramStylePreference } from '../features/chats/diagramStylePreference';
 import { canDownloadRemoteFile, downloadImageBlob } from '../features/files/downloadFile';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
@@ -701,7 +700,7 @@ export const StreamView = observer(function StreamView({
         });
     }, []);
 
-    const content = (
+    return (
         <StreamLinksContext value={links}>
             <ImageAttachmentsContext value={imageAttachments}>
                 <RevokeBlobUrlContext value={revokeBlobUrl}>
@@ -888,7 +887,6 @@ export const StreamView = observer(function StreamView({
             </ImageAttachmentsContext>
         </StreamLinksContext>
     );
-    return <ChatDiagramStyleContext value={diagramStylePreference.style}>{content}</ChatDiagramStyleContext>;
 });
 
 function WaitingNotice({ message, until }: { message: string; until?: number }) {
