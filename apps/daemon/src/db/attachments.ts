@@ -18,6 +18,7 @@ export interface AttachmentRecord extends Attachment {
     taskCreatedBy?: Actor;
     ownerBackendId?: string;
     ownerUserId?: string;
+    ownerSpaceId?: string;
 }
 
 interface AttachmentRow {
@@ -34,6 +35,7 @@ interface AttachmentRow {
     task_created_by: string | null;
     owner_backend_id: string | null;
     owner_user_id: string | null;
+    owner_space_id: string | null;
 }
 
 const toRecord = (row: AttachmentRow): AttachmentRecord =>
@@ -51,6 +53,7 @@ const toRecord = (row: AttachmentRow): AttachmentRecord =>
         taskCreatedBy: row.task_created_by ? (JSON.parse(row.task_created_by) as Actor) : null,
         ownerBackendId: row.owner_backend_id,
         ownerUserId: row.owner_user_id,
+        ownerSpaceId: row.owner_space_id,
     }) as AttachmentRecord;
 
 export function getAttachment(db: Database, id: string): AttachmentRecord | undefined {
@@ -61,7 +64,7 @@ export function getAttachment(db: Database, id: string): AttachmentRecord | unde
 
 export function insertAttachment(db: Database, record: AttachmentRecord): void {
     db.query(
-        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id, task_id, task_created_by, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id, task_id, task_created_by, owner_backend_id, owner_user_id, owner_space_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
         record.id,
         record.projectId,
@@ -75,7 +78,8 @@ export function insertAttachment(db: Database, record: AttachmentRecord): void {
         record.taskId ?? null,
         record.taskCreatedBy ? JSON.stringify(record.taskCreatedBy) : null,
         record.ownerBackendId ?? null,
-        record.ownerUserId ?? null
+        record.ownerUserId ?? null,
+        record.ownerSpaceId ?? null
     );
 }
 

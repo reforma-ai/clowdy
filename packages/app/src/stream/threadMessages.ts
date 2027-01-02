@@ -71,3 +71,8 @@ export function autopilotLine({ reason }: Extract<MessageSource, { kind: 'autopi
 export function workflowLine(from: Extract<MessageSource, { kind: 'workflow' }>): string {
     return `Workflow ${from.name} ${WORKFLOW_WORDS[from.state]}`;
 }
+
+/** One line for a message an automation sent to a chat: `Automation Deploy, step test`. */
+export function automationLine(from: Extract<MessageSource, { kind: 'automation' }>): string {
+    return m.desktop_automation_line({ name: from.automationName, step: from.stepId });
+}

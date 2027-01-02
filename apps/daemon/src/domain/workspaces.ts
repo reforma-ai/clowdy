@@ -511,6 +511,9 @@ export async function readRepository(folder: ProjectFolder, requestedBase?: stri
     };
 }
 
+/** A repository in which nothing was committed yet, on any branch. Git answered, or the folder would not be known as its root. */
+export const hasNoCommit = ({ root, head, refs }: RepositoryFacts): boolean => root && !head && refs.size === 0;
+
 /*
  * `workspace.open` is still a synchronous command, so it reads what it checks with the sync `git` (a few local reads, no network) inside its transaction.
  */
@@ -730,7 +733,7 @@ export async function createStandaloneWorktree(
                     managed: true,
                     ready: false,
                     createdAt: Date.now(),
-                    ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
+                    ...workspaceOwner(owner),
                 });
             });
 
@@ -941,7 +944,7 @@ export async function createPreparedStandaloneWorktree(
                 managed: true,
                 ready: false,
                 createdAt: Date.now(),
-                ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
+                ...workspaceOwner(owner),
             });
         });
     });
@@ -1117,7 +1120,7 @@ function createNewWorkspace(
         managed: true,
         ready: false,
         createdAt: Date.now(),
-        ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
+        ...workspaceOwner(owner),
     };
 
     insertWorkspace(store.db, record);
@@ -1419,13 +1422,25 @@ function openExistingWorkspace(
         managed: false,
         ready: true,
         createdAt: Date.now(),
-        ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
+        ...workspaceOwner(owner),
     };
 
     insertWorkspace(store.db, record);
 
     return toChatWorkspace(record);
 }
+
+/** The columns of a worktree's row that say whose it is. */
+const workspaceOwner = (
+    owner: ChatOwner | undefined
+): { ownerBackendId?: string; ownerUserId?: string; ownerSpaceId?: string } =>
+    owner
+        ? {
+              ownerBackendId: owner.backendId,
+              ownerUserId: owner.userId,
+              ...(owner.spaceId !== undefined && { ownerSpaceId: owner.spaceId }),
+          }
+        : {};
 
 /**
  * The worktree a thread or a fork takes from its parent: the same row, not a copy, so the chats that share it are all known. It has to belong to the project

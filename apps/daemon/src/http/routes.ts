@@ -1,8 +1,10 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
+    AUTOMATION_RUN_ID_PATTERN,
+    AUTOMATION_RUN_STATES,
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
     browserAnnotationSchema,
@@ -19,7 +21,10 @@ import {
     hostedBrowserRequestSchema,
     hostedBrowserTargetReplySchema,
     hostedBrowserTargetRequestSchema,
+    isValidAutomationRunId,
+    isValidAutomationStepId,
     MAX_ATTACHMENT_BYTES,
+    MAX_AUTOMATION_YAML_BYTES,
     MAX_BROWSER_COMMENTS,
     MAX_WORKTREE_NAMES_BYTES,
     mainFolder,
@@ -35,6 +40,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    validateAutomationYaml,
     worktreeCleanupUpdateSchema,
     worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
@@ -96,7 +102,7 @@ import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
-import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
+import { chatImageOutputs, chatOutputFile, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
     isRepositoryInSpace,
     linkChatPullRequest,
@@ -127,9 +133,11 @@ import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { newId } from '../ids';
 import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
+import { localAutomationResolvers } from '../runs/automation-tools';
 import { chatCiRuns } from '../runs/ciRuns';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -976,10 +984,11 @@ export function createRoutes(context: RouteContext): Route[] {
                                       (actor.backendId === undefined || link.backendId === actor.backendId)
                               )
                         : [];
+                // Also when there are none: a snapshot without them is one of an older daemon.
+                const seen = { ...rootSnapshot(store, actor), spaceLinks: links };
+                if (actor.chatsOnly) return json(seen);
                 return json({
-                    ...rootSnapshot(store, actor),
-                    // Also when there are none: a snapshot without them is one of an older daemon.
-                    spaceLinks: links,
+                    ...seen,
                     threadLimits: readThreadLimits(store.db, services.config),
                     runConcurrency: services.runs.runConcurrency,
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(
@@ -1271,6 +1280,126 @@ export function createRoutes(context: RouteContext): Route[] {
                         actor: actorOf(request),
                     }) satisfies WorkflowRunDetail
                 ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/automation-runs$/,
+            handle: (request, url, [id]) => {
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation runs');
+                requireProject(store, id);
+                const stateParam = url.searchParams.get('state') ?? undefined;
+                if (stateParam && !(AUTOMATION_RUN_STATES as readonly string[]).includes(stateParam)) {
+                    throw invalid(`Invalid automation run state "${stateParam}"`);
+                }
+                return json(
+                    services.automations.listRuns({
+                        projectId: id,
+                        actor,
+                        ...(stateParam && { states: [stateParam as (typeof AUTOMATION_RUN_STATES)[number]] }),
+                        ...(url.searchParams.get('name') && { automationName: url.searchParams.get('name')! }),
+                        limit: integerParam(url.searchParams.get('limit'), 'limit', 20),
+                        cursor: url.searchParams.get('cursor') ?? undefined,
+                    })
+                );
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/automation-runs\/([^/]+)$/,
+            handle: (request, _url, [id]) => {
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation runs');
+                if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
+                const run = services.automations.getRun(id, actor);
+                if (!run) throw notFound('Automation run', id);
+                return json(run);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/automation-runs\/([^/]+)\/steps\/([^/]+)\/log$/,
+            handle: (request, url, [id, stepId]) => {
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation logs');
+                if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
+                if (!isValidAutomationStepId(stepId)) throw invalid(`Invalid automation step ID "${stepId}"`);
+                const tail = url.searchParams.has('tail')
+                    ? integerParam(url.searchParams.get('tail'), 'tail', 200)
+                    : 200;
+                return json(services.automations.getStepLog(id, stepId, { tailLines: tail, actor }));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/automations\/check$/,
+            handle: async (request, _url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can check automations');
+                const project = requireProject(store, id);
+                const body = await readJson(
+                    request,
+                    z.strictObject({
+                        yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+                    })
+                );
+                const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const checked = validateAutomationYaml(body.yaml, {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'check' }),
+                    maxThreadDepth,
+                });
+                return json({
+                    ok: checked.ok,
+                    errors: checked.errors,
+                    warnings: checked.warnings,
+                    ...(checked.document && { name: checked.document.name }),
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/automations\/run$/,
+            handle: async (request, _url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can start automations');
+                const project = requireProject(store, id);
+                const body = await readJson(
+                    request,
+                    z.strictObject({
+                        yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+                        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID').optional(),
+                        subject: z.string().min(1).max(200).optional(),
+                    })
+                );
+                const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const checked = validateAutomationYaml(body.yaml, {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'run' }),
+                    maxThreadDepth,
+                });
+                if (!checked.ok || !checked.document) {
+                    const summary = checked.errors
+                        .map(
+                            err =>
+                                `${err.path || '<root>'}${err.line !== undefined ? ` (line ${err.line})` : ''}: ${err.message}`
+                        )
+                        .join('\n');
+                    throw invalid(`Invalid automation document:\n${summary}`);
+                }
+                const run = await services.automations.start({
+                    runId: body.runId ?? newId('atr'),
+                    projectId: project.id,
+                    document: checked.document,
+                    ...(checked.resolved?.folderId && { folderId: checked.resolved.folderId }),
+                    trigger: { type: 'manual', firedAt: Date.now() },
+                    ...(body.subject && { subject: body.subject }),
+                    ...(checked.resolved?.roles && { roleIds: checked.resolved.roles }),
+                });
+                return json({
+                    runId: run.id,
+                    state: run.state,
+                    automationName: run.automationName,
+                    subject: run.subject,
+                    warnings: checked.warnings,
+                });
+            },
         },
         {
             method: 'GET',
@@ -1567,6 +1696,30 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/outputs\/([^/]+)\/file$/,
+            handle: async (request, _url, [id, chatId, outputId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const project = requireProject(store, id);
+                const { place, path } = chatOutputFile(store, project, chatId, outputId);
+                const { bytes } = await services.fs.read(project, place, path);
+                const name = basename(path);
+
+                return new Response(bytes, {
+                    headers: {
+                        'content-type': servedMediaType(Bun.file(name).type),
+                        'content-disposition': contentDisposition(name),
+                        'cache-control': 'no-store',
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                    },
+                });
             },
         },
         {

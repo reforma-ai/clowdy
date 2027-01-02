@@ -26,6 +26,8 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     delegation_role: string | null;
     workflow_run_id: string | null;
     workflow_call: number | null;
+    automation_run_id: string | null;
+    automation_step_id: string | null;
     folder_id: string | null;
     workspace_id: string | null;
     source_chat_id: string | null;
@@ -59,6 +61,8 @@ const toChat = (row: ChatRow): Chat =>
         delegationRole: parseJson<Chat['delegationRole']>(row.delegation_role),
         workflowRunId: row.workflow_run_id,
         workflowCall: row.workflow_call,
+        automationRunId: row.automation_run_id,
+        automationStepId: row.automation_step_id,
         folderId: row.folder_id,
         workspace: embeddedWorkspace(row),
         forkedFrom:
@@ -111,10 +115,13 @@ export function searchChats(
         ? actor.owner
             ? ' AND chats.owner_backend_id IS NULL AND chats.owner_user_id IS NULL'
             : actor.backendId && actor.userId
-              ? ' AND chats.owner_backend_id = ?4 AND chats.owner_user_id = ?5'
+              ? ' AND chats.owner_backend_id = ?4 AND chats.owner_user_id = ?5 AND chats.owner_space_id IS ?6'
               : ' AND 0'
         : '';
-    const extraParams = actor && !actor.owner && actor.backendId && actor.userId ? [actor.backendId, actor.userId] : [];
+    const extraParams =
+        actor && !actor.owner && actor.backendId && actor.userId
+            ? [actor.backendId, actor.userId, actor.spaceId ?? null]
+            : [];
     // SQLite's lower() only folds ASCII. Check a bounded window in JavaScript so other scripts work too.
     const rows = db
         .query(`${SELECT_CHAT}
@@ -141,11 +148,11 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
     const isNew = !db.query('SELECT 1 FROM chats WHERE id = ?').get(chat.id);
 
     db.query(`
-        INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
-            archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, automation_run_id, automation_step_id, folder_id, workspace_id, source_chat_id, forked_at_seq,
+            archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id, owner_space_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, autopilot_policy = excluded.autopilot_policy, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
-            orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
+            orchestrator_run_id = excluded.orchestrator_run_id, delegation_role = excluded.delegation_role, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
     `).run(
         chat.id,
@@ -163,6 +170,8 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         chat.delegationRole ? toJson(chat.delegationRole) : null,
         chat.workflowRunId ?? null,
         chat.workflowCall ?? null,
+        chat.automationRunId ?? null,
+        chat.automationStepId ?? null,
         chat.folderId ?? null,
         chat.workspace?.id ?? null,
         chat.forkedFrom?.chatId ?? null,
@@ -173,7 +182,8 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         chat.createdAt,
         chat.updatedAt,
         owner?.backendId ?? null,
-        owner?.userId ?? null
+        owner?.userId ?? null,
+        owner?.spaceId ?? null
     );
 
     if (isNew) {
@@ -199,6 +209,15 @@ export function setChatPlace(db: Database, chatId: string, folderId: string, wor
 /** Clears the parent without allowing stale chat saves to restore it. */
 export function detachChat(db: Database, chatId: string): void {
     db.query('UPDATE chats SET parent_chat_id = NULL WHERE id = ?').run(chatId);
+}
+
+/** Records which automation run (and optionally step) currently own this chat. */
+export function setChatAutomation(db: Database, chatId: string, runId: string, stepId?: string): void {
+    db.query('UPDATE chats SET automation_run_id = ?, automation_step_id = ? WHERE id = ?').run(
+        runId,
+        stepId ?? null,
+        chatId
+    );
 }
 
 /** Clears the side-chat flag without allowing stale chat saves to restore it. */

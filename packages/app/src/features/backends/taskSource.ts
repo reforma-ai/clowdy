@@ -31,6 +31,7 @@ import type {
     BackendActor,
     BackendFolder,
     BackendMachineView,
+    BackendProfileAvatar,
     BackendTask,
     BackendTaskAttachment,
     BackendTaskBoard,
@@ -235,6 +236,9 @@ export class BackendTaskSource {
     readonly details = observable.map<string, BackendTaskDetail>({}, { deep: false });
     revision = -1;
     assignees: TaskAssignee[] = [];
+    /** The pictures of the people who write here, by their ID. */
+    avatars = new Map<string, BackendProfileAvatar>();
+    #askedAvatars = new Set<string>();
     /** Names of the machines the Space's agents run on, by machine id, for the line of an agent's comment. */
     readonly machineNames = observable.map<string, string>({}, { deep: false });
     /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
@@ -1197,6 +1201,27 @@ export class BackendTaskSource {
         if (isProvisionalId(id)) return Promise.resolve([]);
 
         return this.#request<BackendTaskChatActivity[]>('GET', `/tasks/${encodeURIComponent(id)}/chats`);
+    }
+
+    /**
+     * Who wrote a message, for its picture: whether it is the person here, and the picture they uploaded once it was read. Call it while rendering: the
+     * first call for a person reads the picture, and until then, or without one, a picture is drawn from their ID.
+     */
+    personOf(userId: string): { isMe: boolean; avatar?: BackendProfileAvatar } {
+        const me = this.connection?.user;
+        if (userId === me?.id) return { isMe: true, ...(me.avatar && { avatar: me.avatar }) };
+        if (!this.#askedAvatars.has(userId)) {
+            this.#askedAvatars.add(userId);
+            void this.#request<{ avatar: BackendProfileAvatar }>(
+                'GET',
+                `/members/${encodeURIComponent(userId)}/profile`
+            ).then(
+                ({ avatar }) => runInAction(() => this.avatars.set(userId, avatar)),
+                () => undefined
+            );
+        }
+        const avatar = this.avatars.get(userId);
+        return { isMe: false, ...(avatar && { avatar }) };
     }
 
     /** A member's name: `You` for the member this computer acts as, or the name the Space lists. */

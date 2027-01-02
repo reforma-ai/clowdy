@@ -11,7 +11,7 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
-import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
+import { actorOfOwner, getChatOwner, sameChatOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
@@ -23,7 +23,8 @@ import {
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
-import { getChat, listChatDescendants, listChats, listChildChats } from '../db/chats';
+import { activeAutomationRunForChat } from '../db/automationRuns';
+import { getChat, listChatDescendants, listChats, listChildChats, setChatAutomation } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
@@ -162,9 +163,11 @@ export function describeItem({ body }: StreamItem): string {
                   ? 'autopilot'
                   : from.kind === 'workflow'
                     ? `workflow "${from.name}" (${from.runId}) ${from.state}`
-                    : from.kind === 'ci'
-                      ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
-                      : `${from.kind} "${from.title}" (${from.chatId})`;
+                    : from.kind === 'automation'
+                      ? `automation "${from.automationName}" (${from.runId}, step ${from.stepId})`
+                      : from.kind === 'ci'
+                        ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
+                        : `${from.kind} "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
@@ -506,6 +509,7 @@ export class ThreadService {
         const write = () => {
             const { parent, project, selection, base, branch, tasks } = plan();
             const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            const autoRunId = activeAutomationRunForChat(store.db, parent);
             const chat = fork
                 ? fork.apply({
                       title: input.title?.trim() || firstWords({ text: input.prompt }),
@@ -526,6 +530,7 @@ export class ThreadService {
                       folderId: parent.folderId,
                   });
 
+            if (autoRunId) setChatAutomation(store.db, chat.id, autoRunId);
             if (snapshot && !fork) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
@@ -813,6 +818,12 @@ export class ThreadService {
                 );
             }
 
+            // If an active automation run's agent gives work to a thread in its tree, that thread belongs to this run.
+            const autoRunId = activeAutomationRunForChat(store.db, sender);
+            if (autoRunId && target.parentChatId !== undefined && target.automationRunId !== autoRunId) {
+                setChatAutomation(store.db, target.id, autoRunId);
+            }
+
             const { delivery } = sendMessage(this.deps, target.id, {
                 text: input.message,
                 content: threadMessage(sender, input.message.trim()),
@@ -882,9 +893,7 @@ export class ThreadService {
             if (!senderChatId) throw invalid('Broadcasting requires a chat session');
             const sender = requireChat(store, senderChatId);
             const owner = getChatOwner(store.db, sender.id);
-            const actor = owner
-                ? memberActor(owner.backendId, owner.userId, new Set([sender.projectId]))
-                : LOCAL_OWNER_ACTOR;
+            const actor = actorOfOwner(owner, sender.projectId);
             const candidates: { chatId: string; place: string }[] = [];
             for (const chat of listChats(store.db, sender.projectId, actor)) {
                 if (chat.archivedAt !== undefined || chat.id === sender.id || chat.queuePaused !== undefined) continue;

@@ -7,6 +7,8 @@ import { getChat } from '../db/chats';
 import { effectiveAutopilotProfiles } from '../db/projects';
 import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { folderIdForPath } from '../domain/places';
+import { automationDeviceTools } from './automation-device-tools';
+import { automationTools } from './automation-tools';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatCiTools, chatContactTools, chatOutputTools, chatPullRequestTools, chatReadTool } from './chat-tools';
@@ -171,10 +173,13 @@ function allTools(
     const allowAskUser =
         !chat?.parentChatId &&
         Boolean(
-            resolveAutopilotPolicy(
-                chat?.autopilotPolicy,
-                mode,
-                effectiveAutopilotProfiles(deps.store.db, run.projectId)
+            (chat?.automationRunId !== undefined && chat.autopilotPolicy
+                ? resolveAutopilotPolicy(chat.autopilotPolicy, mode)
+                : resolveAutopilotPolicy(
+                      chat?.autopilotPolicy,
+                      mode,
+                      effectiveAutopilotProfiles(deps.store.db, run.projectId)
+                  )
             ).grill
         );
 
@@ -203,6 +208,7 @@ function allTools(
             ? [
                   ...threadTools(deps, run),
                   ...workflowTools(deps, run),
+                  ...automationTools(deps, run),
                   chatReadTool(deps, run),
                   ...chatContactTools(deps, run),
                   ...chatPullRequestTools(deps, run),
@@ -211,6 +217,7 @@ function allTools(
                   ...chatCiTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
+                  ...automationDeviceTools(deps, run),
               ]
             : []),
         ...(allowAskUser ? [askUserTool(deps, run)] : []),

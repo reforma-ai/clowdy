@@ -1,7 +1,6 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { docMentions } from '@clowdy/components/RichInput';
 import { Show } from '@clowdy/components/Show';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { use, useEffect, useState } from 'react';
 
@@ -10,6 +9,7 @@ import { quoteMention } from '../features/chats/codeQuote';
 import { docOfMessage, replyPrefix } from '../features/chats/composerDrafts';
 import { ReplyCard } from '../features/chats/ReplyCard';
 import { isPicture } from '../shared/pictures';
+import { AuthorLine } from './AuthorLine';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
@@ -28,7 +28,7 @@ import styles from './UserBubble.module.css';
 import { useAttachmentPreviews } from './useAttachmentPreviews';
 import { useSwipeReply } from './useSwipeReply';
 
-import type { Attachment, BrowserAnnotation, QuoteReference, ReplyReference } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation, MessageAuthor, QuoteReference, ReplyReference } from '@clowdy/protocol';
 
 /** A message longer than this is clamped under a fade until the person opens it. */
 const COLLAPSE_MIN_CHARS = 500;
@@ -45,6 +45,8 @@ export interface UserBubbleProps {
     attachments?: readonly Attachment[];
     annotations?: readonly BrowserAnnotation[];
     quotes?: readonly QuoteReference[];
+    /** The person who wrote it, when that is not the owner of the chat. */
+    author?: MessageAuthor;
     /** When it was written, for the time of its row of actions. */
     at: number;
     /** Draws the row of actions under the message (the time it was written, and what it offers); without it the message has none. */
@@ -63,6 +65,7 @@ export function UserBubble({
     attachments,
     annotations,
     quotes,
+    author,
     at,
     actions,
     turn,
@@ -72,17 +75,8 @@ export function UserBubble({
     useEffect(() => {
         if (animateEntry) setEntering(true);
     }, [animateEntry]);
-    const {
-        taskOfKey,
-        skillOfName,
-        chatOfId,
-        attachmentBlob,
-        hasChat,
-        onOpenMessage,
-        agentNameOfChat,
-        authorOfMessage,
-    } = use(StreamLinksContext);
-    const author = turn ? authorOfMessage?.(turn) : undefined;
+    const { taskOfKey, skillOfName, chatOfId, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat } =
+        use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments, annotations);
     const gallery = (attachments ?? []).flatMap(attachment => {
         const src = previews.get(attachment.id);
@@ -197,11 +191,7 @@ export function UserBubble({
                     </AttachmentReferences>
                 </MessageImagePreviews>
             </Show>
-            {author && (
-                <Text variant="sm" color="secondary">
-                    {author}
-                </Text>
-            )}
+            {author && <AuthorLine author={author} />}
             <Show when={actions}>{config => <MessageActions text={text} at={at} align="end" actions={config} />}</Show>
         </div>
     );

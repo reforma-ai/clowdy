@@ -21,6 +21,8 @@ export interface CliTool {
     positional?: string[];
     /** The positional field whose bare `-` reads the text from stdin (a message): the help says so for it alone, not for an id or a title. */
     stdin?: string;
+    /** The text field that also takes `--file <path>` (`-` reads stdin) as a shorthand for `--<field>-file <path>`. */
+    file?: string;
 }
 
 /** A command line that cannot be understood: the message says what to fix, and the program exits with 2. */
@@ -50,25 +52,34 @@ export const kebab = (name: string) => name.replaceAll(/[A-Z]/g, letter => `-${l
 const acceptsFile = (property: Property): boolean =>
     property.type === 'string' || (property.type === 'array' && property.items?.type === 'object');
 
-/** The flags a tool takes besides `--json` and `--help`: each field, `--no-<field>` for a boolean, `--<field>-file` for text or structured lists. */
+/** The flags a tool takes besides `--json` and `--help`: each field, `--no-<field>` for a boolean, `--<field>-file` for text or structured lists, and `--file` when declared. */
 export function flagsOf(tool: CliTool): string[] {
-    return Object.entries(tool.inputSchema.properties ?? {}).flatMap(([name, property]) => [
-        kebab(name),
-        ...(property.type === 'boolean' ? [`no-${kebab(name)}`] : []),
-        ...(acceptsFile(property) ? [`${kebab(name)}-file`] : []),
-    ]);
+    const fileField = tool.file ?? (tool as { cli?: { file?: string } }).cli?.file;
+    return [
+        ...Object.entries(tool.inputSchema.properties ?? {}).flatMap(([name, property]) => [
+            kebab(name),
+            ...(property.type === 'boolean' ? [`no-${kebab(name)}`] : []),
+            ...(acceptsFile(property) ? [`${kebab(name)}-file`] : []),
+        ]),
+        ...(fileField ? ['file'] : []),
+    ];
 }
 
-/** The field a flag names: itself, `--no-<boolean>`, or `--<text>-file`. */
+/** The field a flag names: itself, `--no-<boolean>`, `--<text>-file`, or `--file` when declared. */
 function resolve(
     properties: Record<string, Property>,
     names: Map<string, string>,
-    flag: string
+    flag: string,
+    fileField?: string
 ): { name: string; fromFile: boolean; negated: boolean } | undefined {
     const direct = names.get(flag);
 
     if (direct !== undefined) {
         return { name: direct, fromFile: false, negated: false };
+    }
+
+    if (flag === 'file' && fileField && properties[fileField] && acceptsFile(properties[fileField])) {
+        return { name: fileField, fromFile: true, negated: false };
     }
 
     const negated = flag.startsWith('no-') ? names.get(flag.slice(3)) : undefined;
@@ -168,7 +179,7 @@ export function parseCommand(tool: CliTool, words: readonly string[]): ParsedCom
             continue;
         }
 
-        const known = resolve(properties, names, flag);
+        const known = resolve(properties, names, flag, tool.file);
 
         if (!known) {
             throw new UsageError(
@@ -380,13 +391,14 @@ export function helpOf(tool: CliTool, tools: readonly CliTool[] = [tool], exampl
                 .join(' ');
 
             // A required text or structured list often comes from a file or a heredoc.
+            const fileFlag = name === tool.file ? '--file' : `--${kebab(name)}-file`;
             return [
                 row(flag, note),
                 ...(required.has(name) && acceptsFile(property)
                     ? [
                           row(
-                              `--${kebab(name)}-file <path>`,
-                              `The same from a file; - reads stdin (a heredoc: --${kebab(name)}-file - <<'EOF')`
+                              `${fileFlag} <path>`,
+                              `The same from a file; - reads stdin (a heredoc: ${fileFlag} - <<'EOF')`
                           ),
                       ]
                     : []),

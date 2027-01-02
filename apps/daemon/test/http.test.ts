@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SSE_EVENT } from '@clowdy/protocol';
 
+import { MIGRATIONS } from '../src/db/migrations';
 import { upsertRun } from '../src/db/runs';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
@@ -22,6 +23,74 @@ beforeEach(async () => {
 afterEach(() => h.stop());
 
 const bearer = { authorization: 'Bearer test-token' };
+
+/** Reverts `db` to `targetVersion` by diffing against an in-memory reference DB migrated up to `targetVersion`. */
+function rollbackToVersion(db: Database, targetVersion: number): void {
+    const ref = new Database(':memory:');
+    try {
+        for (const migration of MIGRATIONS) {
+            if (migration.version <= targetVersion) migration.up(ref);
+        }
+        const refTables = new Map(
+            (
+                ref
+                    .query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+                    .all() as { name: string; sql: string }[]
+            ).map(row => [row.name, row.sql])
+        );
+        const refIndexes = new Map(
+            (
+                ref.query("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").all() as {
+                    name: string;
+                    sql: string;
+                }[]
+            ).map(row => [row.name, row.sql])
+        );
+        const colsOf = (conn: Database, table: string) =>
+            new Map(
+                (conn.query(`PRAGMA table_info("${table}")`).all() as { name: string; pk: number }[]).map(col => [
+                    col.name,
+                    col.pk,
+                ])
+            );
+
+        db.run('PRAGMA foreign_keys = OFF');
+        for (const { name } of db
+            .query("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+            .all() as { name: string }[]) {
+            if (!refIndexes.has(name)) db.run(`DROP INDEX "${name}"`);
+        }
+        for (const { name } of db
+            .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            .all() as { name: string }[]) {
+            if (!refTables.has(name)) db.run(`DROP TABLE "${name}"`);
+        }
+        for (const [table, createSql] of refTables) {
+            const want = colsOf(ref, table);
+            const have = colsOf(db, table);
+            const needsRebuild =
+                [...want.keys()].some(col => !have.has(col)) ||
+                [...have.entries()].some(([col, pk]) => !want.has(col) && pk > 0);
+            if (needsRebuild) {
+                db.run(`DROP TABLE IF EXISTS "${table}"`);
+                db.run(createSql);
+                continue;
+            }
+            for (const col of have.keys()) {
+                if (!want.has(col)) db.run(`ALTER TABLE "${table}" DROP COLUMN "${col}"`);
+            }
+        }
+        for (const [name, createSql] of refIndexes) {
+            if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(name)) {
+                db.run(createSql);
+            }
+        }
+        db.run(`PRAGMA user_version = ${targetVersion}`);
+        db.run('PRAGMA foreign_keys = ON');
+    } finally {
+        ref.close();
+    }
+}
 
 /**
  * Sends a chat's first message and waits for its turn to end, answering the question the fake agent asks before it plans, so the agent writes
@@ -140,65 +209,7 @@ describe('auth', () => {
         const before = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
-        db.run(`
-            DROP TABLE removed_trees;
-            ALTER TABLE chats DROP COLUMN work_pending;
-            ALTER TABLE chats DROP COLUMN run_timing;
-            ALTER TABLE runs DROP COLUMN work_plan;
-            ALTER TABLE runs DROP COLUMN told_policy;
-            DROP TABLE task_events;
-            DROP TABLE history_changes;
-            DROP TABLE history_state;
-            ALTER TABLE chats DROP COLUMN fast;
-            ALTER TABLE runs DROP COLUMN fast;
-            DROP TABLE worktree_removal_journal;
-            DROP INDEX chats_owner;
-            ALTER TABLE chats DROP COLUMN owner_backend_id;
-            ALTER TABLE chats DROP COLUMN owner_user_id;
-            ALTER TABLE events DROP COLUMN owner_scoped;
-            ALTER TABLE events DROP COLUMN owner_backend_id;
-            ALTER TABLE events DROP COLUMN owner_user_id;
-            ALTER TABLE workspaces DROP COLUMN owner_backend_id;
-            ALTER TABLE workspaces DROP COLUMN owner_user_id;
-            ALTER TABLE attachments DROP COLUMN owner_backend_id;
-            ALTER TABLE attachments DROP COLUMN owner_user_id;
-            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_backend_id;
-            ALTER TABLE annotation_draft_bindings DROP COLUMN owner_user_id;
-            ALTER TABLE annotation_capture_pins DROP COLUMN owner_backend_id;
-            ALTER TABLE annotation_capture_pins DROP COLUMN owner_user_id;
-            ALTER TABLE annotation_draft_state DROP COLUMN owner_backend_id;
-            ALTER TABLE annotation_draft_state DROP COLUMN owner_user_id;
-            DROP TABLE viewed_files;
-            CREATE TABLE viewed_files (
-                project_id TEXT NOT NULL,
-                folder_id TEXT NOT NULL,
-                workspace_id TEXT NOT NULL,
-                scope_key TEXT NOT NULL,
-                path TEXT NOT NULL,
-                revision TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                PRIMARY KEY (project_id, folder_id, workspace_id, scope_key, path)
-            );
-            CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
-            ALTER TABLE chats DROP COLUMN autopilot_policy;
-            ALTER TABLE runs DROP COLUMN auto_answer;
-            DROP TABLE chat_pull_requests;
-            DROP TABLE chat_outputs;
-            DROP TABLE chat_image_outputs;
-            DROP TABLE tool_image_sources;
-            DROP TABLE chat_ci_runs;
-            DROP TABLE usage_totals;
-            DROP TABLE usage_source;
-            DROP TABLE chat_read_meta;
-            DROP TABLE chat_read_state;
-            DROP TABLE composer_drafts;
-            DROP TABLE new_chat_drafts;
-            DROP TABLE project_ui_order;
-            DROP TABLE agent_models_cache;
-            DROP TABLE project_worktree_names;
-            DROP TABLE member_profiles;
-            PRAGMA user_version = 59
-        `);
+        rollbackToVersion(db, 59);
         db.close();
         h = await restartHarness(h);
         expect(await (await h.fetch(`/v1/runs/${runId}/items`)).json()).toEqual(before);

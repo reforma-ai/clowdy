@@ -93,6 +93,7 @@ const cliEntry = ({ name, description, inputSchema, cli }: ToolDefinition) => ({
     inputSchema,
     positional: [...(cli?.positional ?? [])],
     ...(cli?.stdin && { stdin: cli.stdin }),
+    ...(cli?.file && { file: cli.file }),
 });
 
 /**

@@ -60,6 +60,7 @@ export function userItemOf(item: QueuedMessage): StreamItemBody {
         ...(item.annotations?.length && { annotations: item.annotations }),
         ...(item.quotes?.length && { quotes: item.quotes }),
         ...(item.from && { from: item.from }),
+        ...(item.author && { author: item.author }),
         ...(item.handoffs?.length && { handoffs: item.handoffs }),
         ...(item.handoffs?.length && item.handoffDoc ? { handoffDoc: item.handoffDoc } : {}),
     };

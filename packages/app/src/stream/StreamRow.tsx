@@ -22,7 +22,7 @@ import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
 import { ToolCard, ToolImage, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
-import { autopilotLine, ciLine, workflowLine } from './threadMessages';
+import { automationLine, autopilotLine, ciLine, workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
@@ -106,6 +106,10 @@ export function StreamRow({
             // A workflow run that ended: one plain line, the run's details are what the agent was told.
             if (body.from?.kind === 'workflow') return <NoteLine text={workflowLine(body.from)} at={item.at} />;
 
+            // What an automation sent to the chat: one quiet line naming the automation and step, opening to the words the agent got.
+            if (body.from?.kind === 'automation')
+                return <NoteLine text={automationLine(body.from)} at={item.at} details={body.text} />;
+
             // CI that ended: one plain line, since the card shows it and the rest is for the agent.
             if (body.from?.kind === 'ci') return <NoteLine text={ciLine(body.from)} at={item.at} />;
 
@@ -125,6 +129,7 @@ export function StreamRow({
                     attachments={body.attachments}
                     annotations={body.annotations}
                     quotes={body.quotes}
+                    author={body.author}
                     at={item.at}
                     actions={actions}
                 />

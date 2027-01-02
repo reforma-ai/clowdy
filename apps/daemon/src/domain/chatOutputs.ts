@@ -10,10 +10,11 @@ import {
 } from '../db/chatOutputs';
 import { getChat } from '../db/chats';
 import { getRun } from '../db/runs';
-import { invalid } from '../errors';
+import { invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { linkChatPullRequest, unlinkChatPullRequest } from './chatPullRequests';
 import { requireChat, rootChatOf } from './chats';
+import { resolvePlace } from './places';
 import { requireProject } from './projects';
 import {
     checkReferences,
@@ -34,6 +35,7 @@ import type {
     ToolImageRef,
 } from '@clowdy/protocol';
 import type { Store } from '../store';
+import type { Place } from './places';
 
 /** The chat's project with the folder the chat works in first, since a relative path is one inside the first folder. */
 function projectOf(store: Store, chat: Chat): Project {
@@ -238,4 +240,20 @@ export function removeChatOutput(store: Store, chatId: string, idOrText: string)
 /** An output as the agent of `chatId` may write it back: a relative path is one inside the folder that chat works in. */
 export function spellChatOutput(store: Store, chatId: string, output: TaskOutput): string {
     return spellReference(projectOf(store, requireChat(store, chatId)).folders, output);
+}
+
+/** Where a file the chat's work produced is now: in the worktree of the chat that added it, else in the folder itself. Only what is listed as an output is found. */
+export function chatOutputFile(
+    store: Store,
+    project: Project,
+    chatId: string,
+    outputId: string
+): { place: Place; path: string } {
+    const entry = chatOutputs(store, chatId).find(({ id }) => id === outputId);
+    if (!entry || entry.output.kind === 'url') throw notFound('Output', outputId);
+    const { folderId, path } = entry.output;
+    const source = getChat(store.db, entry.sourceChatId ?? entry.chatId) ?? requireChat(store, entry.chatId);
+    const workspace = source.workspace?.folderId === folderId ? source.workspace : undefined;
+
+    return { place: resolvePlace(store, project, folderId, workspace?.id), path };
 }

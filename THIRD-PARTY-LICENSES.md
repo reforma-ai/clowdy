@@ -260,7 +260,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-648 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+649 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -907,6 +907,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `which` | 2.0.2 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/isaacs/node-which |
 | `wrappy` | 1.0.2 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/npm/wrappy |
 | `ws` | 8.23.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\><br>Copyright (c) 2013 Arnout Kazemier and contributors<br>Copyright (c) 2016 Luigi Pinca and contributors | https://github.com/websockets/ws |
+| `yaml` | 2.9.1 | ISC | Copyright Eemeli Aro \<eemeli@gmail.com\> | https://github.com/eemeli/yaml |
 | `zod` | 4.6.7 | MIT | Copyright (c) 2025 Colin McDonnell | https://github.com/colinhacks/zod |
 | `zod-to-json-schema` | 3.25.2 | ISC | Copyright (c) 2020, Stefan Terdell | https://github.com/StefanTerdell/zod-to-json-schema |
 | `zustand` | 4.5.7 | MIT | Copyright (c) 2019 Paul Henschel | https://github.com/pmndrs/zustand |

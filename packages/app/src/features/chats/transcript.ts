@@ -1,4 +1,4 @@
-import { ciLine, noticeLine, workflowLine } from '../../stream/threadMessages';
+import { automationLine, ciLine, noticeLine, workflowLine } from '../../stream/threadMessages';
 
 import type { MessageSource, StreamItem } from '@clowdy/protocol';
 
@@ -16,6 +16,8 @@ function threadWords(from: MessageSource, text: string): string {
     if (from.kind === 'autopilot') return text.trim();
 
     if (from.kind === 'workflow') return [workflowLine(from), text.trim()].filter(Boolean).join('\n\n');
+
+    if (from.kind === 'automation') return [automationLine(from), text.trim()].filter(Boolean).join('\n\n');
 
     if (from.kind === 'ci') return [ciLine(from), text.trim()].filter(Boolean).join('\n\n');
 

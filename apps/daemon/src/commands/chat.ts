@@ -28,7 +28,13 @@ import {
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
-import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
+import {
+    assertChatAvailable,
+    assertManagedWorkspacePath,
+    hasNoCommit,
+    placeOf,
+    readRepository,
+} from '../domain/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
@@ -392,6 +398,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
             backendTaskNotes: backendTaskNotes(services, command.chatId),
+            author: services.actor?.automation?.person,
         });
 
         recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });
@@ -484,6 +491,12 @@ export const chatAsyncHandlers: Pick<
                     ? { ...command, workspace: { ...choice, branchPrefix: resolvedPrefix } }
                     : command;
             const repository = await readRepository(folder, choice.mode === 'new' ? choice.base : undefined);
+
+            // A repository without a commit has nothing to make a worktree from, and the first commit may be the very work an automation is for.
+            if (services.actor?.automation && choice.mode === 'new' && hasNoCommit(repository))
+                return () => ({
+                    chat: makeChat(services, { ...command, workspace: undefined }, undefined, backend),
+                });
 
             return () => {
                 const chat = makeChat(services, resolvedCommand, repository, backend);

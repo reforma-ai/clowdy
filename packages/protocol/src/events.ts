@@ -1,3 +1,4 @@
+import type { AutomationRun } from './automations';
 import type { BackendTask, MemorySettings } from './backend';
 import type { WorkerBackendLink } from './backendWorker';
 import type { DelegationSettings } from './commands';
@@ -110,6 +111,8 @@ export type EventData =
     | { type: 'workflow.run.upserted'; run: WorkflowRun }
     /** A call of a workflow run was made or changed (its state, attempts, worker chats or result). */
     | { type: 'workflow.call.upserted'; runId: WorkflowRunId; call: WorkflowCall }
+    /** An automation run was created or changed. */
+    | { type: 'automation.run.upserted'; run: AutomationRun }
     /**
      * A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). It carries the whole item, and the log keeps only the newest
      * event of an item, so a client that was away, or reads slower than the daemon writes, may get the last write of an item without the ones before it: apply it by `item.id`, and
@@ -223,6 +226,7 @@ export type ActivityChat = Pick<
     | 'engine'
     | 'orchestratorRunId'
     | 'parentChatId'
+    | 'automationRunId'
     | 'sideChat'
     | 'archivedAt'
     | 'completion'

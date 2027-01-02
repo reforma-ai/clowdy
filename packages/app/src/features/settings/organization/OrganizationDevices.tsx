@@ -30,6 +30,7 @@ import { openClientTrustConfirmation } from '../../backends/ClientTrustNotice';
 import { systemIcon } from '../../backends/DeviceIcon';
 import { reasonOf } from '../../remote/remoteActions';
 import styles from './Organization.module.css';
+import { DeviceReadinessDetails, DeviceReadinessSummary } from './OrganizationDeviceReadiness';
 import { openResourceAccessDialog, ResourceAccessFields, resourceAccessSummary } from './ResourceAccessDialog';
 
 import type { BackendMachineView, BackendOrganizationMachineView } from '@clowdy/protocol';
@@ -113,6 +114,14 @@ export const OrganizationDevices = observer(function OrganizationDevices({
             ownerUserId: machine.ownerUserId,
             isOwn: machine.ownerUserId === connection.user?.id,
             loadMembers,
+            details: (
+                <DeviceReadinessDetails
+                    backends={backends}
+                    connection={connection}
+                    teamId={teamId}
+                    machineId={machine.id}
+                />
+            ),
             onSave: async input => {
                 await setResourceAccess(backends, connection, teamId, 'machine', machine.id, input);
                 await refresh();
@@ -236,6 +245,16 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                         <Text variant="sm" color="warning">
                                                             {m.org_devices_remote_off()}
                                                         </Text>
+                                                    )}
+                                                    {isAdmin && connection && (
+                                                        <DeviceReadinessSummary
+                                                            // Who may use the device is part of the answer, so a change asks again.
+                                                            key={`${machine.online} ${machine.share.mode} ${machine.share.userIds}`}
+                                                            backends={backends}
+                                                            connection={connection}
+                                                            teamId={teamId}
+                                                            machineId={machine.id}
+                                                        />
                                                     )}
                                                 </span>
                                             }

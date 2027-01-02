@@ -845,6 +845,10 @@ export interface Chat {
     workflowRunId?: WorkflowRunId;
     /** The number of the call within `workflowRunId` (from 0, in the order the script invoked the calls). Set together with `workflowRunId` and never changed; absent on every other chat. */
     workflowCall?: number;
+    /** Set on chats owned by an automation run so later parts can keep them out of the main chat list and open them to the Space. */
+    automationRunId?: string;
+    /** The automation step id this chat most recently served in `automationRunId`. */
+    automationStepId?: string;
     /**
      * The folder of the project the chat works in, set when the chat was made from a folder other than the main one and never changed after. Absent
      * for a chat that follows the main folder, whichever it is. A folder that leaves the project hands its chats back to the main folder: the daemon
@@ -1065,7 +1069,17 @@ export type MessageSource =
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
+    | { kind: 'automation'; runId: string; automationName: string; stepId: string }
     | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
+
+/**
+ * The person who wrote a message in a chat several people write in, which has another owner than them: an automation chat of a Space. Absent where the
+ * owner of the chat wrote. It says who the person is and never that somebody else than a person wrote (`MessageSource`).
+ */
+export interface MessageAuthor {
+    userId: string;
+    name: string;
+}
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
@@ -1109,6 +1123,8 @@ export interface QueuedMessage {
     handoffDoc?: unknown;
     /** Set when another thread wrote it, or it reports threads that stopped (`text` is then a one-line summary): the stream's `user` item carries it. */
     from?: MessageSource;
+    /** The person who wrote it, when that is not the owner of the chat. */
+    author?: MessageAuthor;
     createdAt: number;
 }
 
@@ -1797,6 +1813,8 @@ export type StreamItemBody =
           annotations?: import('./browserAnnotations').BrowserAnnotation[];
           quotes?: import('./quotes').QuoteReference[];
           from?: MessageSource;
+          /** The person who wrote it, when that is not the owner of the chat. */
+          author?: MessageAuthor;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;
       }
@@ -1842,6 +1860,8 @@ export type StreamItemBody =
           questions?: QuestionEntry[];
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */
           answer?: string;
+          /** The person who answered, when that is not the owner of the chat. */
+          answeredBy?: MessageAuthor;
           /** Per-question answers keyed by `QuestionEntry.id` when `questions` is present. */
           answers?: Record<string, QuestionEntryAnswer>;
           /** The daemon accepts a round-level note in `run.answerWithNote` for this card. */

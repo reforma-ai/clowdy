@@ -9,7 +9,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
-import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorOfOwner, type ChatOwner, getChatOwner, getRunOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess, readLocalWork, readRunConcurrency, writeRunConcurrency } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -65,6 +65,7 @@ import type {
     Chat,
     ChatMode,
     EngineId,
+    MessageAuthor,
     Project,
     QuestionEntryAnswer,
     QuestionNoteInput,
@@ -102,6 +103,8 @@ export interface QuestionAnswer {
     byQuestion?: Record<string, { words: string; files: AgentFile[]; note?: { text: string; files: AgentFile[] } }>;
     note?: { text: string; files: AgentFile[] };
     autoAnsweredAfterMinutes?: number;
+    /** The person who answered, when that is not the owner of the chat. */
+    answeredBy?: MessageAuthor;
 }
 
 export interface QuestionAnswerInput {
@@ -403,7 +406,9 @@ export class RunService {
         if (!chat) return defaultAutopilotPolicy('safe');
         const profiles = effectiveAutopilotProfiles(this.store.db, chat.projectId);
         const resolveRootPolicy = (target: Chat): AutopilotPolicy =>
-            resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
+            target.automationRunId !== undefined && target.autopilotPolicy
+                ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode)
+                : resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
         if (!chat.parentChatId) return resolveRootPolicy(chat);
 
         let root: Chat = chat;
@@ -1063,7 +1068,7 @@ export class RunService {
      * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts). A note has
      * its own text and files, claimable only in the same transaction as the answer.
      */
-    answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput): void {
+    answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput, answeredBy?: MessageAuthor): void {
         if (input.answers === undefined) {
             const words = (input.answer ?? '').trim();
             const ids = input.attachmentIds ?? [];
@@ -1212,6 +1217,7 @@ export class RunService {
             updateItem(this.store, runId, item.seq, {
                 ...baseBody,
                 answer: words,
+                ...(answeredBy && { answeredBy }),
                 ...(storedAnswers && { answers: storedAnswers }),
                 ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
@@ -1235,6 +1241,7 @@ export class RunService {
                     ...((noteText || noteFiles.length > 0) && {
                         note: { text: noteText, files: noteFiles.map(file => this.attachments.agentFile(file)) },
                     }),
+                    ...(answeredBy && { answeredBy }),
                 })
             );
         });
@@ -1243,7 +1250,7 @@ export class RunService {
     /** The files an answer carries, claimed as a message's are and sent with the run's chat, so deleting the chat takes them. Call it in the transaction that records the answer. */
     private claimAnswerFiles(run: Run, ids: readonly string[]): AttachmentRecord[] {
         const owner = run.chatId ? getChatOwner(this.store.db, run.chatId) : getRunOwner(this.store.db, run.id);
-        const actor = owner ? memberActor(owner.backendId, owner.userId, new Set([run.projectId])) : LOCAL_OWNER_ACTOR;
+        const actor = actorOfOwner(owner, run.projectId);
         const files = this.attachments.claim(run.projectId, ids, undefined, actor);
 
         if (files.length > 0) {

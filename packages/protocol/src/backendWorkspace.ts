@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
+import { AUTOMATION_READINESS_OPERATION, automationReadinessRequestSchema } from './automationDevices';
+import { AUTOMATION_RUN_ID_PATTERN, MAX_AUTOMATION_YAML_BYTES } from './automations';
 import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
@@ -242,6 +244,10 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setLocalWork': localOnlyCommand('A computer is switched off for work in its own app'),
     'settings.setAutopilotProfiles': OWNER_COMMAND_2,
     'settings.takePreferences': OWNER_COMMAND_4,
+
+    // Automations
+    'automation.cancel': { access: 'owner', since: 12 },
+    'automation.retry': { access: 'owner', since: 12 },
 
     // Skills
     'skills.setEnabled': OWNER_COMMAND,
@@ -723,6 +729,46 @@ const OPERATION_SPECS = [
         query: { limit: digits(3), cursor: token },
     }),
     defineOp({
+        operation: 'project-automation-runs',
+        method: 'GET',
+        path: `${P}/automation-runs`,
+        query: { limit: digits(3), cursor: token, state: token, name: text(200) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'automation-run',
+        method: 'GET',
+        path: `/v1/automation-runs/${ID_TEXT}`,
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'automation-run-log',
+        method: 'GET',
+        path: `/v1/automation-runs/${ID_TEXT}/steps/${ID_TEXT}/log`,
+        query: { tail: digits(5) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'project-automations-check',
+        method: 'POST',
+        path: `${P}/automations/check`,
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+        }),
+    }),
+    defineOp({
+        operation: 'project-automations-run',
+        method: 'POST',
+        path: `${P}/automations/run`,
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+            runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN).optional(),
+            subject: z.string().min(1).max(200).optional(),
+        }),
+    }),
+    defineOp({
         operation: 'chat-items',
         method: 'GET',
         path: `/v1/chats/${ID_TEXT}/items`,
@@ -978,9 +1024,24 @@ const OPERATION_SPECS = [
         required: ['id'],
     }),
     defineOp({
+        operation: 'chat-output-file',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/outputs/${ID_TEXT}/file`,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
         operation: 'chat-ci-list',
         method: 'GET',
         path: `${P}/chats/${ID_TEXT}/ci`,
+    }),
+
+    // --- Automations: asked by Cloud alone, and answered only to a request made as the Automations account ---
+    defineOp({
+        operation: AUTOMATION_READINESS_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/readiness',
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: automationReadinessRequestSchema,
     }),
 
     // --- Remote Git operations of a place, open to a member: the daemon judges the place and what the device can do ---

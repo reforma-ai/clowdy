@@ -6,7 +6,7 @@ import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
+import { ArrowUp, Clip, Collapse, EditPen, Message, Robot2, Trash } from '@clowdy/icons/14';
 import { quoteDisplayLabel } from '@clowdy/protocol';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
@@ -22,7 +22,7 @@ import {
     resolveFileMention,
     scanQuotedFenceLine,
 } from '../../stream/personMarkdown';
-import { autopilotLine, ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
+import { automationLine, autopilotLine, ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import {
     ADJACENT_REFERENCE_RUN,
@@ -78,6 +78,8 @@ const QUEUED_TOKEN = new RegExp(
 
 export interface QueuedLabelLookups {
     chatOfId?: (chatId: string) => Pick<Chat, 'id' | 'title'> | undefined;
+    /** Whether the person here wrote it, whose own messages need no name. */
+    isMe?: (userId: string) => boolean;
 }
 
 const chatTitle = (chat: Pick<Chat, 'title'> | undefined) => (chat?.title.trim() ? chat.title : undefined);
@@ -195,7 +197,7 @@ function normalizeQueuedText(item: QueuedMessage, lookups: QueuedLabelLookups): 
 
 /**
  * What a row says of its message: the words, or the files when there are none. A message another thread wrote starts with that thread's title, so
- * the person can tell the senders apart (a notice's summary names its threads already).
+ * the person can tell the senders apart, and one of another person with their name (a notice's summary names its threads already).
  */
 export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {}): string {
     const count = item.attachments?.length ?? 0;
@@ -209,8 +211,11 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
               : m.desktop_conversation_queued_message());
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
+    if (item.from?.kind === 'automation') return automationLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
+
+    if (item.author && !lookups.isMe?.(item.author.userId)) return `${item.author.name}: ${words}`;
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
@@ -259,6 +264,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
     if (items.length === 0) return null;
 
     const lookups: QueuedLabelLookups = {
+        isMe: userId => project?.source?.personOf(userId).isMe === true,
         chatOfId: project?.chats ? chatId => project.chats.get(chatId) : undefined,
     };
 
@@ -587,6 +593,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
     }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
+    if (from.kind === 'automation') return <Robot2 />;
     if (from.kind === 'ci') {
         const isPlainMerge = from.merged && from.state === 'missing';
 

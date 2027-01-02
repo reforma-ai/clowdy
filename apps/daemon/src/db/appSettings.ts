@@ -575,7 +575,13 @@ export function delegatedSnapshot(
 }
 
 export function setDelegationSnapshot(db: Database, chatId: string, profile: DelegationSnapshot) {
-    db.query('INSERT INTO delegation_snapshots (chat_id, profile) VALUES (?, ?)').run(chatId, JSON.stringify(profile));
+    db.query(
+        'INSERT INTO delegation_snapshots (chat_id, profile) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET profile = excluded.profile'
+    ).run(chatId, JSON.stringify(profile));
+}
+
+export function deleteDelegationSnapshot(db: Database, chatId: string): void {
+    db.query('DELETE FROM delegation_snapshots WHERE chat_id = ?').run(chatId);
 }
 
 export function getDelegationSnapshot(db: Database, chatId: string): DelegationSnapshot | undefined {

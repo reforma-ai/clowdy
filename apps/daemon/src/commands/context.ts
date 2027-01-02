@@ -1,6 +1,7 @@
 import type { Command, CommandType, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
+import type { AutomationService } from '../automations/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { DesktopTabs } from '../browser/desktop-tabs';
 import type { HostedBrowser } from '../browser/hosted';
@@ -102,6 +103,8 @@ export interface Services {
     threads: ThreadService;
     /** Workflows: the scripts an agent starts with its `workflow_*` tools, run in a sandbox with one worker chat per call. */
     workflows: WorkflowService;
+    /** Automations: durable four-block flows of agents and scripts (`automation_*`). */
+    automations: AutomationService;
     files: FilesService;
     /** The files of a project's folders for the file manager. */
     fs: FsService;
@@ -169,7 +172,9 @@ export type AsyncCommandType =
     | 'chat.move'
     | 'chat.moveToNewWorktree'
     | 'workspace.create'
-    | 'workspace.remove';
+    | 'workspace.remove'
+    | 'automation.cancel'
+    | 'automation.retry';
 
 /**
  * Commands with both a `Handlers` and an `AsyncHandlers` entry. `waitsWhen` (`commands/index.ts`) identifies the forms

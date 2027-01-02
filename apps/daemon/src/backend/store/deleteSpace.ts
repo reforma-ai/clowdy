@@ -43,6 +43,7 @@ const ROWS = [
         'github_grants',
         'membership_spaces',
         'organization_mcp_servers',
+        'automation_device_checks',
     ].map(table => `${table} WHERE "spaceId"=$1`),
     `scoped_settings WHERE "subjectId"=$1 OR (scope='space-transfer' AND value=$1)`,
     `memory_notes WHERE scope='space' AND "subjectId"=$1`,

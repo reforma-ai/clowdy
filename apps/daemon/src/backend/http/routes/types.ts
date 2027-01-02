@@ -1,5 +1,6 @@
 import type { BackendPrincipal } from '@clowdy/protocol';
 import type { BackendAuth } from '../../auth';
+import type { BackendAutomationDevices } from '../../automationDevices';
 import type { BackendClientTrust } from '../../clientTrust';
 import type { BackendTransaction } from '../../database';
 import type { BackendGitHub, TeamGitHubIssuer } from '../../github';
@@ -66,6 +67,7 @@ export interface BackendRouteServices {
     memory: BackendMemory;
     mcp: BackendMcpService;
     tunnel: BackendDaemonTunnel;
+    automationDevices: BackendAutomationDevices;
     hub: WorkerHub;
     push: BackendPush;
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;

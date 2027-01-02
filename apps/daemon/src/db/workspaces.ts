@@ -25,6 +25,7 @@ export interface WorkspaceRecord {
     createdAt: number;
     ownerBackendId?: string;
     ownerUserId?: string;
+    ownerSpaceId?: string;
 }
 
 interface WorkspaceRow {
@@ -40,6 +41,7 @@ interface WorkspaceRow {
     created_at: number;
     owner_backend_id: string | null;
     owner_user_id: string | null;
+    owner_space_id: string | null;
 }
 
 const toRecord = (row: WorkspaceRow): WorkspaceRecord => ({
@@ -55,6 +57,7 @@ const toRecord = (row: WorkspaceRow): WorkspaceRecord => ({
     createdAt: row.created_at,
     ...(row.owner_backend_id !== null && { ownerBackendId: row.owner_backend_id }),
     ...(row.owner_user_id !== null && { ownerUserId: row.owner_user_id }),
+    ...(row.owner_space_id !== null && { ownerSpaceId: row.owner_space_id }),
 });
 
 /** What clients see of a worktree: the part that matters to a chat (`Chat.workspace`). */
@@ -109,6 +112,11 @@ export function getWorkspace(db: Database, id: string): WorkspaceRecord | undefi
     return row ? toRecord(row) : undefined;
 }
 
+/** Every worktree the daemon knows, of all projects: one folder on the disk can have a row in several. */
+export function listWorkspaces(db: Database): WorkspaceRecord[] {
+    return (db.query('SELECT * FROM workspaces').all() as WorkspaceRow[]).map(toRecord);
+}
+
 /** Every worktree of the project's chats, oldest first. */
 export function listWorkspacesOfProject(db: Database, projectId: string): WorkspaceRecord[] {
     return (
@@ -149,7 +157,7 @@ export function chatsOfWorkspace(db: Database, workspaceId: string): string[] {
 
 export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
     db.query(`
-        INSERT INTO workspaces (id, project_id, folder_id, path, branch, base, comparison_base, managed, ready, created_at, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO workspaces (id, project_id, folder_id, path, branch, base, comparison_base, managed, ready, created_at, owner_backend_id, owner_user_id, owner_space_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         record.id,
         record.projectId,
@@ -162,7 +170,8 @@ export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
         record.ready ? 1 : 0,
         record.createdAt,
         record.ownerBackendId ?? null,
-        record.ownerUserId ?? null
+        record.ownerUserId ?? null,
+        record.ownerSpaceId ?? null
     );
 
     if (record.ready) recordUsage(db, { projectId: record.projectId, at: record.createdAt, worktrees: 1 });

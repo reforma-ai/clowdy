@@ -13,6 +13,7 @@ import {
 import { type WorkerMembership, WorkerStore, type WorkerWrite } from './worker/store';
 
 import type {
+    AutomationDevice,
     BackendMcpServer,
     BackendRuntimeMcpServer,
     BackendTask,
@@ -1034,6 +1035,37 @@ export class BackendMcpClient {
                 payload: undefined,
                 unreachable: 'Shared MCP servers are not reachable',
                 timeoutMs,
+            }
+        );
+    }
+}
+
+/** Devices are asked while the request waits, so it waits longer than any other. */
+const AUTOMATION_DEVICES_TIMEOUT_MS = 150_000;
+
+export class BackendAutomationClient {
+    constructor(
+        private readonly link: BackendTaskLink,
+        private readonly execution: BackendExecution = {}
+    ) {}
+
+    devices({ machineId, agents }: { machineId?: string; agents?: string[] }): Promise<{
+        devices: AutomationDevice[];
+    }> {
+        const query = new URLSearchParams({
+            ...(machineId && { machineId }),
+            ...(agents && { agents: agents.join(',') }),
+        });
+        return backendFetch(
+            this.link,
+            `/v1/spaces/${encodeURIComponent(this.link.spaceId)}/automation-devices?${query}`,
+            this.execution,
+            {
+                method: 'GET',
+                contentType: 'application/json',
+                payload: undefined,
+                unreachable: 'The devices of the Organization are not reachable',
+                timeoutMs: AUTOMATION_DEVICES_TIMEOUT_MS,
             }
         );
     }

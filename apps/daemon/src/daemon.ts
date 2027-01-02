@@ -15,7 +15,9 @@ import {
     isSomeoneElsesWork,
 } from './actor';
 import { AttachmentsService } from './attachments/service';
+import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { automationReadiness } from './backend/worker/automationReadiness';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { machineOwner } from './backend/worker/machineOwner';
@@ -216,6 +218,8 @@ export interface DaemonOptions {
     };
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
+    /** Timing overrides for automation runs (retries, work limit, script timeout, reminder settle). */
+    automations?: AutomationServiceOptions;
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
@@ -403,6 +407,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         runs,
                         threads,
                         workflows,
+                        automations,
+                        agents,
                         config,
                         ...(!agents.hasOwnImages(run.engine) && {
                             images: { generation: imageGeneration, attachments },
@@ -450,6 +456,23 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             assertStartAdmission: () => runs.assertRunAdmission(),
             delay: options.workflowDelay,
         });
+        const automations = new AutomationService(
+            {
+                store,
+                config,
+                runs,
+                driver,
+                queue,
+                attachments,
+                agents,
+                threads,
+                notices,
+                workflows,
+                gitNetwork,
+                autopilot,
+            },
+            options.automations
+        );
         const terminals =
             options.terminals ??
             new TerminalService({
@@ -704,6 +727,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             pullRequestCi,
             threads,
             workflows,
+            automations,
             files,
             fs: new FsService(files, {}, { ripgrep: config.ripgrep }),
             filePreview: new FilePreviewServer(),
@@ -793,6 +817,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
+                await automations.shutdown();
                 remoteBrowserTurns?.stop();
                 hostedExecutions.stop();
                 browser.stop();
@@ -872,6 +897,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         mcp.watchFolders(listProjects(store.db));
         // Between `runs.recover()` and `driver.resumeWaiting()`, and before the queues resume: see `recoverWorkflows` for why that order.
         recoverWorkflows({ store, runs, queue, workflows });
+        automations.recover();
         driver.resumeWaiting();
         queue.resumePending();
         notices.recover();
@@ -961,7 +987,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
                     },
                     routedControllers?.bind,
-                    sshAgents?.bind
+                    sshAgents?.bind,
+                    automationReadiness(services, workerStore)
                 ),
                 spaceEnsure: (membership, payload) =>
                     actingFor(payload.owner === true, () => spaceEnsurer.ensure(membership, payload)),
