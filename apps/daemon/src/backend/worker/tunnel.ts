@@ -298,7 +298,7 @@ function actorContextOf(
         values: () => ids()[Symbol.iterator](),
     };
     const member = memberActor(membership.backendId, actor.userId, visibleProjectIds);
-    return automation ? { ...member, chatsOnly: true, automation } : member;
+    return automation ? { ...member, spaceId: automation.spaceId, chatsOnly: true, automation } : member;
 }
 
 function bodyValidationFailure(

@@ -11,7 +11,7 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
-import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
+import { actorOfOwner, getChatOwner, sameChatOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
@@ -884,9 +884,7 @@ export class ThreadService {
             if (!senderChatId) throw invalid('Broadcasting requires a chat session');
             const sender = requireChat(store, senderChatId);
             const owner = getChatOwner(store.db, sender.id);
-            const actor = owner
-                ? memberActor(owner.backendId, owner.userId, new Set([sender.projectId]))
-                : LOCAL_OWNER_ACTOR;
+            const actor = actorOfOwner(owner, sender.projectId);
             const candidates: { chatId: string; place: string }[] = [];
             for (const chat of listChats(store.db, sender.projectId, actor)) {
                 if (chat.archivedAt !== undefined || chat.id === sender.id || chat.queuePaused !== undefined) continue;

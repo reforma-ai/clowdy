@@ -1,6 +1,6 @@
 import { formatQuotesPrompt, isTerminalRunStatus } from '@clowdy/protocol';
 
-import { actorKey, getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorKey, actorOfOwner, getChatOwner } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
 import { workerStoreFor } from '../backend/client';
@@ -168,9 +168,7 @@ export function prepareResumeTurn(
         if (link) {
             const owner = getChatOwner(store.db, chat.id);
             const board = worker.taskBoard(link.membership.backendId, link.spaceId, owner?.userId ?? '');
-            const actor = owner
-                ? memberActor(owner.backendId, owner.userId, new Set([chat.projectId]))
-                : LOCAL_OWNER_ACTOR;
+            const actor = actorOfOwner(owner, chat.projectId);
             for (const taskId of worker.localTasks(link.membership.backendId, chat.id, link.spaceId)) {
                 const task =
                     board?.tasks.find(task => task.id === taskId) ??
@@ -294,9 +292,7 @@ export function sendMessage(
     }
 
     const chatOwner = getChatOwner(store.db, chat.id);
-    const chatActor = chatOwner
-        ? memberActor(chatOwner.backendId, chatOwner.userId, new Set([chat.projectId]))
-        : LOCAL_OWNER_ACTOR;
+    const chatActor = actorOfOwner(chatOwner, chat.projectId);
     const files = attachments.claim(chat.projectId, attachmentIds, undefined, chatActor);
     if (
         draftAnnotations.some(

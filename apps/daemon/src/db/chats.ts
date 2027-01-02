@@ -115,10 +115,13 @@ export function searchChats(
         ? actor.owner
             ? ' AND chats.owner_backend_id IS NULL AND chats.owner_user_id IS NULL'
             : actor.backendId && actor.userId
-              ? ' AND chats.owner_backend_id = ?4 AND chats.owner_user_id = ?5'
+              ? ' AND chats.owner_backend_id = ?4 AND chats.owner_user_id = ?5 AND chats.owner_space_id IS ?6'
               : ' AND 0'
         : '';
-    const extraParams = actor && !actor.owner && actor.backendId && actor.userId ? [actor.backendId, actor.userId] : [];
+    const extraParams =
+        actor && !actor.owner && actor.backendId && actor.userId
+            ? [actor.backendId, actor.userId, actor.spaceId ?? null]
+            : [];
     // SQLite's lower() only folds ASCII. Check a bounded window in JavaScript so other scripts work too.
     const rows = db
         .query(`${SELECT_CHAT}
@@ -146,8 +149,8 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
 
     db.query(`
         INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, automation_run_id, automation_step_id, folder_id, workspace_id, source_chat_id, forked_at_seq,
-            archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id, owner_space_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, autopilot_policy = excluded.autopilot_policy, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
@@ -179,7 +182,8 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         chat.createdAt,
         chat.updatedAt,
         owner?.backendId ?? null,
-        owner?.userId ?? null
+        owner?.userId ?? null,
+        owner?.spaceId ?? null
     );
 
     if (isNew) {

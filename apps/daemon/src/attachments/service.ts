@@ -29,11 +29,11 @@ import {
 import {
     type ActorContext,
     actorChatOwner,
+    actorOfOwner,
     type ChatOwner,
     getChatOwner,
     isOwnerVisible,
     LOCAL_OWNER_ACTOR,
-    memberActor,
 } from '../actor';
 import {
     allAttachmentIds,
@@ -192,9 +192,15 @@ export class AttachmentsService {
             : undefined;
     }
 
-    private recordOwner(record: Pick<AttachmentRecord, 'ownerBackendId' | 'ownerUserId'>): ChatOwner | undefined {
+    private recordOwner(
+        record: Pick<AttachmentRecord, 'ownerBackendId' | 'ownerUserId' | 'ownerSpaceId'>
+    ): ChatOwner | undefined {
         return record.ownerBackendId && record.ownerUserId
-            ? { backendId: record.ownerBackendId, userId: record.ownerUserId }
+            ? {
+                  backendId: record.ownerBackendId,
+                  userId: record.ownerUserId,
+                  ...(record.ownerSpaceId !== undefined && { spaceId: record.ownerSpaceId }),
+              }
             : undefined;
     }
 
@@ -253,10 +259,10 @@ export class AttachmentsService {
             const owner =
                 (binding?.chat_id ? getChatOwner(this.store.db, binding.chat_id) : undefined) ??
                 (binding ? this.draftRowOwner(binding) : this.unboundDraftOwner(projectId, draftId));
-            return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
+            return actorOfOwner(owner, projectId);
         }
         const owner = getChatOwner(this.store.db, draftId);
-        return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
+        return actorOfOwner(owner, projectId);
     }
 
     private requireDraft(projectId: string, draftId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): string {
@@ -935,7 +941,11 @@ export class AttachmentsService {
                 createdAt: Date.now(),
                 ...(annotationDraftId && { annotationDraftId }),
                 ...(task && { taskId: task.taskId, taskCreatedBy: task.createdBy }),
-                ...(chatOwner && { ownerBackendId: chatOwner.backendId, ownerUserId: chatOwner.userId }),
+                ...(chatOwner && {
+                    ownerBackendId: chatOwner.backendId,
+                    ownerUserId: chatOwner.userId,
+                    ownerSpaceId: chatOwner.spaceId,
+                }),
             };
 
             if (annotationDraftId) {

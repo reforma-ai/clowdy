@@ -118,9 +118,9 @@ export interface WorkflowRunPosition {
 function whereOf(
     filter: WorkflowRunFilter,
     after?: WorkflowRunPosition
-): { where: string; params: (string | number)[] } {
+): { where: string; params: (string | number | null)[] } {
     const conditions: string[] = [];
-    const params: (string | number)[] = [];
+    const params: (string | number | null)[] = [];
 
     if (filter.projectId !== undefined) {
         conditions.push('project_id = ?');

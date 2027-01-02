@@ -9,7 +9,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
-import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorOfOwner, type ChatOwner, getChatOwner, getRunOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess, readLocalWork, readRunConcurrency, writeRunConcurrency } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -1250,7 +1250,7 @@ export class RunService {
     /** The files an answer carries, claimed as a message's are and sent with the run's chat, so deleting the chat takes them. Call it in the transaction that records the answer. */
     private claimAnswerFiles(run: Run, ids: readonly string[]): AttachmentRecord[] {
         const owner = run.chatId ? getChatOwner(this.store.db, run.chatId) : getRunOwner(this.store.db, run.id);
-        const actor = owner ? memberActor(owner.backendId, owner.userId, new Set([run.projectId])) : LOCAL_OWNER_ACTOR;
+        const actor = actorOfOwner(owner, run.projectId);
         const files = this.attachments.claim(run.projectId, ids, undefined, actor);
 
         if (files.length > 0) {

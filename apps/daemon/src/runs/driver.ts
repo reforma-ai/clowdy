@@ -10,7 +10,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
-import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorOfOwner, getChatOwner, getRunOwner } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { buildPromptAutomation } from '../automations/prompts';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
@@ -956,7 +956,7 @@ export class RunDriver {
         const owner = run.chatId
             ? getChatOwner(this.deps.store.db, run.chatId)
             : getRunOwner(this.deps.store.db, run.id);
-        const actor = owner ? memberActor(owner.backendId, owner.userId, new Set([project.id])) : LOCAL_OWNER_ACTOR;
+        const actor = actorOfOwner(owner, project.id);
         if (mcp.serversForProjectAsync) {
             return mcp.serversForProjectAsync(project, activeWorktree, actor, memoryExecutionOf(this.deps, run));
         }
