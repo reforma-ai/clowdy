@@ -33,7 +33,7 @@ export const AssigneeMark = observer(function AssigneeMark({
     );
 });
 
-/** Several assignees in little room: the first marks over each other, then how many more there are. */
+/** Several assignees in little room: the first marks in a row, then how many more there are. */
 export function AssigneeMarks({
     assignees,
     source,
