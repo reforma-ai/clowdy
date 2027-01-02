@@ -5,15 +5,17 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUp } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { StreamView } from '../../stream/StreamView';
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Automations.module.css';
 import { AutomationChat } from './automationChat';
 import { useAutomations } from './context';
 
-import type { CommandInput } from '../../daemon/transport';
+import type { Attachment } from '@clowdy/protocol';
+import type { CommandInput, Transport } from '../../daemon/transport';
 
 /** The chat of a step with its question cards, and a box to write to the agent. Everyone with access to the Space reads and writes here. */
 export const AutomationChatView = observer(function AutomationChatView({
@@ -39,6 +41,17 @@ export const AutomationChatView = observer(function AutomationChatView({
         setChat(opened);
         return close;
     }, [store, machineId, projectId, chatId]);
+
+    // The stream reads its pictures the way the chat itself is read. Nothing else of the device is open here.
+    const [images, links] = useMemo(() => {
+        const id = encodeURIComponent;
+        const getToolImage = (runId: string, itemId: string, imageId: string) =>
+            store.api.deviceImage(machineId, `runs/${id(runId)}/items/${id(itemId)}/images/${id(imageId)}`);
+        const attachmentBlob = ({ id: attachmentId }: Attachment) =>
+            store.api.deviceImage(machineId, `projects/${id(projectId ?? '')}/attachments/${id(attachmentId)}`);
+        const links = { attachmentBlob, machineContentUnavailable: true, toolImagesAvailable: true };
+        return [{ getToolImage } as unknown as Transport, links] as const;
+    }, [store, machineId, projectId]);
 
     if (!chat || (!chat.isRead && !chat.failure)) return <PanelLoadingState label={m.desktop_loading_chat()} />;
     if (chat.failure && chat.items.length === 0)
@@ -67,38 +80,41 @@ export const AutomationChatView = observer(function AutomationChatView({
 
     return (
         <div className={styles.chat}>
-            <StreamView
-                items={chat.items}
-                active={isActive}
-                working={isWorking}
-                history={
-                    chat.stream?.olderBefore === undefined
-                        ? undefined
-                        : {
-                              loading: chat.stream.loadingOlder,
-                              error: chat.stream.error,
-                              load: () => chat.stream!.loadOlder(),
-                          }
-                }
-                onAnswer={(questionId, answer, attachmentIds, note) =>
-                    run(
-                        note
-                            ? { type: 'run.answerWithNote', runId, questionId, answer, attachmentIds, note }
-                            : { type: 'run.answer', runId, questionId, answer, attachmentIds }
-                    )
-                }
-                onAnswerQuestions={(questionId, answers, note) =>
-                    run(
-                        note
-                            ? { type: 'run.answerWithNote', runId, questionId, answers, note }
-                            : { type: 'run.answer', runId, questionId, answers }
-                    )
-                }
-                onDecide={async (approvalId, decision) => {
-                    await run({ type: 'run.decide', runId, approvalId, decision });
-                }}
-                emptyState={<PanelEmptyState label={m.automation_chat_empty()} />}
-            />
+            <PlaceTransportProvider value={images}>
+                <StreamView
+                    links={links}
+                    items={chat.items}
+                    active={isActive}
+                    working={isWorking}
+                    history={
+                        chat.stream?.olderBefore === undefined
+                            ? undefined
+                            : {
+                                  loading: chat.stream.loadingOlder,
+                                  error: chat.stream.error,
+                                  load: () => chat.stream!.loadOlder(),
+                              }
+                    }
+                    onAnswer={(questionId, answer, attachmentIds, note) =>
+                        run(
+                            note
+                                ? { type: 'run.answerWithNote', runId, questionId, answer, attachmentIds, note }
+                                : { type: 'run.answer', runId, questionId, answer, attachmentIds }
+                        )
+                    }
+                    onAnswerQuestions={(questionId, answers, note) =>
+                        run(
+                            note
+                                ? { type: 'run.answerWithNote', runId, questionId, answers, note }
+                                : { type: 'run.answer', runId, questionId, answers }
+                        )
+                    }
+                    onDecide={async (approvalId, decision) => {
+                        await run({ type: 'run.decide', runId, approvalId, decision });
+                    }}
+                    emptyState={<PanelEmptyState label={m.automation_chat_empty()} />}
+                />
+            </PlaceTransportProvider>
             <ChatBox isSending={chat.isSending} onSend={text => run({ type: 'chat.send', chatId, text })} />
         </div>
     );

@@ -64,7 +64,7 @@ const id = encodeURIComponent;
 /** Every request of the Automations section: Cloud's routes of one Space, and the way through Cloud to the device of a run. */
 export class AutomationsApi {
     constructor(
-        private readonly backends: Pick<Backends, 'request'>,
+        private readonly backends: Pick<Backends, 'request' | 'readBinary'>,
         private readonly connectionId: string,
         readonly spaceId: string
     ) {}
@@ -142,6 +142,19 @@ export class AutomationsApi {
 
     device = <T>(machineId: string, method: BackendMethod, route: string, body?: unknown): Promise<T> =>
         this.#request<T>(method, this.devicePath(machineId, route), body);
+
+    /** A picture of a chat on the device: one that an agent looked at or shared, or a file of a message. */
+    deviceImage = async (machineId: string, route: string): Promise<Blob> => {
+        try {
+            const { bytes, mediaType } = await this.backends.readBinary(
+                this.connectionId,
+                this.devicePath(machineId, route)
+            );
+            return new Blob([bytes], { type: mediaType });
+        } catch (error) {
+            throw errorOf(error);
+        }
+    };
 
     stepLog = (machineId: string, runId: string, stepId: string, tail = 200): Promise<AutomationStepLog> =>
         this.device(machineId, 'GET', `automation-runs/${id(runId)}/steps/${id(stepId)}/log?tail=${tail}`);
