@@ -250,8 +250,14 @@ test('clowdy automation devices says in words what is missing, and refuses in th
     // A non-admin on their own device gets the administrator refusal, and an outsider without Space access gets 404.
     const outsider = await d.f.call(d.dan.credential.token, `/v1/spaces/${d.space.id}/automation-devices`);
     expect(outsider.status).toBe(404);
-    expect(await outsider.json()).toMatchObject({ error: 'not_found', message: 'Space not found' });
-
+    const hidden = await outsider.json();
+    expect(hidden).toMatchObject({ error: 'not_found', message: 'Space not found' });
+    // Nothing tells a Space of others from one that is not there.
+    for (const path of ['automation-devices', 'automations'])
+        for (const space of [d.space.id, 'missing']) {
+            const answer = await d.f.call(d.dan.credential.token, `/v1/spaces/${space}/${path}`);
+            expect([answer.status, await answer.json()]).toEqual([404, hidden]);
+        }
     const memberDirect = await d.f.call(d.bob.credential.token, `/v1/spaces/${d.space.id}/automation-devices`);
     expect(memberDirect.status).toBe(403);
     expect(await memberDirect.json()).toMatchObject({

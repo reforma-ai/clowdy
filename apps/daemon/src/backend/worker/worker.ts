@@ -234,7 +234,8 @@ class BackendConnection {
                 this.socket?.close(4003, 'Unexpected backend');
                 return;
             }
-            if (message.machineName) this.store.setMachineName(backendId, machineId, message.machineName);
+            // An older Cloud tells no name. The one from before may have changed since, so it is forgotten.
+            this.store.setMachineName(backendId, machineId, message.machineName);
             const wasConnected = this.connected;
             this.connected = true;
             this.delay.reset();

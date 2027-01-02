@@ -22,9 +22,9 @@ export interface AutomationAsker {
  */
 export type AutomationNeed = 'read' | 'run' | 'change' | 'answer' | 'confirm';
 
-const hideForbiddenSpace = (error: unknown): never => {
-    // Somebody without access does not learn that the Space is there.
-    if (error instanceof BackendError && error.code === 'forbidden' && !error.detail)
+/** Somebody without access does not learn that a Space is there: one that is missing and one that is not theirs have the same answer. */
+export const hideSpace = (error: unknown): never => {
+    if (error instanceof BackendError && ['forbidden', 'not_found'].includes(error.code) && !error.detail)
         throw new BackendError('not_found', 'Space not found');
     throw error;
 };
@@ -55,7 +55,7 @@ export async function askerOf(
     execution: BackendExecution,
     need: AutomationNeed
 ): Promise<AutomationAsker> {
-    const { space, machine } = await store.spaceFor(tx, principal, spaceId).catch(hideForbiddenSpace);
+    const { space, machine } = await store.spaceFor(tx, principal, spaceId).catch(hideSpace);
     if (principal.kind === 'client') {
         if (need === 'change')
             await requireTeamAdmin(
@@ -84,7 +84,7 @@ export async function askerOf(
     // The device names the owner of the chat when it is somebody else than its own owner.
     const userId = execution.ownerUserId ?? machine.ownerUserId;
     if (!execution.chatId) throw new BackendError('forbidden', 'The device must name the chat of the agent');
-    await assertChatOwner(store, machines, tx, machine.id, userId, spaceId).catch(hideForbiddenSpace);
+    await assertChatOwner(store, machines, tx, machine.id, userId, spaceId).catch(hideSpace);
     if (need !== 'read' && (await findServiceUserKind(tx, userId)))
         throw new BackendError('forbidden', 'An agent of the Automations account can only read automations');
     if (need === 'change') {

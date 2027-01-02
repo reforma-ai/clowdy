@@ -422,11 +422,9 @@ export class WorkerStore {
         if (changed) this.notifyMembership(membership.backendId);
     }
 
-    setMachineName(backendId: string, machineId: string, machineName: string): void {
-        const trimmed = machineName.trim();
-        if (!trimmed) return;
+    setMachineName(backendId: string, machineId: string, machineName: string | undefined): void {
         this.db.run('UPDATE memberships SET machineName=? WHERE backendId=? AND machineId=?', [
-            trimmed,
+            machineName?.trim() || null,
             backendId,
             machineId,
         ]);
