@@ -36,7 +36,7 @@ export interface IntegrationModule {
 
     /* People */
 
-    /** Whether the person is on the team where the subject is. It throws when the service does not say, and then nothing starts. */
+    /** Whether the person is on the team where the subject is. It throws when the service does not say, and then the start fails with a reason that people see. */
     isOnTeam(
         person: IntegrationFound,
         subject: IntegrationSubject,
@@ -116,7 +116,7 @@ export interface IntegrationEvent {
     facts: Record<string, string[]>;
     /** The same before this event, when it is a change. It starts only what begins to fit. */
     before?: Record<string, string[]>;
-    /** Who did it. Absent when the service does not say, and then only an automation for anyone starts. */
+    /** Who did it. Absent when the service does not say: then an automation for anyone starts, and the start of every other fails with a reason that people see. */
     by?: IntegrationActor;
     /** What the person wrote. It is data for an agent and nothing else. */
     text?: string;

@@ -253,7 +253,7 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 
 `GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator.
 
-### Automations, schedules and runs (v54, tasks that start them in v56)
+### Automations, schedules and runs (v54, tasks that start them in v56, connected services in v57)
 
 `packages/protocol/src/automationStore.ts` is the contract with the app and the commands, and `.clowdy/work/automations/api.md` says how to use it. `automations/` holds Cloud's half:
 
@@ -262,6 +262,8 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 - `schedule.ts` has the times. `automation_schedules.nextAt` is the next time of each schedule, and exists only while the automation is on, verified and not deleted.
 - `runs.ts` makes and changes runs. Moving a schedule on and making its run is one transaction, so a crash neither loses nor doubles a run. At most three runs of an automation are out of the line.
 - `taskStarts.ts` starts runs when a task begins to fit a condition. `tasks/mutations.ts` calls it in the transaction of the change, and it reads only `automation_task_triggers`, which has the triggers that are on. It runs in savepoints, so a fault in an automation never fails the change of a task, and marks the trigger as `broken`. `origin.ts` finds the run that made the change (`x-clowdy-automation-run`, then `automation_chats`) and ends loops, and `taskPeople.ts` says who a task belongs to. The rules are in `.clowdy/work/automations/task-trigger.md`.
+- `eventStarts.ts` starts runs from the events of connected services, and `triggers.ts` has what it shares with `taskStarts.ts`: the line, loops, the chain and its trust. See Connected services.
+- `replies.ts` posts what the agent of a run says to where the run came from: through the module of the service, or as a comment to the task.
 - `answers.ts` has the one way in for an answer to a run, `answerRun`, whose caller says where the answer came from. `calls.ts` says what a run wants a person for now and who is called about it, and `waiting.ts` has the list of each person and decides the pushes.
 - `runner.ts` is the one loop. It sleeps until the nearest time anything has to happen and is woken by every change, by a device that connects and by a run that ends. All it knows is in the database, so Cloud can stop at any point. **Only one process may work on a database**: two would start each due run twice on the wire, which the device answers once, and would follow every run twice.
 
@@ -281,6 +283,16 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 **The clock.** When the clock of Cloud went back, and at each start of Cloud, no next time, no try and no end of an hour stays further away than it can be from now.
 
 Finished runs, at most 1000 of each automation, and the history of deleted automations stay for 90 days, and the logs of scripts stay on the device for 30. The copies of runs do not count in the text quota of an account, and the versions of documents do.
+
+### Connected services (v57)
+
+`packages/integrations` has the contract of a service and the registry, `packages/protocol/src/integrations.ts` the routes and limits. Cloud is built with the modules in `INTEGRATIONS` of that package, which is empty today. The tests bring one of their own through an option of `startBackend` (`test/test-integration.ts`). `integrations/` keeps connections and takes events:
+
+- **Connections** (`connections.ts`, `integration_connections`). What was given to connect is encrypted with the key of Cloud's other secrets (`CLOWDY_BACKEND_SECRET_KEY`, or `backend-secrets.key` in its folder) and bound to its row. It is in no answer, log or error. The import into Postgres copies it as it is, so **the key has to move along**. Without the key the service has to be connected again.
+- **Intake** (`events.ts`, `POST /v1/integrations/:connection/events`). In this order: 600 requests a minute for each sender and address, 1 MB, the signature over the raw body, 300 genuine events a minute for each connection, and only then reading. An event older than an hour or more than five minutes ahead is refused. An unknown connection, one whose secrets cannot be read and a wrong signature get the same 401.
+- **Once.** An event is written down before the service gets its answer, once by the ID of the delivery and once by the hash of its body, since not every service signs the ID. Both are known for 24 hours. What nobody waits for and what the connection's own account wrote is not kept.
+- **Starts** (`automations/eventStarts.ts`). The runner takes accepted events after the answer and after a restart. It asks the module about the team outside a transaction, and makes the run and closes the event in one. The content of an event is erased when its work is done. The run keeps what people see of it.
+- **Public address.** Services need `CLOWDY_BACKEND_PUBLIC_URL`. Without it a connection gets the address the administrator's request came to, which a service may not reach.
 
 ## Public account lifecycle (v15–16)
 

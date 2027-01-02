@@ -40,7 +40,7 @@ Each can be done without the others, once the first version works:
 | Git and PRs through the Organization's own GitHub connection instead of the device's | `CLO-1350` |
 | Roles of the Organization, several assignees | `CLO-1141`, `CLO-1349` |
 | Start from a task | `CLO-285` |
-| Integrations: the common part, then GitHub, GitLab and Slack one by one | `CLO-1355`, `CLO-1357`, `CLO-1358`, `CLO-1359` |
+| Integrations: the common part (done on `kachurun/automations-integrations`, with a service that exists in the tests only), then GitHub, GitLab and Slack one by one | `CLO-1355`, `CLO-1357`, `CLO-1358`, `CLO-1359` |
 
 ## How the pieces fit
 

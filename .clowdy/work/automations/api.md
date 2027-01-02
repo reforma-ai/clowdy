@@ -42,6 +42,43 @@ Rules and reasons are in [task-trigger.md](task-trigger.md).
 - `trigger.type` is `task`, `trigger.when` has the conditions that fired in the names of that moment, `trigger.by` is whoever changed the task, and `trigger.causedBy` is the run whose agent did it.
 - New reasons in `failure`: `replaced`, `task_missing` and `switched_off` on a `cancelled` run, `line_full`, `chain_limit`, `place_missing` and `limited_agent` on a `failed` one. `limited_agent` is a task that an agent without full permissions changed: `trigger.by` has the agent, and Run again by a person starts it. A replaced run that is on a device has `cancelRequestedAt` until it has stopped.
 
+## Connected services and starts from their events
+
+The types and the routes are in `packages/protocol/src/integrations.ts` (`IntegrationRoutes`), and [integrations.md](integrations.md) says how real services fit. No service is built in yet, so `services` is empty and the app shows nothing of this section. There are no screens for it yet. This is what they are drawn from.
+
+**Connections, in the settings of the Organization**
+
+- `GET .../integrations` has `services` and `connections`. Show the page when one of the two has something in it. Every member gets the ID, the service and the name of a connection. `account`, `address` and `lastEventAt` are there for administrators only.
+- The form to connect is drawn from `services[n].fields`: `label`, `hint`, `optional`, and `secret` for a field that is typed hidden. The words come in the three languages of the app. Send `POST` with `{ service, name?, fields }`. Without `name` the connection is called as the account is. Cloud asks the service first and keeps nothing when it refuses. Its words are in the error.
+- What was typed never comes back, secret or not. To change a token, disconnect and connect again.
+- After connecting show `address`, since some services need it pasted into their own settings. It is the public address of Cloud (`CLOWDY_BACKEND_PUBLIC_URL`, otherwise the address the request came to).
+- **Check** is `POST .../check`. `{ ok: false, message }` is an answer and not an error. `lastEventAt` says whether events arrive at all.
+- **Disconnect** is `DELETE`. Events stop at once, and automations that name the connection get `problem: 'connection_missing'`, so name them in the confirmation. `told: false` means that the service did not answer: say that what was set up there has to be removed by hand.
+- Only an administrator in person connects, checks, finds and disconnects. An agent and a device are refused. A personal Organization cannot connect services.
+- A connection whose service is not in `services` belongs to a Cloud that was built with it. It can only be disconnected.
+
+**The trigger form**
+
+A trigger is `{ type: 'event', connection, on, when?, who_can_start? }`.
+
+1. Choose the connection. Send its ID or name. The document comes back with the name.
+2. Choose the event from `triggers` of its service, by `label`. Send its `id` as `on`. With `once: true` say that it starts once for each subject.
+3. Draw a row for each of `conditions`. `values` is a list to choose from, `text` for any words, or `find` for a search: `GET .../find?for=<trigger>.<condition>&text=<part of the name>`. Keep what was found as `{ id, name }`, so a rename in the service changes nothing. Any value of a field is enough, and every field that has values must fit. Leave out a field without values. One with `required` has to have some.
+4. **Who can start**: `team` (also when it is left out), `{ people: [{ id, name }] }` found with `for=people`, or `anyone`. With `anyone` keep this warning next to the choice, and not only while saving: "Anyone can start it, so the text and the code of strangers reach an agent with full access to the device" (`automation_who_anyone_warning`). `check` gives it too, as the warning `anyone_can_start`, and the list of changes shows who can start on its own row.
+
+Cloud checks the trigger by the same description, so errors come at the paths of the fields. `unknown_connection` and `ambiguous_connection` are at `connection`, and `unknown_service` means that this Cloud is built without it.
+
+`find` is for administrators, as editing is. An agent cannot search, so it writes an ID it was told or asks the user.
+
+**Runs**
+
+- `trigger.type` is `event`, and `trigger.event` has the service, the name of the connection, the event, the conditions that fired, the name of the person, their text and the subject with its title and link. Strangers wrote these words: show them as plain text. Only an `https` address is given as a link.
+- `trigger.outsider: true`: whoever started it is not known to be on the team. Everything the run makes counts the same.
+- `failure: 'starter_unknown'`: the service did not say whether the person is on the team, or did not say who it was. The run is kept as failed, and Run again by a person starts it.
+- Somebody who is known and may not start it leaves no run. Otherwise strangers could fill the list.
+- Loops, the line, the chain of starts, `chat: same` and replacing are those of a start from a task, with the subject (a pull request, a thread) in the place of the task.
+- **Reply.** An agent of the run posts with `clowdy automation reply` to where the run came from: to the subject of the event, or as a comment to the task. A run by hand or by a schedule has nowhere, and the command says so (`no_subject`).
+
 ## Chats, logs and answers
 
 **Everyone with access to the Space can read the chats and the logs of a run, whoever started it and whoever owns the device.** A script that prints a secret shows it to all of them. The page of a run and the form of an automation have to say that everyone with access to the Space can read its chats and logs.

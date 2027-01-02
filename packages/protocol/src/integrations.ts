@@ -87,7 +87,7 @@ export interface IntegrationConnection {
     account?: string;
     /** Where the service sends its events. For administrators. */
     address?: string;
-    /** When the last genuine event came, within the last day. For administrators. */
+    /** When the last genuine event came. For administrators. */
     lastEventAt?: number;
     createdAt: number;
 }

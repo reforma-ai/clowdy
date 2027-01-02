@@ -77,6 +77,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 71 | Switching an automation off cancels the triggered runs that no device has taken. Runs at work and runs a person started go on | With a long line the switch was no brake |
 | 72 | A run started by a trigger does not depend on the access of whoever changed the task | An administrator confirmed the automation |
 | 73 | A fault in an automation never makes the change of a task fail | The board must work whatever automations do |
+| 74 | Who can start belongs to each trigger and not to the automation | One automation can listen to a closed channel and to a public repository |
+| 75 | A start whose person the service does not know or does not confirm is kept as a failed run with the reason. A known person who may not start it leaves no run | The first needs somebody to look. The second would let strangers fill the list |
+| 76 | Chosen people and anyone start also without a word about the team, and their run then counts as one of an outsider | The choice was the administrator's. The trust is still not that of the team |
+| 77 | An event that opens something waits up to a minute while runs are at work, for the link that a run reports | A pull request that an outsider's run opened would otherwise pass as one of the team |
+| 78 | Secrets of connections are encrypted with the key Cloud already has for its other secrets. Moving Cloud means moving the key too | A second key would be one more thing to lose |
 
 Nothing is open.
 

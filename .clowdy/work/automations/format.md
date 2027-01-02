@@ -9,6 +9,7 @@ An automation is one document. Cloud stores it as JSON, the form and the graph e
 - On or off is not in the document, and neither is verified or not.
 - Each step has a stable `id`. Renaming a step or moving it keeps the `id`, so a change is shown as a change and not as a removal and an addition.
 - A `task` trigger has `when` with lists of `status`, `labels`, `priority` and `assignees`: any value within a field, every field that has values. At least one value is needed. See [task-trigger.md](task-trigger.md).
+- An `event` trigger names a connected service, the event, its conditions and who can start. It is described below.
 - Devices, folders, roles, statuses, labels, people and connections are written by name and checked by Cloud. An ambiguous name is an error that lists the choices.
 - Secrets never appear in it.
 - Comments in YAML are not kept.
@@ -19,7 +20,6 @@ triggers:
   - type: task
     when: { status: [To do], labels: [bug] }
   - type: manual
-who_can_start: team
 where: { device: build-server, folder: clowdy, checkout: new worktree, chat: same }
 work: { ask: true, tests: true, result: pull request }
 
@@ -52,9 +52,15 @@ flow:
       When all is clean, run the tests and open a PR. Otherwise open a draft PR and ask a person.
 ```
 
-The same blocks for a bug from Slack:
+The same blocks for a bug from Slack. What can stand in `on` and `when` comes from the module of the service, so the words of Slack are an example until it is built (`CLO-1359`):
 
 ```yaml
+triggers:
+  - type: event
+    connection: Acme Slack
+    on: message
+    when: { channel: [{ id: C0123, name: bugs }] }
+    who_can_start: team            # or: anyone, or: { people: [{ id: U0123, name: Ana }] }
 flow:
   - agent: lead
     do: |
@@ -79,6 +85,7 @@ The names of fields are settled in `packages/protocol/src/automations.ts` (part 
 
 - Top-level: `name`, `description`, `triggers`, `where`, `work`, `limits`, `flow`
 - First-version `triggers`: `type: manual` and `type: schedule` with one of `every: { minutes | hours }`, `days` + `at` + `timezone`, or `once` (+ `timezone` when `once` has no UTC offset). Other trigger types are added in later parts
+- `type: event` with `connection`, `on`, `when` (optional lists by field, each value a word or `{ id, name }`) and `who_can_start` (`team` when it is left out, `anyone`, or `{ people: [{ id, name }] }`). Who can start belongs to the trigger, since one automation can listen to a closed channel and to a public repository. `anyone` gives a warning. The conditions are checked by the description of the service, in Cloud only
 - `where`: `device`, `folder`, `checkout` (`new worktree` or `existing`), `chat` (`same` or `new`), `overlap` (`alongside` or `cancel`, where `same` cannot run `alongside`)
 - `work`: `ask`, `tests`, `review` (boolean or `{ code, visual }`), `result` (`nothing`, `commit`, `push`, `pull request`, `merge`)
 - `limits`: `run_minutes` (default 360, max 1440), `script_minutes` (default 30, max 180)
