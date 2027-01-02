@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { automationPushData } from '@clowdy/protocol';
 import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
@@ -14,12 +15,16 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from '../../stream/questionDrafts';
 import { BackendRequestError, Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { notificationPreferences } from '../notifications/notificationPreferences';
+import * as sounds from '../notifications/sounds';
+import { useTypedAnswers } from './AnswerParts';
 import { AutomationsStore } from './AutomationsStore';
 import { answerForCloud, answerRun, keepWhatWasTyped, questionBodyOf } from './answers';
+import { AutomationsContext } from './context';
 import { openNotification } from './openNotification';
-import { waitingRunsOf } from './runNotifications';
+import { notifyWaitingRuns, waitingRunsOf } from './runNotifications';
 import { runLine, shownState } from './text';
-import { WaitingRuns } from './waitingRuns';
+import { type WaitingRun, WaitingRuns } from './waitingRuns';
 
 import type {
     AutomationAnswerCopy,
@@ -27,6 +32,7 @@ import type {
     AutomationRunDetail,
     AutomationWaitingItem,
 } from '@clowdy/protocol';
+import type { DesktopNotification } from '../../bridge/bridge';
 import type { QuestionBody } from '../../stream/questionModel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -154,6 +160,58 @@ describe('the answer of a card', () => {
         expect(store.unusedAnswers.get('r1')).toEqual({ questionId: 'card', text: 'My own words', first: ANNA });
     });
 
+    it('should not say that an answer was lost when only its reply was', async () => {
+        const { store } = setUp(async () => {
+            throw new BackendRequestError('away', 0);
+        });
+        type('My own words');
+        await answerRun(store, run(), answer);
+
+        keepWhatWasTyped(store, run({ wait: undefined, answers: [MINE] }), 'card');
+
+        expect([store.unusedAnswers.size, questionDraftOf('card')]).toEqual([0, undefined]);
+    });
+
+    it('should keep the words when the answer never came and somebody else was first', async () => {
+        const { store } = setUp(async () => {
+            throw new BackendRequestError('away', 0);
+        });
+        type('My own words');
+        await answerRun(store, run(), answer);
+
+        keepWhatWasTyped(store, run({ wait: undefined, answers: [ANNA] }), 'card');
+
+        expect(store.unusedAnswers.get('r1')).toEqual({ questionId: 'card', text: 'My own words', first: ANNA });
+    });
+
+    it.each([
+        ['somebody answered it', [ANNA], ANNA],
+        ['it was closed', [], undefined],
+    ])('should keep the words of a question left on another page when %s', async (_why, answers, first) => {
+        const { store } = setUp();
+        const Page = ({ of }: { of: AutomationRunDetail }) => {
+            useTypedAnswers(of);
+            return null;
+        };
+        const show = async (of: AutomationRunDetail) => {
+            const page = createRoot(document.createElement('div'));
+            await act(async () =>
+                page.render(
+                    <AutomationsContext value={{ store } as never}>
+                        <Page of={of} />
+                    </AutomationsContext>
+                )
+            );
+            act(() => page.unmount());
+        };
+        await show(run());
+        type('Half a thou');
+
+        await show(run({ wait: undefined, answers }));
+
+        expect(store.unusedAnswers.get('r1')).toEqual({ questionId: 'card', text: 'Half a thou', first });
+    });
+
     it('should say who answered, and wait for the device only while it is away', () => {
         const answered = run({ state: 'waiting_device', wait: { for: 'answer', since: 1, answer: ANNA } });
         const online = { ...answered, device: { ...answered.device, online: true } };
@@ -182,7 +240,7 @@ describe('what waits for the person', () => {
             return String(path).endsWith('/waiting') ? { ...numbers, items: state.items } : numbers;
         });
         const news: string[] = [];
-        return { state, news, waiting: new WaitingRuns(backends, ({ run }) => news.push(run.id)) };
+        return { state, news, waiting: new WaitingRuns(backends, runs => news.push(...runs.map(({ run }) => run.id))) };
     }
 
     it('should read the list only when its revision moves, and tell about the new rows alone', async () => {
@@ -225,6 +283,92 @@ describe('what waits for the person', () => {
         await waiting.ask();
         stop();
         expect(remove).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'r1' }));
+    });
+});
+
+describe('the news of the runs', () => {
+    const row = (id: string, more: Partial<WaitingRun> = {}): WaitingRun => ({
+        kind: 'question',
+        spaceName: 'Website',
+        since: 1,
+        connectionId: 'c',
+        run: run({ id, automation: { id: 'a', name: id } as never }),
+        ...more,
+    });
+    const showNotification = vi.fn(async (_shown: DesktopNotification) => {});
+    const notify = vi.fn(async () => true);
+    const previous = window.desktop;
+    let sound: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        sound = vi.spyOn(sounds, 'playSound').mockImplementation(() => {});
+        showNotification.mockClear();
+        notify.mockClear();
+        Object.defineProperty(window, 'desktop', {
+            value: { showNotification, notificationFailureDetails: true, nativeActivity: { notify } },
+            configurable: true,
+        });
+        notificationPreferences.setDelivery('system');
+    });
+    afterEach(() => {
+        Object.defineProperty(window, 'desktop', { value: previous, configurable: true });
+        notificationPreferences.setDelivery('system');
+        notificationPreferences.setIndicator('header');
+        notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+    });
+
+    /** A window of the app that has read these rows. */
+    async function appWindow(rows: WaitingRun[]): Promise<RootStore> {
+        const { backends } = setUp(async () => ({ items: rows, count: rows.length, revision: '1' }));
+        const root = {
+            backends,
+            uiProjectIdOfSpace: () => 'project',
+            projectById: () => ({ id: 'project', name: 'Website' }),
+            sharedSpaces: [],
+        } as unknown as RootStore;
+        await waitingRunsOf(root)!.ask();
+        return root;
+    }
+
+    it('should be told once in all windows', async () => {
+        const rows = [row('r1')];
+        await notifyWaitingRuns(await appWindow(rows), rows);
+        await notifyWaitingRuns(await appWindow(rows), rows);
+        expect([showNotification.mock.calls.length, sound.mock.calls.length]).toEqual([1, 1]);
+
+        const again = [row('r1', { since: 2 })];
+        await notifyWaitingRuns(await appWindow(again), again);
+        expect(showNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('should be one summary when several came together', async () => {
+        const rows = [row('Nightly', { kind: 'failed' }), row('Release', { since: 2 })];
+        await notifyWaitingRuns(await appWindow(rows), rows);
+
+        expect(sound).toHaveBeenCalledOnce();
+        expect(showNotification.mock.calls.map(([shown]) => shown)).toEqual([
+            expect.objectContaining({
+                kind: 'attention',
+                title: m.automation_notice_several({ count: 2 }),
+                body: 'Nightly, Release',
+                chatId: 'Release',
+            }),
+        ]);
+    });
+
+    it('should come on the island when the person has it there', async () => {
+        notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: false });
+        notificationPreferences.setIndicator('notch');
+        notificationPreferences.setDelivery('island');
+        const rows = [row('r1', { kind: 'failed' })];
+        await notifyWaitingRuns(await appWindow(rows), rows);
+
+        expect(notify).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'failure', title: 'r1', projectName: 'Website', chatId: 'r1' })
+        );
+        expect(showNotification).not.toHaveBeenCalled();
     });
 });
 
@@ -271,6 +415,46 @@ describe('a press on a notification', () => {
         expect(at.openAutomations).toHaveBeenCalledOnce();
     });
 
+    describe('about a Space that is not listed', () => {
+        const push = automationPushData({ id: 'r1', spaceId: 'gone', machineId: 'mac' });
+        function account(status: string) {
+            const at = root();
+            const connection = observable({ id: 'c', backendId: 'b', status, user: { id: 'me' } });
+            const directories = observable.map<string, object>({}, { deep: false });
+            const refreshDirectory = vi.fn(async () => {});
+            const backends = { connections: [connection], connected: [connection], directories, refreshDirectory };
+            const info = vi.spyOn(toast, 'info').mockImplementation(() => '' as never);
+            return { at, connection, directories, refreshDirectory, info, root: { ...at.root, backends } as never };
+        }
+
+        it('should say so only once the person is signed in and the Spaces are read', async () => {
+            vi.useFakeTimers();
+            const { connection, directories, info, root } = account('signedOut');
+            openNotification(root, push);
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            runInAction(() => (connection.status = 'connected'));
+            runInAction(() => directories.set('c', { cached: true }));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(info).not.toHaveBeenCalled();
+
+            runInAction(() => directories.set('c', {}));
+            await vi.advanceTimersByTimeAsync(0);
+            vi.useRealTimers();
+            expect(info).toHaveBeenCalledWith({ title: m.automation_run_space_gone() });
+        });
+
+        it('should read the Spaces again first, as it may be a new one', async () => {
+            const { at, directories, refreshDirectory, info, root } = account('connected');
+            runInAction(() => directories.set('c', {}));
+            refreshDirectory.mockImplementation(async () => {
+                (root as { uiProjectIdOfSpace: unknown }).uiProjectIdOfSpace = () => 'project';
+            });
+            openNotification(root, push);
+            await vi.waitFor(() => expect(at.openAutomations).toHaveBeenCalledOnce());
+            expect(info).not.toHaveBeenCalled();
+        });
+    });
+
     it('should open a chat as before', () => {
         const at = root();
         openNotification(at.root, { projectId: 'p', chatId: 'chat' });
@@ -313,6 +497,41 @@ describe('the button of a phone', () => {
         await act(async () => rows.find(row => row.textContent?.includes('Release notes'))!.click());
 
         expect(openAutomations).toHaveBeenCalledWith({ page: 'run', runId: 'run_away' });
+        await act(async () => page.unmount());
+        root.dispose();
+    });
+
+    it('should go on from the next row when one is dismissed with the keyboard', async () => {
+        const transport = new FixtureTransport({ data: createFixtureData() });
+        const backends = new Backends();
+        const root = new RootStore(transport, { backends });
+        await root.load();
+        await backends.start(fixtureBackends('?automations=full'), transport).loaded;
+        await waitingRunsOf(root)!.ask();
+        const container = document.body.appendChild(document.createElement('div'));
+        const page = createRoot(container);
+        await act(async () =>
+            page.render(
+                <RootStoreProvider value={root}>
+                    <WaitingButton kind="bar" />
+                </RootStoreProvider>
+            )
+        );
+        await act(async () => container.querySelector('button')!.click());
+        const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const place = rows().findIndex(row => row.querySelector('button'));
+        const names = rows().map(row => row.textContent);
+        const dismiss = rows()[place]!.querySelector('button')!;
+        await act(async () => rows()[place]!.focus());
+        await act(async () => dismiss.focus());
+
+        await act(async () => {
+            dismiss.click();
+            await new Promise(resolve => setTimeout(resolve, 100));
+        });
+
+        expect(rows().map(row => row.textContent)).toEqual(names.toSpliced(place, 1));
+        expect(document.activeElement).toBe(rows()[place] ?? rows()[place - 1]);
         await act(async () => page.unmount());
         root.dispose();
     });

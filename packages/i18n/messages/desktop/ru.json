@@ -5675,14 +5675,26 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Не удалось {count} раз подряд",
-                "category=few": "Не удалось {count} раза подряд",
-                "category=many": "Не удалось {count} раз подряд",
-                "category=*": "Не удалось {count} раза подряд"
+                "category=one": "{count} сбой подряд",
+                "category=few": "{count} сбоя подряд",
+                "category=many": "{count} сбоев подряд",
+                "category=*": "{count} сбоя подряд"
             }
         }
     ],
     "automation_handed_to": "Ошибка, передана агенту {name}",
     "automation_handed_done": "Ошибка, разобрался агент {name}",
-    "automation_usage_cost_less": "Меньше {cost} по ценам API"
+    "automation_usage_cost_less": "Меньше {cost} по ценам API",
+    "automation_notice_several": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} запуск ждёт твоего внимания",
+                "category=few": "{count} запуска ждут твоего внимания",
+                "category=many": "{count} запусков ждут твоего внимания",
+                "category=*": "{count} запуска ждут твоего внимания"
+            }
+        }
+    ]
 }
