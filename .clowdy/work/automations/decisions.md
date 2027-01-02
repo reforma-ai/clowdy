@@ -73,6 +73,10 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 67 | A run with the result `commit` or `nothing` never pushes by itself. Sync on the timer leaves its worktree alone while the run goes on, and not after it | The format has `commit` and `push` as different results. A block for ever would also stop an ordinary chat in that worktree |
 | 68 | The time with the computer off or asleep is not work. The clock is saved every 15 seconds and with every step | A run left over night would fail on its time limit |
 | 69 | What a device denies a role stays denied there in every Space, also when the Organization's role allows it. A device moves its roles for one owner only | Nobody loses a restriction by an update, and the next owner of a computer does not get the texts of the last one |
+| 70 | A task changed by an agent with limited permissions starts nothing by itself. A failed run with that reason is kept, and a person can start it | Otherwise such an agent gets full-rights work through a task (59), and a silent refusal would hide it |
+| 71 | Switching an automation off cancels the triggered runs that no device has taken. Runs at work and runs a person started go on | With a long line the switch was no brake |
+| 72 | A run started by a trigger does not depend on the access of whoever changed the task | An administrator confirmed the automation |
+| 73 | A fault in an automation never makes the change of a task fail | The board must work whatever automations do |
 
 Nothing is open.
 
