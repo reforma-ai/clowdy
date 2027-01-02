@@ -108,6 +108,7 @@ export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
                 const view = await machines.update(tx, actor, machine!, input, hub.online(machine!), credentialId);
                 // Requests of users who lost the machine fail now rather than at the next delivery.
                 return new AfterBackendCommit(async () => {
+                    hub.notifyMachineName(machine!, view.name);
                     await tunnel.sweep();
                     await hub.flush(machine!);
                     return view;

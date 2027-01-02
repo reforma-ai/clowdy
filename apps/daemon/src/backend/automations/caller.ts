@@ -22,6 +22,29 @@ export interface AutomationAsker {
  */
 export type AutomationNeed = 'read' | 'run' | 'change' | 'confirm';
 
+const hideForbiddenSpace = (error: unknown): never => {
+    // Somebody without access does not learn that the Space is there.
+    if (error instanceof BackendError && error.code === 'forbidden' && !error.detail)
+        throw new BackendError('not_found', 'Space not found');
+    throw error;
+};
+
+async function requireTeamAdmin(
+    tx: BackendTransaction,
+    store: BackendStore,
+    actor: BackendPrincipal,
+    teamId: string,
+    message: string
+): Promise<void> {
+    try {
+        await store.assertTeamAdmin(tx, actor, teamId);
+    } catch (error) {
+        if (error instanceof BackendError && error.code === 'forbidden' && !error.detail)
+            throw new BackendError('forbidden', message);
+        throw error;
+    }
+}
+
 /** Decides who asks, and refuses when they may not. It is asked inside the transaction that does the work. */
 export async function askerOf(
     tx: BackendTransaction,
@@ -32,28 +55,48 @@ export async function askerOf(
     execution: BackendExecution,
     need: AutomationNeed
 ): Promise<AutomationAsker> {
-    const { space, machine } = await store.spaceFor(tx, principal, spaceId).catch(error => {
-        // Somebody without access does not learn that the Space is there.
-        if (error instanceof BackendError && error.code === 'forbidden')
-            throw new BackendError('not_found', 'Space not found');
-        throw error;
-    });
+    const { space, machine } = await store.spaceFor(tx, principal, spaceId).catch(hideForbiddenSpace);
     if (principal.kind === 'client') {
-        if (need === 'change' || need === 'confirm') await store.assertTeamAdmin(tx, principal, space.teamId);
+        if (need === 'change')
+            await requireTeamAdmin(
+                tx,
+                store,
+                principal,
+                space.teamId,
+                'Only administrators of the Organization can change automations'
+            );
+        else if (need === 'confirm')
+            await requireTeamAdmin(
+                tx,
+                store,
+                principal,
+                space.teamId,
+                'Only administrators of the Organization can confirm automations'
+            );
         return { author: { kind: 'person', ...(await nameOf(tx, principal.userId)) }, inPerson: true };
     }
-    if (!machine || need === 'confirm') throw new BackendError('forbidden', 'Only an admin can do this in the app');
+    if (!machine || need === 'confirm')
+        throw new BackendError(
+            'forbidden',
+            'Only administrators of the Organization can confirm automations in the app'
+        );
     // The device names the owner of the chat when it is somebody else than its own owner.
     const userId = execution.ownerUserId ?? machine.ownerUserId;
-    if (!execution.chatId) throw new BackendError('forbidden', 'The device names the chat of the agent');
-    await assertChatOwner(store, machines, tx, machine.id, userId, spaceId);
+    if (!execution.chatId) throw new BackendError('forbidden', 'The device must name the chat of the agent');
+    await assertChatOwner(store, machines, tx, machine.id, userId, spaceId).catch(hideForbiddenSpace);
     if (need !== 'read' && (await findServiceUserKind(tx, userId)))
         throw new BackendError('forbidden', 'An agent of the Automations account can only read automations');
     if (need === 'change') {
         // Only the owner of the device stands behind what it says. Nobody else's rights are lent to it.
         if (userId !== machine.ownerUserId)
             throw new BackendError('forbidden', 'Only an agent on your own device can change automations');
-        await store.assertTeamAdmin(tx, { backendId: store.backendId, kind: 'client', userId }, space.teamId);
+        await requireTeamAdmin(
+            tx,
+            store,
+            { backendId: store.backendId, kind: 'client', userId },
+            space.teamId,
+            'Only administrators of the Organization can change automations'
+        );
     }
     return {
         author: { kind: 'agent', ...(await nameOf(tx, userId)), chatId: execution.chatId },

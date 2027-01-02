@@ -138,7 +138,7 @@ import { newId } from '../ids';
 import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
-import { localAutomationResolvers } from '../runs/automation-tools';
+import { cloudDeviceForProject, localAutomationResolvers } from '../runs/automation-tools';
 import { chatCiRuns } from '../runs/ciRuns';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -1349,8 +1349,12 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const device = cloudDeviceForProject(services.config.dataDir, project.id);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'check' }),
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), {
+                        mode: 'check',
+                        ...device,
+                    }),
                     maxThreadDepth,
                 });
                 return json({
@@ -1376,8 +1380,12 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const device = cloudDeviceForProject(services.config.dataDir, project.id);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'run' }),
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), {
+                        mode: 'run',
+                        ...device,
+                    }),
                     maxThreadDepth,
                 });
                 if (!checked.ok || !checked.document) {

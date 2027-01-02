@@ -128,8 +128,27 @@ test('the agent of a member reads and starts, and changes nothing', async () => 
         // A file runs with the rights of the device, which are not theirs.
         () => clowdy('run', { content: yaml(c, { where: undefined }) }),
     ];
-    for (const work of refused) expect(await refusal(work())).not.toBe('done');
+    for (const work of refused.slice(0, -1)) {
+        const message = await refusal(work());
+        expect(message).not.toContain('refused the request');
+        expect(message).toMatch(/Only an agent on your own device|Only administrators of the Organization/);
+    }
     expect(await refusal(refused.at(-1)!())).toContain('Member chats');
+
+    // A non-admin on their own device (demoted owner) gets the clear administrator refusal reason.
+    await c.f.store.db.write(tx =>
+        tx.execute('UPDATE memberships SET role=\'member\' WHERE "userId"=$1 AND "teamId"=$2', [c.f.user.id, c.org.id])
+    );
+    const demoted = await agentIn(c, 'owner');
+    expect(await refusal(demoted('new', { content: yaml(c, { name: 'NoAdmin' }) }))).toBe(
+        'Only administrators of the Organization can change automations'
+    );
+    expect(
+        await refusal(demoted('save', { automation: 'Upkeep', base: 1, content: yaml(c, { description: 'y' }) }))
+    ).toBe('Only administrators of the Organization can change automations');
+    await c.f.store.db.write(tx =>
+        tx.execute('UPDATE memberships SET role=\'admin\' WHERE "userId"=$1 AND "teamId"=$2', [c.f.user.id, c.org.id])
+    );
     expect((await c.request<any>(c.admin, 'GET', `automations/${automation.id}`)).body).toMatchObject({
         version: 1,
         enabled: false,

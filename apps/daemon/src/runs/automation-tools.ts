@@ -12,6 +12,7 @@ import {
 import { z } from 'zod';
 
 import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner } from '../actor';
+import { backendLinkOf } from '../backend/client';
 import { getDelegationSnapshot, readThreadLimits } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { requireChat } from '../domain/chats';
@@ -28,36 +29,65 @@ import type { ToolDeps } from './tool-kit';
 const given = (value: string | undefined): string | undefined =>
     value === undefined || value.trim() === '' ? undefined : value;
 
+const normalizeName = (value: string): string => value.trim().normalize('NFKC').toLowerCase();
+
+/** Reads this machine's Cloud name and ID for `projectId`, when linked to a Cloud Space. */
+export function cloudDeviceForProject(dataDir: string, projectId: string): { deviceId?: string; deviceName?: string } {
+    try {
+        const link = backendLinkOf(dataDir, projectId);
+        if (!link) return {};
+        return {
+            ...(link.machineId && { deviceId: link.machineId }),
+            ...(link.machineName && { deviceName: link.machineName }),
+        };
+    } catch {
+        return {};
+    }
+}
+
 /**
- * Builds local device resolvers for `where.device`, Space folders, and delegation roles.
- * In `run` mode, a `where.device` naming another machine is an error. In `check` mode it is a warning,
- * because the same document is valid for Cloud.
+ * Builds device, folder, and role resolvers for `automation check` and local `automation run --file`.
+ * In `check` mode, `where.device` is compared with this device's Cloud name or ID for the Space; when that is
+ * unknown, no warning is emitted so the check never nudges an agent to replace a valid Cloud name with `hostname()`.
+ * In `run` mode, a `where.device` naming another machine is an error.
  */
 export function localAutomationResolvers(
     project: Project,
     roles: readonly { id: string; label: string }[],
-    options: { mode?: 'check' | 'run'; deviceName?: string } = {}
+    options: { mode?: 'check' | 'run'; deviceName?: string; deviceId?: string } = {}
 ): AutomationResolvers {
     const mode = options.mode ?? 'run';
-    const localDevice = (options.deviceName ?? hostname()).trim() || 'this device';
-    const localBase = localDevice.replace(/\.local$/i, '').toLowerCase();
+    const cloudName = options.deviceName?.trim() || undefined;
+    const cloudId = options.deviceId?.trim() || undefined;
+    const localHost = hostname().trim() || 'this device';
+    const localHostBase = localHost.replace(/\.local$/i, '');
     const names = folderNames(project.folders.map(({ path }) => ({ path })));
     return {
         device(name): AutomationNameResolution {
-            const needle = name.trim().toLowerCase();
-            if (needle === localDevice.toLowerCase() || needle === localBase) {
-                return { status: 'ok', id: localDevice, label: localDevice };
+            const needle = normalizeName(name);
+            if (cloudId && needle === normalizeName(cloudId)) {
+                return { status: 'ok', id: cloudId, label: cloudName ?? cloudId };
+            }
+            if (cloudName && needle === normalizeName(cloudName)) {
+                return { status: 'ok', id: cloudId ?? cloudName, label: cloudName };
             }
             if (mode === 'check') {
+                if (!cloudName) {
+                    return { status: 'ok', id: name.trim() };
+                }
                 return {
                     status: 'ok',
                     id: name.trim(),
-                    warning: `Device "${name}" is not this device ("${localDevice}") and will not run locally from a file here`,
+                    warning: `Device "${name}" is not this device ("${cloudName}") and will not run locally from a file here`,
                 };
             }
+            if (needle === normalizeName(localHost) || needle === normalizeName(localHostBase)) {
+                return { status: 'ok', id: cloudId ?? localHost, label: cloudName ?? localHost };
+            }
+            const displayLocal = cloudName ?? localHost;
             return {
                 status: 'missing',
-                message: `Device "${name}" is not this device ("${localDevice}")`,
+                message: `Device "${name}" is not this device ("${displayLocal}")`,
             };
         },
         folder(name): AutomationNameResolution {
@@ -217,8 +247,9 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
         const project = requireProject(deps.store, chat.projectId);
         const yamlText = readYamlContent(content);
         const { maxThreadDepth } = readThreadLimits(deps.store.db, deps.config);
+        const device = cloudDeviceForProject(deps.config.dataDir, project.id);
         return validateAutomationYaml(yamlText, {
-            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog(), { mode }),
+            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog(), { mode, ...device }),
             maxThreadDepth,
         });
     };
