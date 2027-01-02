@@ -43,13 +43,19 @@ On the server side, Clowdy Cloud sends Android pushes with `CLOWDY_BACKEND_FCM_S
 
 ### iPhone and iPad
 
-Register the explicit `app.clowdy.mobile` App ID on the Apple Developer team, enable the **Push Notifications** capability on it, and create an iOS app record for that ID in App Store Connect. Create an Apple Distribution certificate and an App Store Connect provisioning profile for that app and certificate. Because the app embeds the `aps-environment` entitlement, signing fails if the provisioning profile does not include Push Notifications. Enabling Push Notifications on an existing App ID invalidates existing profiles, so regenerate the profile and update `IOS_PROVISIONING_PROFILE` after turning it on. Export the certificate and private key together as a password-protected `.p12`.
+Register App Group `group.app.clowdy.mobile` and two explicit App IDs on the Apple Developer team:
+
+- `app.clowdy.mobile` with **Push Notifications**, **Communication Notifications**, and **App Groups** (`group.app.clowdy.mobile`) enabled
+- `app.clowdy.mobile.NotificationService` with **App Groups** (`group.app.clowdy.mobile`) enabled
+
+Create an iOS app record for `app.clowdy.mobile` in App Store Connect, an Apple Distribution certificate, and App Store Connect provisioning profiles for both App IDs using that certificate. Because the app and its Notification Service Extension embed `aps-environment`, `com.apple.developer.usernotifications.communication`, and `com.apple.security.application-groups`, signing fails if either provisioning profile is missing those capabilities. Changing capabilities on an existing App ID invalidates existing profiles, so regenerate them and update the GitHub secrets below. Export the certificate and private key together as a password-protected `.p12`.
 
 | Environment secret | Value |
 | --- | --- |
 | `IOS_DISTRIBUTION_CERTIFICATE` | Base64 of the Apple Distribution `.p12` |
 | `IOS_DISTRIBUTION_PASSWORD` | Password of the `.p12` |
-| `IOS_PROVISIONING_PROFILE` | Base64 of the `.mobileprovision` file |
+| `IOS_PROVISIONING_PROFILE` | Base64 of the `.mobileprovision` file for `app.clowdy.mobile` |
+| `IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE` | Base64 of the `.mobileprovision` file for `app.clowdy.mobile.NotificationService` |
 | `APPLE_API_KEY` | Base64 of the App Store Connect team API key `.p8`, with upload access to the app |
 | `APPLE_API_KEY_ID` | ID of that API key |
 | `APPLE_API_ISSUER` | Issuer ID from App Store Connect |

@@ -8,13 +8,11 @@ import { BranchPickerWithCreate } from './BranchPickerWithCreate';
 import styles from './MainBranchPicker.module.css';
 import { currentBranchOf, type MainBranchBlock, mainBranchOptions } from './mainBranch';
 
-import type { GitHead } from '@clowdy/protocol';
 import type { BranchSwitch } from '../changes/BranchSwitch';
 import type { BranchListing } from '../changes/branchChoices';
 
 export interface MainBranchPickerProps {
     model?: BranchSwitch;
-    head?: GitHead;
     /** The row of the menu the list opens beside. */
     anchor: Element;
     /** The folder's branches, once read. */
@@ -40,7 +38,6 @@ export interface MainBranchPickerProps {
  */
 export function MainBranchPicker({
     model,
-    head,
     anchor,
     listing,
     loading,
@@ -61,7 +58,6 @@ export function MainBranchPicker({
     return (
         <BranchPickerWithCreate
             model={model}
-            head={head}
             anchor={anchor}
             placement="right top"
             options={options}

@@ -13,6 +13,7 @@ import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
 import { ErrorLine } from './ErrorLine';
+import { McpAuthCard, type McpAuthCardProps, McpSignedInLine } from './McpAuthCard';
 import { NoteLine } from './NoteLine';
 import { QuestionCard } from './QuestionCard';
 import { ReasoningLine } from './ReasoningLine';
@@ -54,6 +55,7 @@ export interface StreamRowContext {
         note?: QuestionNoteInput
     ) => boolean | void | Promise<boolean | void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
+    onMcpSignIn?: McpAuthCardProps['onSignIn'];
     errorAction?: (item: StreamItem) => ReactNode;
     setupActions?: (item: StreamItem) => ReactNode;
     active: boolean;
@@ -81,7 +83,7 @@ export function StreamRow({
         [item, answer, show, context]
     );
     const { body } = item;
-    const { editing, active, onAnswer, onAnswerQuestions, onDecide, errorAction, setupActions } = context;
+    const { editing, active, onAnswer, onAnswerQuestions, onDecide, onMcpSignIn, errorAction, setupActions } = context;
 
     switch (body.kind) {
         case 'user':
@@ -108,6 +110,9 @@ export function StreamRow({
 
             // CI that ended: one plain line, since the card shows it and the rest is for the agent.
             if (body.from?.kind === 'ci') return <NoteLine text={ciLine(body.from)} at={item.at} />;
+
+            // MCP OAuth sign-in continuation: one compact tool-style row, never a second card or separator.
+            if (body.from?.kind === 'mcpAuth') return <McpSignedInLine serverName={body.from.serverName} />;
 
             if (editing?.itemId === item.id)
                 return (
@@ -215,6 +220,8 @@ export function StreamRow({
                     onDecide={onDecide && (decision => onDecide(body.approvalId, decision))}
                 />
             );
+        case 'mcp_auth':
+            return <McpAuthCard auth={body} onSignIn={onMcpSignIn} />;
         case 'error':
             return <ErrorLine text={i18nDaemon(body.text, body.textMessage)} action={errorAction?.(item)} />;
     }

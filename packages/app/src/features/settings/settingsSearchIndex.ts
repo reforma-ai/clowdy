@@ -39,6 +39,7 @@ export interface SettingsSearchContext {
     hasComputerUse?: boolean;
     showsIdleActivity?: boolean;
     isDarwin?: boolean;
+    mascotHidden?: boolean;
 }
 
 export interface SettingsSearchEntry {
@@ -172,8 +173,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'appearance',
         targetId: 'appearance.mascot-shape',
         label: m.desktop_settings_copy_shape,
-        options: () => Object.keys(shapes),
-        keywords: 'mascot corner',
+        options: () => [...Object.keys(shapes), m.desktop_settings_copy_none()],
+        keywords: 'mascot corner hide disable',
     },
     {
         id: 'appearance.mascot-color',
@@ -182,6 +183,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_color,
         options: () => Object.keys(colors),
         keywords: 'mascot swatch corner',
+        when: context => !context.mascotHidden,
     },
     {
         id: 'appearance.side-panel',

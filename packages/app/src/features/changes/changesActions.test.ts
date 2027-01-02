@@ -478,6 +478,46 @@ describe('remoteNotice', () => {
         expect(remoteNotice({ state: 'conflicts', action: 'pull', conflicts: 0 })).toBeUndefined();
         expect(remoteNotice({ state: 'conflicts', action: 'update', conflicts: 0 })).toBeUndefined();
     });
+
+    it('reports a baseWarning using detail when provided and falling back by reason', () => {
+        expect(
+            remoteNotice({
+                state: 'done',
+                action: 'update',
+                pulled: 1,
+                baseWarning: { branch: 'next', reason: 'checked_out' },
+            })
+        ).toEqual({
+            words: "Couldn't update local next: it's open in another worktree",
+            tone: 'warning',
+        });
+        expect(
+            remoteNotice({
+                state: 'done',
+                action: 'update',
+                pulled: 1,
+                baseWarning: { branch: 'next', reason: 'unavailable' },
+            })
+        ).toEqual({
+            words: "Couldn't update local next",
+            tone: 'warning',
+        });
+        expect(
+            remoteNotice({
+                state: 'done',
+                action: 'update',
+                pulled: 3,
+                baseWarning: {
+                    branch: 'next',
+                    reason: 'unavailable',
+                    detail: "Couldn't sync next: a chat is working in its checkout",
+                },
+            })
+        ).toEqual({
+            words: "Couldn't sync next: a chat is working in its checkout",
+            tone: 'warning',
+        });
+    });
 });
 
 describe('update from the base', () => {

@@ -88,7 +88,7 @@ function PreviewWatcher({
 }) {
     const root = useRootStore();
     const [state, setState] = useState<BrowserState | null>(null);
-    // Keep this tab hidden through phase updates; opening the browser panel restores access to the same tab.
+    // Keep the floating preview minimized through phase updates. Opening the browser panel resets it.
     const [hidden, setHidden] = useState<string | null>(null);
     const [dock, setDock] = useState<Element | null>(null);
 
@@ -131,7 +131,7 @@ function PreviewWatcher({
         !(selected.control.phase === 'isolated' && selected.control.isolation === 'cleanup')
             ? selected
             : state?.tabs.find(tab => tab.control?.phase === 'active' && !tab.error);
-    if (!tab?.control || hidden === tab.id) return null;
+    if (!tab?.control || (!dock && hidden === tab.id)) return null;
 
     const expand = () => {
         if (tab.id !== state?.selectedId) void bridge.command({ type: 'select', id: tab.id }).catch(console.error);
@@ -147,7 +147,7 @@ function PreviewWatcher({
             docked={!!dock}
             browserOpen={browserOpen}
             standby={browserOpen && tab.id === state?.selectedId}
-            onHide={() => setHidden(tab.id)}
+            onMinimize={dock ? undefined : () => setHidden(tab.id)}
         />
     );
     return dock ? createPortal(card, dock) : card;
@@ -158,7 +158,7 @@ function PreviewCard({
     tab,
     control,
     onExpand,
-    onHide,
+    onMinimize,
     docked,
     browserOpen,
     standby,
@@ -167,7 +167,7 @@ function PreviewCard({
     tab: BrowserTabState;
     control: Control;
     onExpand: () => void;
-    onHide: () => void;
+    onMinimize?: () => void;
     docked: boolean;
     browserOpen: boolean;
     standby: boolean;
@@ -218,7 +218,6 @@ function PreviewCard({
     const expandLabel = docked
         ? m.desktop_connections_expand_preview()
         : m.desktop_connections_show_in_the_browser_panel();
-    const collapseLabel = docked ? m.desktop_connections_collapse_preview() : m.desktop_connections_minimize_preview();
     const actionTipPlacement = docked ? 'top' : 'bottom';
     const frame = previewFrame(tab.viewport);
     const landscape = frame.width >= frame.height;
@@ -289,18 +288,20 @@ function PreviewCard({
                 >
                     <Expand />
                 </Button>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="xs"
-                    iconOnly
-                    aria-label={collapseLabel}
-                    tooltip={collapseLabel}
-                    tooltipPlacement={actionTipPlacement}
-                    onPress={onHide}
-                >
-                    <Minus />
-                </Button>
+                {onMinimize && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="xs"
+                        iconOnly
+                        aria-label={m.desktop_connections_minimize_preview()}
+                        tooltip={m.desktop_connections_minimize_preview()}
+                        tooltipPlacement="bottom"
+                        onPress={onMinimize}
+                    >
+                        <Minus />
+                    </Button>
+                )}
             </div>
             {docked && stage}
         </section>

@@ -1,3 +1,4 @@
+export { type McpAuthBody, McpAuthCard, type McpAuthCardProps, type McpSignInAttempt } from './McpAuthCard';
 export { CancelledAnswerContext, OwnAnswerContext, type QuestionOwnAnswer } from './ownAnswerContext';
 export { hasPointerMoved, isActivityKey, type PointerPoint } from './pointerActivity';
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';

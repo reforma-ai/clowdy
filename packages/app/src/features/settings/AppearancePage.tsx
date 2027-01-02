@@ -4,8 +4,10 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { EyeOff } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
@@ -14,7 +16,13 @@ import { getLocaleChoice, setLocaleChoice } from '../../locale';
 import { useOptionalRootStore } from '../../stores';
 import { getTheme, setTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
-import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
+import {
+    colors,
+    NO_MASCOT_SHAPE,
+    setMascotAppearance,
+    shapes,
+    useMascotAppearance,
+} from '../sidePanel/mascotAppearance';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
 import { ColorSchemeControls } from './ColorSchemeControls';
@@ -284,31 +292,44 @@ export function AppearancePage() {
                                     </svg>
                                 </button>
                             ))}
-                        </div>
-                    </SettingsLayout.Row>
-                    <SettingsLayout.Row searchId="appearance.mascot-color" title={m.desktop_settings_copy_color()}>
-                        <div
-                            className={styles.choices}
-                            role="group"
-                            aria-label={m.desktop_settings_copy_mascot_color()}
-                        >
-                            {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
+                            <Tooltip content={m.desktop_settings_copy_none()}>
                                 <button
-                                    key={color}
                                     type="button"
-                                    className={styles.choice}
-                                    aria-label={color}
-                                    aria-pressed={mascot.color === color}
-                                    onClick={() => setMascotAppearance({ color })}
+                                    className={cn(styles.choice, styles.noMascot)}
+                                    aria-label={m.desktop_settings_copy_none()}
+                                    aria-pressed={mascot.shape === NO_MASCOT_SHAPE}
+                                    onClick={() => setMascotAppearance({ shape: NO_MASCOT_SHAPE })}
                                 >
-                                    <span
-                                        className={styles.swatch}
-                                        style={{ background: colors[color] || 'var(--mascot-default-fill)' }}
-                                    />
+                                    <EyeOff aria-hidden="true" />
                                 </button>
-                            ))}
+                            </Tooltip>
                         </div>
                     </SettingsLayout.Row>
+                    {mascot.shape !== NO_MASCOT_SHAPE && (
+                        <SettingsLayout.Row searchId="appearance.mascot-color" title={m.desktop_settings_copy_color()}>
+                            <div
+                                className={styles.choices}
+                                role="group"
+                                aria-label={m.desktop_settings_copy_mascot_color()}
+                            >
+                                {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
+                                    <button
+                                        key={color}
+                                        type="button"
+                                        className={styles.choice}
+                                        aria-label={color}
+                                        aria-pressed={mascot.color === color}
+                                        onClick={() => setMascotAppearance({ color })}
+                                    >
+                                        <span
+                                            className={styles.swatch}
+                                            style={{ background: colors[color] || 'var(--mascot-default-fill)' }}
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <PanelOrderSettings />

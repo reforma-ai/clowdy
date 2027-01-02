@@ -8,7 +8,7 @@ import { ChevronLeft } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import styles from './BranchPicker.module.css';
-import { canCreate, START_WORDS } from './branchChoices';
+import { canCreate, newBranchStarts, START_WORDS } from './branchChoices';
 import { SwitchReasons } from './SwitchReasons';
 
 import type { GitSwitchStart } from '@clowdy/protocol';
@@ -21,7 +21,9 @@ function Choice({ start, name }: { start: GitSwitchStart; name: string | undefin
 
     return (
         <span className={styles.choice}>
-            <Text weight="medium">{words.label(name)}</Text>
+            <Text weight="medium" wrap="anywhere">
+                {words.label(name)}
+            </Text>
             <Text variant="xs" color="secondary">
                 {words.description}
             </Text>
@@ -29,30 +31,43 @@ function Choice({ start, name }: { start: GitSwitchStart; name: string | undefin
     );
 }
 
-/** The form of a new branch, in GitHub Desktop's words: a name, and `Create branch based on…` the default branch or the current one. Enter creates it; a refusal is shown under the choices, and nothing closes. */
+/** Ask for a name and offer a base choice when the starting points differ. */
 export function NewBranchForm({
     model,
-    starts,
     onBack,
     onSwitched,
     createOnly = false,
 }: {
     model: BranchSwitch;
-    starts: NewBranchStarts;
     onBack: () => void;
     onSwitched: (branch: string) => void;
     createOnly?: boolean;
 }) {
     const [name, setName] = useState('');
-    const [start, setStart] = useState<GitSwitchStart>(starts.default === undefined ? 'current' : 'default');
-    const ready = canCreate(name, start, starts) && !model.busy;
+    const [selectedStart, setSelectedStart] = useState<GitSwitchStart>();
+    const [submittedStarts, setSubmittedStarts] = useState<NewBranchStarts>();
+    const pending = submittedStarts !== undefined;
+    const starts = submittedStarts ?? newBranchStarts(model.listing, model.facts.status.value);
+    const start =
+        selectedStart && starts[selectedStart] !== undefined
+            ? selectedStart
+            : starts.default !== undefined
+              ? 'default'
+              : 'current';
+    const ready = canCreate(name, start, starts) && model.canStartCreation && !model.busy && !pending;
 
     const create = async () => {
         if (!ready) return;
 
-        const outcome = await model.switchTo(name.trim(), { start }, createOnly);
+        const branch = name.trim();
+        setSubmittedStarts(starts);
+        try {
+            const outcome = await model.switchTo(branch, { start }, createOnly);
 
-        if (outcome.ok && outcome.result.warning === undefined) onSwitched(name.trim());
+            if (outcome.ok && outcome.result.warning === undefined) onSwitched(branch);
+        } finally {
+            setSubmittedStarts(undefined);
+        }
     };
 
     return (
@@ -87,6 +102,7 @@ export function NewBranchForm({
                         aria-label={m.desktop_workspace_name()}
                         value={name}
                         onChange={setName}
+                        isReadOnly={pending}
                         placeholder="feature/new-thing"
                         autoFocus
                         spellCheck={false}
@@ -94,30 +110,33 @@ export function NewBranchForm({
                     />
                 </FormField>
 
-                <div className={styles.startField}>
-                    <Text variant="sm" id="new-branch-start">
-                        {m.desktop_branch_create_from()}
-                    </Text>
-                    <RadioGroup
-                        size="sm"
-                        className={styles.choices}
-                        aria-labelledby="new-branch-start"
-                        value={start}
-                        onChange={value => setStart(value as GitSwitchStart)}
-                    >
-                        <Radio value="default" className={styles.radio} isDisabled={starts.default === undefined}>
-                            <Choice start="default" name={starts.default} />
-                        </Radio>
-                        <Radio value="current" className={styles.radio} isDisabled={starts.current === undefined}>
-                            <Choice start="current" name={starts.current} />
-                        </Radio>
-                    </RadioGroup>
-                </div>
+                {starts.default !== undefined && starts.current !== undefined && (
+                    <div className={styles.startField}>
+                        <Text variant="sm" id="new-branch-start">
+                            {m.desktop_branch_create_from()}
+                        </Text>
+                        <RadioGroup
+                            size="sm"
+                            className={styles.choices}
+                            aria-labelledby="new-branch-start"
+                            value={start}
+                            isReadOnly={pending}
+                            onChange={value => setSelectedStart(value as GitSwitchStart)}
+                        >
+                            <Radio value="default" className={styles.radio}>
+                                <Choice start="default" name={starts.default} />
+                            </Radio>
+                            <Radio value="current" className={styles.radio}>
+                                <Choice start="current" name={starts.current} />
+                            </Radio>
+                        </RadioGroup>
+                    </div>
+                )}
 
                 <SwitchReasons model={model} />
 
                 <div className={styles.actions}>
-                    <Button type="submit" color="primary" size="sm" isDisabled={!ready} isPending={model.busy}>
+                    <Button type="submit" color="primary" size="sm" isDisabled={!pending && !ready} isPending={pending}>
                         {m.desktop_workspace_create_branch()}
                     </Button>
                 </div>

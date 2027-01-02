@@ -111,6 +111,7 @@ export type OperationRunner = (
         args: string[];
         cwd: string;
         env: Record<string, string>;
+        title?: string;
         onOutput?: (text: string) => void;
     },
     signal: AbortSignal,

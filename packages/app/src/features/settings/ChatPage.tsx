@@ -5,6 +5,21 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
+import {
+    Checkbox,
+    Diff,
+    Enter,
+    Lightbulb,
+    Oclock,
+    Reply,
+    Robot,
+    RobotDone,
+    Summary,
+    TaskProgress,
+    TextTitle,
+    Tokens,
+    Workflow,
+} from '@clowdy/icons/14';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 import { useEffect } from 'react';
 
@@ -33,6 +48,9 @@ import { ReadFailed } from './ReadFailed';
 import { DeviceSettingsSection } from './SettingsDaemonScope';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
+import type { ReactNode } from 'react';
+import type { ChatListOption } from '../agents/chatListPreferences';
+
 /** The other way of sending, which the row's description names: Cmd+Enter on macOS, Ctrl+Enter elsewhere. */
 const OTHER_KEY = hotkeys.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
 
@@ -57,8 +75,9 @@ const CHOICES: ReadonlyArray<{ id: QueuedMessageMode; label: string; tip: string
     },
 ];
 
-const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
+const BLOCKS: Record<SummaryBlock, { icon: ReactNode; title: string; description: string }> = {
     agents: {
+        icon: <Robot size={16} />,
         get title() {
             return m.desktop_settings_chat_show_running();
         },
@@ -67,6 +86,7 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
     },
     tasks: {
+        icon: <Checkbox size={16} />,
         get title() {
             return m.desktop_settings_chat_show_tasks();
         },
@@ -75,6 +95,7 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
     },
     workProgress: {
+        icon: <TaskProgress size={16} />,
         get title() {
             return m.desktop_settings_chat_show_work_progress();
         },
@@ -83,6 +104,7 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
     },
     ci: {
+        icon: <Workflow size={16} />,
         get title() {
             return m.desktop_settings_chat_show_ci();
         },
@@ -91,6 +113,7 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
     },
     lastRun: {
+        icon: <Diff size={16} />,
         get title() {
             return m.desktop_settings_chat_show_last_run();
         },
@@ -99,6 +122,13 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
     },
 };
+
+const CHAT_LIST_ICONS: Record<ChatListOption['id'], ReactNode> = {
+    active: <Robot size={16} />,
+    completed: <RobotDone size={16} />,
+    progress: <TaskProgress size={16} />,
+};
+
 const VISIBILITY: { id: BannerVisibility; label: string }[] = [
     {
         id: 'when-info-closed',
@@ -134,6 +164,7 @@ export function ChatPage() {
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         searchId="chat.busy-enter"
+                        icon={<Enter size={16} />}
                         title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
                         description={m.desktop_settings_chat_busy_enter_help({ shortcut: OTHER_KEY })}
                     >
@@ -157,6 +188,7 @@ export function ChatPage() {
                     {!ui.compact && (
                         <SettingsLayout.Row
                             searchId="chat.swipe-reply"
+                            icon={<Reply size={16} />}
                             title={m.desktop_settings_copy_swipe_a_message_to_reply()}
                             description={m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it()}
                         >
@@ -169,6 +201,7 @@ export function ChatPage() {
                     )}
                     <SettingsLayout.Row
                         searchId="chat.recaps"
+                        icon={<Summary size={16} />}
                         title={m.desktop_settings_copy_show_recaps()}
                         description={m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages()}
                     >
@@ -186,6 +219,7 @@ export function ChatPage() {
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
                         searchId="chat.idle-context"
+                        icon={<Oclock size={16} />}
                         title={m.desktop_settings_chat_idle_context()}
                         description={m.desktop_settings_chat_idle_context_description()}
                     >
@@ -198,6 +232,7 @@ export function ChatPage() {
                     </SettingsLayout.Row>
                     {idleContextPreference.enabled && (
                         <SettingsLayout.Row
+                            icon={<Tokens size={16} />}
                             title={m.desktop_settings_chat_idle_context_threshold()}
                             description={m.desktop_settings_chat_idle_context_threshold_description()}
                             controlWidth
@@ -221,6 +256,7 @@ export function ChatPage() {
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
                             key={block}
+                            icon={BLOCKS[block].icon}
                             title={BLOCKS[block].title}
                             description={BLOCKS[block].description}
                         >
@@ -254,6 +290,7 @@ export function ChatPage() {
                         <SettingsLayout.Row
                             key={option.id}
                             searchId={`chat.agents-list.${option.id}`}
+                            icon={CHAT_LIST_ICONS[option.id]}
                             title={option.title}
                             description={option.description}
                         >
@@ -288,6 +325,7 @@ function DeviceChatRows() {
             ) : (
                 <SettingsLayout.Row
                     searchId="chat.title-provider"
+                    icon={<TextTitle size={16} />}
                     title={m.desktop_settings_copy_title_provider()}
                     description={
                         status === 'loading'
@@ -302,6 +340,7 @@ function DeviceChatRows() {
             <SharedAgentSwitch
                 id="promptSuggestions"
                 searchId="chat.prompt-suggestions"
+                icon={<Lightbulb size={16} />}
                 title={m.desktop_settings_copy_suggest_next_messages()}
                 description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
             />

@@ -1057,6 +1057,39 @@ export class RunService {
     }
 
     /**
+     * Parks `runId` in `waiting_user` while waiting for an external user decision (such as a daemon sudo password prompt),
+     * freeing its slot and setting `awaitingUser`, then restores the slot once `work` settles.
+     */
+    async withUserWait<T>(runId: string, reason: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+        let counted = false;
+        try {
+            this.waitForPerson(runId, reason, () => {});
+            counted = true;
+        } catch (error) {
+            console.warn(`[clowdy] wait for ${runId} could not park the run: ${errorMessage(error)}`);
+        }
+
+        let result!: T;
+        let failure: unknown;
+        let failed = false;
+        try {
+            result = await work();
+        } catch (error) {
+            failure = error;
+            failed = true;
+        }
+
+        const parked = counted ? this.endWait(runId) : false;
+
+        if (parked && !signal.aborted) {
+            await this.acquireSlot(runId, signal).catch(() => undefined);
+        }
+
+        if (failed) throw failure;
+        return result;
+    }
+
+    /**
      * Records the user's answer on the question item and wakes the run. The answer is words, files or both, as a message is: the files are uploaded to the
      * run's project and not sent yet, and are claimed as a message's are (`AttachmentsService.claim`), so an unknown, foreign or already sent file is refused
      * and the question stays open. The item keeps the words in `answer` and the files in `attachments`; the agent reads the words and then the list of

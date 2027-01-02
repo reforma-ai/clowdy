@@ -12,6 +12,7 @@ import {
     chatModeForAutopilotLevel,
     chatsForRemovedFolders,
     commitMessageAgent,
+    DEFAULT_AGENT_ISOLATION_POLICY,
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_GLOBAL_PERMISSION,
@@ -61,6 +62,7 @@ import {
     FIXTURE_LIVE_TOOL_ID,
     FIXTURE_PERSONAL_PROJECT_ID,
     FIXTURE_PULL_REQUEST_UNAVAILABLE,
+    FIXTURE_UNCOMMITTED_PATHS,
     FIXTURE_WORKSPACES_ROOT,
     type FixtureData,
     fixtureChatOutputs,
@@ -92,6 +94,7 @@ import { fail, type Outcome, ok } from './fixtureOutcome';
 import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
+import { FixtureSudo } from './fixtureSudo';
 import { FixtureTasks } from './fixtureTasks';
 import { type FixtureShellScript, FixtureTerminals } from './fixtureTerminals';
 import {
@@ -112,6 +115,8 @@ import {
 
 import type {
     AgentInfo,
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     AgentOverrides,
     ApprovalDecision,
@@ -190,6 +195,7 @@ import type {
     GitPushRequest,
     GitRemoteAction,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -226,10 +232,13 @@ import type {
     ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
+    SshKeyRotation,
     SshKeySetup,
     SshKeyType,
     StreamItem,
     StreamItemBody,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -279,6 +288,7 @@ export interface FixtureTransportOptions {
     data?: FixtureData;
     /** Events nobody asked for (a tool finishing, text streaming in) after the first subscription. */
     timeline?: boolean;
+    agentIsolation?: 'available' | 'unavailable';
     /** How a commit and a request for a commit message end (`fixtureGitWrites.ts`): they go through unless a script says otherwise. */
     gitWrites?: FixtureGitWritesOptions;
     /** What the folder's branches and a switch are like (`fixtureGitBranches.ts`): a plain list and a switch that goes through unless a script says otherwise. */
@@ -313,6 +323,8 @@ export interface FixtureTransportOptions {
     onTurn?: (turn: FixtureTurn) => boolean;
     /** The number the ids of what is made here count from: a page with several devices gives each its own, so no two chats share an id. */
     firstId?: number;
+    /** The sudo questions that wait (`fixtureSudo.ts`): none unless given. `setSudoRequests` changes them later. */
+    sudo?: readonly SudoApprovalRequest[];
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
     chatCompletions?: boolean;
     /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
@@ -542,8 +554,10 @@ export class FixtureTransport implements Transport {
     readonly #ignoredTools = new Set<DeviceToolId>();
     readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
+    readonly #sudo: FixtureSudo;
     readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
+    readonly #hiddenStashPaths = new Map<string, ReadonlySet<string>>();
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
     readonly #branchMerges = new Map<string, { sourceCommit: string; commit: string }>();
@@ -571,6 +585,7 @@ export class FixtureTransport implements Transport {
     constructor({
         data = createFixtureData(),
         timeline = false,
+        agentIsolation,
         gitWrites,
         branches,
         clone,
@@ -584,6 +599,7 @@ export class FixtureTransport implements Transport {
         reply = REPLY,
         onTurn,
         firstId = 100,
+        sudo = [],
         chatCompletions = false,
         readStates,
         draftSync,
@@ -592,7 +608,23 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        if (agentIsolation) {
+            this.#agentIsolation = {
+                policy: structuredClone(DEFAULT_AGENT_ISOLATION_POLICY),
+                support:
+                    agentIsolation === 'available'
+                        ? { available: true }
+                        : {
+                              available: false,
+                              reason: 'Install Bubblewrap on this device',
+                              reasonCode: 'bubblewrap-missing',
+                          },
+            };
+        }
         this.#toolsScript = tools;
+        this.#sudo = new FixtureSudo(sudo, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'sudo.requests.changed' }))
+        );
         this.#toolInstallScript = gitHub?.install;
         if (tools === 'missing') this.#installedFixtureTools.delete('node');
         if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
@@ -1177,7 +1209,12 @@ export class FixtureTransport implements Transport {
                 status.base.name.replace(/^origin\//, '') === status.head.name
             )
                 status.atDefaultBase = true;
-            return structuredClone(this.#branches.dirtied(status));
+            const result = this.#branches.dirtied(status);
+            if (result.isRepository) {
+                const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+                if (hidden) result.entries = result.entries.filter(entry => !hidden.has(entry.path));
+            }
+            return structuredClone(result);
         }
 
         if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
@@ -1196,6 +1233,11 @@ export class FixtureTransport implements Transport {
                     ahead: merged?.sourceCommit === sourceCommit ? 0 : FIXTURE_GIT_COMMITS.length,
                 };
             }
+        }
+
+        if (status.isRepository) {
+            const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+            if (hidden) status.entries = status.entries.filter(entry => !hidden.has(entry.path));
         }
 
         if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
@@ -1608,11 +1650,41 @@ export class FixtureTransport implements Transport {
 
         if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
 
-        return this.#branchPlace(projectId, folder, head, workspace);
+        return {
+            ...this.#branchPlace(projectId, folder, head, workspace),
+            ...(workspace && { changes: this.#uncommittedFiles(projectId, place).length }),
+        };
     }
 
     async listGitStashes(projectId: ProjectId, place: PlaceRef): Promise<GitManagedStash[]> {
         return this.#branches.listStashes(this.#stashPlace(projectId, place));
+    }
+
+    #stashPlaceKey(projectId: ProjectId, place: PlaceRef): string {
+        return `${projectId}/${place.folderId}/${place.workspaceId ?? ''}`;
+    }
+
+    async saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
+        const status = await this.getGitStatus(projectId, request);
+        if (
+            status.isRepository !== true ||
+            status.head.kind !== 'branch' ||
+            status.head.name !== request.branch ||
+            status.head.commit !== request.commit
+        )
+            throw new TransportError('The checkout changed', 409);
+        if (request.paths?.some(path => !status.entries.some(entry => entry.path === path)))
+            throw new TransportError('A selected file is no longer changed', 400);
+        const stash = this.#branches.saveStash(
+            this.#stashPlace(projectId, request),
+            request.branch,
+            status.entries.length > 0,
+            request.paths
+        );
+        const key = this.#stashPlaceKey(projectId, request);
+        const paths = request.paths ?? (request.workspaceId ? FIXTURE_UNCOMMITTED_PATHS : []);
+        this.#hiddenStashPaths.set(key, new Set([...(this.#hiddenStashPaths.get(key) ?? []), ...paths]));
+        return stash;
     }
 
     async getGitStashFile(
@@ -1656,7 +1728,12 @@ export class FixtureTransport implements Transport {
     }
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
-        this.#branches.restoreStash(this.#stashPlace(projectId, place), stash);
+        const target = this.#stashPlace(projectId, place);
+        const { files } = this.#branches.stashDiff(target, stash);
+        this.#branches.restoreStash(target, stash);
+        const key = this.#stashPlaceKey(projectId, place);
+        const hidden = this.#hiddenStashPaths.get(key);
+        if (hidden) this.#hiddenStashPaths.set(key, new Set([...hidden].filter(path => !files.includes(path))));
     }
 
     async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
@@ -1710,12 +1787,13 @@ export class FixtureTransport implements Transport {
         // A checkout that has uncommitted files (`&branches=dirty`) has the worktree's, in the scopes that list them.
         const dirtyCheckout =
             workspace === undefined && this.#branches.dirty && (scope === 'all' || scope === 'uncommitted');
+        const discarded = this.#fixtureHiddenPaths(projectId, place);
         const found = fixtureGitChanges(
             head,
             workspace !== undefined || dirtyCheckout,
             dirtyCheckout ? 'uncommitted' : scope,
             committed,
-            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+            discarded
         );
         const changes =
             dirtyCheckout && found?.isRepository
@@ -2177,6 +2255,10 @@ export class FixtureTransport implements Transport {
         return structuredClone(this.#sshKey.create(type));
     }
 
+    async rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
+        return structuredClone(this.#sshKey.rotate(request));
+    }
+
     async getGitLabAccount(host: string): Promise<GitLabAccountResult> {
         return structuredClone(await this.#gitLab.account(host));
     }
@@ -2302,10 +2384,16 @@ export class FixtureTransport implements Transport {
             workspace !== undefined,
             'uncommitted',
             this.#gitWrites.committedOf(place.workspaceId ?? ''),
-            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+            this.#fixtureHiddenPaths(projectId, place)
         );
 
         return changes?.isRepository ? changes.files : [];
+    }
+
+    #fixtureHiddenPaths(projectId: ProjectId, place: PlaceRef): ReadonlySet<string> {
+        const discarded = this.#gitWrites.discardedOf(place.workspaceId ?? '');
+        const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+        return hidden ? new Set([...discarded, ...hidden]) : discarded;
     }
 
     async getGitPullRequest(
@@ -3791,6 +3879,7 @@ export class FixtureTransport implements Transport {
 
     #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #agentIsolation: AgentIsolationSettings | undefined;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
     #browserEnabled = true;
     #browserRevision = crypto.randomUUID();
@@ -3879,6 +3968,18 @@ export class FixtureTransport implements Transport {
 
     async getPowerSettings(): Promise<PowerSettings> {
         return { sleepMode: this.#sleepMode };
+    }
+
+    async getAgentIsolationSettings(): Promise<AgentIsolationSettings> {
+        if (!this.#agentIsolation) throw new TransportError('Unknown route', 404);
+        return structuredClone(this.#agentIsolation);
+    }
+
+    async setAgentIsolationPolicy(policy: AgentIsolationPolicy): Promise<AgentIsolationSettings> {
+        const settings = await this.getAgentIsolationSettings();
+        settings.policy = structuredClone(policy);
+        this.#agentIsolation = settings;
+        return structuredClone(settings);
     }
 
     async setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
@@ -4200,11 +4301,25 @@ export class FixtureTransport implements Transport {
             version: FIXTURE_DAEMON_VERSION,
             pid: 0,
             startedAt: this.#startedAt,
+            ...(this.#agentIsolation && { agentIsolation: true, distro: 'ubuntu' }),
         };
     }
 
     async getAgents(): Promise<AgentInfo[]> {
         return structuredClone(this.#data.agents);
+    }
+
+    async sudoRequests(): Promise<SudoApprovalRequest[]> {
+        return this.#sudo.list();
+    }
+
+    async answerSudoRequest(id: string, answer: SudoApprovalAnswer): Promise<void> {
+        this.#sudo.answer(id, answer);
+    }
+
+    /** Puts other sudo questions in the place of the ones that wait, and announces it. */
+    setSudoRequests(requests: readonly SudoApprovalRequest[]): void {
+        this.#sudo.set(requests);
     }
 
     async getAgentModels(agentId: string): Promise<AgentModels> {

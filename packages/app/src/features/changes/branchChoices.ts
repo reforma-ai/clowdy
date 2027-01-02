@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 
 import { pathVariants, tildePath } from '../../shared/displayPath';
 
-import type { GitBranches, GitBranchHolder, GitHead, GitSwitchStart } from '@clowdy/protocol';
+import type { GitBranches, GitBranchHolder, GitStatus, GitSwitchStart } from '@clowdy/protocol';
 import type { PickerOption } from '../../shared/PickerPopover';
 
 /** A listing of a place that is a repository. */
@@ -98,19 +98,31 @@ export function branchOptions(listing: BranchListing, home?: string, comparison 
     return [...options, ...unavailable];
 }
 
-/** The two places a new branch can start from, as the form words them: the default branch (`main`) and the current one, each with the name it has now. Nothing for a start that has no name (a detached HEAD, a repository with no default). */
+/** The available starting points, with a shared commit offered only once. */
 export interface NewBranchStarts {
     default?: string;
     current?: string;
 }
 
-export function newBranchStarts(listing: BranchListing | undefined, head: GitHead | undefined): NewBranchStarts {
+export function newBranchStarts(listing: BranchListing | undefined, status: GitStatus | undefined): NewBranchStarts {
+    const head = status?.isRepository ? status.head : undefined;
+    const defaultStart = listing?.defaultStart;
+    const defaultName = defaultStart?.name ?? listing?.defaultBranch;
     const current =
-        head?.kind === 'branch' ? head.name : head?.kind === 'detached' ? `${head.commit.slice(0, 7)}` : undefined;
+        head?.kind === 'branch' ? head.name : head?.kind === 'detached' ? head.commit.slice(0, 7) : undefined;
+    // Older daemons only describe the comparison base, which can differ from the branch creation base.
+    const sameLegacyStart =
+        status?.isRepository &&
+        status.atDefaultBase &&
+        defaultName === current &&
+        status.base.state === 'ready' &&
+        (status.base.name === `origin/${current}` ||
+            (!status.origin && !listing?.origin?.some(branch => branch.name === current)));
+    const sameStart = defaultStart ? head?.kind !== 'unborn' && defaultStart.commit === head?.commit : sameLegacyStart;
 
     return {
-        ...(listing?.defaultBranch !== undefined && { default: listing.defaultBranch }),
-        ...(current !== undefined && { current }),
+        ...(defaultName !== undefined && { default: defaultName }),
+        ...(current !== undefined && !sameStart && { current }),
     };
 }
 

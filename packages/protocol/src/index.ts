@@ -1,3 +1,4 @@
+export * from './agentIsolation';
 export * from './agents';
 export * from './api';
 export * from './archiveRetention';
@@ -42,6 +43,7 @@ export * from './spaceOrder';
 export * from './sshAgent';
 export * from './sshKey';
 export * from './sshRelay';
+export * from './sudo';
 export * from './terminals';
 export * from './tools';
 export * from './usage';

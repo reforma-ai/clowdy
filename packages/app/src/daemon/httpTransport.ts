@@ -40,6 +40,8 @@ import {
 } from './transport';
 
 import type {
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     ArchiveRetention,
     ArchiveRetentionPreview,
@@ -109,6 +111,7 @@ import type {
     GitPushRequest,
     GitRemoteRequest,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -146,9 +149,12 @@ import type {
     SkillCatalog,
     SleepMode,
     SshKeyRequest,
+    SshKeyRotation,
     SshKeySetup,
     SshKeyType,
     StreamItem,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -237,6 +243,9 @@ const withRevision = (channel: ChannelConfig, revision: number | undefined): Cha
     },
 });
 
+const takesAgentIsolation = (operations: readonly string[] | undefined): boolean | undefined =>
+    operations?.includes('agent-isolation-get') && operations.includes('agent-isolation-set');
+
 /** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
 const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
     operations
@@ -250,6 +259,9 @@ const takesFilePreview = (channel: ChannelConfig, operations: readonly string[] 
     operations
         ? operations.includes('fs-preview')
         : channel.capabilities.localFilesystem || channel.kind !== 'cloud-web';
+
+const takesStashSave = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations ? operations.includes('git-stash-save') : channel.kind !== 'cloud-web';
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -553,8 +565,13 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                gitStashSave: takesStashSave(this.#channel, workspaceOperations),
+                gitStashSelection:
+                    workspaceOperations?.includes('git-stash-save-selected') ?? this.#channel.kind !== 'cloud-web',
+                agentIsolation: takesAgentIsolation(workspaceOperations),
             },
         };
         if (workspaceOperations)
@@ -972,7 +989,9 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                agentIsolation: takesAgentIsolation(workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -982,6 +1001,9 @@ export class HttpTransport implements Transport {
                     !!workspaceOperations?.includes('hosted-browser-stream'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                gitStashSave: takesStashSave(this.#channel, workspaceOperations),
+                gitStashSelection:
+                    workspaceOperations?.includes('git-stash-save-selected') ?? this.#channel.kind !== 'cloud-web',
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1278,11 +1300,16 @@ export class HttpTransport implements Transport {
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
-        return this.#read(type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey);
+        const path = type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey;
+        return this.#rpc('GET', path);
     }
 
     createSshKey(type?: SshKeyType): Promise<SshKeySetup> {
         return this.#write(ROUTES.sshKey, { ...(type && { type }) } satisfies SshKeyRequest);
+    }
+
+    rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
+        return this.#write(ROUTES.sshKeyRotate, request);
     }
 
     getGitLabAccount(host: string): Promise<GitLabAccountResult> {
@@ -1494,6 +1521,11 @@ export class HttpTransport implements Transport {
         if (!('diff' in result)) throw new TransportError('The daemon answered no diff', 502);
 
         return result;
+    }
+
+    saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
+        const route = request.paths ? ROUTES.projectGitStashSaveSelected : ROUTES.projectGitStashSave;
+        return this.#write(route(projectId), request);
     }
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
@@ -1964,6 +1996,14 @@ export class HttpTransport implements Transport {
 
     getPowerSettings: Transport['getPowerSettings'] = this.#endpoint('getPowerSettings');
 
+    getAgentIsolationSettings(signal?: AbortSignal): Promise<AgentIsolationSettings> {
+        return this.#read(ROUTES.agentIsolation, signal);
+    }
+
+    setAgentIsolationPolicy(policy: AgentIsolationPolicy): Promise<AgentIsolationSettings> {
+        return this.#write(ROUTES.agentIsolation, policy);
+    }
+
     async getBrowserSettings(): Promise<BrowserSettings> {
         return browserSettings(await this.#get(ROUTES.browserSettings));
     }
@@ -2227,6 +2267,20 @@ export class HttpTransport implements Transport {
     }
 
     getAgents: Transport['getAgents'] = this.#endpoint('getAgents');
+
+    async sudoRequests(): Promise<SudoApprovalRequest[]> {
+        try {
+            return await this.#get<SudoApprovalRequest[]>(ROUTES.sudoRequests);
+        } catch (error) {
+            // A device from before the questions has none.
+            if (isUnknownRequest(error) || (error instanceof TransportError && error.status === 404)) return [];
+            throw error;
+        }
+    }
+
+    async answerSudoRequest(id: string, answer: SudoApprovalAnswer): Promise<void> {
+        await this.#rpc('POST', ROUTES.sudoAnswer(id), { body: answer });
+    }
 
     getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
         return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);

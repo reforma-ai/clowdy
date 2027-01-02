@@ -6,6 +6,7 @@ import { FakeEngine } from './fake';
 import type { Shim } from '../cli/shim';
 import type { Config } from '../config';
 import type { AgentRegistry } from './acp/registry';
+import type { AgentIsolationRunner } from './agentIsolation';
 import type { AgentEngine, EngineRegistry } from './types';
 
 export interface Engines extends EngineRegistry {
@@ -23,7 +24,8 @@ export function createEngines(
     config: Config,
     agents: AgentRegistry,
     env: Record<string, string | undefined> = process.env,
-    shim?: Shim
+    shim?: Shim,
+    isolation?: AgentIsolationRunner
 ): Engines {
     const fake = new FakeEngine(config.fakeSpeed);
     const bridge = new ToolBridge();
@@ -34,6 +36,7 @@ export function createEngines(
             registry: agents,
             bridge,
             shim,
+            isolation,
             env,
             dataDir: config.dataDir,
             clientVersion: pkg.version,

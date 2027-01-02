@@ -13,7 +13,7 @@ import { chatCiTools, chatContactTools, chatOutputTools, chatPullRequestTools, c
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
 import { imageTools } from './image-tools';
-import { mcpRegisterTool } from './mcp-tools';
+import { mcpRegisterTool, mcpSignInTool } from './mcp-tools';
 import { memoryRoleOf, memoryTools } from './memory-tools';
 import { planUpdateTool } from './plan-tool';
 import { computerSkillAvailable } from './prompts';
@@ -180,8 +180,11 @@ function allTools(
 
     return [
         ...gitTools(deps, run),
-        ...(deps.mcp && chat && !chat.parentChatId && !getRunOwner(deps.store.db, run.id)
-            ? [mcpRegisterTool(deps, deps.mcp, run)]
+        ...(deps.mcp && chat && !chat.parentChatId
+            ? [
+                  ...(!getRunOwner(deps.store.db, run.id) ? [mcpRegisterTool(deps, deps.mcp, run)] : []),
+                  mcpSignInTool(deps, deps.mcp, run),
+              ]
             : []),
         ...coordinationTools(deps.store, run, deps.threads),
         ...(run.chatId ? [computerCleanupTool()] : []),

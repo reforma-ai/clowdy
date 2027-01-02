@@ -54,6 +54,15 @@ export interface McpServiceOptions {
     autoProbe?: boolean;
 }
 
+export interface McpAuthorizedEvent {
+    serverId: string;
+    projectId?: string;
+    authOwnerKey: string;
+    actor: ActorContext;
+    authorizedAt: number;
+    continueRunId?: string;
+}
+
 /** Manages Clowdy-configured MCP servers (`~/.clowdy/.mcp.json` + `<folder>/.clowdy/.mcp.json`), OAuth, and proxy routing. */
 export class McpService {
     private readonly settings: McpSettings;
@@ -65,6 +74,7 @@ export class McpService {
     private stopped = false;
     private globalSignature?: string;
     private projectSignatures = new Map<string, string>();
+    private onAuthorized?: (event: McpAuthorizedEvent) => void;
 
     constructor(
         private readonly store: Store,
@@ -85,6 +95,11 @@ export class McpService {
 
     get proxyPort(): number | undefined {
         return this.proxy.port;
+    }
+
+    /** Registers a callback invoked whenever OAuth sign-in succeeds and stores tokens for a server. */
+    setOnAuthorized(handler: (event: McpAuthorizedEvent) => void): void {
+        this.onAuthorized = handler;
     }
 
     /** Starts watching `~/.clowdy/.mcp.json` and Space `.clowdy/.mcp.json` folders for external edits. */
@@ -290,7 +305,18 @@ export class McpService {
     }
 
     async finishOAuth(input: McpOAuthFinishInput, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<McpAuthResult> {
-        const auth = await this.oauth.finishOAuth(input, actorKey(actor));
+        const authOwnerKey = actorKey(actor);
+        const { auth, serverId, projectId } = await this.oauth.finishOAuthDetailed(input, authOwnerKey);
+        if (auth.status === 'authorized') {
+            this.onAuthorized?.({
+                serverId,
+                ...(projectId && { projectId }),
+                authOwnerKey,
+                actor,
+                authorizedAt: auth.checkedAt ?? Date.now(),
+                ...(input.continueRunId && { continueRunId: input.continueRunId }),
+            });
+        }
         return { auth };
     }
 

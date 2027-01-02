@@ -120,7 +120,7 @@ function outdatedDevices(readyDevices: readonly string[]): string[] {
 
 /**
  * Settings > Security: whether the user's own devices may ask for the SSH keys of this Mac or phone, which keys they see, whether each use needs
- * Touch ID or the like, and the answers the user asked to keep. A phone makes its keys here once sharing is on.
+ * Touch ID or the like. A phone makes its keys here once sharing is on.
  */
 export const SshKeysSettings = observer(function SshKeysSettings() {
     const root = useOptionalRootStore();
@@ -264,33 +264,41 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                     )}
                 </SettingsLayout.Section>
             )}
-            {state.enabled && state.rules.length > 0 && (
-                <SettingsLayout.Section title={m.desktop_ssh_share_rules()}>
-                    <SettingsLayout.Card>
-                        {state.rules.map(rule => (
-                            <SettingsLayout.Row
-                                key={rule.id}
-                                title={ruleTitle(rule)}
-                                description={
-                                    rule.allow
-                                        ? m.desktop_ssh_share_rule_allowed({ device: rule.deviceName })
-                                        : m.desktop_ssh_share_rule_denied({ device: rule.deviceName })
-                                }
-                            >
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    isPending={saving === rule.id}
-                                    aria-label={m.desktop_ssh_share_forget_rule({ rule: ruleTitle(rule) })}
-                                    onPress={() => void update(rule.id, { type: 'forget', rule: rule.id })}
-                                >
-                                    {m.desktop_ssh_share_forget()}
-                                </Button>
-                            </SettingsLayout.Row>
-                        ))}
-                    </SettingsLayout.Card>
-                </SettingsLayout.Section>
-            )}
         </>
+    );
+});
+
+export const SshAccessRules = observer(function SshAccessRules() {
+    const { bridge, state } = sshKeySharing;
+    const { saving, update } = useSshSharingUpdate();
+
+    if (!bridge || !state?.supported || !state.enabled || state.rules.length === 0) return null;
+
+    return (
+        <SettingsLayout.Section title={m.desktop_ssh_share_rules()}>
+            <SettingsLayout.Card>
+                {state.rules.map(rule => (
+                    <SettingsLayout.Row
+                        key={rule.id}
+                        title={ruleTitle(rule)}
+                        description={
+                            rule.allow
+                                ? m.desktop_ssh_share_rule_allowed({ device: rule.deviceName })
+                                : m.desktop_ssh_share_rule_denied({ device: rule.deviceName })
+                        }
+                    >
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            isPending={saving === rule.id}
+                            aria-label={m.desktop_ssh_share_forget_rule({ rule: ruleTitle(rule) })}
+                            onPress={() => void update(rule.id, { type: 'forget', rule: rule.id })}
+                        >
+                            {m.desktop_ssh_share_forget()}
+                        </Button>
+                    </SettingsLayout.Row>
+                ))}
+            </SettingsLayout.Card>
+        </SettingsLayout.Section>
     );
 });

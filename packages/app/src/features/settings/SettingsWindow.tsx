@@ -36,6 +36,7 @@ import { deviceChoices } from '../backends/useDevice';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
 import { notificationPreferences } from '../notifications/notificationPreferences';
+import { NO_MASCOT_SHAPE, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
@@ -69,6 +70,7 @@ import { WorktreesPage } from './WorktreesPage';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
+import type { DeviceSettingsRow } from '../backends/DeviceSettingsDialog';
 
 interface PageView extends SettingsNavItem {
     id: SettingsPage;
@@ -76,6 +78,8 @@ interface PageView extends SettingsNavItem {
         headerTarget: HTMLElement | null;
         footerTarget: HTMLElement | null;
         organizationDirectory: ReturnType<typeof useOrganizationDirectory>;
+        deviceSettingsSearch?: DeviceSettingsRow;
+        onDeviceSettingsSearchOpened: () => void;
     }) => ReactNode;
 }
 
@@ -234,7 +238,9 @@ const PAGES: readonly PageView[] = [
             return m.desktop_workspace();
         },
         icon: <Devices />,
-        render: () => <MachinesPage />,
+        render: ({ deviceSettingsSearch, onDeviceSettingsSearchOpened }) => (
+            <MachinesPage settingsSearch={deviceSettingsSearch} onSettingsSearchOpened={onDeviceSettingsSearchOpened} />
+        ),
     },
     {
         id: 'providers',
@@ -383,6 +389,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     // A keyboard on the screen has no keys to press a shortcut with.
     const hasShortcuts = !usesScreenKeyboard();
     const [searchQuery, setSearchQuery] = useState('');
+    const [deviceSettingsSearch, setDeviceSettingsSearch] = useState<DeviceSettingsRow>();
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const webAuth = root.webAuth;
@@ -415,6 +422,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const scopedAgents = scopedTransport ? root.agentsFor({ transport: scopedTransport }).agents : [];
     const cloud = activeBackends.activeRemote;
     const indicator = notificationPreferences.effectiveIndicator(notificationPreferences.resolvedCapabilities());
+    const mascot = useMascotAppearance();
     const searchResults = searchQuery.trim()
         ? searchSettings(
               searchQuery,
@@ -438,12 +446,19 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
                   showsIdleActivity: indicator === 'notch' || indicator === 'dynamic-island',
                   isDarwin: window.desktop?.platform === 'darwin',
+                  mascotHidden: mascot.shape === NO_MASCOT_SHAPE,
               }
           )
         : [];
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
     const organizationDirectory = useOrganizationDirectory(page.id === 'organization' ? webAuth : undefined);
-    const slots = { headerTarget, footerTarget, organizationDirectory };
+    const slots = {
+        headerTarget,
+        footerTarget,
+        organizationDirectory,
+        deviceSettingsSearch,
+        onDeviceSettingsSearchOpened: () => setDeviceSettingsSearch(undefined),
+    };
     const organizationId = page.id === 'organization' ? ui.settingsOrganizationId : null;
     const organizationStack = organizationId
         ? [{ id: organizationId, label: organizationDirectory.organization?.name ?? m.web_organizations() }]
@@ -497,6 +512,9 @@ export const SettingsWindow = observer(function SettingsWindow() {
                             ui.setSettingsAccountSection('sessions');
                         } else {
                             ui.showSettingsPage(pageId);
+                            if (result.targetId === 'machines.sleep-mode' || result.targetId === 'machines.database') {
+                                setDeviceSettingsSearch(result.targetId);
+                            }
                         }
                     },
                 }}

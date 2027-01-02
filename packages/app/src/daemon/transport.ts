@@ -3,6 +3,8 @@ import { type MessageDescriptor, messageDescriptorSchema } from '@clowdy/protoco
 import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/provider';
 import type {
     AgentInfo,
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     ArchiveRetention,
     ArchiveRetentionPreview,
@@ -70,6 +72,7 @@ import type {
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -100,9 +103,12 @@ import type {
     ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
+    SshKeyRotation,
     SshKeySetup,
     SshKeyType,
     StreamItem,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -459,6 +465,8 @@ export interface Transport {
     getSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
     /** Creates the key when there is none (`POST /v1/ssh-key`) and answers what is there then. Never replaces a key. */
     createSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
+    /** Replaces the same key the user confirmed on this device (`POST /v1/ssh-key/rotate`). */
+    rotateSshKey: (request: SshKeyRotation) => Promise<SshKeySetup>;
     /**
      * Who `glab` is signed in as on a GitLab host and the groups they can create projects in (`GET git/gitlab/account?host=`), for the dialog that publishes a repository. `no_gh` (no `glab`)
      * and `not_signed_in` are answers, not failures. Rejects with a `TransportError` when `glab` cannot be asked.
@@ -562,6 +570,7 @@ export interface Transport {
      * Rejects as `getGitStatus` does.
      */
     listGitStashes: (projectId: ProjectId, place: PlaceRef) => Promise<GitManagedStash[]>;
+    saveGitStash: (projectId: ProjectId, request: GitSaveStashRequest) => Promise<GitManagedStash>;
     /** The file list of one managed stash, untracked files included. File text is read separately; the patch may be empty. 409 `stash_changed` when the snapshot is no longer the one named. */
     /** Reads immutable saved file sides lazily, with the same text and limit states as Changes. */
     getGitStashFile: (
@@ -810,6 +819,8 @@ export interface Transport {
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
+    getAgentIsolationSettings: (signal?: AbortSignal) => Promise<AgentIsolationSettings>;
+    setAgentIsolationPolicy: (policy: AgentIsolationPolicy) => Promise<AgentIsolationSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
     openHostedBrowserTarget?: (
         projectId: ProjectId,
@@ -897,6 +908,13 @@ export interface Transport {
     compactDatabase: () => Promise<DatabaseCompactResult>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
+    /** The commands that wait for the person to allow sudo (`GET /v1/sudo/requests`). Empty on a device from before the questions. */
+    sudoRequests: () => Promise<SudoApprovalRequest[]>;
+    /**
+     * Allows or denies one (`POST /v1/sudo/requests/:id/answer`). Rejects with a `TransportError`: 403 with `details.reason` `SUDO_INVALID_PASSWORD_REASON` for a wrong password, which leaves the
+     * request waiting, 404 for one that no longer waits.
+     */
+    answerSudoRequest: (id: string, answer: SudoApprovalAnswer) => Promise<void>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
     getAgentModels: (agentId: string, probe?: boolean) => Promise<AgentModels>;
     /** The shells the daemon runs, those of one project when it is named: running ones and recently exited ones, oldest first. */

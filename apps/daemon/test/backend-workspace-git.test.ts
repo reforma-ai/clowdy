@@ -191,6 +191,17 @@ test('branch create, switch, delete and managed stashes keep native guards', asy
     expect(gone).toEqual(await native(`${P}/git/stash`, json({ folderId, action: 'delete', ...stash })));
     expect(gone.status).toBe(409);
 
+    // Saving from the relay keeps the current branch and uses the same managed stash.
+    const commit = git(path, 'rev-parse', 'HEAD');
+    const saved = await remote(`${P}/git/stash-save`, json({ folderId, branch: 'main', commit }));
+    expect(saved.status).toBe(200);
+    expect(git(path, 'status', '--porcelain')).toBe('');
+    expect(git(path, 'branch', '--show-current')).toBe('main');
+    expect((await native(`${P}/git/stash`, json({ folderId, action: 'list' }))).body).toEqual({
+        stashes: [saved.body],
+    });
+    expect((await remote(`${P}/git/stash`, json({ folderId, action: 'restore', ...saved.body }))).status).toBe(200);
+
     // Delete a local branch: the preview pins its tip, and a tip that moved since is refused.
     git(path, 'stash', 'push', '-u', '-m', 'test');
     const preview = await remote(`${P}/git/branch-delete`, json({ folderId, action: 'preview', branch: 'feature' }));

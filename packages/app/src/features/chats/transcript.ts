@@ -1,4 +1,4 @@
-import { ciLine, noticeLine, workflowLine } from '../../stream/threadMessages';
+import { ciLine, mcpAuthLine, noticeLine, workflowLine } from '../../stream/threadMessages';
 
 import type { MessageSource, StreamItem } from '@clowdy/protocol';
 
@@ -18,6 +18,8 @@ function threadWords(from: MessageSource, text: string): string {
     if (from.kind === 'workflow') return [workflowLine(from), text.trim()].filter(Boolean).join('\n\n');
 
     if (from.kind === 'ci') return [ciLine(from), text.trim()].filter(Boolean).join('\n\n');
+
+    if (from.kind === 'mcpAuth') return [mcpAuthLine(from), text.trim()].filter(Boolean).join('\n\n');
 
     return from.threads
         .map(notice =>

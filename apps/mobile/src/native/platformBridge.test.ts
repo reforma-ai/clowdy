@@ -66,6 +66,8 @@ const boundary = vi.hoisted(() => {
         showStatusNotification: vi.fn(async (_options: unknown) => undefined),
         removeStatusNotification: vi.fn(async (_options: unknown) => undefined),
         takePushSyncNeeded: vi.fn(async () => ({ needed: false })),
+        cacheSpaceIcon: vi.fn(async (_options: unknown) => undefined),
+        clearSpaceIcon: vi.fn(async (_options: unknown) => undefined),
         pushRegister: vi.fn(async () => undefined),
         getDeliveredNotifications: vi.fn(async () => ({ notifications: [] as any[] })),
         removeDeliveredNotifications: vi.fn(async (_delivered: unknown) => undefined),
@@ -175,6 +177,8 @@ vi.mock('./clowdyNative', () => ({
         showStatusNotification: boundary.showStatusNotification,
         removeStatusNotification: boundary.removeStatusNotification,
         takePushSyncNeeded: boundary.takePushSyncNeeded,
+        cacheSpaceIcon: boundary.cacheSpaceIcon,
+        clearSpaceIcon: boundary.clearSpaceIcon,
     },
 }));
 vi.mock('./mobileBackends', () => ({
@@ -259,7 +263,7 @@ describe('native platform integration', () => {
         unsubscribe();
     });
 
-    it('presents iPhone notifications in the foreground and adds sound only when requested', async () => {
+    it('presents iPhone notifications via native Space-icon delivery and falls back to Capacitor on older shells', async () => {
         stop();
         boundary.createChannel.mockClear();
         boundary.getPlatform.mockReturnValue('ios');
@@ -268,11 +272,22 @@ describe('native platform integration', () => {
         await notifications.show(notification, true);
         await notifications.show(notification, false);
         expect(boundary.createChannel).not.toHaveBeenCalled();
-        expect(boundary.schedule).toHaveBeenNthCalledWith(1, {
-            notifications: [expect.objectContaining({ foreground: true, sound: 'default' })],
+        expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(1, {
+            id: expect.any(Number),
+            title: notification.title,
+            body: notification.body,
+            kind: 'reply',
+            space: 'Clowdy',
+            sound: true,
+            extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' },
         });
-        expect(boundary.schedule).toHaveBeenNthCalledWith(2, {
-            notifications: [expect.not.objectContaining({ sound: expect.anything() })],
+        expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ sound: false }));
+        expect(boundary.schedule).not.toHaveBeenCalled();
+
+        boundary.showStatusNotification.mockRejectedValueOnce(new Error('UNIMPLEMENTED'));
+        await notifications.show(notification, true);
+        expect(boundary.schedule).toHaveBeenCalledWith({
+            notifications: [expect.objectContaining({ foreground: true, sound: 'default' })],
         });
     });
 

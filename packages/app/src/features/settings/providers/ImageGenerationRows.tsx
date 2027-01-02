@@ -4,6 +4,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Gallery, Image } from '@clowdy/icons/14';
 import { DEFAULT_IMAGE_GENERATION, type ImageGenerationChoice } from '@clowdy/protocol';
 import { useState } from 'react';
 
@@ -144,6 +145,7 @@ export function ImageGenerationRows({ agents, isDisabled }: { agents: readonly A
         <>
             <SettingsLayout.Row
                 searchId="chat.image-provider"
+                icon={<Image size={16} />}
                 title={m.desktop_settings_image_provider()}
                 description={m.desktop_settings_image_provider_description()}
                 footer={
@@ -176,6 +178,7 @@ export function ImageGenerationRows({ agents, isDisabled }: { agents: readonly A
             {choice.mode !== 'off' && (
                 <SettingsLayout.Row
                     searchId="chat.image-fallback"
+                    icon={<Gallery size={16} />}
                     title={m.desktop_settings_image_fallback()}
                     description={m.desktop_settings_image_fallback_description()}
                     footer={

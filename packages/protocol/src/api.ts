@@ -189,6 +189,7 @@ export interface RunPromptSuggestion {
  * POST /v1/git-identity -> GitIdentitySetup (body `GitIdentity`: saves the author in git's own configuration of this account; 400 for a name or an email git cannot take)
  * GET  /v1/ssh-key?type= -> SshKeySetup (the public SSH key git signs in with on this machine; described in `sshKey.ts`)
  * POST /v1/ssh-key -> SshKeySetup (body `SshKeyRequest`: creates one when there is none, and never replaces a key; 409 when its file is taken, 503 without `ssh-keygen`)
+ * POST /v1/ssh-key/rotate -> SshKeySetup (body `SshKeyRotation`: replaces the confirmed key on the same path, 409 when the displayed key changed)
  * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
  * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
  *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
@@ -204,6 +205,8 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/switch        -> GitSwitchResult (switches a place with the existing operation, active-run and worktree guards;
  *                                            dirty trees require an explicit leave/carry dirtyPolicy). Body `GitSwitchRequest` in `git.ts`
  * POST /v1/projects/:id/git/stash         -> GitStashResult (list, diff, restore or delete managed branch snapshots). Body `GitStashRequest` in `git.ts`
+ * POST /v1/projects/:id/git/stash-save    -> GitManagedStash. Body `GitSaveStashRequest` in `git.ts`
+ * POST /v1/projects/:id/git/stash-save-selected -> GitManagedStash. Body `GitSaveStashRequest` with paths
  * POST /v1/projects/:id/git/branch-create -> GitSwitchResult. Body `GitSwitchRequest` with `create`; makes a branch from the chosen start without switching a checkout.
  * POST /v1/projects/:id/git/merge         -> GitBranchMergeResult (preview, merge, push, or abort between branches). Body in `git.ts`
  * GET  /v1/projects/:id/worktrees?fresh= -> FolderWorktrees[] (one entry per folder of the project, in the project's order: whether it is the root of a repository and, if
@@ -265,9 +268,12 @@ export interface RunPromptSuggestion {
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
+ * GET  /v1/agent-isolation                -> AgentIsolationSettings (the device's policy and runtime availability)
+ * POST /v1/agent-isolation                -> AgentIsolationSettings (body: the replacement AgentIsolationPolicy)
  */
 export const ROUTES = {
     health: '/v1/health',
+    agentIsolation: '/v1/agent-isolation',
     power: '/v1/power',
     serverUpdate: '/v1/server-update',
     serverAutoUpdate: '/v1/server-auto-update',
@@ -309,6 +315,8 @@ export const ROUTES = {
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,
     events: '/v1/events',
     commands: '/v1/commands',
+    sudoRequests: '/v1/sudo/requests',
+    sudoAnswer: (id: string) => `/v1/sudo/requests/${encodeURIComponent(id)}/answer`,
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
     runChildResults: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/child-results`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,
@@ -361,6 +369,7 @@ export const ROUTES = {
     gitlabHosts: '/v1/gitlab/hosts',
     gitIdentity: '/v1/git-identity',
     sshKey: '/v1/ssh-key',
+    sshKeyRotate: '/v1/ssh-key/rotate',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
     githubSignIn: '/v1/github/sign-in',
@@ -374,6 +383,9 @@ export const ROUTES = {
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitStash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/stash`,
+    projectGitStashSave: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/stash-save`,
+    projectGitStashSaveSelected: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/stash-save-selected`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,
     projectGitBranchCreate: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-create`,
     projectGitBranchDelete: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-delete`,
@@ -633,6 +645,8 @@ export interface Health {
     cpuLoad?: number;
     /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) when the daemon runs on Linux. */
     distro?: string;
+    /** The daemon understands the agent isolation settings endpoint. Its authenticated response reports runtime availability. */
+    agentIsolation?: true;
 }
 
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */

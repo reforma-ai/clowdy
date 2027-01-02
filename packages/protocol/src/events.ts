@@ -161,6 +161,8 @@ export type EventData =
     | { type: 'projectOrder.upserted'; uiOrder: ProjectUiOrder }
     /** Per-actor worktree names for the event's `projectId`. Carries the full document. */
     | { type: 'worktreeNames.upserted'; worktreeNames: WorktreeNamesDocument }
+    /** Pending daemon sudo elevation requests changed: clients fetch `GET /v1/sudo/requests`. */
+    | { type: 'sudo.requests.changed' }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
 /** `GET /v1/events` frame names. */

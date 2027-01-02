@@ -115,6 +115,54 @@ class ClowdyNativePlugin : Plugin() {
         call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
     }
 
+    private val iconCacheExecutor = Executors.newSingleThreadExecutor()
+
+    private fun iconCacheKeys(call: PluginCall): List<String> {
+        val array = call.getArray("keys") ?: throw IllegalArgumentException("Missing keys")
+        require(array.length() in 1..SpaceNotificationIcons.MAX_KEYS_PER_CALL) { "Invalid keys" }
+        return (0 until array.length()).mapNotNull { index ->
+            array.optString(index, null)?.takeIf { it.isNotEmpty() && it.length <= 512 }
+        }
+    }
+
+    @PluginMethod
+    fun cacheSpaceIcon(call: PluginCall) {
+        try {
+            val keys = iconCacheKeys(call)
+            val encoded = required(call, "pngBase64")
+            require(encoded.length <= 240_000) { "Icon payload too large" }
+            val pngBytes = bytes(encoded)
+            require(SpaceNotificationIcons.isValidPng(pngBytes)) { "Invalid PNG icon" }
+            iconCacheExecutor.execute {
+                try {
+                    SpaceNotificationIcons.save(context, keys, pngBytes)
+                    call.resolve()
+                } catch (error: Exception) {
+                    call.reject(error.message ?: "Could not cache space icon")
+                }
+            }
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid space icon")
+        }
+    }
+
+    @PluginMethod
+    fun clearSpaceIcon(call: PluginCall) {
+        try {
+            val keys = iconCacheKeys(call)
+            iconCacheExecutor.execute {
+                try {
+                    SpaceNotificationIcons.delete(context, keys)
+                    call.resolve()
+                } catch (error: Exception) {
+                    call.reject(error.message ?: "Could not clear space icon")
+                }
+            }
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid space icon keys")
+        }
+    }
+
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -834,6 +882,7 @@ class ClowdyNativePlugin : Plugin() {
         // The prompt goes away with the activity and reports nothing.
         sshSignCall.get()?.let { finishSshSign(it, null, "Cancelled") }
         sshKeyExecutor.shutdown()
+        iconCacheExecutor.shutdown()
         requests.values.forEach { it.task.cancel() }
         sockets.values.toList().forEach { state ->
             synchronized(state) {

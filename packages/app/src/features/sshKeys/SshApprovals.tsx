@@ -179,7 +179,7 @@ export const SshApprovals = observer(function SshApprovals() {
             handle={false}
             closeOnEscape
             onOpenChange={open => {
-                if (!open)
+                if (!open && sshKeySharing.requests.some(pending => pending.id === request.id))
                     void sshKeySharing.answer(request.id, { allow: false, remember: 'once' }).catch(() => undefined);
             }}
         >

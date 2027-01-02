@@ -3,7 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 
 import { useOptionalRootStore } from '../../stores';
-import { SshKeysSettings } from '../sshKeys/SshKeysSettings';
+import { SshAccessRules, SshKeysSettings } from '../sshKeys/SshKeysSettings';
 import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { ComputerControlIssueSection, SystemAccessRow, useSystemAccessStatus } from './SystemAccessControls';
 import { SshKeySection } from './sshKey/SshKeyCard';
@@ -13,15 +13,20 @@ export const SecurityPage = observer(function SecurityPage() {
     const root = useOptionalRootStore();
     const status = useSystemAccessStatus();
     const bridge = window.desktop?.systemAccess;
-    const deviceSshKey = root ? <SshKeySection /> : null;
+    const sshSettings = (
+        <>
+            <SshKeysSettings />
+            {root && <SshKeySection />}
+            <SshAccessRules />
+        </>
+    );
 
     if (window.desktop?.platform !== 'darwin') {
-        if (sshKeySharing.bridge || deviceSshKey) {
+        if (sshKeySharing.bridge || root) {
             const isUnsupported = sshKeySharing.bridge && sshKeySharing.state?.supported === false;
             return (
                 <SettingsLayout.Page description={isUnsupported ? m.desktop_ssh_share_phone_unsupported() : undefined}>
-                    <SshKeysSettings />
-                    {deviceSshKey}
+                    {sshSettings}
                 </SettingsLayout.Page>
             );
         }
@@ -34,8 +39,7 @@ export const SecurityPage = observer(function SecurityPage() {
 
     return (
         <SettingsLayout.Page description={bridge ? undefined : m.desktop_settings_access_update_desc()}>
-            <SshKeysSettings />
-            {deviceSshKey}
+            {sshSettings}
             <SettingsLayout.Section
                 searchId="system-access"
                 title={m.desktop_settings_macos_permissions()}

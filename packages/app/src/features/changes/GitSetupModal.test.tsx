@@ -318,14 +318,17 @@ describe('GitSetupModal & spaceClones recovery', () => {
 
         const named = (label: string) => buttonNamed(Modal.opened.at(-1)!.windowEl!, label);
 
-        it('creates a key for Bitbucket and opens the page to add it on', async () => {
+        it('creates a key for Bitbucket, copies it, and opens the page to add it on', async () => {
             await open(undefined, { host: 'bitbucket.org' });
             await vi.waitFor(() => expect(text()).toContain(m.desktop_ssh_key_none()));
             expect(named(m.desktop_open_name({ name: 'Bitbucket' }))).toBeUndefined();
 
             await press(named(m.desktop_ssh_key_create())!);
 
-            await vi.waitFor(() => expect(text()).toContain(FIXTURE_SSH_KEY));
+            await vi.waitFor(() => expect(named(m.desktop_ssh_key_copy())).toBeDefined());
+            expect(text()).not.toContain(FIXTURE_SSH_KEY);
+            await press(named(m.desktop_ssh_key_copy())!);
+            expect(await navigator.clipboard.readText()).toBe(FIXTURE_SSH_KEY);
             expect(text()).toContain(m.desktop_ssh_key_add_to_site({ site: 'Bitbucket' }));
             expect(named(m.desktop_ssh_key_copy())).toBeDefined();
             expect(named(m.desktop_ssh_key_create())).toBeUndefined();
@@ -340,7 +343,9 @@ describe('GitSetupModal & spaceClones recovery', () => {
 
             await press(named(m.desktop_ssh_key_create())!);
 
-            await vi.waitFor(() => expect(text()).toContain(FIXTURE_RSA_KEY));
+            await vi.waitFor(() => expect(named(m.desktop_ssh_key_copy())).toBeDefined());
+            await press(named(m.desktop_ssh_key_copy())!);
+            expect(await navigator.clipboard.readText()).toBe(FIXTURE_RSA_KEY);
             expect(named(m.desktop_open_name({ name: 'Azure DevOps' }))?.getAttribute('href')).toBe(
                 'https://dev.azure.com/acme/_usersSettings/keys'
             );
@@ -373,7 +378,7 @@ describe('GitSetupModal & spaceClones recovery', () => {
             expect(read).not.toHaveBeenCalled();
             await act(async () => finish());
 
-            await vi.waitFor(() => expect(text()).toContain(FIXTURE_SSH_KEY));
+            await vi.waitFor(() => expect(named(m.desktop_ssh_key_copy())).toBeDefined());
         });
 
         it('keeps a refusal to create a key in a toast, with the button ready again', async () => {

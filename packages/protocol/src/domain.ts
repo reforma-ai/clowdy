@@ -1065,7 +1065,8 @@ export type MessageSource =
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
-    | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
+    | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true }
+    | { kind: 'mcpAuth'; serverName: string };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
@@ -1880,6 +1881,25 @@ export type StreamItemBody =
           decisions: ApprovalDecision[];
           state: ApprovalState;
           decision?: ApprovalDecision;
+      }
+    /**
+     * A durable request to sign in to an HTTP MCP server directly from the chat stream.
+     * Stays interactive across turn endings and restarts until OAuth succeeds, then settles
+     * to `authorized` and triggers a follow-up turn so the agent loads the server's tools.
+     */
+    | {
+          kind: 'mcp_auth';
+          authId: string;
+          serverId: string;
+          serverName: string;
+          url?: string;
+          scope: 'space' | 'global';
+          projectId?: string;
+          spaceName?: string;
+          machine?: string;
+          state: 'pending' | 'authorized';
+          detail?: string;
+          authorizedAt?: number;
       }
     | { kind: 'error'; text: string; textMessage?: MessageDescriptor };
 

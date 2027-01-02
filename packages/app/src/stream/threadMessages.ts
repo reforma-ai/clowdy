@@ -71,3 +71,8 @@ export function autopilotLine({ reason }: Extract<MessageSource, { kind: 'autopi
 export function workflowLine(from: Extract<MessageSource, { kind: 'workflow' }>): string {
     return `Workflow ${from.name} ${WORKFLOW_WORDS[from.state]}`;
 }
+
+/** One line for an MCP server OAuth sign-in that automatically continued the chat: `Signed in to reforma`. */
+export function mcpAuthLine(from: Extract<MessageSource, { kind: 'mcpAuth' }>): string {
+    return m.desktop_conversation_mcp_signed_in_line({ name: from.serverName });
+}

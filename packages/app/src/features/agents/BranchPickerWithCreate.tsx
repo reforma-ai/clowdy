@@ -6,21 +6,18 @@ import { useEffect, useRef, useState } from 'react';
 
 import { PickerPopover, type PickerPopoverProps } from '../../shared/PickerPopover';
 import styles from '../changes/BranchPicker.module.css';
-import { newBranchStarts } from '../changes/branchChoices';
 import { NewBranchForm } from '../changes/NewBranchForm';
 import ownStyles from './BranchPickerWithCreate.module.css';
 
-import type { GitHead } from '@clowdy/protocol';
 import type { BranchSwitch } from '../changes/BranchSwitch';
 
 export function BranchPickerWithCreate({
     model,
-    head,
     footer,
     onPick,
     onClose,
     ...props
-}: PickerPopoverProps & { model?: BranchSwitch; head?: GitHead }) {
+}: PickerPopoverProps & { model?: BranchSwitch }) {
     const [creating, setCreating] = useState(false);
     const mounted = useRef(true);
     const generation = useRef(0);
@@ -46,7 +43,6 @@ export function BranchPickerWithCreate({
                     <NewBranchForm
                         model={model}
                         createOnly
-                        starts={newBranchStarts(model.listing, head)}
                         onBack={() => showCreate(false)}
                         onSwitched={branch => {
                             if (!mounted.current || generation.current !== currentGeneration) return;
@@ -69,7 +65,7 @@ export function BranchPickerWithCreate({
                                 fullWidth
                                 className={styles.action}
                                 contentClassName={styles.actionContent}
-                                isDisabled={!model.listing}
+                                isDisabled={!model.canStartCreation}
                                 onPress={() => showCreate(true)}
                             >
                                 <Plus aria-hidden="true" />

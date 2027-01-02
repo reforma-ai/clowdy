@@ -26,6 +26,7 @@ export interface DaemonEntry {
     readonly machineId?: string;
     readonly backendId?: string;
     readonly environmentId?: string;
+    readonly backendTunnel?: boolean;
     transport: Transport;
     status: DaemonEntryStatus;
     error?: string;
@@ -311,6 +312,7 @@ export class DaemonRegistry {
             connectionId,
             machineId,
             ...(backendId && { backendId }),
+            ...(binding.backendTunnel && { backendTunnel: true }),
             transport,
             status,
             ...(binding.status === 'incompatible' && {

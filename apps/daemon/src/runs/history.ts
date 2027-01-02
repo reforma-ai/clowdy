@@ -148,6 +148,8 @@ function entryOf(item: StreamItem): string | undefined {
                 : '';
             return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${singleNote}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         }
+        case 'mcp_auth':
+            return `Clowdy: MCP sign-in for ${body.serverName} (${body.state === 'authorized' ? 'signed in' : 'pending'})`;
         case 'error':
             return `Error: ${clip(body.text)}`;
     }
