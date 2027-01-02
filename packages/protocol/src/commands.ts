@@ -294,6 +294,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'git_pr_attribution',
             'git_pr_create',
             'git_pr_list',
+            'git_pr_comment',
             'git_pr_merge',
             'git_workflow_run',
         ],

@@ -10,7 +10,14 @@ import { portableGitUrl } from '../backends/spaceSync';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { placementFailure } from './SpaceFolders';
 
-import type { BackendFolder, ProjectId, ProjectInfo, WorkerSpaceFolderPlace } from '@clowdy/protocol';
+import type {
+    BackendFolder,
+    BackendFolderGitHub,
+    BackendGitHubGrant,
+    ProjectId,
+    ProjectInfo,
+    WorkerSpaceFolderPlace,
+} from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RootStore } from '../../stores/RootStore';
 
@@ -215,6 +222,21 @@ export class SpaceFolderSetup {
             `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(id)}`,
             { gitUrl, replacesGitUrl: git?.url ?? null }
         );
+    }
+
+    private ofSpace = (path: string): string => `/v1/spaces/${encodeURIComponent(this.spaceId)}/${path}`;
+
+    /** What the GitHub connection of the Organization can do with the repository of a folder. Fails for a member and with an older Cloud. */
+    gitHubOf(folderId: string): Promise<BackendFolderGitHub> {
+        return this.request('GET', `/${encodeURIComponent(folderId)}/github`);
+    }
+
+    gitHubGrants(): Promise<BackendGitHubGrant[]> {
+        return this.root.backends!.request(this.connection.id, 'GET', this.ofSpace('github'));
+    }
+
+    setGitHubGrant(grant: Omit<BackendGitHubGrant, 'spaceId'>): Promise<BackendGitHubGrant> {
+        return this.root.backends!.request(this.connection.id, 'PUT', this.ofSpace('github'), grant);
     }
 
     /** A clone that starts makes what went wrong before out of date. */

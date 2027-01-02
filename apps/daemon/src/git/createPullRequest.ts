@@ -5,6 +5,16 @@ import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { failureMessage, GitHubApi, UNREADABLE } from '../github/api';
 import { PullRequestDescriptionError } from '../providers/prDescription';
 import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
+import {
+    commentOnPullRequest,
+    type ListedPullRequest,
+    type ListPullRequestsInput,
+    listPullRequests,
+    type OpenPullRequestInput,
+    openPullRequest,
+    postPullRequest,
+    readPullRequestHead,
+} from './gitHubPullRequests';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
 import { type GitHubPullRequestMergeMethod, mergeGitHubPullRequest } from './mergePullRequest';
 import { hostAccess } from './pullRequest';
@@ -13,7 +23,7 @@ import { checkCreateRepository, checkRequestDestination, pullRequestBaseName } f
 import { workingTreeRoot } from './state';
 import { mergeBaseOf } from './status';
 
-import type { GitPullRequestCreateTarget } from '@clowdy/protocol';
+import type { GitHubRepo, GitPullRequestCreateTarget } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { GitHubTokens } from '../github/access';
@@ -29,6 +39,46 @@ function pullRequestBody(body: string, attribution: boolean | undefined): string
     if (body.trim() === PULL_REQUEST_ATTRIBUTION) return '';
     return body.endsWith(footer) ? body.slice(0, -footer.length) : body;
 }
+
+/** The repository of the place's `origin`, when it is on GitHub.com. */
+export async function gitHubOrigin(place: Place): Promise<GitHubRepo> {
+    const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
+    const repo = address && parseRemote(address);
+    if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+    return repo;
+}
+
+/** The number of a pull request an agent named by its address or its number, which has to be one of `repo`. */
+export function pullRequestNumber(target: string, repo: Pick<GitHubRepo, 'owner' | 'name'>): number {
+    const text = target.trim();
+    const plain = /^#?(\d+)$/.exec(text)?.[1];
+    let number = Number(plain);
+    if (plain === undefined) {
+        const parsed = parsePullRequestUrl(text);
+        if (!parsed || parsed.provider !== 'github' || new URL(parsed.url).host !== 'github.com')
+            throw invalid('Give a GitHub pull request URL or number');
+        if (parsed.repo.toLowerCase() !== `${repo.owner}/${repo.name}`.toLowerCase())
+            throw invalid(`Pull request belongs to ${parsed.repo}, not ${repo.owner}/${repo.name}`);
+        number = parsed.number;
+    }
+    if (!Number.isSafeInteger(number) || number <= 0) throw invalid('Pull request number is not valid');
+    return number;
+}
+
+/** The commit to merge: what the pull request is at, which is the one that was looked at when that is named. */
+export function mergeableHead(live: { state: string; merged: boolean; sha: string }, expected?: string): string {
+    if (live.merged) throw conflict('Pull request is already merged');
+    if (live.state !== 'open') throw conflict('Pull request is closed');
+    if (expected && live.sha !== expected) throw conflict(`Pull request head changed to ${live.sha}`);
+    return live.sha;
+}
+
+/** Opens a pull request that is ready to go, on the access of whoever gives it. */
+export type SendPullRequest = (
+    repo: GitHubRepo,
+    pull: OpenPullRequestInput,
+    signal: AbortSignal
+) => Promise<{ url: string; base: string }>;
 
 interface DescriptionWriter {
     generate(input: {
@@ -229,51 +279,17 @@ export class CreatePullRequests {
                 latestBase !== base.branch
             )
                 throw conflict('The branch or comparison base changed; refresh and try again');
-            const url = await this.#post(withRepository, path, signal, {
+            const pull = {
                 title: description.title,
                 body: pullRequestBody(description.body, target.attribution),
                 head: target.branch,
                 base: base.branch,
-            });
+            };
+            const url = await withRepository(call => postPullRequest(call, repo, pull, signal));
             return { url };
         } finally {
             this.#running.delete(key);
         }
-    }
-
-    /** Creates it and gives its page, which is GitHub's own address or none. */
-    async #post(
-        withRepository: <T>(run: (call: GitHubCall) => Promise<T>) => Promise<T>,
-        path: string,
-        signal: AbortSignal,
-        pull: { title: string; body: string; head: string; base: string; draft?: boolean }
-    ): Promise<string> {
-        const created = await withRepository(async call => {
-            let response: Awaited<ReturnType<GitHubCall>>;
-            try {
-                response = await call('POST', `${path}/pulls`, pull);
-            } catch (error) {
-                signal.throwIfAborted();
-                // A request that got no answer may have created it: the user is told to look before retrying.
-                if (error instanceof CommandError)
-                    throw unavailable('GitHub did not confirm creation; refresh Changes before retrying');
-                throw error;
-            }
-            if (response.status === 422)
-                throw conflict('GitHub did not take the PR; refresh Changes and check the branches');
-            if (response.status !== 201)
-                throw unavailable(
-                    response.rateLimited || response.status === 403 || response.status === 404
-                        ? failureMessage(response)
-                        : 'GitHub did not confirm creation; refresh Changes before retrying'
-                );
-            return response.body;
-        });
-        const url = asString(asObject(created)?.html_url);
-        const link = url === undefined ? undefined : URL.parse(url);
-        if (!url || !link || link.protocol !== 'https:' || link.host !== 'github.com' || link.username || link.password)
-            throw unavailable('GitHub did not confirm the PR; refresh Changes before retrying');
-        return url;
     }
 
     /** The branch a worktree is compared with, under the name it has on the host. Nothing for a folder's own checkout. */
@@ -296,12 +312,13 @@ export class CreatePullRequests {
 
     /**
      * Opens a pull request that somebody already wrote (the agent, `clowdy git pr-create`), through the App alone: from the branch that is checked out, which GitHub has to
-     * have at the commit it is at here. Without a `base` it goes into the base of the worktree, as the button's does, else into the repository's default branch. One that is open for the branch already is refused with its address.
+     * have at the commit it is at here. `send` opens it on another access. Without a `base` it goes into the base of the worktree, as the button's does, else into the repository's default branch. One that is open for the branch already is refused with its address.
      */
     async open(
         place: Place,
         request: { title: string; body: string; base?: string; draft?: boolean; attribution?: boolean },
-        requestSignal: AbortSignal
+        requestSignal: AbortSignal,
+        send: SendPullRequest = (repo, pull, signal) => openPullRequest(this.#api, repo, pull, signal)
     ): Promise<{ url: string; branch: string; base: string }> {
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
@@ -314,58 +331,21 @@ export class CreatePullRequests {
         ]);
         const repo = address && parseRemote(address);
         if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
-        if (!branch) throw invalid('HEAD is detached, switch to a branch to open a pull request');
+        if (!branch || !commit) throw invalid('HEAD is detached, switch to a branch to open a pull request');
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${branch}`;
         if (this.#running.has(key)) throw conflict('A PR is already being created for this branch');
         this.#running.add(key);
         try {
-            const chosen = request.base ?? (await this.#worktreeBase(place, branch));
-            const path = `/repos/${repo.owner}/${repo.name}`;
-            const withRepository = <T>(run: (call: GitHubCall) => Promise<T>): Promise<T> => {
-                signal.throwIfAborted();
-                return this.#api.repository(repo.owner, repo.name, run, signal);
-            };
-            const base = await withRepository(async call => {
-                const read = async (url: string, missing?: string) => {
-                    const response = await call('GET', url);
-                    signal.throwIfAborted();
-                    if (response.status === 404 && missing) throw conflict(missing);
-                    if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
-                    return response.body;
-                };
-                const [ref, open] = await Promise.all([
-                    read(
-                        `${path}/git/ref/heads/${encodeURIComponent(branch)}`,
-                        `${branch} is not on GitHub yet. Run git push first`
-                    ),
-                    read(`${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`),
-                ]);
-                if (!Array.isArray(open)) throw unavailable(UNREADABLE);
-                if (open.length > 0) {
-                    const url = asString(asObject(open[0])?.html_url);
-                    throw conflict(`A pull request is already open for ${branch}${url ? `: ${url}` : ''}`);
-                }
-                if (asString(asObject(asObject(ref)?.object)?.sha) !== commit)
-                    throw conflict(`GitHub has another commit of ${branch} than this checkout. Run git push first`);
-                const name = chosen ?? asString(asObject(await read(path))?.default_branch);
-                if (!name) throw unavailable(UNREADABLE);
-                if (name === branch)
-                    throw invalid(`${branch} is the base itself. Work on another branch, or give another --base`);
-                if (chosen !== undefined)
-                    await read(
-                        `${path}/git/ref/heads/${encodeURIComponent(name)}`,
-                        `${name} is not a branch on GitHub${request.base === undefined ? '. Name the branch to merge into with --base' : ''}`
-                    );
-                return name;
-            });
-            const url = await this.#post(withRepository, path, signal, {
+            const base = request.base ?? (await this.#worktreeBase(place, branch));
+            const pull = {
                 title: request.title.trim(),
                 body: pullRequestBody(request.body, request.attribution),
                 head: branch,
-                base,
+                commit,
+                ...(base !== undefined && { base }),
                 ...(request.draft && { draft: true }),
-            });
-            return { url, branch, base };
+            };
+            return { ...(await send(repo, pull, signal)), branch };
         } finally {
             this.#running.delete(key);
         }
@@ -374,67 +354,35 @@ export class CreatePullRequests {
     /** Lists pull requests of the place's GitHub.com origin repository through the App API. */
     async list(
         place: Place,
-        request: { state?: 'open' | 'closed' | 'all'; head?: string; base?: string; limit?: number },
+        request: ListPullRequestsInput,
         requestSignal: AbortSignal
-    ): Promise<{
-        repository: string;
-        pullRequests: Array<{
-            number: number;
-            title: string;
-            url: string;
-            state: string;
-            draft: boolean;
-            head: string;
-            base: string;
-            sha: string;
-        }>;
-    }> {
+    ): Promise<{ repository: string; pullRequests: ListedPullRequest[] }> {
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
-        const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
-        const repo = address && parseRemote(address);
-        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+        const repo = await gitHubOrigin(place);
 
-        const params = new URLSearchParams({
-            state: request.state ?? 'open',
-            per_page: String(Math.min(100, Math.max(1, request.limit ?? 30))),
-        });
-        if (request.head?.trim()) {
-            const head = request.head.trim();
-            params.set('head', head.includes(':') ? head : `${repo.owner}:${head}`);
-        }
-        if (request.base?.trim()) params.set('base', request.base.trim());
+        return {
+            repository: `${repo.owner}/${repo.name}`,
+            pullRequests: await listPullRequests(this.#api, repo, request, signal),
+        };
+    }
 
-        const path = `/repos/${repo.owner}/${repo.name}/pulls?${params.toString()}`;
-        const raw = await this.#api.repository(
-            repo.owner,
-            repo.name,
-            async call => {
-                const response = await call('GET', path);
-                signal.throwIfAborted();
-                if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
-                if (!Array.isArray(response.body)) throw unavailable(UNREADABLE);
-                return response.body;
-            },
+    /** Comments on a pull request of the place's GitHub.com origin repository through the App API. */
+    async comment(
+        place: Place,
+        request: { url: string; body: string },
+        requestSignal: AbortSignal
+    ): Promise<{ url: string }> {
+        const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
+        signal.throwIfAborted();
+        const repo = await gitHubOrigin(place);
+
+        return commentOnPullRequest(
+            this.#api,
+            repo,
+            { number: pullRequestNumber(request.url, repo), body: request.body },
             signal
         );
-
-        const pullRequests = raw.flatMap(entry => {
-            const item = asObject(entry);
-            const number = typeof item?.number === 'number' ? item.number : undefined;
-            const title = asString(item?.title);
-            const url = asString(item?.html_url);
-            const state = asString(item?.state);
-            const head = asObject(item?.head);
-            const base = asObject(item?.base);
-            const headRef = asString(head?.ref);
-            const baseRef = asString(base?.ref);
-            const sha = asString(head?.sha);
-            if (!number || !title || !url || !state || !headRef || !baseRef || !sha) return [];
-            return [{ number, title, url, state, draft: item?.draft === true, head: headRef, base: baseRef, sha }];
-        });
-
-        return { repository: `${repo.owner}/${repo.name}`, pullRequests };
     }
 
     /**
@@ -448,60 +396,14 @@ export class CreatePullRequests {
     ): Promise<{ url: string; sha: string }> {
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
-        const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
-        const repo = address && parseRemote(address);
-        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+        const repo = await gitHubOrigin(place);
+        const number = pullRequestNumber(request.url, repo);
+        const live = await readPullRequestHead(this.#api, repo, number, signal);
 
-        const slug = `${repo.owner}/${repo.name}`.toLowerCase();
-        const rawTarget = request.url.trim();
-        let number: number;
-        const plainNumber = /^#?(\d+)$/.exec(rawTarget)?.[1];
-        if (plainNumber) {
-            number = Number(plainNumber);
-        } else {
-            const parsed = parsePullRequestUrl(rawTarget);
-            if (!parsed || parsed.provider !== 'github' || new URL(parsed.url).host !== 'github.com') {
-                throw invalid('Give a GitHub pull request URL or number');
-            }
-            if (parsed.repo.toLowerCase() !== slug) {
-                throw invalid(`Pull request belongs to ${parsed.repo}, not ${repo.owner}/${repo.name}`);
-            }
-            number = parsed.number;
-        }
-        if (!Number.isSafeInteger(number) || number <= 0) throw invalid('Pull request number is not valid');
+        const sha = mergeableHead(live, request.sha);
 
-        const live = await this.#api.repository(
-            repo.owner,
-            repo.name,
-            async call => {
-                const response = await call('GET', `/repos/${repo.owner}/${repo.name}/pulls/${number}`);
-                signal.throwIfAborted();
-                if (response.status === 404) throw unavailable('Pull request was not found on GitHub');
-                if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
-                const body = asObject(response.body);
-                const state = asString(body?.state);
-                const headSha = asString(asObject(body?.head)?.sha);
-                const htmlUrl =
-                    asString(body?.html_url) ?? `https://github.com/${repo.owner}/${repo.name}/pull/${number}`;
-                if (!state || !headSha) throw unavailable(UNREADABLE);
-                return { state, merged: body?.merged === true, headSha, htmlUrl };
-            },
-            signal
-        );
-
-        if (live.merged) throw conflict('Pull request is already merged');
-        if (live.state !== 'open') throw conflict('Pull request is closed');
-        if (request.sha && live.headSha !== request.sha) {
-            throw conflict(`Pull request head changed to ${live.headSha}`);
-        }
-
-        const merged = await mergeGitHubPullRequest(
-            this.#api,
-            repo,
-            { number, sha: request.sha ?? live.headSha, method: request.method },
-            signal
-        );
-        return { url: live.htmlUrl, sha: merged.sha };
+        const merged = await mergeGitHubPullRequest(this.#api, repo, { number, sha, method: request.method }, signal);
+        return { url: live.url, sha: merged.sha };
     }
 
     /** Triggers a GitHub Actions `workflow_dispatch` run on the place's GitHub.com origin repository through the App API. */

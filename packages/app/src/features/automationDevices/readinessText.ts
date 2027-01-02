@@ -39,6 +39,9 @@ const REASONS: Record<Exclude<AutomationReason, 'ready'>, (input: { subject: str
     pull_requests_signed_out: m.automation_reason_pull_requests_signed_out,
     pull_requests_unknown: m.automation_reason_pull_requests_unknown,
     pull_requests_unsupported: m.automation_reason_pull_requests_unsupported,
+    organization_git: m.automation_reason_organization_git,
+    connection_broken: m.automation_reason_connection_broken,
+    connection_no_pull_requests: m.automation_reason_connection_no_pull_requests,
 };
 
 const problemText = ({ reason, subject = '' }: Pick<AutomationCheck, 'reason' | 'subject'>) =>

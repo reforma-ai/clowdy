@@ -22,7 +22,7 @@ import styles from './Automations.module.css';
 import { useAutomations } from './context';
 import { ChoiceField, Field, NumberField, SwitchField } from './fields';
 import { patched } from './flowEdit';
-import { RESULT_LABELS } from './text';
+import { RESULT_LABELS, warningText } from './text';
 
 import type { AutomationDraft } from './draft';
 import type { SpaceChoices } from './useSpaceChoices';
@@ -40,6 +40,7 @@ export const SettingsForm = observer(function SettingsForm({
     const { document } = draft;
     const { where = {}, work = {}, limits = {} } = document;
     const review = normalizeAutomationReview(work.review);
+    const resultWarning = draft.warningAt('work.result');
     const machine = machines?.find(({ name }) => name === where.device);
 
     const setWhere = (patch: Partial<AutomationWhere>) =>
@@ -92,7 +93,7 @@ export const SettingsForm = observer(function SettingsForm({
                         isDisabled={isReadOnly}
                         onChange={device => setWhere({ device })}
                     />
-                    {machine && <DeviceReadiness key={machine.id} machineId={machine.id} />}
+                    {machine && <DeviceReadiness key={machine.id} machineId={machine.id} folder={where.folder ?? ''} />}
                 </div>
                 <ChoiceField
                     draft={draft}
@@ -196,7 +197,13 @@ export const SettingsForm = observer(function SettingsForm({
                     draft={draft}
                     path="work.result"
                     label={m.automation_field_result()}
-                    hint={work.result === 'merge' ? m.automation_result_merge_hint() : undefined}
+                    hint={
+                        resultWarning
+                            ? warningText(resultWarning)
+                            : work.result === 'merge'
+                              ? m.automation_result_merge_hint()
+                              : undefined
+                    }
                     choices={AUTOMATION_WORK_RESULTS.map(result => ({ id: result, label: RESULT_LABELS[result]() }))}
                     value={work.result ?? 'nothing'}
                     isDisabled={isReadOnly}
@@ -247,7 +254,13 @@ function FormSection({ title, children }: { title: string; children: React.React
 }
 
 /** Whether the chosen device can do the work, what is missing and who puts it right, and whose limits and GitHub the work goes on. */
-const DeviceReadiness = observer(function DeviceReadiness({ machineId }: { machineId: string }) {
+const DeviceReadiness = observer(function DeviceReadiness({
+    machineId,
+    folder,
+}: {
+    machineId: string;
+    folder: string;
+}) {
     const { store } = useAutomations();
     const { backends, connectionId, teamId = '', spaceId, isAdmin } = store;
     const connection = backends.connections.find(({ id }) => id === connectionId);
@@ -255,6 +268,7 @@ const DeviceReadiness = observer(function DeviceReadiness({ machineId }: { machi
         teamId,
         machineId,
         spaceId,
+        folder,
     });
 
     // Cloud tells the readiness only to administrators, and nobody else can change the device.

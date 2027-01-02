@@ -145,6 +145,9 @@ export const AUTOMATION_REASONS = [
     'pull_requests_signed_out',
     'pull_requests_unknown',
     'pull_requests_unsupported',
+    'organization_git',
+    'connection_broken',
+    'connection_no_pull_requests',
 ] as const;
 export type AutomationReason = (typeof AUTOMATION_REASONS)[number];
 
@@ -177,6 +180,8 @@ const agent$ = z.object({
 });
 export type AutomationAgentReadiness = z.infer<typeof agent$>;
 
+const account$ = z.object({ host: name$, login: name$ });
+
 /** What a device says of itself. Cloud drops a field it does not know, so a newer device may add one and nothing nobody decided to send is kept. */
 export const automationDeviceReportSchema = z.object({
     agents: check$,
@@ -185,7 +190,21 @@ export const automationDeviceReportSchema = z.object({
     git: check$,
     agentList: z.array(agent$).max(50),
     /** The account whose name pull requests carry, by host. */
-    pullRequestAccounts: z.array(z.object({ host: name$, login: name$ })).max(20),
+    pullRequestAccounts: z.array(account$).max(20),
+    /** The same for each folder of the Space by itself. An automation needs only its own. */
+    folders: z
+        .array(
+            z.object({
+                id: z.string().min(1).max(200),
+                project: check$,
+                git: check$,
+                account: account$.optional(),
+                /** What went through the connection of the Organization when it was asked. Cloud's own words, whatever a device says here. */
+                organization: z.object({ push: z.boolean(), pullRequests: z.boolean() }).optional(),
+            })
+        )
+        .max(100)
+        .optional(),
 });
 export type AutomationDeviceReport = z.infer<typeof automationDeviceReportSchema>;
 
@@ -193,6 +212,24 @@ const folder$ = z.strictObject({
     id: z.string().min(1).max(200),
     name: z.string().max(200),
     git: z.strictObject({ url: z.string().min(1).max(2048) }).nullable(),
+    /** What goes through the GitHub connection of the Organization here, and not through the Git of the device. */
+    organization: z
+        .strictObject({
+            clone: z.boolean(),
+            push: z.boolean(),
+            pullRequests: z.boolean(),
+            /** What of it GitHub refuses. Nothing else is tried in its place. */
+            broken: z
+                .strictObject({
+                    clone: z.literal(true).optional(),
+                    push: z.literal(true).optional(),
+                    pullRequests: z.literal(true).optional(),
+                })
+                .optional(),
+            /** The name its pull requests carry. */
+            login: name$.optional(),
+        })
+        .optional(),
 });
 export const automationReadinessRequestSchema = z.strictObject({
     /** The Space the work is for. Without it the device answers for no project. */
@@ -246,4 +283,7 @@ export const AUTOMATION_REASON_TEXT: Record<AutomationReason, string> = {
     pull_requests_signed_out: 'No GitHub or GitLab account can open pull requests',
     pull_requests_unknown: 'Access to open pull requests could not be checked',
     pull_requests_unsupported: 'Pull requests will not be opened on this Git host',
+    organization_git: 'Git works through the GitHub connection of the Organization',
+    connection_broken: 'The Clowdy GitHub App has no access to the repository or lacks a permission',
+    connection_no_pull_requests: 'The Clowdy GitHub App may not open pull requests in the repository',
 };

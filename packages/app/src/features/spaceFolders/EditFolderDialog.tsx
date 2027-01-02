@@ -15,6 +15,7 @@ import { tildePath } from '../../shared/displayPath';
 import { reasonOf } from '../../shell/cloneJob';
 import { isPortableGitUrl } from '../backends/spaceSync';
 import styles from './EditFolderDialog.module.css';
+import { FolderGitHubAccessField, useFolderGitHubAccess } from './FolderGitHubAccess';
 
 import type { BackendFolder } from '@clowdy/protocol';
 import type { SpaceFolderSetup } from './SpaceFolderSetup';
@@ -37,6 +38,8 @@ interface EditFolderDialogProps {
     pathBlocked?: string;
     repositoryUrl?: string;
     repository?: { setup: SpaceFolderSetup; folder: BackendFolder };
+    /** Given to an administrator where automations can use the GitHub connection of the Organization. */
+    gitHub?: { setup: SpaceFolderSetup; folder: BackendFolder };
 }
 
 export function openEditFolder(props: EditFolderDialogProps): void {
@@ -77,8 +80,10 @@ function EditFolderForm({
     pathBlocked,
     repositoryUrl = '',
     repository,
+    gitHub,
 }: EditFolderDialogProps) {
     const { modal } = useModalContext();
+    const access = useFolderGitHubAccess(gitHub);
     const [name, setName] = useState(openedName || defaultName);
     const [savedName, setSavedName] = useState(openedName || defaultName);
     const [path, setPath] = useState(openedPath);
@@ -104,10 +109,13 @@ function EditFolderForm({
     const savePath = useDefault ? resetPath : movePath;
     const gitChanged = Boolean(setup && folder) && address !== url;
     const isValidAddress = isPortableGitUrl(address);
+    // The access is for the repository at the saved address.
+    const showsAccess = !access.isHidden && !gitChanged;
+    const accessChanged = showsAccess && access.isChanged;
     const readsRelated = gitChanged && isValidAddress;
     const canSubmit =
         !isBrowsing &&
-        (nameChanged || savePath || gitChanged) &&
+        (nameChanged || savePath || gitChanged || accessChanged) &&
         (!gitChanged || (isValidAddress && search !== undefined));
     const { twins, unread } = search ?? { twins: [], unread: [] };
     const spaceNames = [...new Set(twins.map(({ spaceName }) => spaceName))];
@@ -204,6 +212,7 @@ function EditFolderForm({
                 applied = true;
             }
             if (gitChanged && setup && folder && !(await saveRepository(setup, folder))) return;
+            if (accessChanged && !(await access.save())) return;
             complete = true;
         } catch (reason) {
             setSaveError(reasonOf(reason).message);
@@ -358,6 +367,7 @@ function EditFolderForm({
                     )}
                 </FormField>
             )}
+            {showsAccess && <FolderGitHubAccessField access={access} isDisabled={isPending} />}
             {partlySaved && (
                 <Text role="status" variant="sm" color="warning">
                     {m.desktop_space_folder_edit_partial()}

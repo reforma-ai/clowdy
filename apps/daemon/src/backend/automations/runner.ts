@@ -6,6 +6,7 @@ import {
     type AutomationAuthor,
     type AutomationDevice,
     type AutomationDocument,
+    type AutomationReason,
     type AutomationRunListItem,
     type AutomationRunTaken,
     type AutomationTaskConditions,
@@ -20,6 +21,7 @@ import { readinessOfDevice } from '../automationDevices/readiness';
 import { prepareSpace } from '../automationDevices/start';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { GitHubRefused } from '../githubRefusal';
 import { findActiveMachine } from '../machines/access';
 import { type AnswerRow, answerById, dropAnswer, settleAnswer } from './answers';
 import { automationOf, type BackendAutomationStore, versionOf } from './automations';
@@ -39,6 +41,7 @@ import {
 } from './runs';
 import { Turns } from './turns';
 
+import type { OrganizationGit } from '../automationDevices/organizationGit';
 import type { BackendTransaction } from '../database';
 import type { IntegrationEvents } from '../integrations/events';
 import type { BackendPush } from '../push/service';
@@ -108,6 +111,7 @@ interface Services {
     device: DeviceRuns;
     events: IntegrationEvents;
     eventStarts: AutomationEventStarts;
+    organizationGit: OrganizationGit;
     push: Pick<BackendPush, 'sendRun' | 'removeRun'>;
 }
 
@@ -519,7 +523,7 @@ export class BackendAutomationRunner {
     }
 
     private async tryStart(id: string): Promise<void> {
-        const { store, tunnel, device, withEnsureLock } = this.services;
+        const { store, tunnel, device, withEnsureLock, organizationGit } = this.services;
         const run = await store.db.write(tx => this.startable(tx, id));
         if (!run || this.stopped) return;
         const { machineId, spaceId } = run;
@@ -542,14 +546,24 @@ export class BackendAutomationRunner {
         }
 
         const { document, names } = await store.db.read(tx => versionOf(tx, run.automationId, run.version));
-        const missing = blockerOf(await this.readiness(machineId, spaceId), document);
+        const missing = blockerOf(await this.readiness(machineId, spaceId, run.folderId), document);
         if (missing) return this.postpone(id, missing);
 
         let prepared: Awaited<ReturnType<typeof prepareSpace>>;
         try {
-            prepared = await prepareSpace(store, tunnel, withEnsureLock, machineId, spaceId, run.folderId ?? undefined);
-        } catch {
-            return this.postpone(id, { text: 'The Space could not be prepared on the device' });
+            prepared = await prepareSpace(
+                store,
+                tunnel,
+                withEnsureLock,
+                organizationGit,
+                machineId,
+                spaceId,
+                run.folderId ?? undefined
+            );
+        } catch (error) {
+            return this.postpone(id, {
+                text: error instanceof GitHubRefused ? error.message : 'The Space could not be prepared on the device',
+            });
         }
 
         // Written down before it leaves: whatever happens from here on, Cloud knows that the device may have the run.
@@ -581,6 +595,7 @@ export class BackendAutomationRunner {
                 runId: id,
                 projectId: prepared.projectId,
                 ...(prepared.folder && { folderId: prepared.folder }),
+                ...(prepared.git && { git: prepared.git }),
                 document: sent.document,
                 roleIds: roleIdsOf(document),
                 subject: subjectOf(run),
@@ -664,13 +679,18 @@ export class BackendAutomationRunner {
         });
     }
 
-    private async readiness(machineId: string, spaceId: string): Promise<AutomationDevice> {
-        const { store, tunnel } = this.services;
+    private async readiness(machineId: string, spaceId: string, folderId: string | null): Promise<AutomationDevice> {
+        const { store, tunnel, organizationGit } = this.services;
         const space = await store.db.read(tx =>
             queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId])
         );
         if (!space) throw new BackendError('not_found', 'Space not found');
-        return readinessOfDevice(store, tunnel, { teamId: space.teamId, machineId, spaceId });
+        return readinessOfDevice(store, tunnel, organizationGit, {
+            teamId: space.teamId,
+            machineId,
+            spaceId,
+            folder: folderId ?? '',
+        });
     }
 
     /* -------------------------------- Progress ------------------------------- */
@@ -1066,6 +1086,13 @@ const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], s
     failed: 'The device could not start the run',
 };
 
+/** What stands in the way only of a pull request. */
+const NEEDED_FOR_PULL_REQUESTS: ReadonlySet<AutomationReason> = new Set([
+    'pull_requests_signed_out',
+    'pull_requests_unsupported',
+    'connection_no_pull_requests',
+]);
+
 /**
  * What keeps a device from doing this automation now. Only a clear no does: an agent that cannot say whether it is signed in may well work. Pushing and opening pull requests
  * matter only to an automation that ends with one, and agents only to one that has any.
@@ -1087,9 +1114,9 @@ export function blockerOf(
             continue;
         }
         if (check.reason === 'offline') return {};
-        if (check.reason === 'push_denied' && !pushes) continue;
-        if (!opens && (check.reason === 'pull_requests_signed_out' || check.reason === 'pull_requests_unsupported'))
+        if (check.id === 'git' && (check.reason === 'push_denied' || check.reason === 'connection_broken') && !pushes)
             continue;
+        if (!opens && NEEDED_FOR_PULL_REQUESTS.has(check.reason)) continue;
         const text = AUTOMATION_REASON_TEXT[check.reason];
         return { text: check.subject ? `${text}: ${check.subject}` : text };
     }

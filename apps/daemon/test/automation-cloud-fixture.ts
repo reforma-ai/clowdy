@@ -11,6 +11,7 @@ import type {
 } from '@clowdy/protocol';
 import type { DeviceRuns } from '../src/backend/automations/deviceRuns';
 import type { AutomationRunnerTimes } from '../src/backend/automations/runner';
+import type { AutomationDeviceFixture } from './automation-devices-fixture';
 import type { Script } from './helpers';
 
 export interface Answer<T> {
@@ -18,21 +19,25 @@ export interface Answer<T> {
     body: T;
 }
 
+/** The times of a device's own engine, short. */
+export const QUICK_RUNS = { retryDelayMs: 10, reminderSettleMs: 10, stopGraceMs: 50, stoppingPollMs: 20 };
+
 /** A device with a ready agent and the repository, Cloud with a quick loop, and the routes of automations. */
 export async function cloudAutomations({
     script,
     times,
     repo = true,
+    on,
 }: {
     script?: Script;
     times?: Partial<AutomationRunnerTimes>;
     repo?: boolean;
+    /** A device that is there already, with its repository. */
+    on?: AutomationDeviceFixture;
 } = {}) {
-    const d = await automationDevice(script, 'native', {
-        automations: { retryDelayMs: 10, reminderSettleMs: 10, stopGraceMs: 50, stoppingPollMs: 20 },
-    });
+    const d = on ?? (await automationDevice(script, 'native', { automations: QUICK_RUNS }));
     play(d, { fake: { signIn: { status: 'signed-in', account: { method: 'subscription' } } } });
-    if (repo) await repository(d);
+    if (repo && !on) await repository(d);
     const runner = d.f.server.automationRunner;
     Object.assign((runner as unknown as { times: AutomationRunnerTimes }).times, {
         notReadyMs: 100,

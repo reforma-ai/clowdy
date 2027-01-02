@@ -198,7 +198,8 @@ async function fixture(options?: {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         githubCalls.push({ method, path: parsed.pathname, ...(body !== undefined && { body }) });
         expect(parsed.origin).toBe('https://api.github.com');
-        expect(init?.redirect).toBe('error');
+        // Neither follows one.
+        expect(['error', 'manual']).toContain(init?.redirect as string);
 
         if (method === 'GET' && parsed.pathname === '/app/installations/11') {
             return Response.json({ id: 11, app_id: 7, suspended_at: null });

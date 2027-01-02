@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { QuestionEntry, QuestionOption } from '@clowdy/protocol';
 import type { AutomationService } from '../automations/service';
+import type { OrganizationGitHub } from '../backend/worker/organizationGitHub';
 import type { BrowserBroker } from '../browser/broker';
 import type { HostedAdmissionRuntime } from '../browser/hostedAdmission';
 import type { Config } from '../config';
@@ -33,12 +34,13 @@ export interface ToolDeps {
     browser?: BrowserBroker;
     /** Trusted runtime/target selection; never supplied by agent tool arguments. */
     browserAdmission?: HostedAdmissionRuntime;
+    organizationGitHub?: OrganizationGitHub;
     gitNetwork?: GitNetwork;
     gitRemote?: Pick<GitRemote, 'push'>;
     /** The network commands of the agent's git where the repository uses the GitHub App. */
     agentGit?: Pick<AgentGit, 'carry'>;
     /** Pull request and workflow operations through the Clowdy GitHub App. */
-    pullRequests?: Pick<CreatePullRequests, 'open' | 'list' | 'merge' | 'dispatchWorkflow' | 'usesApp'>;
+    pullRequests?: Pick<CreatePullRequests, 'open' | 'list' | 'comment' | 'merge' | 'dispatchWorkflow' | 'usesApp'>;
     /** Merges the pull request the agent was told is ready, through Clowdy's GitHub access. */
     prTriage?: Pick<PrTriageService, 'mergeReady' | 'isMergeWhenReadyEnabled'>;
     ciRuns?: Pick<CiRuns, 'follow' | 'unfollow'>;

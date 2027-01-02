@@ -10,6 +10,7 @@ import {
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
 import { BackendAutomationDevices } from './automationDevices';
+import { OrganizationGit } from './automationDevices/organizationGit';
 import { BackendAutomationStore } from './automations/automations';
 import { DeviceRuns } from './automations/deviceRuns';
 import { AutomationEventStarts } from './automations/eventStarts';
@@ -44,7 +45,9 @@ import {
 } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
 import { AUTOMATION_TUNNEL_ROUTE, handleAutomationDevices } from './http/routes/automationDevices';
+import { handleAutomationGit, handleAutomationPullRequests } from './http/routes/automationGitHub';
 import { automationRoutes, handleAutomationRetry } from './http/routes/automations';
+import { handleFolderGitHub } from './http/routes/folderGitHub';
 import {
     handleWorkerGitHubDeleteOrigin,
     handleWorkerGitHubMerge,
@@ -194,6 +197,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         machineId => deviceRuns.isOnline(machineId),
         automations?.now
     );
+    const organizationGit = new OrganizationGit({ store, github, hub, ...(githubIssuer && { githubIssuer }) });
     const automationRunner = new BackendAutomationRunner(
         {
             store,
@@ -205,6 +209,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             device: deviceRuns,
             events: integrationEvents,
             eventStarts: new AutomationEventStarts(store, connected, automations?.now),
+            organizationGit,
             push,
         },
         automations?.times,
@@ -219,7 +224,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         automationRunner,
         automationReplies: new AutomationReplies(tasks, connected, automations?.now),
         integrations: connected,
-        automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
+        automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock, organizationGit }),
         auth,
         limiter: browserAuth.limiter,
         accountLimits,
@@ -435,6 +440,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             decodeSegment(workerGitHubMergeReadinessMatch[1]!)
                         );
                     }
+                    const automationGitHubMatch = /^\/v1\/spaces\/([^/]+)\/github\/(git|pull-requests)$/.exec(
+                        url.pathname
+                    );
+                    if (automationGitHubMatch && request.method === 'POST') {
+                        const handle =
+                            automationGitHubMatch[2] === 'git' ? handleAutomationGit : handleAutomationPullRequests;
+                        return await handle(services, request, server, token, decodeSegment(automationGitHubMatch[1]!));
+                    }
                     if (url.pathname === '/v1/workspace-worker/connect') {
                         if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');
                         if (
@@ -468,6 +481,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         activeMachines
                     );
                     if (automated) return automated;
+                    const ofFolder = await handleFolderGitHub(services, request, url, token);
+                    if (ofFolder) return ofFolder;
                     const retried = await handleAutomationRetry(services, request, server, url, token, activeMachines);
                     if (retried) return retried;
                     if (daemonTunnelMatch) {

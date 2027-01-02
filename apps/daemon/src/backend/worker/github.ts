@@ -18,6 +18,7 @@ import { withSpaceProvisionLock } from './spaceEnsure';
 import type { Services } from '../../commands';
 import type { NativeWorktreeRemovalOrigin } from '../../domain/worktreeRemovalJournal';
 import type { EphemeralGitScope } from '../githubChannel';
+import type { OrganizationGitHub } from './organizationGitHub';
 import type { WorkerStore } from './store';
 
 interface ActiveOriginDelete {
@@ -174,9 +175,14 @@ export function workerGitResolver(
     credentialDirectory: string,
     execute = runTeamGit,
     managedRoot = join(credentialDirectory, 'managed'),
-    originRendezvous?: WorkerOriginRendezvous
+    originRendezvous?: WorkerOriginRendezvous,
+    organization?: Pick<OrganizationGitHub, 'resolve'>
 ) {
     return async (scope: EphemeralGitScope) => {
+        if (scope.request !== undefined) {
+            if (!organization) throw new BackendError('forbidden');
+            return organization.resolve(scope);
+        }
         if (scope.operation === 'delete_branch') {
             if (!originRendezvous) throw new BackendError('forbidden');
             originRendezvous.resolve(scope);

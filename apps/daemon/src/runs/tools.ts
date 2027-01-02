@@ -5,6 +5,7 @@ import { BackendTaskClient, backendLinkOf, registerWorkerIdRemapHandler, workerS
 import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { effectiveAutopilotProfiles } from '../db/projects';
+import { getRun } from '../db/runs';
 import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { folderIdForPath } from '../domain/places';
 import { automationDeviceTools } from './automation-device-tools';
@@ -57,11 +58,13 @@ export function toolsFor(
     // tools it was given, so neither the `clowdy` command nor the MCP server can reach them. A snapshot that cannot be read fails the turn.
     const denied = deniedToolNames(run.chatId ? getDelegationSnapshot(deps.store.db, run.chatId)?.deny : undefined);
     const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
+    // A worker of a workflow works for the chat that started it.
+    const chatId = run.chatId ?? (run.rootRunId ? getRun(deps.store.db, run.rootRunId)?.chatId : undefined);
     return allTools(deps, run, mode, taskChannel, planChannel)
         .filter(tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn')))
         .map(tool => ({
             ...tool,
-            execute: (...input) => actingFor(owner === undefined, () => tool.execute(...input), owner),
+            execute: (...input) => actingFor(owner === undefined, () => tool.execute(...input), owner, chatId),
         }));
 }
 

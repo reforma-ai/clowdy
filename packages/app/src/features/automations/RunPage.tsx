@@ -324,6 +324,9 @@ function RunFacts({
         runTriggerText(run),
         formatMessageTime(run.createdAt, now),
         run.device.name,
+        ...(run.git
+            ? [run.git === 'organization' ? m.automation_run_git_organization() : m.automation_run_git_device()]
+            : []),
         ...(run.workMs > 0 ? [m.automation_run_took({ time: formatDuration(run.workMs) })] : []),
         ...usageFacts(run.usage),
     ];

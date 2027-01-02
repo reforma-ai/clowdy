@@ -11,11 +11,11 @@ export interface AutomationReadinessState {
     check: () => void;
 }
 
-/** Asks Cloud whether one device of an Organization is ready for automations, and for a Space of it when one is named. Only an admin gets an answer. */
+/** Asks Cloud whether one device of an Organization is ready for automations, and for a Space of it when one is named. `folder`: only the folder the work is in counts, empty for the first one. Only an admin gets an answer. */
 export function useAutomationReadiness(
     backends: Backends,
     connection: BackendConnection | undefined,
-    { teamId, machineId, spaceId }: { teamId: string; machineId: string; spaceId?: string }
+    { teamId, machineId, spaceId, folder }: { teamId: string; machineId: string; spaceId?: string; folder?: string }
 ): AutomationReadinessState {
     const connectionId = connection?.id;
     const [device, setDevice] = useState<AutomationDevice>();
@@ -26,7 +26,11 @@ export function useAutomationReadiness(
     const check = useCallback(() => {
         const current = ++generation.current;
         if (!connectionId) return;
-        const query = new URLSearchParams({ machineId, ...(spaceId && { spaceId }) });
+        const query = new URLSearchParams({
+            machineId,
+            ...(spaceId && { spaceId }),
+            ...(folder !== undefined && { folder }),
+        });
         setChecking(true);
         setFailed(false);
         backends
@@ -48,7 +52,7 @@ export function useAutomationReadiness(
                     setChecking(false);
                 }
             );
-    }, [backends, connectionId, teamId, machineId, spaceId]);
+    }, [backends, connectionId, teamId, machineId, spaceId, folder]);
 
     useEffect(() => {
         setDevice(undefined);

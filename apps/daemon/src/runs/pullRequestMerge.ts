@@ -1,8 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { parsePullRequestUrl } from '@clowdy/protocol';
 
-import { getChatOwner } from '../actor';
-import { type BackendTaskLink, backendFetch, backendLinkOf } from '../backend/client';
+import { getChatOwner, isAutomationAccount } from '../actor';
+import { type BackendExecution, type BackendTaskLink, backendFetch, backendLinkOf } from '../backend/client';
+import { automationRunOfChat } from '../db/automationRuns';
 import { gitAnswer } from '../domain/git';
 import { CommandError, conflict, unauthorized, unavailable } from '../errors';
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
@@ -95,7 +96,10 @@ export class PullRequestMerge {
         const space = backendLinkOf(this.deps.dataDir, link.projectId);
         if (space) {
             const grants = await this.#request<BackendGitHubGrant[]>(space, 'GET', '/github', {});
-            const grant = grants.find(({ repository }) => repository.toLowerCase() === slugOf(repo));
+            // One that allows nothing was turned off, and is as none.
+            const grant = grants.find(
+                ({ repository, operations }) => repository.toLowerCase() === slugOf(repo) && operations.length > 0
+            );
             if (grant) return { kind: 'team', link: space, repo, grant };
         }
 
@@ -198,9 +202,18 @@ export class PullRequestMerge {
         const owner = getChatOwner(this.deps.store.db, link.chatId);
         if (owner && owner.backendId !== space.backendId)
             throw unauthorized('The Space of this chat is no longer linked to the backend of its member');
+        // The backend merges for a chat of automations only when it is one of a run.
+        const automationRunId = isAutomationAccount(owner)
+            ? automationRunOfChat(this.deps.store.db, link.chatId)
+            : undefined;
         return {
             folderId: folder.folderId,
-            execution: { chatId: link.chatId, runId, ...(owner && { ownerUserId: owner.userId }) },
+            execution: {
+                chatId: link.chatId,
+                runId,
+                ...(owner && { ownerUserId: owner.userId }),
+                ...(automationRunId && { automationRunId }),
+            },
         };
     }
 
@@ -209,7 +222,7 @@ export class PullRequestMerge {
         space: BackendTaskLink,
         method: 'GET' | 'PUT' | 'POST',
         path: string,
-        execution: { chatId?: string; runId?: string; ownerUserId?: string },
+        execution: BackendExecution,
         body?: unknown
     ): Promise<T> {
         const merges = path === '/github/merge';

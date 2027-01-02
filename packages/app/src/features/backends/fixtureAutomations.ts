@@ -231,6 +231,12 @@ const usage = (output: number): AutomationUsage => ({
     costUsd: output * 0.00009,
 });
 
+/** The Organization lets the App do everything but merge. */
+const warningsOf = ({ work }: AutomationDocument) =>
+    work?.result === 'merge'
+        ? [{ path: 'work.result', code: 'result_merge_not_allowed', message: 'It is not allowed to merge here' }]
+        : [];
+
 export function fixtureAutomations({
     spaceId,
     machines,
@@ -326,7 +332,7 @@ export function fixtureAutomations({
             versions: stored.versions.map(({ document: _, ...info }) => info).reverse(),
             changes: verified?.version === version ? [] : changesBetween(verified?.document, document),
             problems: problemsOf(document),
-            warnings: [],
+            warnings: warningsOf(document),
         };
     };
     const itemOf = (stored: Stored) => {
@@ -382,6 +388,7 @@ export function fixtureAutomations({
             currentSteps: working,
             pullRequests: [],
             ...(total > 0 && { usage: usage(total) }),
+            git: 'organization',
             workMs: Math.min(startedAgo, steps.filter(step => step.attempts > 0).length * 4 * MINUTE),
             createdAt,
             startedAt: createdAt + 9_000,
@@ -931,7 +938,7 @@ export function fixtureAutomations({
             return answer({
                 ok: problems.length === 0,
                 problems,
-                warnings: [],
+                warnings: warningsOf(document),
                 changes: changesBetween(current, document),
             });
         }

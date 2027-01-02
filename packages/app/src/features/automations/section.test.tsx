@@ -128,6 +128,28 @@ describe('the keyboard in the section', () => {
     });
 });
 
+describe('what the work is to end with', () => {
+    it('should say when it is not possible, and ask about the folder of the automation only', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        const asked = vi.spyOn(store.backends, 'request');
+        const draft = [...store.drafts.values()][0]!;
+        const text = () => container.textContent;
+        expect(text()).not.toContain(m.automation_warning_merge_not_allowed());
+
+        const { where, work } = draft.document;
+        await act(async () =>
+            draft.change({ ...draft.document, where: { ...where, folder: 'docs' }, work: { ...work, result: 'merge' } })
+        );
+        await settle(700);
+
+        expect(text()).toContain(m.automation_warning_merge_not_allowed());
+        const readiness = asked.mock.calls
+            .map(([, , path]) => path)
+            .filter(path => path.includes('automation-devices'));
+        expect(readiness).toEqual([expect.stringContaining('folder=docs')]);
+    });
+});
+
 describe('rights in the section', () => {
     it('should let an administrator edit, confirm and put back', async () => {
         await open('full', { page: 'automation', automationId: NOT_VERIFIED });

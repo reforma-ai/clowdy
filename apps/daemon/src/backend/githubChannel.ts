@@ -35,6 +35,8 @@ export interface EphemeralGitScope {
     /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
     initial?: true;
     removal?: RemovalGitScope;
+    /** The device asked for this access itself, with this ID, and waits for it (`OrganizationGitHub`). */
+    request?: string;
 }
 export interface EphemeralGitRequest extends EphemeralGitScope {
     type: 'github.git';
@@ -67,6 +69,8 @@ function validScope(input: EphemeralGitScope): boolean {
         (input.operation === 'delete_branch'
             ? validRemoval(input.removal) && !input.initial
             : input.removal === undefined) &&
+        (input.request === undefined ||
+            (text(input.request) && !input.initial && ['fetch', 'push'].includes(input.operation))) &&
         (input.initial === undefined || (input.initial === true && input.operation === 'fetch'))
     );
 }
@@ -202,6 +206,7 @@ export class EphemeralGitReceiver {
                         'token',
                         'initial',
                         'removal',
+                        'request',
                     ].includes(key)
             )
         )
@@ -228,6 +233,7 @@ export class EphemeralGitReceiver {
                 operation,
                 ...(input.initial && { initial: true as const }),
                 ...(input.removal && { removal: input.removal }),
+                ...(input.request && { request: input.request }),
             });
             this.stop.signal.throwIfAborted();
             await run(input.token, this.stop.signal);

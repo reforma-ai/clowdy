@@ -778,7 +778,8 @@ export class GitBranchMerge {
         if ((await branchCommit(cwd, ref, target)) !== commit) throw conflict(`${target} changed after the merge`);
 
         // Pin the network write to the checked commit and to the destination branch of the same name on origin.
-        const result = await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, (config, scoped, remote) =>
+        const network = { cwd, remote: ORIGIN, branch: target };
+        const result = await this.#network.run(network, 'write', env, (config, scoped, remote) =>
             runGitWrite(
                 cwd,
                 [...config, 'push', '--no-follow-tags', '--no-recurse-submodules', remote, `${commit}:${ref}`],

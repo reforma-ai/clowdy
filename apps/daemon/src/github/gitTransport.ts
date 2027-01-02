@@ -40,7 +40,14 @@ const DROPPED =
 export type GitNetworkKind = 'read' | 'write';
 
 /** Where a network command goes: a remote of the repository in `cwd`, by name, or an address a clone is given (run in `cwd`, which need not be a repository). */
-export type GitNetworkTarget = { cwd: string; remote: string } | { cwd: string; address: string };
+export type GitNetworkTarget =
+    | {
+          cwd: string;
+          remote: string;
+          /** The branch on the server that a write changes, without `refs/heads/`. */
+          branch?: string;
+      }
+    | { cwd: string; address: string };
 
 /**
  * Runs one Git network command. `git` gets the arguments to put before the subcommand (`-c` pairs), the environment to run with, and `remote`: what the
@@ -213,6 +220,9 @@ export interface GitHubGitTransportOptions {
     /** Tests only: the server standing in for `https://github.com` (a local smart-HTTP server). Remotes are still recognized by their GitHub.com address. */
     server?: string;
 }
+
+/** The credential folders that were cleared of what an earlier daemon left. */
+const cleared = new Set<string>();
 
 /** How long the address of a remote is kept for the reads that only ask where it goes. */
 const ROUTE_KEEP_MS = 15_000;
@@ -390,6 +400,9 @@ export class GitHubGitTransport implements GitNetwork {
                     throw unavailable("Clowdy's GitHub credential folder is not private");
             }
 
+            // Once for each folder: several transports share one, and a later one would take the operations that run away.
+            if (cleared.has(this.#directory)) return;
+            cleared.add(this.#directory);
             for (const entry of await readdir(this.#directory)) {
                 if (entry.startsWith('op-')) await rm(join(this.#directory, entry), { recursive: true, force: true });
             }

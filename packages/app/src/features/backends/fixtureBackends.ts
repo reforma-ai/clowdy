@@ -835,7 +835,7 @@ function automationDevice({ id, name, ownerName = ME.name, online }: BackendMach
                 online
                     ? { id: 'agents', ...yes }
                     : { id: 'agents', answer: 'no', reason: 'agent_signed_out', fixedBy: 'owner', subject: 'Claude' },
-                { id: 'git', ...yes },
+                { id: 'git', ...yes, reason: 'organization_git', subject: 'website' },
             ],
             agents: online
                 ? [
@@ -843,7 +843,7 @@ function automationDevice({ id, name, ownerName = ME.name, online }: BackendMach
                       { id: 'codex', name: 'Codex', answer: 'yes', reason: 'ready', account: 'api-key' },
                   ]
                 : [{ id: 'claude', name: 'Claude', answer: 'no', reason: 'agent_signed_out' }],
-            pullRequestAccounts: [{ host: 'github.com', login: 'acme-bot' }],
+            pullRequestAccounts: [{ host: 'github.com', login: 'clowdy[bot]' }],
             checkedAt: Date.now() - (online ? 0 : 3_600_000),
         },
     };

@@ -29,6 +29,8 @@ import { placementFailure } from './SpaceFolders';
 
 import type {
     BackendFolder,
+    BackendFolderGitHub,
+    BackendGitHubOperation,
     FolderId,
     ProjectId,
     WorkerSpaceFolderPlace,
@@ -937,4 +939,106 @@ it('starts from the present address when somebody else changed the repository me
             { gitUrl: mine, replacesGitUrl: theirs },
         ])
     );
+});
+
+const GITHUB_URL = 'https://github.com/acme/app.git';
+const IDS = { repository: 'acme/app', installationId: 11, repositoryId: 22 };
+const PUSH: BackendGitHubOperation[] = ['clone', 'fetch', 'push', 'create_pull_request'];
+
+/** Opens the folder `App` on GitHub. `found` and `operations`: what Cloud says of it and what is allowed now. */
+async function openAccess({
+    found = { ...IDS, operations: [...PUSH, 'merge_pull_request'] },
+    operations,
+    url = GITHUB_URL,
+    answers = {},
+}: {
+    found?: BackendFolderGitHub | null;
+    operations?: BackendGitHubOperation[];
+    url?: string;
+    answers?: Parameters<typeof mockBackends>[1];
+} = {}) {
+    const put = vi.fn();
+    const asked = vi.fn();
+    await open({
+        folders: [{ id: 'f_app', spaceId: 's1', name: 'App', git: { url, previous: [] } }],
+        answers: {
+            'GET /v1/spaces/s1/folders/f_app/github': () => {
+                asked();
+                return found ? ok(found) : { ok: false, status: 404, error: 'not_found' };
+            },
+            'GET /v1/spaces/s1/github': ok(operations ? [{ spaceId: 's1', ...IDS, operations, revision: 3 }] : []),
+            'PUT /v1/spaces/s1/github': ({ body }) => {
+                put(body);
+                return ok(body);
+            },
+            ...answers,
+        },
+    });
+    // The role of the account in the Organization comes with its Spaces.
+    await vi.waitFor(() => expect(root.organizations.length).toBeGreaterThan(0));
+    const { submit } = await openChange();
+    const trigger = () =>
+        [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+            el => el.getAttribute('aria-haspopup') === 'listbox' && el.closest('form')
+        );
+    const choose = async (label: string) => {
+        await press(trigger()!);
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el =>
+            el.textContent?.startsWith(label)
+        )!;
+        await press(option);
+    };
+    return { put, asked, submit, trigger, choose };
+}
+
+it('an administrator allows a repository with one choice, which becomes its operations', async () => {
+    const { put, submit, trigger, choose } = await openAccess();
+    await vi.waitFor(() => expect(trigger()?.textContent).toContain(m.desktop_folder_github_off()));
+    expect(document.body.textContent).toContain(m.desktop_folder_github_devices());
+    expect(submit().disabled).toBe(true);
+    await choose(m.desktop_folder_github_push());
+    await press(submit());
+    await vi.waitFor(() => expect(put.mock.calls).toEqual([[{ ...IDS, operations: PUSH, revision: 0 }]]));
+});
+
+it('an access that fits no level is shown as custom and stays until another is chosen', async () => {
+    const { put, submit, trigger, choose } = await openAccess({ operations: ['clone', 'push'] });
+    await vi.waitFor(() => expect(trigger()?.textContent).toContain(m.desktop_folder_github_custom()));
+    expect(submit().disabled).toBe(true);
+    await choose(m.desktop_folder_github_off());
+    await press(submit());
+    await vi.waitFor(() => expect(put.mock.calls).toEqual([[{ ...IDS, operations: [], revision: 3 }]]));
+});
+
+it('says who connects GitHub when the Organization has no installation', async () => {
+    const { trigger } = await openAccess({ found: { repository: 'acme/app', reason: 'not_bound' } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain(m.desktop_folder_github_not_bound()));
+    expect(trigger()!.disabled).toBe(true);
+});
+
+it('shows what is allowed now when somebody else changed it meanwhile', async () => {
+    const { submit, trigger, choose } = await openAccess({
+        operations: ['clone', 'fetch'],
+        answers: { 'PUT /v1/spaces/s1/github': { ok: false, status: 409, error: 'conflict' } },
+    });
+    await vi.waitFor(() => expect(trigger()?.textContent).toContain(m.desktop_folder_github_read()));
+    await choose(m.desktop_folder_github_off());
+    await press(submit());
+    await vi.waitFor(() => expect(document.body.textContent).toContain(m.desktop_folder_github_changed()));
+    expect(trigger()!.textContent).toContain(m.desktop_folder_github_read());
+});
+
+it('offers no access with an older Cloud', async () => {
+    const older = await openAccess({ found: null });
+    await vi.waitFor(() => expect(older.asked).toHaveBeenCalled());
+    await vi.waitFor(() => expect(older.trigger()).toBeUndefined());
+});
+
+it.each([
+    ['a member', { answers: { 'GET /v1/teams': ok([{ id: 'team', name: 'Team', role: 'member' }]) } }],
+    ['a repository elsewhere', { url: 'https://gitlab.com/acme/app.git' }],
+])('offers no access to %s', async (_, options) => {
+    const { asked, trigger } = await openAccess(options);
+    expect(trigger()).toBeUndefined();
+    expect(asked).not.toHaveBeenCalled();
 });

@@ -17,6 +17,9 @@ const MAX_PRIOR_RESULT_CHARS = 500;
 const MAX_THREAD_REPORT_CHARS = 20_000;
 /** Room for the text of an event, which Cloud has cut already. */
 const MAX_TRIGGER_DATA_CHARS = 6000;
+/** How an agent works with GitHub when its Organization has the access and the agent's own programs do not. */
+const ORGANIZATION_GIT =
+    'This repository is reached through the GitHub connection of the Organization. Type plain `git push`, `git pull` and `git fetch`, and use `clowdy git pr-create`, `clowdy git pr-list`, `clowdy git pr-comment` and `clowdy git pr-merge` in place of `gh`, which has no access here. Push a branch of your own. `pr-merge` needs `--sha` with the full commit you checked. When one is refused, report the reason and do not look for another way.';
 
 /** Human-readable label for a step: its configured `name` when set, otherwise its `stepId`. */
 export function stepDisplayName(step: { stepId: string; name?: string }): string {
@@ -101,6 +104,7 @@ export function buildPromptAutomation(run: AutomationRun, stepId: string, isThre
             result: run.snapshot.work?.result ?? 'nothing',
             resultInstruction: automationResultInstruction(run.snapshot.work),
         },
+        ...(run.git === 'organization' && { gitInstruction: ORGANIZATION_GIT }),
     };
 }
 

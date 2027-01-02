@@ -82,7 +82,7 @@ const AUTOMATION_COMMANDS = new Set([
     'stop',
 ]);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
-const GIT_COMMANDS = new Set(['pr-attribution', 'pr-create', 'pr-list', 'pr-merge', 'workflow-run']);
+const GIT_COMMANDS = new Set(['pr-attribution', 'pr-create', 'pr-list', 'pr-comment', 'pr-merge', 'workflow-run']);
 /** The board commands are public; lock acquire and release are internal to the local wrapper. */
 const BOARD_COMMANDS = new Set(['post', 'list']);
 const COMPUTER_COMMANDS = new Set(['js', 'cleanup']);

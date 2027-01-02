@@ -36,7 +36,7 @@ The engineering loop in `orchestrate`, and `testing` and `document`, are adapted
 
 ## Tools and commands the skills may name
 
-Bare names; the harness adds its prefix. Nothing else may appear in a skill. Git itself is plain `git` in Bash, the agent's own business. The Clowdy git commands are `clowdy git pr-attribution` for the attribution preference, `clowdy git pr-create` for opening a pull request through the GitHub App, `clowdy git pr-list` for listing pull requests, `clowdy git pr-merge` for merging a linked pull request when Merge when ready has authorized its reviewed commit, and `clowdy git workflow-run` for triggering a GitHub Actions workflow.
+Bare names; the harness adds its prefix. Nothing else may appear in a skill. Git itself is plain `git` in Bash, the agent's own business. The Clowdy git commands are `clowdy git pr-attribution` for the attribution preference, `clowdy git pr-create` for opening a pull request through the GitHub App, `clowdy git pr-list` for listing pull requests, `clowdy git pr-comment` for commenting on one, `clowdy git pr-merge` for merging a linked pull request when Merge when ready has authorized its reviewed commit, and `clowdy git workflow-run` for triggering a GitHub Actions workflow.
 
 For computer use, the session may also provide `clowdy computer js` and `clowdy computer cleanup`. A disconnected or remote desktop can still refuse an operation.
 

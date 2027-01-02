@@ -251,7 +251,7 @@ Cloud starts the work of an Organization's automations on its devices as the Aut
 
 Cloud itself has no credential for this. Its connection is an object of the process, and the device learns only that the request is from Cloud or a member. Devices below workspace contract revision 12 are refused, because they would read such a request as one of an ordinary member.
 
-`GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator.
+`GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator. `folder` names the one an automation works in (empty for the first), and the others then count for nothing.
 
 ### Automations, schedules and runs (v54, tasks that start them in v56, connected services in v57)
 

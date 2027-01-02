@@ -63,7 +63,7 @@ When a device is chosen, its form shows either "Ready" or what is missing and wh
 | The project is there | Cloned by itself on the first use. The way in for the account is missing | Nobody, or the owner when a repository asks for access |
 | Git can push and open a PR | Not checked anywhere | The owner of the device |
 
-- Runs use the device as it is: its AI subscriptions and its GitHub account. The form names both, since PRs come from that account. Commits carry the name Automations.
+- Runs use the device as it is: its AI subscriptions and its GitHub account. The form names both, since PRs come from that account. Commits carry the name Automations. Where the GitHub connection of the Organization is allowed for the repository, Git and pull requests go through it instead, with nobody signed in on the device ([GitHub access](github-access.md)).
 - The check changes nothing on the device and sends no secrets to Cloud, only yes, no or unknown with a reason.
 - In a Personal organization the device is the person's own, and the same check applies.
 

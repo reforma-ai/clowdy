@@ -109,6 +109,7 @@ export function automationRuns({ store, config, automations, runs: agents }: Ser
                 subject: input.subject,
                 roleIds: input.roleIds,
                 ...(actAs && { actAs }),
+                ...(input.git && { git: input.git }),
             });
         } catch (error) {
             console.warn(`[clowdy] automation run ${runId} was not started: ${errorMessage(error)}`);

@@ -111,6 +111,44 @@ test('an offline device answers with what it said last and its age, and unknown 
     expect(never.readiness.checkedAt).toBeUndefined();
 });
 
+test('only the folder of the automation counts for it, and every folder for the page of the device', async () => {
+    const d = await automationDevice();
+    play(d, { claude: { signIn: SIGNED_IN } });
+    await repository(d, 'https://github.com/acme/app.git', true);
+    const reply = await d.f.call(d.f.client.token, `/v1/spaces/${d.space.id}/folders`, 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'locked', gitUrl: 'https://github.com/acme/locked.git' }),
+    });
+    const { id: lockedId } = (await reply.json()) as { id: string };
+    await d.f.store.db.write(tx =>
+        tx.execute('UPDATE space_folders SET "gitUrl"=$1 WHERE id=$2', [`${d.server.url}/acme/locked.git`, lockedId])
+    );
+    const of = (folder?: string) =>
+        d.devices.readiness({
+            teamId: d.org.id,
+            machineId: d.machineId,
+            spaceId: d.space.id,
+            ...(folder !== undefined && { folder }),
+        });
+
+    const whole = await of();
+    expect(whole.readiness.ready).toBe(false);
+    expect(check(whole, 'project')).toMatchObject({ reason: 'clone_denied', subject: 'locked' });
+    // An automation that names no folder works in the first one.
+    for (const folder of ['', 'app']) expect((await of(folder)).readiness.ready).toBe(true);
+    for (const folder of ['locked', lockedId])
+        expect(check(await of(folder), 'git')).toMatchObject({ answer: 'no', reason: 'push_denied' });
+    expect(check(await of('gone'), 'project')).toMatchObject({ answer: 'unknown', reason: 'not_checked' });
+
+    // A start in the one goes on without the other.
+    expect((await d.start()).chatId).toBeString();
+
+    await d.h.daemon.stop();
+    await waitFor(async () => !(await of()).online, 'the device to go away');
+    expect(check(await of('app'), 'project')).toMatchObject({ answer: 'yes' });
+    expect(check(await of('locked'), 'project')).toMatchObject({ answer: 'no' });
+});
+
 test('a device in another mode, or outside the Organization, is not asked and shows nothing it said before', async () => {
     const d = await automationDevice();
     play(d, { claude: { signIn: SIGNED_IN } });

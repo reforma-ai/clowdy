@@ -3,10 +3,13 @@ import { randomBytes } from 'node:crypto';
 import { digest } from './crypto';
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
+import { OPERATION_PERMISSIONS, REQUIRED_GRANT } from './githubPermissions';
+import { type GitHubRefusalReason, GitHubRefused } from './githubRefusal';
 import { BackendMachines } from './machines';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
+import type { GitHubPermissions, InternalGitHubOperation } from './githubPermissions';
 import type { BackendStore } from './store';
 
 const GRANT_OPERATIONS = ['clone', 'fetch', 'push', 'create_pull_request', 'merge_pull_request'] as const;
@@ -18,7 +21,6 @@ const repositoryOf = (value: unknown): string => {
     if (name === '.' || name === '..') throw new BackendError('invalid');
     return value.toLowerCase();
 };
-type InternalGitHubOperation = BackendGitHubOperation | 'delete_branch' | 'read_merge_readiness';
 
 interface Lease {
     actor: BackendPrincipal;
@@ -57,15 +59,30 @@ export interface TeamGitHubIssuer {
             repository: string;
             installationId: number;
             repositoryId: number;
-            permissions: {
-                contents?: 'read' | 'write';
-                pull_requests?: 'read' | 'write';
-                checks?: 'read';
-                actions?: 'read';
-            };
+            permissions: GitHubPermissions;
         },
         use: (token: string) => Promise<T>
     ): Promise<T>;
+    /** Whether the installation reaches the repository, and with what permissions. */
+    check?(input: GitHubCheck): Promise<GitHubChecked>;
+    /** The one of these installations that reaches a repository, with GitHub's ID of it. */
+    find?(input: { repository: string; installationIds: readonly number[] }): Promise<GitHubFound>;
+}
+export interface GitHubCheck {
+    repository: string;
+    /** A repository made again under the same name is another one. */
+    repositoryId: number;
+    installationId: number;
+}
+export type GitHubFound =
+    | { installationId: number; repositoryId: number; permissions: Readonly<Record<string, unknown>> }
+    | { problem: GitHubRefusalReason };
+export interface GitHubChecked {
+    problem?: GitHubRefusalReason;
+    /** What the App may do there, absent when GitHub was not reached or refused. */
+    permissions?: Readonly<Record<string, unknown>>;
+    /** The name its pull requests carry. */
+    login?: string;
 }
 
 /** No personal token store, ambient Git/gh fallback, or token-returning HTTP endpoint. */
@@ -177,15 +194,10 @@ export class BackendGitHub {
             (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(machineSpace.teamId))
         )
             throw new BackendError('forbidden');
-        const requiredGrant: BackendGitHubOperation =
-            lease.operation === 'delete_branch'
-                ? 'push'
-                : lease.operation === 'read_merge_readiness'
-                  ? 'merge_pull_request'
-                  : lease.operation;
+        if (!grant) throw new GitHubRefused('not_granted');
+        if (!REQUIRED_GRANT[lease.operation].some(operation => grant.operations.includes(operation)))
+            throw new GitHubRefused('not_allowed');
         if (
-            !grant ||
-            !grant.operations.includes(requiredGrant) ||
             (lease.revision !== 0 && grant.revision !== lease.revision) ||
             (lease.installationId !== undefined && grant.installationId !== lease.installationId) ||
             (lease.repositoryId !== undefined && grant.repositoryId !== lease.repositoryId)
@@ -292,15 +304,7 @@ export class BackendGitHub {
         repository: string,
         expectedGrant?: PinnedGitHubGrant
     ) {
-        return this.#authorizeInternalMergeLease(
-            tx,
-            actor,
-            spaceId,
-            machineId,
-            repository,
-            'merge_pull_request',
-            expectedGrant
-        );
+        return this.authorizeOperation(tx, actor, spaceId, machineId, repository, 'merge_pull_request', expectedGrant);
     }
 
     /** Internal read-only pull request readiness lease tied to the opt-in merge_pull_request grant. */
@@ -311,10 +315,11 @@ export class BackendGitHub {
         machineId: string,
         repository: string
     ) {
-        return this.#authorizeInternalMergeLease(tx, actor, spaceId, machineId, repository, 'read_merge_readiness');
+        return this.authorizeOperation(tx, actor, spaceId, machineId, repository, 'read_merge_readiness');
     }
 
-    async #authorizeInternalMergeLease<Operation extends 'merge_pull_request' | 'read_merge_readiness'>(
+    /** Internal lease of one operation on the grant as it is now. What the caller may ask for is decided before, in the same transaction. */
+    async authorizeOperation<Operation extends Exclude<InternalGitHubOperation, 'delete_branch'>>(
         tx: BackendTransaction,
         actor: BackendPrincipal,
         spaceId: string,
@@ -406,24 +411,6 @@ export class BackendGitHub {
             grant: await this.allowed(tx, lease),
             teamId: (await this.store.spaceFor(tx, lease.actor, lease.spaceId)).space.teamId,
         }));
-        const permissions =
-            lease.operation === 'create_pull_request'
-                ? { pull_requests: 'write' as const }
-                : lease.operation === 'read_merge_readiness'
-                  ? {
-                        contents: 'read' as const,
-                        pull_requests: 'read' as const,
-                        checks: 'read' as const,
-                        actions: 'read' as const,
-                    }
-                  : {
-                        contents:
-                            lease.operation === 'push' ||
-                            lease.operation === 'delete_branch' ||
-                            lease.operation === 'merge_pull_request'
-                                ? ('write' as const)
-                                : ('read' as const),
-                    };
         try {
             return await issuer.withToken(
                 {
@@ -433,7 +420,7 @@ export class BackendGitHub {
                     repository: lease.repository,
                     installationId: grant.installationId,
                     repositoryId: grant.repositoryId,
-                    permissions,
+                    permissions: OPERATION_PERMISSIONS[lease.operation],
                 },
                 async token => {
                     await this.store.db.write(tx => this.allowed(tx, lease));
@@ -445,7 +432,8 @@ export class BackendGitHub {
                     });
                 }
             );
-        } catch {
+        } catch (error) {
+            if (error instanceof GitHubRefused) throw error;
             throw new BackendError('forbidden', 'Team GitHub operation failed');
         }
     }

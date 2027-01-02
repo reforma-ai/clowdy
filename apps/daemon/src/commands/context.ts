@@ -2,6 +2,7 @@ import type { Command, CommandType, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { AutomationService } from '../automations/service';
+import type { OrganizationGitHub } from '../backend/worker/organizationGitHub';
 import type { BrowserBroker } from '../browser/broker';
 import type { DesktopTabs } from '../browser/desktop-tabs';
 import type { HostedBrowser } from '../browser/hosted';
@@ -127,6 +128,7 @@ export interface Services {
     gitWrites: GitWrites;
     /** What the daemon does between a person's branch and their `origin`: fetch, pull and push. */
     gitRemote: GitRemote;
+    organizationGitHub: OrganizationGitHub;
     agentGit: AgentGit;
     githubModes: GitHubRepositoryModes;
     /** Clones a repository into a new folder, and says where a clone would go. */

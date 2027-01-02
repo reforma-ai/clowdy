@@ -1401,9 +1401,11 @@ export class GitRemote {
         if (expectedRepository) await this.#checkPushRepository(place, env, expectedRepository);
         let upstream: string | undefined;
         let transported = false;
+        // Every push names the branch it changes in full, as its last word.
+        const pushed = kind === 'write' ? args.at(-1)?.split(`:${HEADS}`)[1] : undefined;
 
         const run = await this.network.run(
-            { cwd: place.path, remote: ORIGIN },
+            { cwd: place.path, remote: ORIGIN, ...(pushed && { branch: pushed }) },
             kind,
             env,
             async (config, scoped, remote) => {

@@ -11,18 +11,21 @@ import {
     actorChatOwner,
     getChatOwner,
     getRunOwner,
+    isAutomationAccount,
     isOwnersWork,
     isSomeoneElsesWork,
 } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { runTeamGit } from './backend/githubOperations';
 import { automationReadiness } from './backend/worker/automationReadiness';
 import { automationRuns } from './backend/worker/automationRuns';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { machineOwner } from './backend/worker/machineOwner';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { OrganizationGitHub } from './backend/worker/organizationGitHub';
 import { WorkerPushEvents } from './backend/worker/pushEvents';
 import { DeviceRoles } from './backend/worker/roles';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
@@ -41,6 +44,7 @@ import { HostedBrowserTargets } from './browser/hostedTargets';
 import { RemoteBrowserTurns } from './browser/remoteBrowserTurns';
 import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
+import { CARRY_GITHUB_ENV } from './cli/git-carry';
 import { installShimOrWarn, writeAppRepositories } from './cli/shim';
 import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
@@ -315,10 +319,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             repositories => shim && writeAppRepositories(shim, repositories)
         );
         if (shim) writeAppRepositories(shim, githubModes.appRepositories());
-        const gitNetwork = new GitHubGitTransport({
+        const deviceNetwork = new GitHubGitTransport({
             modes: githubModes,
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
+            server: options.githubGitServer,
+        });
+        // The chats of an Organization's automations use its own GitHub connection where it is allowed, and everything else the way of the device.
+        const gitNetwork = new OrganizationGitHub({
+            dataDir: config.dataDir,
+            store,
+            device: deviceNetwork,
+            directory: join(config.dataDir, 'organization-git'),
             server: options.githubGitServer,
         });
         const gitAppNetwork = new GitHubGitTransport({
@@ -374,7 +386,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             // A member's chat on a shared machine does not get to ask the owner's desktop.
             environment: run => {
                 const member = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
-                if (member) return gitEnvOf(member);
+                if (member)
+                    return {
+                        ...gitEnvOf(member),
+                        // The repositories of its Organization are not in the list of the device, so its git asks for each of GitHub's.
+                        ...(isAutomationAccount(member) && { [CARRY_GITHUB_ENV]: '1' }),
+                    };
                 return {
                     ...commitIdentity.env(),
                     ...(run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })),
@@ -402,6 +419,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         gitNetwork,
                         gitRemote,
                         agentGit,
+                        organizationGitHub: gitNetwork,
                         pullRequests: createPullRequests,
                         prTriage,
                         ciRuns,
@@ -622,6 +640,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             network: gitNetwork,
             modes: githubModes,
             remote: gitRemote,
+            organization: gitNetwork,
             forget: place => pullRequests.forget(place),
         });
         const gitPublish = new NativeGitPublish({
@@ -744,6 +763,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             pullRequests,
             createPullRequests,
             agentGit,
+            organizationGitHub: gitNetwork,
             githubModes,
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote,
@@ -1001,9 +1021,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     services,
                     workerStore,
                     join(config.dataDir, 'team-github-credentials'),
-                    options.backendWorker?.githubExecute,
+                    options.backendWorker?.githubExecute ??
+                        (input => runTeamGit({ ...input, server: options.githubGitServer })),
                     undefined,
-                    originRendezvous
+                    originRendezvous,
+                    gitNetwork
                 ),
             });
             const chatActivity = new WorkerChatActivity(services.store, workerStore, (backendId, entries) =>

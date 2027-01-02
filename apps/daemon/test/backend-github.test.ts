@@ -106,7 +106,7 @@ test('operation is bound to worker, repository and least privilege; authorizatio
     expect(f.requests).toEqual([
         { ...context, installationId: 1, repositoryId: 2, permissions: { contents: 'read' } },
         { ...context, installationId: 1, repositoryId: 2, permissions: { contents: 'write' } },
-        { ...context, installationId: 1, repositoryId: 2, permissions: { pull_requests: 'write' } },
+        { ...context, installationId: 1, repositoryId: 2, permissions: { contents: 'read', pull_requests: 'write' } },
     ]);
 });
 test('expiry, grant replacement, membership and machine revocation prevent execution', async () => {

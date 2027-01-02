@@ -8,6 +8,7 @@ import { clean, parseJson, toJson } from './json';
 import type { Database } from 'bun:sqlite';
 import type {
     AutomationDocument,
+    AutomationGitAccess,
     AutomationProgressEvent,
     AutomationProgressEventType,
     AutomationRun,
@@ -87,6 +88,7 @@ export interface AutomationRuntimeState {
     agentChats: Record<string, AutomationAgentChatRef>;
     activeSteps: Record<string, AutomationActiveStepState>;
     roleIds?: Record<string, string>;
+    git?: AutomationGitAccess;
     /** Epoch ms when this run first entered `stopping` (persisted across restarts for the >1 min explicit cancel escape hatch). */
     stoppingStartedAt?: number;
     /** Persisted cancel reason written alongside `cancelRequestedAt` before stopping work. */
@@ -233,21 +235,24 @@ const toRun = (row: RunRow, steps: AutomationStepRun[]): AutomationRun =>
         finishedAt: row.finished_at,
     }) as AutomationRun;
 
-const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun => ({
-    run: toRun(row, steps),
-    createdOrder: row.created_order ?? 0,
-    ...(row.actor_backend_id && row.actor_user_id
-        ? {
-              actAs: {
-                  backendId: row.actor_backend_id,
-                  userId: row.actor_user_id,
-                  ...(row.actor_space_id !== null && { spaceId: row.actor_space_id }),
-              },
-          }
-        : {}),
-    ...(row.replaces_run_id ? { replacesRunId: row.replaces_run_id } : {}),
-    runtimeState: parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME },
-});
+const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun => {
+    const runtimeState = parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME };
+    return {
+        run: { ...toRun(row, steps), ...(runtimeState.git && { git: runtimeState.git }) },
+        createdOrder: row.created_order ?? 0,
+        ...(row.actor_backend_id && row.actor_user_id
+            ? {
+                  actAs: {
+                      backendId: row.actor_backend_id,
+                      userId: row.actor_user_id,
+                      ...(row.actor_space_id !== null && { spaceId: row.actor_space_id }),
+                  },
+              }
+            : {}),
+        ...(row.replaces_run_id ? { replacesRunId: row.replaces_run_id } : {}),
+        runtimeState,
+    };
+};
 
 export function listAutomationSteps(db: Database, runId: AutomationRunId): AutomationStepRun[] {
     return (db.query('SELECT * FROM automation_steps WHERE run_id = ? ORDER BY idx').all(runId) as StepRow[]).map(
@@ -812,6 +817,22 @@ export function automationRunOfChat(db: Database, chatId: string): AutomationRun
         id = chat?.parentChatId;
     }
     return undefined;
+}
+
+/**
+ * The chat whose run a backend knows an agent's work by: the chat itself when it has a step of the run, else the nearest chat above it that has. A thread that was opened after
+ * the run ended is in no report of it.
+ */
+export function reportedChatOf(db: Database, chatId: string): { chatId: string; automationRunId?: AutomationRunId } {
+    const automationRunId = automationRunOfChat(db, chatId);
+    if (!automationRunId) return { chatId };
+    const steps = new Set(getAutomationRun(db, automationRunId)?.steps.map(step => step.chatId));
+    const seen = new Set<string>();
+    for (let id: string | undefined = chatId; id !== undefined && !seen.has(id); id = getChat(db, id)?.parentChatId) {
+        if (steps.has(id)) return { chatId: id, automationRunId };
+        seen.add(id);
+    }
+    return { chatId, automationRunId };
 }
 
 /** Records that `workflowRunId` was started by automation run `runId`. */

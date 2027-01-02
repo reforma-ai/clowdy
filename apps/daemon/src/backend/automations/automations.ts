@@ -26,6 +26,7 @@ import {
     shown,
 } from './places';
 import { refusal } from './refusal';
+import { resultWarnings } from './resultWarnings';
 import { endWaitingRuns, lastRunsOf } from './runs';
 import { firstTime } from './schedule';
 
@@ -323,13 +324,14 @@ export class BackendAutomationStore {
         const document = shown(current.document, places, current.names);
         const verified = row.verifiedVersion === null ? undefined : await versionToShow(tx, row, row.verifiedVersion);
         const { problems, warnings } = check(current.document, places, this.describe, current.names);
+        const { teamId } = places;
         return {
             ...this.item(row, stored, places, clock, (await lastRunsOf(tx, [id])).get(id)),
             document,
             versions: versions.map(infoOf),
             changes: isVerified(row) ? [] : changesOf(verified, current, places),
             problems,
-            warnings,
+            warnings: [...warnings, ...(await resultWarnings(tx, { teamId, spaceId }, current.document))],
         };
     }
 
@@ -405,7 +407,7 @@ export class BackendAutomationStore {
         return {
             ok: problems.length === 0,
             problems,
-            warnings,
+            warnings: [...warnings, ...(await resultWarnings(tx, { teamId: places.teamId, spaceId }, stored.document))],
             ...(place && { place }),
             changes: changesOf(current, stored, places),
         };

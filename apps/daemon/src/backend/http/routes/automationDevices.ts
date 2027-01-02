@@ -17,6 +17,7 @@ const DEVICES_ROUTE = /^\/v1\/(organizations|spaces)\/([^/]+)\/automation-device
 const devicesQuerySchema = z.strictObject({
     spaceId: z.string().min(1).max(200).optional(),
     machineId: z.string().min(1).max(200).optional(),
+    folder: z.string().max(200).optional(),
     agents: z.string().min(1).max(1300).optional(),
 });
 

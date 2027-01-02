@@ -185,6 +185,8 @@ export interface PromptWorker {
 
 /** The automation step an automation chat carries out. */
 export interface PromptAutomation {
+    /** Said only when the run does not use the device's own way to GitHub. */
+    gitInstruction?: string;
     automationName: string;
     runId: string;
     stepId: string;
@@ -293,6 +295,7 @@ export function automationIntro(automation: PromptAutomation): string {
     const workLine = [
         `Automation work settings: ask=${automation.work.ask ? 'on' : 'off'}, tests=${automation.work.tests ? 'on' : 'off'}, review=${reviewSummary}, result=${automation.work.result}.`,
         automation.work.resultInstruction,
+        automation.gitInstruction,
         'Check the work the way people use it, and list what you checked, how, and what you did not.',
     ]
         .filter(Boolean)

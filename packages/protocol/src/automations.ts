@@ -2,6 +2,7 @@ import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } 
 
 import { integrationValueId } from './integrations';
 
+import type { AutomationGitAccess } from './automationDelivery';
 import type { AutomationUsage } from './automationStore';
 import type { TaskPriority } from './domain';
 import type {
@@ -280,6 +281,8 @@ export interface AutomationRun {
     trigger: AutomationTriggerData;
     folderId: string;
     folderPath: string;
+    /** Whose access the Git of the folder uses, as Cloud said at the start. */
+    git?: AutomationGitAccess;
     workspaceId?: string;
     worktreePath?: string;
     rootChatId?: string;

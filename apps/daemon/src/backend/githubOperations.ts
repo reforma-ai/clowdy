@@ -16,7 +16,7 @@ import type { BackendGitHub, TeamGitHubIssuer } from './github';
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
 /** Adapter for one trusted built-in operation only; no account access or native credential fallback. */
-function tokensFor(repository: string, token: string): GitHubTokens {
+export function tokensFor(repository: string, token: string): GitHubTokens {
     return {
         async withRepositoryToken(owner, name, use) {
             if (`${owner}/${name}`.toLowerCase() !== repository.toLowerCase()) throw new BackendError('forbidden');
@@ -48,6 +48,8 @@ export async function runTeamGit(
         mapping: MappedTeamGit;
         credentialDirectory: string;
         signal?: AbortSignal;
+        /** Tests only, as in `GitHubGitTransport`. */
+        server?: string;
     },
     program = runProgram
 ): Promise<void> {
@@ -59,6 +61,7 @@ export async function runTeamGit(
         throw new BackendError('invalid');
     const transport = new GitHubGitTransport({
         directory: input.credentialDirectory,
+        ...(input.server && { server: input.server }),
         team: true,
         tokens: {
             ...tokensFor(repository, input.token),
@@ -210,6 +213,7 @@ export async function runTeamGit(
                     maxChars: 1024,
                     untilGone: true,
                 });
+            if (input.server) await local(['remote', 'set-url', 'origin', `https://github.com/${repository}.git`]);
             // A repository with no commit has no files to check out.
             const head = await local(['rev-parse', '--verify', '--quiet', 'HEAD']);
             if (head.code !== 1) {
@@ -281,7 +285,8 @@ export async function mergeTeamPullRequest(
         throw new BackendError('invalid');
 
     type MergeOutcome = { ok: true; sha: string } | { ok: false; error: BackendError };
-    const outcome = await github.execute<MergeOutcome>(worker, authorization, issuer, async (token, context) => {
+    let outcome: MergeOutcome | undefined;
+    const merge = async (token: string, context: { repository: string; operation: string }): Promise<MergeOutcome> => {
         await current?.();
         if (context.operation !== 'merge_pull_request') throw new BackendError('forbidden');
         const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
@@ -297,7 +302,17 @@ export async function mergeTeamPullRequest(
         } finally {
             api.stop();
         }
-    });
+    };
+    try {
+        await github.execute(worker, authorization, issuer, async (token, context) => {
+            outcome = await merge(token, context);
+        });
+    } catch (error) {
+        if (!outcome) throw error;
+        // GitHub gave its answer, and to call a merge failed would have it done again. The token ends by itself within the hour.
+        console.error('A GitHub token of an Organization could not be revoked');
+    }
+    if (!outcome) throw new BackendError('forbidden');
     if (!outcome.ok) throw outcome.error;
     return { sha: outcome.sha };
 }

@@ -98,7 +98,7 @@ async function checkAgent(
 }
 
 type Account = AutomationDeviceReport['pullRequestAccounts'][number];
-type GitReport = Pick<AutomationDeviceReport, 'git' | 'project' | 'pullRequestAccounts'>;
+type GitReport = Pick<AutomationDeviceReport, 'git' | 'project' | 'pullRequestAccounts' | 'folders'>;
 
 /** Without a Space there is no repository to ask about: only whether there is git and an account for pull requests. */
 async function checkAccounts(services: Services): Promise<GitReport> {
@@ -159,6 +159,11 @@ async function gitLabAccount({ glab }: Services, host: string): Promise<AccountA
 
 type Folder = NonNullable<AutomationReadinessRequest['space']>['folders'][number];
 type Repository = Folder & { git: NonNullable<Folder['git']> };
+interface RepositoryAnswer {
+    project: AutomationCheck;
+    git: AutomationCheck;
+    account: AccountAnswer;
+}
 
 async function checkRepositories(
     services: Services,
@@ -168,12 +173,16 @@ async function checkRepositories(
     signal: AbortSignal
 ): Promise<GitReport> {
     const repositories = space.folders.filter((folder): folder is Repository => folder.git !== null);
-    if (repositories.length === 0) return { project: YES, git: yes('no_repository'), pullRequestAccounts: [] };
+    const without = space.folders
+        .filter(({ git }) => git === null)
+        .map(({ id }) => ({ id, project: YES, git: yes('no_repository') }));
+    if (repositories.length === 0)
+        return { project: YES, git: yes('no_repository'), pullRequestAccounts: [], folders: without };
     if (!Bun.which('git'))
         return { project: no('git_missing', 'owner'), git: no('git_missing', 'owner'), pullRequestAccounts: [] };
 
     const roots = new Map(worker.folderLinks(backendId, space.id).map(link => [link.folderId, link.rootPath]));
-    const results: { project: AutomationCheck; git: AutomationCheck; account: AccountAnswer }[] = [];
+    const results: RepositoryAnswer[] = [];
     for (let at = 0; at < repositories.length; at += PARALLEL_FOLDERS)
         results.push(
             ...(await Promise.all(
@@ -183,6 +192,15 @@ async function checkRepositories(
             ))
         );
     return {
+        folders: [
+            ...without,
+            ...results.map(({ project, git, account }, index) => ({
+                id: repositories[index]!.id,
+                project,
+                git,
+                ...(typeof account === 'object' && { account }),
+            })),
+        ],
         project: worst(results.map(result => result.project)),
         git: worst(results.map(result => result.git)),
         pullRequestAccounts: uniqueAccounts(results.map(result => result.account)),
@@ -190,6 +208,44 @@ async function checkRepositories(
 }
 
 async function checkRepository(
+    services: Services,
+    folder: Repository,
+    root: string | undefined,
+    signal: AbortSignal
+): Promise<RepositoryAnswer> {
+    const {
+        name,
+        git: { url },
+        organization,
+    } = folder;
+    const has = root !== undefined && existsSync(join(root, '.git'));
+    const { broken } = organization ?? {};
+    const isBroken = no('connection_broken', 'admin', name);
+    const through = { clone: organization?.clone, push: organization?.push, pullRequests: organization?.pullRequests };
+    // All of it is the connection's, so there is nothing of the device to ask about.
+    const own =
+        (through.clone || has) && through.push && through.pullRequests
+            ? undefined
+            : await checkOwnGit(services, folder, root, signal);
+    const push = broken?.push ? isBroken : through.push ? yes('organization_git', name) : own!.push;
+    const pullRequests = broken?.pullRequests
+        ? no('connection_no_pull_requests', 'admin', name)
+        : through.pullRequests
+          ? YES
+          : own!.pullRequests;
+    return {
+        project: has ? YES : broken?.clone ? isBroken : through.clone ? yes('will_clone', name) : own!.project,
+        git: worst([push, pullRequests]),
+        account: broken?.pullRequests
+            ? 'none'
+            : through.pullRequests
+              ? { host: 'github.com', login: shownName(organization?.login ?? 'Clowdy') }
+              : own!.account,
+    };
+}
+
+/** The same with the Git and the accounts of the device. */
+async function checkOwnGit(
     services: Services,
     { name, git: { url } }: Repository,
     root: string | undefined,
@@ -233,7 +289,7 @@ async function checkRepository(
               : account === 'none'
                 ? no('pull_requests_signed_out', 'owner', name)
                 : unknown('pull_requests_unknown', 'owner', name);
-    return { project, git: worst([throughApp && granted ? YES : push, pullRequests]), account };
+    return { project, push: throughApp && granted ? YES : push, pullRequests, account };
 }
 
 const NO_NETWORK =

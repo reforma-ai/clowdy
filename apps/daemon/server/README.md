@@ -373,9 +373,13 @@ use development mail settings for real accounts.
 
 Full Autopilot can merge a linked PR through a Team installation when **Merge when ready** is on and an Organization administrator has allowed the operation for the repository in that Space.
 
-Configure the collaboration backend with `CLOWDY_BACKEND_GITHUB_APP_ID` and `CLOWDY_BACKEND_GITHUB_PRIVATE_KEY`, the path to the App's private key file. Keep the file readable only by the backend account. The GitHub App installation needs access to the repository and **Contents: Read and write** for merging. On devices using only the Team installation, the backend also needs read access to **Pull requests**, **Checks** and **Actions** to see when a PR is ready. The installation is bound to the Organization through `POST /v1/github/installations`.
+Configure the collaboration backend with `CLOWDY_BACKEND_GITHUB_APP_ID` and `CLOWDY_BACKEND_GITHUB_PRIVATE_KEY`, the path to the App's private key file. Keep the file readable only by the backend account. The GitHub App installation needs access to the repository and **Contents: Read and write** for merging. On devices using only the Team installation, the backend also needs read access to **Pull requests**, **Checks** and **Actions** to see when a PR is ready. The operator of the server binds the installation to the Organization with `github-installation-bind <installation> <team>` (`POST /v1/github/installations`), which an administrator of the Organization cannot do.
 
 Read the Space's current grants with `GET /v1/spaces/:space/github`. To opt in a repository, update its grant with `PUT /v1/spaces/:space/github` using the current revision and add `merge_pull_request` to the existing operations. Removing that operation withdraws the permission. The App performs a direct PR merge through GitHub's REST API, subject to the repository's checks and branch rules.
+
+### Automations
+
+The chats of automations use the same grants for all of their Git: `clone`, `fetch`, `push`, `create_pull_request` and `merge_pull_request`. A device then needs no GitHub sign-in for them. The App needs **Contents: Read and write** and **Pull requests: Read and write**, and **Checks** and **Actions** read for Merge when ready. A token is made for one repository and one operation and revoked after it. A grant still trusts every device that serves the Space with that repository, since agents run there as the user of the daemon.
 
 ## Push notifications
 

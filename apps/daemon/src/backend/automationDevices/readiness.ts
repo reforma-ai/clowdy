@@ -22,12 +22,18 @@ import type { AutomationReadinessRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { OrganizationGit } from './organizationGit';
 
 export interface AutomationReadinessInput {
     teamId: string;
     machineId: string;
     /** The Space the work is for. Without it nothing is said of a project. */
     spaceId?: string;
+    /**
+     * The folder the work is in, by its ID or name: the others then count for nothing. Empty for the first one, where an automation without a folder works. Without it all of them
+     * have to be fine.
+     */
+    folder?: string;
     /** The agents to check. Without it, the ones the device itself would use. */
     agents?: string[];
 }
@@ -64,13 +70,16 @@ export async function automationMachineIds(tx: BackendTransaction, store: Backen
 export async function readinessOfDevices(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
+    organizationGit: OrganizationGit,
     inputs: AutomationReadinessInput[]
 ): Promise<AutomationDevice[]> {
     const devices: AutomationDevice[] = [];
     for (let at = 0; at < inputs.length; at += PARALLEL_DEVICES)
         devices.push(
             ...(await Promise.all(
-                inputs.slice(at, at + PARALLEL_DEVICES).map(input => readinessOfDevice(store, tunnel, input))
+                inputs
+                    .slice(at, at + PARALLEL_DEVICES)
+                    .map(input => readinessOfDevice(store, tunnel, organizationGit, input))
             ))
         );
     return devices;
@@ -83,6 +92,7 @@ export async function readinessOfDevices(
 export async function readinessOfDevice(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
+    organizationGit: OrganizationGit,
     input: AutomationReadinessInput
 ): Promise<AutomationDevice> {
     const { teamId, machineId, spaceId, agents } = input;
@@ -107,7 +117,8 @@ export async function readinessOfDevice(
                 })),
             };
         }
-        return { machine, ownerName: owner?.name ?? '', organization, space, kept: await readKept(tx, input) };
+        const grants = spaceId === undefined ? [] : await organizationGit.grants(tx, machineId, spaceId);
+        return { machine, ownerName: owner?.name ?? '', organization, space, grants, kept: await readKept(tx, input) };
     });
     const { machine, organization, space } = known;
 
@@ -120,11 +131,18 @@ export async function readinessOfDevice(
 
     let kept = organization.answer === 'yes' ? known.kept : undefined;
     if (organization.answer === 'yes' && online.answer === 'yes') {
+        // Where the connection of the Organization works, the device has nothing of its own to check.
+        await Promise.all(
+            (space?.folders ?? []).map(async folder => {
+                const access = await organizationGit.accessTo(known.grants, folder);
+                if (access) folder.organization = access;
+            })
+        );
         const report = await ask(tunnel, input, space);
         // It was not asked at all, which says nothing about the device.
         if (report === 'no_place') online = unknown('not_checked', 'nobody');
         else if (report) {
-            kept = { report, checkedAt: Date.now() };
+            kept = { report: withConnection(report, space), checkedAt: Date.now() };
             // What was asked about other agents than the device's own says less than the last whole answer.
             if (!agents) await keep(store, input, kept);
         } else online = unknown('no_answer', 'owner');
@@ -135,7 +153,12 @@ export async function readinessOfDevice(
         name: machine.name,
         ownerName: known.ownerName,
         online: isOnline,
-        readiness: readinessOf(organization, online, kept && forAgents(kept, agents), spaceId !== undefined),
+        readiness: readinessOf(
+            organization,
+            online,
+            kept && forAgents(forFolder(kept, space?.folders, input.folder), agents),
+            spaceId !== undefined
+        ),
     };
 }
 
@@ -160,6 +183,42 @@ function readinessOf(
         pullRequestAccounts: kept?.report.pullRequestAccounts ?? [],
         ...(kept && { checkedAt: kept.checkedAt }),
     };
+}
+
+/** The answer with what went through the connection when it was given, which says later whether the grants were taken back since. */
+const withConnection = (
+    report: AutomationDeviceReport,
+    space: AutomationReadinessRequest['space']
+): AutomationDeviceReport => ({
+    ...report,
+    ...(report.folders && {
+        folders: report.folders.map(({ organization: _, ...answer }) => {
+            const through = space?.folders.find(({ id }) => id === answer.id)?.organization;
+            return {
+                ...answer,
+                ...(through && { organization: { push: through.push, pullRequests: through.pullRequests } }),
+            };
+        }),
+    }),
+});
+
+/** An answer about all folders of the Space, read for the one the work is in. The device is always asked about all, so one answer serves every automation. */
+function forFolder(
+    kept: Kept,
+    folders: readonly { id: string; name: string }[] | undefined,
+    wanted: string | undefined
+): Kept {
+    const { folders: answers, ...report } = kept.report;
+    if (wanted === undefined || !answers || !folders || folders.length === 0) return kept;
+    const folder = wanted
+        ? (folders.find(({ id }) => id === wanted) ?? folders.find(({ name }) => name.trim() === wanted.trim()))
+        : folders[0];
+    const answer = folder && answers.find(({ id }) => id === folder.id);
+    const { project, git, account } = answer ?? {
+        project: unknown('not_checked', 'nobody', folder?.name),
+        git: unknown('not_checked', 'nobody', folder?.name),
+    };
+    return { ...kept, report: { ...report, project, git, pullRequestAccounts: account ? [account] : [] } };
 }
 
 /** An answer about all the device's agents, read for the ones that are asked about. An answer already about them stays as it is. */
@@ -212,6 +271,15 @@ async function ask(
 }
 
 const keyOf = ({ teamId, machineId, spaceId }: AutomationReadinessInput) => [teamId, machineId, spaceId ?? ''];
+
+/** What a device said last of one folder. */
+export async function keptForFolder(
+    tx: BackendTransaction,
+    input: { teamId: string; machineId: string; spaceId: string },
+    folderId: string
+): Promise<NonNullable<AutomationDeviceReport['folders']>[number] | undefined> {
+    return (await readKept(tx, input))?.report.folders?.find(({ id }) => id === folderId);
+}
 
 async function readKept(tx: BackendTransaction, input: AutomationReadinessInput): Promise<Kept | undefined> {
     const row = await queryOne<{ report: string; checkedAt: number | bigint }>(

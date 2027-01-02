@@ -15,6 +15,7 @@ import type { BackendMachines } from '../machines';
 import type { BackendStore } from '../store';
 import type { BackendExecution } from '../tasks';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { OrganizationGit } from './organizationGit';
 
 /**
  * The devices that work for an Organization's automations. `actor`, `readiness` and `start` are for Cloud's own code: they decide what the account may do on the
@@ -26,6 +27,7 @@ export class BackendAutomationDevices {
             store: BackendStore;
             tunnel: BackendDaemonTunnel;
             withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;
+            organizationGit: OrganizationGit;
         }
     ) {}
 
@@ -37,13 +39,14 @@ export class BackendAutomationDevices {
 
     /** Whether a device is ready, or what is missing and who can put it right. */
     readiness(input: AutomationReadinessInput): Promise<AutomationDevice> {
-        return readinessOfDevice(this.services.store, this.services.tunnel, input);
+        const { store, tunnel, organizationGit } = this.services;
+        return readinessOfDevice(store, tunnel, organizationGit, input);
     }
 
     /** Prepares the Space on the device and starts one chat there as the account. */
     start(input: AutomationStartInput): Promise<AutomationStarted> {
-        const { store, tunnel, withEnsureLock } = this.services;
-        return startAutomationChat(store, tunnel, withEnsureLock, input);
+        const { store, tunnel, withEnsureLock, organizationGit } = this.services;
+        return startAutomationChat(store, tunnel, withEnsureLock, organizationGit, input);
     }
 
     /**
@@ -54,9 +57,9 @@ export class BackendAutomationDevices {
         authenticate: () => Promise<BackendPrincipal>,
         machines: BackendMachines,
         execution: BackendExecution,
-        query: { teamId?: string; spaceId?: string; machineId?: string; agents?: string[] }
+        query: { teamId?: string; spaceId?: string; machineId?: string; folder?: string; agents?: string[] }
     ): Promise<{ devices: AutomationDevice[] }> {
-        const { store, tunnel } = this.services;
+        const { store, tunnel, organizationGit } = this.services;
         const assertAdmin = async () => {
             const principal = await authenticate();
             return store.db.read(async tx => {
@@ -108,12 +111,14 @@ export class BackendAutomationDevices {
         const devices = await readinessOfDevices(
             store,
             tunnel,
+            organizationGit,
             ids
                 .filter(id => query.machineId === undefined || id === query.machineId)
                 .map(machineId => ({
                     teamId,
                     machineId,
                     ...(query.spaceId !== undefined && { spaceId: query.spaceId }),
+                    ...(query.folder !== undefined && { folder: query.folder }),
                     ...(query.agents && { agents: query.agents }),
                 }))
         );

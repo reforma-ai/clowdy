@@ -96,7 +96,7 @@ A run that waits for an answer waits for a person. Say what it asks and where. D
 - `clowdy automation history <name>` lists the versions, and with `--from` and `--to` what changed between two. `clowdy automation save <name> --base <version> --from <old>` puts an earlier one back, and that waits for a confirmation too.
 - `clowdy automation on <name>` and `clowdy automation off <name>` switch its schedules and other triggers. Turning on works only for a confirmed one. Turning off cancels the runs of its triggers that no device has yet, and `endedRuns` says how many.
 - `clowdy automation delete <name>` works only for one that was never confirmed. Others are deleted by an admin in the app.
-- `clowdy automation devices` says which devices are ready, what is missing and who can fix it.
+- `clowdy automation devices --folder <name>` says which devices are ready for an automation in that folder, what is missing and who can fix it. Without `--folder` every folder of the Space counts.
 
 `run`, `again`, `retry` and `on` start scripts with the rights of the user of the device, so they work only in a chat with full permissions. In a chat that asks or is limited they are refused. Do not try again or look for another way: tell the user to press Run or turn it on in the app, or to give this chat full permissions. The same holds for tasks: when a chat without full permissions makes a task that fits a task trigger, the task is made and the start is kept as a failed run, which the user can start with Run again.
 

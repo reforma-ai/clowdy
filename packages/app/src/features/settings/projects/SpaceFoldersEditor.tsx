@@ -4,7 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { EyeOff } from '@clowdy/icons/14';
-import { folderNames } from '@clowdy/protocol';
+import { folderNames, repositoryIdentityOf } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -423,6 +423,10 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         publishes && row && git?.previous !== undefined && !isBlocked
                             ? { setup, folder: row.folder }
                             : undefined;
+                    const gitHub =
+                        setup && row && publishes && canSetGitHub(root, setup, git?.url)
+                            ? { setup, folder: row.folder }
+                            : undefined;
                     const edit = () =>
                         openEditFolder({
                             name: view?.folder.settings?.name ?? '',
@@ -463,6 +467,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             reset: canReset ? previousPath => setup.resetPath(row.folder.id, previousPath) : undefined,
                             repositoryUrl: git?.url ?? view?.remote?.href ?? view?.remote?.text,
                             repository,
+                            gitHub,
                         });
                     const { job } = entry;
                     const onCloneFromGit =
@@ -605,6 +610,17 @@ export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendSco
     const teamId = root.organizationIdOfSpace({ backendId, spaceId });
     const role = root.organizations.find(organization => organization.id === teamId)?.role;
     return role !== undefined && role !== 'admin';
+}
+
+/** Whether the user administers the team Organization of the Space, and the repository is one that its GitHub connection can be for. */
+function canSetGitHub(root: RootStore, scope: BackendScope, url: string | undefined): boolean {
+    const teamId = root.organizationIdOfSpace(scope);
+    const organization = root.organizations.find(({ id }) => id === teamId);
+    return (
+        organization?.role === 'admin' &&
+        !organization.personal &&
+        Boolean(url && repositoryIdentityOf(url)?.startsWith('github.com/'))
+    );
 }
 
 /** A line under the list about all of its folders, with what the user can do about it. */
