@@ -8,7 +8,15 @@ export {
     restartResumePrompt,
     scriptFailurePrompt,
 } from './prompts';
-export { readScriptLog, runAutomationScript } from './scripts';
+export {
+    buildScriptEnv,
+    killInterruptedScript,
+    readScriptLog,
+    runAutomationScript,
+    scriptContextPath,
+    scriptLogPath,
+    terminateProcessTree,
+} from './scripts';
 export {
     type AutomationProgressListener,
     AutomationService,

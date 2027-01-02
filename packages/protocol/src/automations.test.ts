@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
     formatAutomationYaml,
+    isValidAutomationRunId,
+    isValidAutomationStepId,
+    MAX_AUTOMATION_NESTING_DEPTH,
     MAX_AUTOMATION_STEPS,
+    MAX_AUTOMATION_YAML_BYTES,
     validateAutomationDocument,
     validateAutomationYaml,
 } from './automations';
@@ -313,5 +317,81 @@ flow:
         const res = validateAutomationYaml(broken);
         expect(res.ok).toBe(false);
         expect(res.errors[0]).toMatchObject({ code: 'yaml_syntax', line: expect.any(Number) });
+    });
+
+    it('rejects cyclic YAML aliases, deep nesting, oversized YAML, alias bombs, and cyclic JS objects without throwing', () => {
+        // Cyclic YAML alias in flow (regression for RangeError stack overflow).
+        const cyclicFlowYaml = `name: Cyclic Flow
+triggers:
+  - type: manual
+flow: &self
+  - parallel:
+      - *self
+      - script: ok
+        run: echo hi
+`;
+        const cyclicFlow = validateAutomationYaml(cyclicFlowYaml);
+        expect(cyclicFlow.ok).toBe(false);
+        expect(cyclicFlow.errors).toContainEqual(expect.objectContaining({ code: 'yaml_cycle' }));
+
+        // Deeply nested parallel blocks exceeding MAX_AUTOMATION_NESTING_DEPTH.
+        let nested: Record<string, unknown> = { script: 'leaf', run: 'true' };
+        for (let i = 0; i <= MAX_AUTOMATION_NESTING_DEPTH + 2; i++) {
+            nested = { parallel: [nested, { script: `s${i}`, run: 'true' }] };
+        }
+        const deepDoc = validateAutomationDocument({
+            name: 'Deep',
+            triggers: [{ type: 'manual' }],
+            flow: [nested],
+        });
+        expect(deepDoc.ok).toBe(false);
+        expect(deepDoc.errors).toContainEqual(expect.objectContaining({ code: 'nesting_too_deep' }));
+
+        // Cyclic JS object passed directly to validateAutomationDocument.
+        const cyclicObj: Record<string, unknown> = {
+            name: 'Cyclic JS',
+            triggers: [{ type: 'manual' }],
+            flow: [],
+        };
+        (cyclicObj.flow as unknown[]).push({ parallel: [cyclicObj.flow, { script: 'a', run: 'true' }] });
+        const cyclicJs = validateAutomationDocument(cyclicObj);
+        expect(cyclicJs.ok).toBe(false);
+        expect(cyclicJs.errors).toContainEqual(expect.objectContaining({ code: 'cyclic_reference' }));
+
+        // Oversized YAML text.
+        const huge = `name: Huge\ntriggers:\n  - type: manual\nflow:\n  - script: s\n    run: "${'a'.repeat(MAX_AUTOMATION_YAML_BYTES + 128)}"\n`;
+        const oversized = validateAutomationYaml(huge);
+        expect(oversized.ok).toBe(false);
+        expect(oversized.errors).toContainEqual(expect.objectContaining({ code: 'too_large' }));
+
+        // YAML alias expansion bomb (billion-laughs style).
+        const bomb = `name: Bomb
+triggers:
+  - type: manual
+description:
+  a: &a [x, x, x, x]
+  b: &b [*a, *a, *a, *a]
+  c: &c [*b, *b, *b, *b]
+  d: &d [*c, *c, *c, *c]
+  e: &e [*d, *d, *d, *d]
+flow:
+  - script: s
+    run: echo hi
+`;
+        const bombRes = validateAutomationYaml(bomb);
+        expect(bombRes.ok).toBe(false);
+        expect(['yaml_alias_limit', 'too_complex']).toContain(bombRes.errors[0]?.code);
+    });
+
+    it('validates automation run IDs and step IDs strictly against path escapes', () => {
+        expect(isValidAutomationRunId('atr_01MBA70TBDJDPP4N0E19E7EP33')).toBe(true);
+        expect(isValidAutomationRunId('run-1_ok')).toBe(true);
+        for (const bad of ['', '../../escape', '../x', 'a/b', 'a\\b', '.hidden', 'has space', 'id.dot']) {
+            expect(isValidAutomationRunId(bad)).toBe(false);
+        }
+        expect(isValidAutomationStepId('step_1-ok')).toBe(true);
+        for (const bad of ['', '../step', 'a/b', 'Upper', '_leading']) {
+            expect(isValidAutomationStepId(bad)).toBe(false);
+        }
     });
 });

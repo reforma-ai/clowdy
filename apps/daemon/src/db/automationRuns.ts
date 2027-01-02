@@ -14,6 +14,7 @@ import type {
     AutomationTriggerData,
 } from '@clowdy/protocol';
 import type { ChatOwner } from '../actor';
+import type { RunProcess } from './runs';
 
 export interface AutomationAgentChatRef {
     chatId: string;
@@ -39,12 +40,28 @@ export interface AutomationActiveStepState {
     /** Folder/worktree context of this step's lane. */
     folderPath?: string;
     workspaceId?: string;
+    /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */
+    process?: RunProcess;
+}
+
+export interface AutomationPendingStop {
+    chatId: string;
+    stepId: string;
+    reason: string;
+    failed: boolean;
+    requestedAt: number;
 }
 
 export interface AutomationRuntimeState {
     agentChats: Record<string, AutomationAgentChatRef>;
     activeSteps: Record<string, AutomationActiveStepState>;
     roleIds?: Record<string, string>;
+    /** Persisted cancel reason written alongside `cancelRequestedAt` before stopping work. */
+    cancelReason?: string;
+    /** Persisted `automation stop` intention written immediately before stopping lanes and calling turn. */
+    pendingStop?: AutomationPendingStop;
+    /** Persisted work time limit breach recorded before stopping work. */
+    timedOutReason?: string;
 }
 
 export interface StoredAutomationRun {

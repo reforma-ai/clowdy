@@ -1,4 +1,4 @@
-import { LineCounter, parseDocument, stringify } from 'yaml';
+import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } from 'yaml';
 
 /** Maximum number of agent and script steps in one automation document. */
 export const MAX_AUTOMATION_STEPS = 30;
@@ -8,6 +8,26 @@ export const MIN_AUTOMATION_LANES = 2;
 export const MAX_AUTOMATION_LANES = 5;
 /** Maximum number of triggers in one automation document. */
 export const MAX_AUTOMATION_TRIGGERS = 10;
+/** Maximum UTF-8 byte length of an automation YAML document. */
+export const MAX_AUTOMATION_YAML_BYTES = 512 * 1024;
+/** Maximum YAML alias expansions permitted when parsing an automation document. */
+export const MAX_AUTOMATION_YAML_ALIASES = 50;
+/** Maximum object/array nesting depth accepted by the validator. */
+export const MAX_AUTOMATION_NESTING_DEPTH = 24;
+/** Maximum total visited nodes during document graph checks (protects against alias DAG explosions). */
+const MAX_AUTOMATION_GRAPH_NODES = 10_000;
+/** Allowed format for caller-supplied automation run IDs (safe for storage and file paths). */
+export const AUTOMATION_RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+/** Allowed format for step IDs inside an automation document. */
+export const AUTOMATION_STEP_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function isValidAutomationRunId(id: string): boolean {
+    return typeof id === 'string' && AUTOMATION_RUN_ID_PATTERN.test(id);
+}
+
+export function isValidAutomationStepId(id: string): boolean {
+    return typeof id === 'string' && AUTOMATION_STEP_ID_PATTERN.test(id);
+}
 /** Default active work time limit for an automation run, in minutes (waiting for a person not counted). */
 export const DEFAULT_AUTOMATION_RUN_MINUTES = 360;
 /** Maximum active work time limit for an automation run, in minutes. */
@@ -45,6 +65,7 @@ export const AUTOMATION_RUN_STATES = [
     'waiting_user',
     'waiting_device',
     'retrying',
+    'stopping',
     'succeeded',
     'failed',
     'cancelled',
@@ -422,10 +443,164 @@ function parsePathSegments(path: string): (string | number)[] {
     return segments;
 }
 
+function utf8ByteLength(text: string): number {
+    return new TextEncoder().encode(text).byteLength;
+}
+
+/**
+ * Walks the parsed YAML AST before `toJS()` so cyclic aliases, excessive nesting, or alias bombs
+ * produce ordinary validation problems instead of throwing `RangeError` or exhausting memory.
+ */
+function checkYamlAstLimits(
+    doc: ReturnType<typeof parseDocument>,
+    lineCounter: LineCounter
+): AutomationValidationIssue[] {
+    const issues: AutomationValidationIssue[] = [];
+    let aliasesExpanded = 0;
+    let visitedNodes = 0;
+
+    const lineForNode = (node: unknown): number | undefined => {
+        const range = (node as { range?: [number, number, number] } | null | undefined)?.range;
+        if (range && typeof range[0] === 'number') {
+            return lineCounter.linePos(range[0]).line;
+        }
+        return undefined;
+    };
+
+    const visit = (node: unknown, path: string, ancestors: Set<unknown>, depth: number): boolean => {
+        if (node === null || node === undefined || typeof node !== 'object') return true;
+        visitedNodes += 1;
+        if (visitedNodes > MAX_AUTOMATION_GRAPH_NODES) {
+            const line = lineForNode(node);
+            issues.push({
+                path,
+                code: 'too_complex',
+                message: 'Automation document exceeds maximum structure size',
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+        if (depth > MAX_AUTOMATION_NESTING_DEPTH) {
+            const line = lineForNode(node);
+            issues.push({
+                path,
+                code: 'nesting_too_deep',
+                message: `Automation document exceeds maximum nesting depth of ${MAX_AUTOMATION_NESTING_DEPTH}`,
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+
+        if (isAlias(node)) {
+            aliasesExpanded += 1;
+            if (aliasesExpanded > MAX_AUTOMATION_YAML_ALIASES) {
+                const line = lineForNode(node);
+                issues.push({
+                    path,
+                    code: 'yaml_alias_limit',
+                    message: `YAML exceeds the limit of ${MAX_AUTOMATION_YAML_ALIASES} alias expansions`,
+                    ...(line !== undefined && { line }),
+                });
+                return false;
+            }
+            const target = node.resolve(doc);
+            if (target !== undefined && target !== null && typeof target === 'object') {
+                if (ancestors.has(target)) {
+                    const line = lineForNode(node);
+                    issues.push({
+                        path,
+                        code: 'yaml_cycle',
+                        message: 'YAML aliases must not form a cycle',
+                        ...(line !== undefined && { line }),
+                    });
+                    return false;
+                }
+                return visit(target, path, ancestors, depth + 1);
+            }
+            return true;
+        }
+
+        if (ancestors.has(node)) {
+            const line = lineForNode(node);
+            issues.push({
+                path,
+                code: 'yaml_cycle',
+                message: 'YAML aliases must not form a cycle',
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+
+        ancestors.add(node);
+        try {
+            if (isSeq(node)) {
+                for (let i = 0; i < node.items.length; i++) {
+                    const childPath = path ? `${path}[${i}]` : `[${i}]`;
+                    if (!visit(node.items[i], childPath, ancestors, depth + 1)) return false;
+                }
+            } else if (isMap(node)) {
+                for (const item of node.items) {
+                    if (!isPair(item)) continue;
+                    const keyText = String((item.key as { value?: unknown } | null)?.value ?? '');
+                    const childPath = path ? `${path}.${keyText}` : keyText;
+                    if (!visit(item.value, childPath, ancestors, depth + 1)) return false;
+                }
+            }
+            return true;
+        } finally {
+            ancestors.delete(node);
+        }
+    };
+
+    visit(doc.contents, '', new Set<unknown>(), 0);
+    return issues;
+}
+
 /** Parses YAML into a plain JSON-compatible value while keeping a path-to-line map for validator diagnostics. */
 export function parseAutomationYaml(text: string): AutomationYamlParseResult {
+    const emptyLineOf = (): number | undefined => undefined;
+    if (typeof text !== 'string') {
+        return {
+            ok: false,
+            errors: [{ path: '', code: 'invalid_type', message: 'Automation YAML must be a string' }],
+            lineOf: emptyLineOf,
+        };
+    }
+    if (utf8ByteLength(text) > MAX_AUTOMATION_YAML_BYTES) {
+        return {
+            ok: false,
+            errors: [
+                {
+                    path: '',
+                    code: 'too_large',
+                    message: `Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`,
+                },
+            ],
+            lineOf: emptyLineOf,
+        };
+    }
+
     const lineCounter = new LineCounter();
-    const doc = parseDocument(text, { lineCounter, prettyErrors: false });
+    let doc: ReturnType<typeof parseDocument>;
+    try {
+        doc = parseDocument(text, {
+            lineCounter,
+            prettyErrors: false,
+        });
+    } catch (error) {
+        return {
+            ok: false,
+            errors: [
+                {
+                    path: '',
+                    code: 'yaml_syntax',
+                    message:
+                        error instanceof Error ? error.message.split('\n')[0] || 'Invalid YAML syntax' : String(error),
+                },
+            ],
+            lineOf: emptyLineOf,
+        };
+    }
 
     const errors: AutomationValidationIssue[] = doc.errors.map(error => {
         const offset = error.pos?.[0];
@@ -439,13 +614,17 @@ export function parseAutomationYaml(text: string): AutomationYamlParseResult {
     });
 
     const lineOf = (path: string): number | undefined => {
-        const segments = parsePathSegments(path);
-        for (let len = segments.length; len >= 0; len--) {
-            const node = len === 0 ? doc.contents : doc.getIn(segments.slice(0, len), true);
-            const range = (node as { range?: [number, number, number] } | null | undefined)?.range;
-            if (range && typeof range[0] === 'number') {
-                return lineCounter.linePos(range[0]).line;
+        try {
+            const segments = parsePathSegments(path);
+            for (let len = segments.length; len >= 0; len--) {
+                const node = len === 0 ? doc.contents : doc.getIn(segments.slice(0, len), true);
+                const range = (node as { range?: [number, number, number] } | null | undefined)?.range;
+                if (range && typeof range[0] === 'number') {
+                    return lineCounter.linePos(range[0]).line;
+                }
             }
+        } catch {
+            return undefined;
         }
         return undefined;
     };
@@ -454,15 +633,20 @@ export function parseAutomationYaml(text: string): AutomationYamlParseResult {
         return { ok: false, errors, lineOf };
     }
 
+    const astIssues = checkYamlAstLimits(doc, lineCounter);
+    if (astIssues.length > 0) {
+        return { ok: false, errors: astIssues, lineOf };
+    }
+
     let value: unknown;
     try {
-        value = doc.toJS();
+        value = doc.toJS({ maxAliasCount: MAX_AUTOMATION_YAML_ALIASES });
     } catch (error) {
+        const msg = error instanceof Error ? error.message.split('\n')[0] || 'Invalid YAML syntax' : String(error);
+        const code = /alias/i.test(msg) ? 'yaml_alias_limit' : 'yaml_syntax';
         return {
             ok: false,
-            errors: [
-                { path: '', code: 'yaml_syntax', message: error instanceof Error ? error.message : String(error) },
-            ],
+            errors: [{ path: '', code, message: msg }],
             lineOf,
         };
     }
@@ -489,7 +673,7 @@ export function validateAutomationYaml(
 
 /* ------------------------------- Validator -------------------------------- */
 
-const STEP_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const STEP_ID = AUTOMATION_STEP_ID_PATTERN;
 const TIME_HH_MM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ISO_ONCE = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
 
@@ -531,8 +715,76 @@ interface AgentScopeEntry {
 }
 
 /**
+ * Guards against cyclic JS objects, excessive nesting depth, and oversized shared-reference DAGs
+ * before recursive validation walks `input`. Never throws.
+ */
+function checkDocumentGraphLimits(
+    root: unknown,
+    lineOf?: (path: string) => number | undefined
+): AutomationValidationIssue[] {
+    const issues: AutomationValidationIssue[] = [];
+    let visited = 0;
+
+    const visit = (value: unknown, path: string, ancestors: Set<object>, depth: number): boolean => {
+        if (value === null || typeof value !== 'object') return true;
+        visited += 1;
+        if (visited > MAX_AUTOMATION_GRAPH_NODES) {
+            const line = lineOf?.(path);
+            issues.push({
+                path,
+                code: 'too_complex',
+                message: 'Automation document exceeds maximum structure size',
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+        if (ancestors.has(value)) {
+            const line = lineOf?.(path);
+            issues.push({
+                path,
+                code: 'cyclic_reference',
+                message: 'Automation document must not contain cyclic references',
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+        if (depth > MAX_AUTOMATION_NESTING_DEPTH) {
+            const line = lineOf?.(path);
+            issues.push({
+                path,
+                code: 'nesting_too_deep',
+                message: `Automation document exceeds maximum nesting depth of ${MAX_AUTOMATION_NESTING_DEPTH}`,
+                ...(line !== undefined && { line }),
+            });
+            return false;
+        }
+
+        ancestors.add(value);
+        try {
+            if (Array.isArray(value)) {
+                for (let i = 0; i < value.length; i++) {
+                    if (!visit(value[i], path ? `${path}[${i}]` : `[${i}]`, ancestors, depth + 1)) return false;
+                }
+            } else {
+                for (const key of Object.keys(value)) {
+                    const child = (value as Record<string, unknown>)[key];
+                    if (!visit(child, path ? `${path}.${key}` : key, ancestors, depth + 1)) return false;
+                }
+            }
+            return true;
+        } finally {
+            ancestors.delete(value);
+        }
+    };
+
+    visit(root, '', new Set<object>(), 0);
+    return issues;
+}
+
+/**
  * Validates an automation document in one pass without short-circuiting.
  * Returns every error with its path and optional YAML line number, plus advisory warnings separately.
+ * Never throws on malformed, cyclic, or deeply nested input.
  */
 export function validateAutomationDocument(
     input: unknown,
@@ -566,6 +818,11 @@ export function validateAutomationDocument(
     if (!isRecord(input)) {
         addError('', 'invalid_document', 'Automation document must be an object');
         return { ok: false, errors, warnings };
+    }
+
+    const graphIssues = checkDocumentGraphLimits(input, lineOf);
+    if (graphIssues.length > 0) {
+        return { ok: false, errors: graphIssues, warnings };
     }
 
     checkUnknownKeys(input, ROOT_KEYS, '');

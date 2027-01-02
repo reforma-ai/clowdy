@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+    AUTOMATION_RUN_ID_PATTERN,
     AUTOMATION_RUN_STATES,
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
@@ -20,7 +21,10 @@ import {
     hostedBrowserRequestSchema,
     hostedBrowserTargetReplySchema,
     hostedBrowserTargetRequestSchema,
+    isValidAutomationRunId,
+    isValidAutomationStepId,
     MAX_ATTACHMENT_BYTES,
+    MAX_AUTOMATION_YAML_BYTES,
     MAX_BROWSER_COMMENTS,
     MAX_WORKTREE_NAMES_BYTES,
     mainFolder,
@@ -1302,6 +1306,7 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/automation-runs\/([^/]+)$/,
             handle: (request, _url, [id]) => {
                 assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation runs');
+                if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
                 const run = services.automations.getRun(id);
                 if (!run) throw notFound('Automation run', id);
                 return json(run);
@@ -1312,6 +1317,8 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/automation-runs\/([^/]+)\/steps\/([^/]+)\/log$/,
             handle: (request, url, [id, stepId]) => {
                 assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation logs');
+                if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
+                if (!isValidAutomationStepId(stepId)) throw invalid(`Invalid automation step ID "${stepId}"`);
                 const tail = url.searchParams.has('tail')
                     ? integerParam(url.searchParams.get('tail'), 'tail', 200)
                     : 200;
@@ -1327,10 +1334,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 const body = await readJson(
                     request,
                     z.strictObject({
-                        yaml: z
-                            .string()
-                            .min(1)
-                            .max(512 * 1024),
+                        yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
                     })
                 );
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
@@ -1355,11 +1359,8 @@ export function createRoutes(context: RouteContext): Route[] {
                 const body = await readJson(
                     request,
                     z.strictObject({
-                        yaml: z
-                            .string()
-                            .min(1)
-                            .max(512 * 1024),
-                        runId: z.string().min(1).max(120).optional(),
+                        yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+                        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID').optional(),
                         subject: z.string().min(1).max(200).optional(),
                     })
                 );

@@ -1,12 +1,17 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AutomationDocument, isTerminalRunStatus } from '@clowdy/protocol';
 
+import { SCRIPT_RESTART_INTERRUPTED_REASON } from '../src/automations/service';
+import { getStoredAutomationRun, updateAutomationRun } from '../src/db/automationRuns';
 import { getChat } from '../src/db/chats';
+import { openDatabase } from '../src/db/connection';
 import { listItems, listOpenQuestions } from '../src/db/items';
 import { getRun } from '../src/db/runs';
 import { EngineFailure } from '../src/errors';
+import { describeProcess, isAlive } from '../src/runs/processes';
 import {
     cleanTempDirs,
     latch,
@@ -363,7 +368,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         expect(recovered.result).toBe('Resumed and finished');
     });
 
-    test('recovers across daemon restart while two parallel lanes are running (agent + script)', async () => {
+    test('restart while parallel lanes run never reruns the script silently, applies if_fails, and requires explicit retry', async () => {
         const hold = latch();
         const engine1 = new ScriptEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s1-${turn.number}` };
@@ -373,13 +378,15 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         const h1 = await startHarness({}, { engines: scriptEngines(engine1), automations: FAST_AUTO });
         harnesses.push(h1);
         const project = h1.openRepo();
-        const scriptFlag = join(tempDir('lane-script'), 'ready.txt');
+        const dir = tempDir('lane-script-no-rerun');
+        const countFile = join(dir, 'runs.txt');
+        const scriptFlag = join(dir, 'ready.txt');
 
         await h1.daemon.services.automations.start({
             runId: 'atr_rst_lanes',
             projectId: project.id,
             document: {
-                name: 'Restart Lanes',
+                name: 'Restart Lanes No Silent Rerun',
                 triggers: [{ type: 'manual' }],
                 where: { checkout: 'existing' },
                 flow: [
@@ -388,7 +395,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                             { agent: 'lane-agent', do: 'Parallel agent work' },
                             {
                                 script: 'lane-script',
-                                run: `if [ -f "${scriptFlag}" ]; then echo "script recovered"; else sleep 30; fi`,
+                                run: `echo tick >> "${countFile}"; if [ -f "${scriptFlag}" ]; then echo "script retried"; else sleep 30; fi`,
                                 if_fails: 'stop',
                             },
                         ],
@@ -398,6 +405,10 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             trigger: { type: 'manual', firedAt: Date.now() },
         });
 
+        await waitFor(
+            () => existsSync(countFile) && readFileSync(countFile, 'utf8').trim().split('\n').length === 1,
+            'script lane to execute once before restart'
+        );
         await waitFor(() => {
             const run = h1.daemon.services.automations.getRun('atr_rst_lanes');
             return run?.steps[0]?.state === 'running' && run?.steps[1]?.state === 'running';
@@ -413,15 +424,144 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         const h2 = await restartHarness(h1, { engines: scriptEngines(engine2), automations: FAST_AUTO });
         harnesses.push(h2);
 
+        // Restarted script MUST fail with the interrupted reason and MUST NOT silently execute a second time!
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_rst_lanes')?.state === 'failed',
+            'interrupted script with if_fails: stop to fail run on restart'
+        );
+        const failed = h2.daemon.services.automations.getRun('atr_rst_lanes')!;
+        expect(failed.steps[1]!.state).toBe('failed');
+        expect(failed.steps[1]!.error).toContain(SCRIPT_RESTART_INTERRUPTED_REASON);
+        expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(1);
+
+        // Explicit retry runs the script again and completes the run!
+        await h2.daemon.services.automations.retry('atr_rst_lanes');
         await waitFor(
             () => h2.daemon.services.automations.getRun('atr_rst_lanes')?.state === 'succeeded',
-            'both parallel lanes to recover and succeed after restart'
+            'explicit retry to complete run'
         );
-        const recovered = h2.daemon.services.automations.getRun('atr_rst_lanes')!;
-        expect(recovered.steps.map(s => [s.stepId, s.state])).toEqual([
-            ['lane-agent', 'succeeded'],
-            ['lane-script', 'succeeded'],
-        ]);
+        expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(2);
+    });
+
+    test('restart-interrupted script with if_fails tell hands off to agent without rerunning, kills real survivor, and never kills a reused PID', async () => {
+        if (process.platform === 'win32') return;
+
+        // 1. Spawn two detached background processes:
+        //    - `survivor`: recorded with its real OS start time -> MUST be killed on recovery.
+        //    - `unrelated`: recorded with a mismatched start time (simulating reused PID) -> MUST stay alive!
+        const survivor = spawn('/bin/sh', ['-c', 'sleep 60'], { detached: true, stdio: 'ignore' });
+        const unrelated = spawn('/bin/sh', ['-c', 'sleep 60'], { detached: true, stdio: 'ignore' });
+        const survivorRef = describeProcess({ pid: survivor.pid!, pgid: survivor.pid!, startedAt: Date.now() });
+        const unrelatedRef = { pid: unrelated.pid!, pgid: unrelated.pid!, startedAt: Date.now() - 600_000 };
+
+        try {
+            const countFile = join(tempDir('script-tell-rst'), 'runs.txt');
+            const holdScript = latch();
+            const engine1 = new ScriptEngine(async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s1-${turn.number}` };
+                if (turn.options.prompt.includes('Lead seed')) {
+                    yield* turn.call('automation_done', { result: 'Lead ready' });
+                } else {
+                    await holdScript.wait(turn.options.signal);
+                }
+                yield { type: 'done' };
+            });
+            const h1 = await startHarness({}, { engines: scriptEngines(engine1), automations: FAST_AUTO });
+            harnesses.push(h1);
+            const project = h1.openRepo();
+
+            // Run A: interrupted script with `if_fails: { tell: lead }` and a real surviving process.
+            await h1.daemon.services.automations.start({
+                runId: 'atr_rst_script_tell',
+                projectId: project.id,
+                document: {
+                    name: 'Restart Script Tell',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [
+                        { agent: 'lead', do: 'Lead seed' },
+                        {
+                            script: 'migrate',
+                            run: `echo ran >> "${countFile}"; sleep 30`,
+                            if_fails: { tell: 'lead' },
+                        },
+                    ],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+            await waitFor(
+                () => existsSync(countFile) && readFileSync(countFile, 'utf8').trim().split('\n').length === 1,
+                'migrate script to run once'
+            );
+
+            // Run B: interrupted script with a mismatched start time (reused PID simulation).
+            await h1.daemon.services.automations.start({
+                runId: 'atr_rst_reused_pid',
+                projectId: project.id,
+                document: {
+                    name: 'Reused PID Safety',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [{ script: 'deploy', run: 'sleep 30', if_fails: 'stop' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+            await waitFor(
+                () => h1.daemon.services.automations.getRun('atr_rst_reused_pid')?.steps[0]?.state === 'running',
+                'deploy script running'
+            );
+
+            await h1.stop();
+
+            // Simulate abrupt daemon crash leaving the surviving process records in DB before restart.
+            const offlineDb = openDatabase(join(h1.config.dataDir, 'clowdy.db'));
+            try {
+                const storedA = getStoredAutomationRun(offlineDb, 'atr_rst_script_tell')!;
+                storedA.runtimeState.activeSteps.migrate!.process = survivorRef;
+                updateAutomationRun(offlineDb, storedA);
+
+                const storedB = getStoredAutomationRun(offlineDb, 'atr_rst_reused_pid')!;
+                storedB.runtimeState.activeSteps.deploy!.process = unrelatedRef;
+                updateAutomationRun(offlineDb, storedB);
+            } finally {
+                offlineDb.close();
+            }
+
+            let agentSawInterruptedReason = false;
+            const engine2 = new ScriptEngine(async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s2-${turn.number}` };
+                if (turn.options.prompt.includes(SCRIPT_RESTART_INTERRUPTED_REASON)) {
+                    agentSawInterruptedReason = true;
+                    yield* turn.call('automation_done', { result: 'Verified partial work and resolved' });
+                }
+                yield { type: 'done' };
+            });
+            const h2 = await restartHarness(h1, { engines: scriptEngines(engine2), automations: FAST_AUTO });
+            harnesses.push(h2);
+
+            await waitFor(
+                () => h2.daemon.services.automations.getRun('atr_rst_script_tell')?.state === 'succeeded',
+                'tell agent to handle interrupted script and complete'
+            );
+            await waitFor(
+                () => h2.daemon.services.automations.getRun('atr_rst_reused_pid')?.state === 'failed',
+                'reused pid run to fail safely'
+            );
+
+            expect(agentSawInterruptedReason).toBe(true);
+            // Script NEVER reran!
+            expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(1);
+            // Real survivor was killed; unrelated process with mismatched start time is STILL alive!
+            expect(isAlive(survivor.pid!)).toBe(false);
+            expect(isAlive(unrelated.pid!)).toBe(true);
+        } finally {
+            try {
+                if (survivor.pid) process.kill(-survivor.pid, 'SIGKILL');
+            } catch {}
+            try {
+                if (unrelated.pid) process.kill(-unrelated.pid, 'SIGKILL');
+            } catch {}
+        }
     });
 
     test('recovers across daemon restart while a thread report is on its way in thread_notices', async () => {
@@ -599,5 +739,204 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             'telling_agent script step to recover after restart'
         );
         expect(h4.daemon.services.automations.getRun('atr_rst_tell')!.steps[1]!.result).toBe('Fixed after restart');
+    });
+
+    test('recovery finishes persisted cancel, pendingStop, and timeout intentions first and starts no new step', async () => {
+        const scriptRan = join(tempDir('no-start-after-cancel'), 'ran.txt');
+        const hold = latch();
+        const engine1 = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s1-${turn.number}` };
+            await hold.wait(turn.options.signal);
+            yield { type: 'done' };
+        });
+        const h1 = await startHarness({}, { engines: scriptEngines(engine1), automations: FAST_AUTO });
+        harnesses.push(h1);
+        const project = h1.openRepo();
+
+        // Seed 3 runs in DB while active, stop daemon, then stamp persisted intentions simulating crash before teardown.
+        await h1.daemon.services.automations.start({
+            runId: 'atr_intent_cancel',
+            projectId: project.id,
+            document: {
+                name: 'Intent Cancel',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'a1', do: 'Should cancel' },
+                    { script: 's_never', run: `echo ran > "${scriptRan}"`, if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await h1.daemon.services.automations.start({
+            runId: 'atr_intent_stop',
+            projectId: project.id,
+            document: {
+                name: 'Intent Stop',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'a1', do: 'Should stop' },
+                    { script: 's_never2', run: `echo ran > "${scriptRan}"`, if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await h1.daemon.services.automations.start({
+            runId: 'atr_intent_timeout',
+            projectId: project.id,
+            document: {
+                name: 'Intent Timeout',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'a1', do: 'Should timeout' },
+                    { script: 's_never3', run: `echo ran > "${scriptRan}"`, if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () =>
+                h1.daemon.services.automations.getRun('atr_intent_cancel')?.steps[0]?.state === 'running' &&
+                h1.daemon.services.automations.getRun('atr_intent_stop')?.steps[0]?.state === 'running' &&
+                h1.daemon.services.automations.getRun('atr_intent_timeout')?.steps[0]?.state === 'running',
+            'all three seeded runs to start'
+        );
+        await h1.stop();
+
+        // Stamp persisted intentions on the stopped DB (as if daemon crashed right after writing them).
+        const offlineDb = openDatabase(join(h1.config.dataDir, 'clowdy.db'));
+        try {
+            const sCancel = getStoredAutomationRun(offlineDb, 'atr_intent_cancel')!;
+            sCancel.run.cancelRequestedAt = Date.now();
+            sCancel.runtimeState.cancelReason = 'Cancelled before restart';
+            updateAutomationRun(offlineDb, sCancel);
+
+            const sStop = getStoredAutomationRun(offlineDb, 'atr_intent_stop')!;
+            sStop.runtimeState.pendingStop = {
+                chatId: sStop.run.steps[0]!.chatId!,
+                stepId: 'a1',
+                reason: 'Stopped before restart',
+                failed: false,
+                requestedAt: Date.now(),
+            };
+            updateAutomationRun(offlineDb, sStop);
+
+            const sTimeout = getStoredAutomationRun(offlineDb, 'atr_intent_timeout')!;
+            sTimeout.runtimeState.timedOutReason = 'Automation run exceeded its work time limit';
+            updateAutomationRun(offlineDb, sTimeout);
+        } finally {
+            offlineDb.close();
+        }
+
+        let turnsAfterRestart = 0;
+        const engine2 = new ScriptEngine(async function* (turn: Turn) {
+            turnsAfterRestart += 1;
+            yield { type: 'session', sessionId: `s2-${turn.number}` };
+            yield { type: 'done' };
+        });
+        const h2 = await restartHarness(h1, { engines: scriptEngines(engine2), automations: FAST_AUTO });
+        harnesses.push(h2);
+
+        await waitFor(
+            () =>
+                h2.daemon.services.automations.getRun('atr_intent_cancel')?.state === 'cancelled' &&
+                h2.daemon.services.automations.getRun('atr_intent_stop')?.state === 'succeeded' &&
+                h2.daemon.services.automations.getRun('atr_intent_timeout')?.state === 'failed',
+            'all three persisted intentions to finish without starting work'
+        );
+
+        expect(turnsAfterRestart).toBe(0);
+        expect(existsSync(scriptRan)).toBe(false);
+        expect(h2.daemon.services.automations.getRun('atr_intent_cancel')!.error).toBe('Cancelled before restart');
+        expect(h2.daemon.services.automations.getRun('atr_intent_stop')!.result).toBe('Stopped before restart');
+        expect(h2.daemon.services.automations.getRun('atr_intent_timeout')!.error).toContain('work time limit');
+    });
+
+    test('stop wait keeps run in visible stopping state and blocks same-subject replacement until session unwind is confirmed', async () => {
+        // Simulate a slow-unwinding session that ignores abort until `releaseSlowSession` is triggered!
+        const releaseSlowSession = latch();
+        let run2Started = false;
+
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Slow session run 1')) {
+                // Intentionally wait on `releaseSlowSession` without passing `turn.options.signal` so the session
+                // stays live past `killGraceMs` while cancelling!
+                await releaseSlowSession.wait();
+                yield { type: 'done' };
+                return;
+            }
+            if (turn.options.prompt.includes('Replacement run 2')) {
+                run2Started = true;
+                yield* turn.call('automation_done', { result: 'Run 2 succeeded after confirmed stop' });
+            }
+            yield { type: 'done' };
+        });
+
+        const baseTimings = testConfig().timings;
+        const h = await startHarness(
+            { timings: { ...baseTimings, killGraceMs: 50 } },
+            { engines: scriptEngines(engine), automations: FAST_AUTO }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_slow_stop_1',
+            projectId: project.id,
+            subject: 'slow-subject',
+            document: {
+                name: 'Slow Stop Same Chat',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'Slow session run 1' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_slow_stop_1')?.steps[0]?.state === 'running',
+            'run 1 to be running'
+        );
+
+        // Start Run 2 on the same subject: must trigger cancel on Run 1 and wait!
+        await h.daemon.services.automations.start({
+            runId: 'atr_slow_stop_2',
+            projectId: project.id,
+            subject: 'slow-subject',
+            document: {
+                name: 'Slow Stop Same Chat',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'Replacement run 2' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_slow_stop_1')?.state === 'stopping',
+            'run 1 to enter visible stopping state'
+        );
+
+        // Wait longer than 4 * killGraceMs (200ms): Run 1 MUST STILL be `stopping` and Run 2 MUST NOT have started!
+        await Bun.sleep(250);
+        expect(h.daemon.services.automations.getRun('atr_slow_stop_1')!.state).toBe('stopping');
+        expect(h.daemon.services.automations.getRun('atr_slow_stop_2')!.state).toBe('preparing');
+        expect(run2Started).toBe(false);
+
+        // Release Run 1's session so it confirms stopped -> Run 1 cancels -> Run 2 takes the chat and finishes!
+        releaseSlowSession.release();
+        await waitFor(
+            () =>
+                h.daemon.services.automations.getRun('atr_slow_stop_1')?.state === 'cancelled' &&
+                h.daemon.services.automations.getRun('atr_slow_stop_2')?.state === 'succeeded',
+            'run 1 to confirm cancelled and run 2 to succeed'
+        );
+        expect(run2Started).toBe(true);
+        expect(h.daemon.services.automations.getRun('atr_slow_stop_2')!.rootChatId).toBe(
+            h.daemon.services.automations.getRun('atr_slow_stop_1')!.rootChatId
+        );
     });
 });

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import {
     type AutomationDocument,
@@ -9,6 +9,7 @@ import {
     preferencesFromAutopilotPolicy,
 } from '@clowdy/protocol';
 
+import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
@@ -19,6 +20,8 @@ import { setChatAutopilot } from '../src/domain/chats';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { EngineFailure } from '../src/errors';
+import { processGroupAlive } from '../src/process/kill';
+import { isAlive } from '../src/runs/processes';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -1145,5 +1148,395 @@ flow:
         expect(logRes.code).toBe(0);
         expect(JSON.parse(logRes.stdout).result.content).toContain('hello from cli automation');
         expect(existsSync(JSON.parse(logRes.stdout).result.logPath)).toBe(true);
+    });
+
+    test('strips daemon vars, backend secrets, and provider keys from script env, context, log, and errors', async () => {
+        const sentinels: Record<string, string> = {
+            CLOWDY_BACKEND_SECRET_KEY: 'SENTINEL_BACKEND_SECRET_9911',
+            CLOWDY_TOKEN: 'SENTINEL_DAEMON_TOKEN_9912',
+            CLOWDY_CLI_AUTH: 'SENTINEL_CLI_AUTH_9913',
+            CLOWDY_INTERNAL_FLAG: 'SENTINEL_CLOWDY_VAR_9914',
+            ANTHROPIC_API_KEY: 'SENTINEL_ANTHROPIC_KEY_9915',
+            OPENAI_API_KEY: 'SENTINEL_OPENAI_KEY_9916',
+            CUSTOM_DB_PASSWORD: 'SENTINEL_DB_PASS_9917',
+        };
+        const safeVar = 'SAFE_AUTOMATION_TEST_VAR';
+        const previous: Record<string, string | undefined> = { [safeVar]: process.env[safeVar] };
+        for (const [k, v] of Object.entries(sentinels)) {
+            previous[k] = process.env[k];
+            process.env[k] = v;
+        }
+        process.env[safeVar] = 'safe-value-visible';
+
+        try {
+            const { h, project } = await setupEngine(async function* () {
+                yield { type: 'done' };
+            });
+
+            const contextCopy = join(tempDir('ctx-secret-check'), 'ctx.json');
+            await h.daemon.services.automations.start({
+                runId: 'atr_secret_env',
+                projectId: project.id,
+                document: {
+                    name: 'Secret Env Scrub',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [
+                        {
+                            script: 'dump_and_fail',
+                            run: `cp "$CLOWDY_CONTEXT" "${contextCopy}" && env && exit 1`,
+                            if_fails: 'stop',
+                        },
+                    ],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+
+            await waitFor(
+                () => h.daemon.services.automations.getRun('atr_secret_env')?.state === 'failed',
+                'secret check script to fail'
+            );
+
+            const run = h.daemon.services.automations.getRun('atr_secret_env')!;
+            const step = run.steps[0]!;
+            const log = h.daemon.services.automations.getStepLog('atr_secret_env', 'dump_and_fail');
+            const ctxText = readFileSync(contextCopy, 'utf8');
+
+            // Safe ordinary variable still passes through.
+            expect(log.content).toContain(`${safeVar}=safe-value-visible`);
+
+            // No sentinel secret or CLOWDY_* variable appears anywhere in env dump, log, context, outputTail, or error.
+            for (const [key, secret] of Object.entries(sentinels)) {
+                expect(log.content).not.toContain(secret);
+                expect(log.content).not.toContain(`${key}=`);
+                expect(ctxText).not.toContain(secret);
+                expect(step.outputTail ?? '').not.toContain(secret);
+                expect(step.error ?? '').not.toContain(secret);
+                expect(run.error ?? '').not.toContain(secret);
+            }
+        } finally {
+            for (const [k, v] of Object.entries(previous)) {
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
+        }
+    });
+
+    test('script cancel and script timeout kill SIGTERM-ignoring children with redirected stdio before resolving', async () => {
+        if (process.platform === 'win32') return;
+
+        // 1. Cancel kills SIGTERM-ignoring grandchild whose stdio is redirected to /dev/null.
+        const pidFileCancel = join(tempDir('kill-tree-cancel'), 'child.pid');
+        const { h: h1, project: p1 } = await setupEngine(
+            async function* () {
+                yield { type: 'done' };
+            },
+            { timings: { ...testConfig().timings, killGraceMs: 120 } },
+            { retryDelayMs: 10, reminderSettleMs: 10 }
+        );
+        await h1.daemon.services.automations.start({
+            runId: 'atr_kill_cancel',
+            projectId: p1.id,
+            document: {
+                name: 'Kill Tree On Cancel',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        script: 'stubborn',
+                        run: `(trap '' TERM; sleep 60) </dev/null >/dev/null 2>&1 & echo $! > "${pidFileCancel}"; sleep 60`,
+                        if_fails: 'stop',
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => existsSync(pidFileCancel) && readFileSync(pidFileCancel, 'utf8').trim().length > 0,
+            'stubborn child pid to be written'
+        );
+        const childPid1 = Number(readFileSync(pidFileCancel, 'utf8').trim());
+        expect(isAlive(childPid1)).toBe(true);
+
+        const cancelled = await h1.daemon.services.automations.cancel('atr_kill_cancel', 'Kill tree test');
+        expect(cancelled.state).toBe('cancelled');
+        expect(isAlive(childPid1)).toBe(false);
+        expect(processGroupAlive(childPid1)).toBe(false);
+
+        // 2. Timeout kills SIGTERM-ignoring grandchild whose stdio is redirected to /dev/null before failing.
+        const pidFileTimeout = join(tempDir('kill-tree-timeout'), 'child.pid');
+        const { h: h2, project: p2 } = await setupEngine(
+            async function* () {
+                yield { type: 'done' };
+            },
+            { timings: { ...testConfig().timings, killGraceMs: 120 } },
+            { scriptTimeoutMs: 200, retryDelayMs: 10, reminderSettleMs: 10 }
+        );
+        await h2.daemon.services.automations.start({
+            runId: 'atr_kill_timeout',
+            projectId: p2.id,
+            document: {
+                name: 'Kill Tree On Timeout',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        script: 'stubborn_to',
+                        run: `(trap '' TERM; sleep 60) </dev/null >/dev/null 2>&1 & echo $! > "${pidFileTimeout}"; sleep 60`,
+                        if_fails: 'stop',
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => existsSync(pidFileTimeout) && readFileSync(pidFileTimeout, 'utf8').trim().length > 0,
+            'stubborn timeout child pid to be written'
+        );
+        const childPid2 = Number(readFileSync(pidFileTimeout, 'utf8').trim());
+        expect(isAlive(childPid2)).toBe(true);
+
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_kill_timeout')?.state === 'failed',
+            'stubborn script to fail on timeout'
+        );
+        expect(isAlive(childPid2)).toBe(false);
+        expect(processGroupAlive(childPid2)).toBe(false);
+    });
+
+    test('automation stop stops other lanes immediately, waits grace then cancels stuck calling turn, and rejects duplicate stop/done; done waits for calling turn before starting next step', async () => {
+        // 1. automation stop: parallel lane stopped immediately, run stays in `stopping` while calling turn lingers,
+        // duplicate stop/done rejected without changing outcome, and calling turn cancelled after stopGraceMs before finalizing.
+        const holdStopper = latch();
+        const holdSibling = latch();
+        let siblingAborted = false;
+        let stopperAborted = false;
+        let secondStopThrew = false;
+        let doneAfterStopThrew = false;
+
+        const { h: h1, project: p1 } = await setupEngine(
+            async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                if (turn.options.prompt.includes('Lane one stop')) {
+                    yield* turn.call('automation_stop', { reason: 'Halting early', failed: true });
+                    // Second stop and done must fail without changing the decision.
+                    try {
+                        yield* turn.call('automation_stop', { reason: 'Different reason', failed: false });
+                    } catch {
+                        secondStopThrew = true;
+                    }
+                    try {
+                        yield* turn.call('automation_done', { result: 'Cannot override stop' });
+                    } catch {
+                        doneAfterStopThrew = true;
+                    }
+                    try {
+                        await holdStopper.wait(turn.options.signal);
+                    } catch {
+                        stopperAborted = true;
+                        throw new Error('aborted');
+                    }
+                } else if (turn.options.prompt.includes('Lane two work')) {
+                    try {
+                        await holdSibling.wait(turn.options.signal);
+                    } catch {
+                        siblingAborted = true;
+                        throw new Error('aborted');
+                    }
+                }
+                yield { type: 'done' };
+            },
+            {},
+            { retryDelayMs: 10, reminderSettleMs: 10, stopGraceMs: 150 }
+        );
+
+        await h1.daemon.services.automations.start({
+            runId: 'atr_stop_grace',
+            projectId: p1.id,
+            document: {
+                name: 'Stop Grace Test',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        parallel: [
+                            { agent: 'stopper', do: 'Lane one stop' },
+                            { agent: 'sibling', do: 'Lane two work' },
+                        ],
+                    },
+                    { script: 'after_stop', run: 'echo should_not_run', if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        // Observe visible `stopping` state while calling turn is still alive and sibling is stopped.
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_stop_grace')?.state === 'stopping',
+            'run to enter stopping state after automation stop'
+        );
+        expect(siblingAborted).toBe(true);
+
+        // After stopGraceMs expires, calling turn is cancelled and only THEN does run finalize as failed with original reason.
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_stop_grace')?.state === 'failed',
+            'run to finalize after cancelling stuck stopping turn'
+        );
+        const stoppedRun = h1.daemon.services.automations.getRun('atr_stop_grace')!;
+        expect(stopperAborted).toBe(true);
+        expect(secondStopThrew).toBe(true);
+        expect(doneAfterStopThrew).toBe(true);
+        expect(stoppedRun.error).toBe('Halting early');
+        expect(stoppedRun.steps[2]!.state).toBe('skipped');
+
+        // 2. automation done: next step in same folder must NOT start while calling turn is still running,
+        // and a second done or stop changes nothing.
+        const holdDoneTurn = latch();
+        let secondDoneThrew = false;
+        let stopAfterDoneThrew = false;
+        const step2Marker = join(tempDir('done-order'), 'ran.txt');
+
+        const { h: h2, project: p2 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('First step')) {
+                yield* turn.call('automation_done', { result: 'Original result' });
+                try {
+                    yield* turn.call('automation_done', { result: 'Overwritten result' });
+                } catch {
+                    secondDoneThrew = true;
+                }
+                try {
+                    yield* turn.call('automation_stop', { reason: 'Late stop', failed: true });
+                } catch {
+                    stopAfterDoneThrew = true;
+                }
+                await holdDoneTurn.wait(turn.options.signal);
+            }
+            yield { type: 'done' };
+        });
+
+        await h2.daemon.services.automations.start({
+            runId: 'atr_done_gate',
+            projectId: p2.id,
+            document: {
+                name: 'Done Turn Gate',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'first', do: 'First step' },
+                    { script: 'second', run: `echo ran > "${step2Marker}"`, if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(() => secondDoneThrew && stopAfterDoneThrew, 'duplicate done and stop to be rejected');
+        await Bun.sleep(100);
+        // Step 2 MUST NOT have started while step 1's turn is still running!
+        expect(existsSync(step2Marker)).toBe(false);
+        expect(h2.daemon.services.automations.getRun('atr_done_gate')!.steps[1]!.state).toBe('pending');
+
+        holdDoneTurn.release();
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_done_gate')?.state === 'succeeded',
+            'run to complete after step 1 turn finishes'
+        );
+        const doneRun = h2.daemon.services.automations.getRun('atr_done_gate')!;
+        expect(existsSync(step2Marker)).toBe(true);
+        expect(doneRun.steps[0]!.result).toBe('Original result');
+    });
+
+    test('rejects escaping run IDs at every entry point and refuses symlinked log directories and --file symlinks outside the folder', async () => {
+        const { h, project } = await setupEngine(async function* () {
+            yield { type: 'done' };
+        });
+        const { store, runs } = h.daemon.services;
+        const fullChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat;
+        setChatAutopilot(store, fullChat.id, defaultAutopilotPolicy('full'));
+        const caller = runs.createRun({
+            project: getProject(store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: fullChat.id,
+            summary: 'Path check',
+        });
+
+        const execTool = (name: string, input: Record<string, unknown>) => {
+            const tool = toolsFor(toolDeps(h.daemon.services), caller, runs.modeOf(caller)).find(t => t.name === name);
+            if (!tool) throw new Error(`Missing tool ${name}`);
+            return tool.execute(input, new AbortController().signal);
+        };
+
+        const validYaml = formatAutomationYaml({
+            name: 'Escape Check',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing' },
+            flow: [{ script: 's1', run: 'echo ok', if_fails: 'stop' }],
+        });
+
+        // 1. Escaping run ID rejected at scripts.ts, AutomationService, tools, and HTTP routes.
+        expect(() => scriptLogPath(h.config.dataDir, '../../escape', 's1')).toThrow();
+        await expect(
+            h.daemon.services.automations.start({
+                runId: '../../escape',
+                projectId: project.id,
+                document: {
+                    name: 'Bad ID',
+                    triggers: [{ type: 'manual' }],
+                    flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            })
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(execTool('automation_run', { content: validYaml, runId: '../../escape' })).rejects.toThrow();
+        await expect(execTool('automation_cancel', { run: '../../escape' })).rejects.toThrow();
+
+        const httpBadRun = await h.fetch(`/v1/projects/${project.id}/automations/run`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ yaml: validYaml, runId: '../../escape' }),
+        });
+        expect(httpBadRun.status).toBe(400);
+
+        const httpBadGet = await h.fetch('/v1/automation-runs/..%2F..%2Fescape');
+        expect(httpBadGet.status).toBe(400);
+
+        // 2. Symlinked log directory inside automation-logs is refused on write and read.
+        const outsideLogs = tempDir('outside-logs');
+        writeFileSync(join(outsideLogs, 's1.log'), 'external-secret', 'utf8');
+        const logsRoot = join(h.config.dataDir, 'automation-logs');
+        mkdirSync(logsRoot, { recursive: true });
+        symlinkSync(outsideLogs, join(logsRoot, 'atr_symlink_log'));
+        expect(() => readScriptLog(h.config.dataDir, 'atr_symlink_log', 's1')).toThrow();
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_symlink_log',
+            projectId: project.id,
+            document: {
+                name: 'Symlink Log Dir',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 's1', run: 'echo leaked', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_symlink_log')?.state === 'failed',
+            'run with symlinked log directory to fail safely'
+        );
+        expect(readFileSync(join(outsideLogs, 's1.log'), 'utf8')).toBe('external-secret');
+        expect(existsSync(join(outsideLogs, 's1.context.json'))).toBe(false);
+
+        // 3. Direct tool `--file` symlink escaping the working folder is refused.
+        const outsideDir = tempDir('outside-yaml');
+        const secretYaml = join(outsideDir, 'external.yaml');
+        writeFileSync(secretYaml, validYaml, 'utf8');
+        symlinkSync(secretYaml, join(project.path, 'escape-link.yaml'));
+
+        await expect(execTool('automation_check', { file: 'escape-link.yaml' })).rejects.toMatchObject({
+            code: 'invalid',
+        });
+        await expect(execTool('automation_run', { file: 'escape-link.yaml' })).rejects.toMatchObject({
+            code: 'invalid',
+        });
     });
 });

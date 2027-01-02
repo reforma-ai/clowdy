@@ -1,6 +1,16 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { AUTOMATION_RUN_STATES, autopilotPermissionTier, folderNames, validateAutomationYaml } from '@clowdy/protocol';
+import {
+    AUTOMATION_RUN_ID_PATTERN,
+    AUTOMATION_RUN_STATES,
+    AUTOMATION_STEP_ID_PATTERN,
+    autopilotPermissionTier,
+    folderNames,
+    isValidAutomationRunId,
+    isValidAutomationStepId,
+    MAX_AUTOMATION_YAML_BYTES,
+    validateAutomationYaml,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
@@ -18,8 +28,6 @@ import { defineTool } from './tool-kit';
 import type { AutomationNameResolution, AutomationResolvers, AutomationRunState, Project, Run } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
-
-const MAX_YAML_BYTES = 512 * 1024;
 
 const given = (value: string | undefined): string | undefined =>
     value === undefined || value.trim() === '' ? undefined : value;
@@ -65,35 +73,89 @@ export function localAutomationResolvers(
 }
 
 /**
- * Reads automation YAML from inline `content` or a file path inside the caller's working folder.
- * Exactly one of `file` or `content` must be provided.
+ * Reads automation YAML from inline `content` (sent by the CLI after reading `--file` with its own rights)
+ * or from a direct `file` path inside the caller's working folder (for non-shell tool callers).
+ * Resolves the real target path against the folder's real path and opens it with `O_NOFOLLOW | O_NONBLOCK`
+ * so symlinks escaping the folder or swapped between check and open are refused.
  */
 function readYamlSource(folder: string, input: { file?: string; content?: string }): string {
     const content = input.content;
     const file = given(input.file);
+    if (content !== undefined && file !== undefined) {
+        throw invalid('Give either --file or content, not both');
+    }
     if (content !== undefined) {
-        if (Buffer.byteLength(content, 'utf8') > MAX_YAML_BYTES) {
-            throw invalid(`Automation YAML exceeds the ${MAX_YAML_BYTES} byte limit`);
+        if (Buffer.byteLength(content, 'utf8') > MAX_AUTOMATION_YAML_BYTES) {
+            throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
         }
         return content;
     }
     if (!file) {
         throw invalid('Give --file <path> (or --file - for stdin)');
     }
-    const target = isAbsolute(file) ? resolve(file) : resolve(folder, file);
-    if (!isBelow(resolve(folder), target, { allowSelf: false })) {
-        throw invalid(`Automation file "${file}" must be inside your working folder ${folder}`);
+    if (file.includes('\0')) {
+        throw invalid('Automation file path is invalid');
     }
-    let text: string;
+
+    let realRoot: string;
     try {
-        text = readFileSync(target, 'utf8');
+        realRoot = realpathSync(folder);
+    } catch (error) {
+        throw invalid(`Working folder ${folder} is unavailable: ${errorMessage(error)}`);
+    }
+
+    const candidate = isAbsolute(file) ? resolve(file) : resolve(realRoot, file);
+    let realTarget: string;
+    try {
+        realTarget = realpathSync(candidate);
     } catch (error) {
         throw invalid(`Cannot read ${file}: ${errorMessage(error)}`);
     }
-    if (Buffer.byteLength(text, 'utf8') > MAX_YAML_BYTES) {
-        throw invalid(`Automation YAML exceeds the ${MAX_YAML_BYTES} byte limit`);
+
+    if (!isBelow(realRoot, realTarget, { allowSelf: false })) {
+        throw invalid(`Automation file "${file}" must stay inside your working folder ${folder}`);
     }
-    return text;
+
+    let fd: number;
+    try {
+        fd = openSync(realTarget, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ELOOP') {
+            throw invalid(`Automation file "${file}" must stay inside your working folder ${folder}`);
+        }
+        throw invalid(`Cannot read ${file}: ${errorMessage(error)}`);
+    }
+
+    try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile()) {
+            throw invalid(`Automation file "${file}" must be a regular file`);
+        }
+        if (stat.size > MAX_AUTOMATION_YAML_BYTES) {
+            throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const buf = Buffer.allocUnsafe(64 * 1024);
+        for (;;) {
+            const read = readSync(fd, buf, 0, buf.length, null);
+            if (read === 0) break;
+            total += read;
+            if (total > MAX_AUTOMATION_YAML_BYTES) {
+                throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
+            }
+            chunks.push(Buffer.from(buf.subarray(0, read)));
+        }
+        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total));
+    } catch (error) {
+        if (error instanceof TypeError) {
+            throw invalid(`Automation file "${file}" is not valid UTF-8 text`);
+        }
+        throw error;
+    } finally {
+        closeSync(fd);
+    }
 }
 
 /**
@@ -152,6 +214,9 @@ export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void 
 }
 
 function assertRunVisibleToChat(deps: ToolDeps, chatId: string, projectId: string, runId: string) {
+    if (!isValidAutomationRunId(runId)) {
+        throw invalid(`Invalid automation run ID "${runId}"`);
+    }
     const stored = getStoredAutomationRun(deps.store.db, runId);
     if (!stored || stored.run.projectId !== projectId) {
         throw notFound('Automation run', runId);
@@ -255,8 +320,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                 ...yamlSourceFields,
                 runId: z
                     .string()
-                    .min(1)
-                    .max(120)
+                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
                     .optional()
                     .describe('Optional idempotent run ID; repeating the same ID returns the existing run'),
                 subject: z
@@ -335,7 +399,10 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             'automation_run_get',
             'Reads the full state of one automation run, including every step, its chat ID, results, errors and active work duration.',
             z.object({
-                run: z.string().min(1).describe('The automation run ID'),
+                run: z
+                    .string()
+                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
+                    .describe('The automation run ID'),
             }),
             input => assertRunVisibleToChat(deps, chatId, caller.projectId, input.run).run,
             { cli: { positional: ['run'] } }
@@ -345,8 +412,14 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             'automation_log',
             'Reads the output log of one script step or the transcript summary of one agent step in an automation run.',
             z.object({
-                run: z.string().min(1).describe('The automation run ID'),
-                step: z.string().min(1).describe('The step ID inside the automation run'),
+                run: z
+                    .string()
+                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
+                    .describe('The automation run ID'),
+                step: z
+                    .string()
+                    .regex(AUTOMATION_STEP_ID_PATTERN, 'Invalid automation step ID')
+                    .describe('The step ID inside the automation run'),
                 tail: z
                     .number()
                     .int()
@@ -356,6 +429,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .describe('Maximum trailing lines to return (default 200)'),
             }),
             input => {
+                if (!isValidAutomationStepId(input.step)) throw invalid(`Invalid automation step ID "${input.step}"`);
                 assertRunVisibleToChat(deps, chatId, caller.projectId, input.run);
                 return automations.getStepLog(input.run, input.step, { tailLines: input.tail });
             },
@@ -366,7 +440,10 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             'automation_cancel',
             'Cancels an active automation run, stopping its running agents and scripts and waiting until it has stopped.',
             z.object({
-                run: z.string().min(1).describe('The automation run ID to cancel'),
+                run: z
+                    .string()
+                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
+                    .describe('The automation run ID to cancel'),
                 reason: z.string().max(500).optional().describe('Optional cancellation reason'),
             }),
             async input => {
@@ -381,7 +458,10 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             'automation_retry',
             'Retries a failed automation run from its failed step, reusing its snapshot, worktree, chats and earlier results. Requires full access permissions and the machine owner.',
             z.object({
-                run: z.string().min(1).describe('The failed automation run ID to retry'),
+                run: z
+                    .string()
+                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
+                    .describe('The failed automation run ID to retry'),
             }),
             async input => {
                 assertCallerMayRunAutomation(deps, caller);

@@ -157,7 +157,7 @@ Clowdy moves the task to In progress at the start, to Waiting for a question or 
 
 ## Runs
 
-States: `queued`, `preparing`, `running`, `waiting_user` (waiting for a person), `waiting_device` (waiting for device), `retrying`, `succeeded`, `failed`, `cancelled`. Step states: `pending`, `running`, `waiting_user`, `retrying`, `succeeded`, `failed`, `cancelled`, `skipped`.
+States: `queued`, `preparing`, `running`, `waiting_user` (waiting for a person), `waiting_device` (waiting for device), `retrying`, `stopping`, `succeeded`, `failed`, `cancelled`. Step states: `pending`, `running`, `waiting_user`, `retrying`, `succeeded`, `failed`, `cancelled`, `skipped`.
 
 - **Retry step** continues the same run from the failed step with its snapshot, worktree, chats and earlier results.
 - **Run again** makes a new run with the original trigger data and the current automation.

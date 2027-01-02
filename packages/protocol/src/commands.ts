@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
+import { AUTOMATION_RUN_ID_PATTERN } from './automations';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotations';
 import {
     isSafeTaskOutputUrl,
@@ -1488,14 +1489,14 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('automation.cancel'),
-        runId: z.string().min(1),
+        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID'),
         reason: z.string().max(500).optional(),
     }),
     /** Retries a failed automation run from its failed step. */
     z.object({
         ...base,
         type: z.literal('automation.retry'),
-        runId: z.string().min(1),
+        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID'),
     }),
 
     /* MCP servers */

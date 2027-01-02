@@ -132,10 +132,11 @@ export function agentStepPrompt(
 export function scriptFailurePrompt(
     run: AutomationRun,
     step: AutomationScriptStep,
-    outcome: { exitCode: number | null; timedOut: boolean; outputTail: string; logPath?: string }
+    outcome: { exitCode: number | null; timedOut: boolean; reason?: string; outputTail: string; logPath?: string }
 ): string {
     const label = step.name ? `"${step.name}" (${step.script})` : `"${step.script}"`;
-    const reason = outcome.timedOut ? 'timed out' : `failed with exit code ${outcome.exitCode ?? 'unknown'}`;
+    const reason =
+        outcome.reason ?? (outcome.timedOut ? 'timed out' : `failed with exit code ${outcome.exitCode ?? 'unknown'}`);
     const tail = outcome.outputTail ? fenced(outcome.outputTail) : '(no output)';
 
     return [
