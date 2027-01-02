@@ -225,6 +225,7 @@ function RoleToolDeny({
         tasks: m.desktop_settings_delegation_allow_tasks(),
         threads: m.desktop_settings_delegation_allow_threads(),
         workflows: m.desktop_settings_delegation_allow_workflows(),
+        automations: m.desktop_settings_delegation_allow_automations(),
         chats: m.desktop_settings_delegation_allow_chats(),
         coordination: m.desktop_settings_delegation_allow_coordination(),
         images: m.desktop_settings_delegation_allow_images(),

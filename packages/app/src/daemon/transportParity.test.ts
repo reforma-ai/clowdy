@@ -242,6 +242,8 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     },
     'mcp.setEnabled': { type: 'mcp.setEnabled', id: 'mcp_1', enabled: true },
     'mcp.remove': { type: 'mcp.remove', id: 'mcp_1' },
+    'automation.cancel': { type: 'automation.cancel', runId: 'atr_1', reason: 'Stop' },
+    'automation.retry': { type: 'automation.retry', runId: 'atr_1' },
 };
 
 /**
