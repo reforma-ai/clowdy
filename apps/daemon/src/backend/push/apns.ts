@@ -65,7 +65,7 @@ export class ApnsProvider implements PushProvider {
 
     private ask(
         target: PushTarget,
-        { title, body, data, sound, spaceName, ttlSeconds }: PushMessage
+        { title, body, data, sound, kind, spaceName, ttlSeconds }: PushMessage
     ): Promise<PushAnswer> {
         return new Promise((resolve, reject) => {
             const session = this.connection();
@@ -108,13 +108,17 @@ export class ApnsProvider implements PushProvider {
                     resolve({ status, reason, isRenewed: reason === 'ExpiredProviderToken' && this.renew(token) });
                 } else reject(new Error('APNs closed the connection'));
             });
+            const isChat = kind !== 'ssh-approval';
             request.end(
                 JSON.stringify({
                     aps: {
                         alert: { title, body, ...(spaceName && { subtitle: spaceName }) },
                         ...(sound && { sound: 'default' }),
+                        ...(isChat && { 'mutable-content': 1 }),
                     },
                     ...data,
+                    kind,
+                    ...(spaceName && { space: spaceName }),
                 })
             );
         });

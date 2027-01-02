@@ -285,6 +285,7 @@ jobs:
                   IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
                   IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
                   IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+                  IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE: ${{ secrets.IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE }}
                   APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
                   APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
                   APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
