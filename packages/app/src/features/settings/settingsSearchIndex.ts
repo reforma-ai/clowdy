@@ -316,10 +316,9 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'chat',
         targetId: 'chat.default-agent',
         label: m.desktop_settings_extra_agent,
-        description:
-            m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat,
-        options: () => [m.desktop_last_used()],
-        keywords: 'default provider model autopilot',
+        description: m.desktop_new_chat_agent_description,
+        options: () => [m.desktop_new_chat_agent_automatic(), m.desktop_last_used()],
+        keywords: 'default provider model quota usage limits',
     },
     {
         id: 'chat.default-mode',

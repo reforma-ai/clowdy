@@ -20,7 +20,7 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { idleContextPreference } from '../chats/idleContextPreference';
-import { newChatDefaults } from '../chats/newChatDefaults';
+import { AUTOMATIC_AGENT, newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
@@ -242,9 +242,9 @@ export function ChatPage() {
             </SettingsLayout.Section>
 
             <NewChatChoices
-                engine={newChatDefaults.engine ?? LAST_USED}
+                engine={newChatDefaults.agent ?? AUTOMATIC_AGENT}
                 mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
-                onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
+                onEngineChange={next => newChatDefaults.setEngine(next)}
                 onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
             />
 

@@ -42,6 +42,7 @@ import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
+import { readRemembered, writeRemembered } from '../chats/modelSelection';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -762,7 +763,7 @@ describe('the new-chat row', () => {
     });
 
     it('uses the app-wide choices instead of legacy space defaults for a new chat', async () => {
-        const previous = { engine: newChatDefaults.engine, mode: newChatDefaults.mode };
+        const previous = { agent: newChatDefaults.agent, mode: newChatDefaults.mode };
         try {
             await act(async () => {
                 await store.command({
@@ -785,8 +786,80 @@ describe('the new-chat row', () => {
             );
             expect(project().chats.get(ui().chatId!)).toMatchObject({ engine: 'codex', mode: 'default' });
         } finally {
-            newChatDefaults.setEngine(previous.engine);
+            newChatDefaults.setEngine(previous.agent);
             newChatDefaults.setMode(previous.mode);
+        }
+    });
+
+    it.each([
+        {
+            scenario: "another Codex model's quota is exhausted",
+            exhausted: 'gpt-6.2-sol',
+            expected: { engine: 'codex', model: 'gpt-6-luna', effort: 'xhigh' },
+        },
+        {
+            scenario: "the remembered Codex model's quota is exhausted",
+            exhausted: 'gpt-6-luna',
+            expected: { engine: 'claude', model: 'sonnet', effort: 'high' },
+        },
+        {
+            scenario: 'the draft carries a manual choice',
+            exhausted: 'gpt-6.2-sol',
+            manual: { engine: 'claude', model: 'haiku', effort: 'low' },
+            expected: { engine: 'claude', model: 'haiku', effort: 'low' },
+        },
+        {
+            scenario: 'the last used provider is signed out and there are no healthy quota readings',
+            exhausted: 'gpt-6-luna',
+            signedOut: true,
+            expected: { engine: 'codex', model: 'gpt-6-luna', effort: 'xhigh' },
+        },
+    ])('uses the expected model on first send when $scenario', async ({ exhausted, manual, signedOut, expected }) => {
+        const previous = { agent: newChatDefaults.agent, remembered: readRemembered() };
+        const remembered = {
+            engine: 'claude',
+            models: { claude: 'sonnet', codex: 'gpt-6-luna' },
+            efforts: { 'claude/sonnet': 'high', 'codex/gpt-6-luna': 'xhigh' },
+        };
+        try {
+            newChatDefaults.setEngine(undefined);
+            writeRemembered(remembered);
+            await Promise.all(['claude', 'codex'].map(id => store.models.of(id).load()));
+            await draw(() => {
+                for (const agent of store.agents) {
+                    const usedPercent = agent.id === 'codex' ? 13 : 82;
+                    agent.enabled = agent.id === 'claude' || agent.id === 'codex';
+                    if (signedOut && agent.id === 'claude')
+                        agent.signIn = { status: 'signed-out', checkedAt: Date.now() };
+                    agent.usage = {
+                        state: 'ok',
+                        windows: [{ id: 'session', label: 'Session', usedPercent }],
+                    };
+                    if (agent.id === 'codex') {
+                        agent.usage.windows.push({
+                            id: `weekly:${exhausted}`,
+                            label: exhausted,
+                            usedPercent: 100,
+                        });
+                    }
+                }
+                ui().openDraft();
+                if (manual) {
+                    ui().newChatDrafts.updateHandoffChoice(ui().draftId!, manual.engine, manual.model, manual.effort);
+                }
+            });
+
+            type('Start a chat');
+            await pressEnter();
+            await draw();
+
+            expect({ chat: project().chats.get(ui().chatId!), remembered: readRemembered() }).toMatchObject({
+                chat: expected,
+                remembered,
+            });
+        } finally {
+            newChatDefaults.setEngine(previous.agent);
+            writeRemembered(previous.remembered);
         }
     });
 
