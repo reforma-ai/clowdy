@@ -556,9 +556,9 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
-                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
             },
         };
         if (workspaceOperations)
@@ -976,9 +976,9 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
-                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                     operation => workspaceOperations?.includes(operation)
                 ),
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
@@ -1291,12 +1291,12 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.sshKey, { ...(type && { type }) } satisfies SshKeyRequest);
     }
 
-    getGitLabAccount(host: string): Promise<GitLabAccountResult> {
-        return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
         return this.#write(ROUTES.sshKeyRotate, request);
     }
 
+    getGitLabAccount(host: string): Promise<GitLabAccountResult> {
+        return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     }
 
     publishGit(

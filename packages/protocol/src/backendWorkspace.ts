@@ -1575,6 +1575,14 @@ const OPERATION_SPECS = [
         bodySchema: z.strictObject({ type: z.enum(SSH_KEY_TYPES).optional() }),
     }),
     defineOp({
+        operation: 'ssh-key-rotate',
+        method: 'POST',
+        path: '/v1/ssh-key/rotate',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: sshKeyRotationSchema,
+    }),
+    defineOp({
         operation: 'mcp-list',
         method: 'GET',
         path: '/v1/mcp',
@@ -1590,14 +1598,6 @@ const OPERATION_SPECS = [
             projectId: z.string().refine(id).optional(),
             folderId: z.string().refine(id).optional(),
         }),
-    }),
-    defineOp({
-        operation: 'ssh-key-rotate',
-        method: 'POST',
-        path: '/v1/ssh-key/rotate',
-        ownerOnly: true,
-        deadlineMs: SLOW_DEADLINE_MS,
-        bodySchema: sshKeyRotationSchema,
     }),
     defineOp({
         operation: 'mcp-probe',

@@ -364,9 +364,9 @@ export const ROUTES = {
     gitlabHosts: '/v1/gitlab/hosts',
     gitIdentity: '/v1/git-identity',
     sshKey: '/v1/ssh-key',
+    sshKeyRotate: '/v1/ssh-key/rotate',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
-    sshKeyRotate: '/v1/ssh-key/rotate',
     githubSignIn: '/v1/github/sign-in',
     githubSignInCancel: '/v1/github/sign-in/cancel',
 
