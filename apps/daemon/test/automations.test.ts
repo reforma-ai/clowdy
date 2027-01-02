@@ -935,6 +935,304 @@ describe('automation engine core flows', () => {
         );
         expect(h3.daemon.services.automations.getRun('atr_active_to')!.error).toContain('work time limit');
     });
+
+    test('refuses automation_done while agent-spawned threads work, succeeds after they end, and ignores flow-step threads in other lanes', async () => {
+        const holdHelper = latch();
+        const holdOtherLane = latch();
+        let refusalMessage = '';
+        let otherLaneRunning = false;
+        const order: string[] = [];
+
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Spawn helper')) {
+                yield* turn.call('thread_spawn', { title: 'Helper', prompt: 'Helper task' });
+                try {
+                    yield* turn.call('automation_done', { result: 'too early' });
+                } catch (error) {
+                    refusalMessage = (error as Error).message;
+                }
+            } else if (prompt.includes('Helper task')) {
+                order.push('helper+');
+                await holdHelper.wait(turn.options.signal);
+                order.push('helper-');
+                yield { type: 'text', delta: 'helper report', done: true };
+                yield { type: 'done', result: 'helper report' };
+                return;
+            } else if (prompt.includes('helper report')) {
+                yield* turn.call('automation_done', { result: 'after helper' });
+            } else if (prompt.includes('Sibling thread work')) {
+                otherLaneRunning = true;
+                await holdOtherLane.wait(turn.options.signal);
+                yield { type: 'text', delta: 'sibling done', done: true };
+                yield { type: 'done', result: 'sibling done' };
+                return;
+            } else if (prompt.includes('Continue while sibling runs')) {
+                order.push('continue');
+                yield* turn.call('automation_done', { result: 'continued alongside sibling' });
+            }
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_done_threads',
+            projectId: project.id,
+            document: {
+                name: 'Done Refusal And Sibling Exemption',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Spawn helper' },
+                    {
+                        parallel: [
+                            { agent: 'sib', thread_of: 'lead', do: 'Sibling thread work' },
+                            { agent: 'cont', continue: 'lead', do: 'Continue while sibling runs' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(() => refusalMessage.length > 0 && order.includes('helper+'), 'done refusal while helper runs');
+        expect(refusalMessage).toContain('Helper');
+        expect(refusalMessage.toLowerCase()).toContain('wait');
+        expect(refusalMessage.toLowerCase()).toContain('stop');
+        expect(h.daemon.services.automations.getRun('atr_done_threads')!.steps[0]!.state).toBe('running');
+
+        holdHelper.release();
+        await waitFor(
+            () =>
+                otherLaneRunning &&
+                h.daemon.services.automations.getRun('atr_done_threads')?.steps[2]?.state === 'succeeded',
+            'continue step to finish while flow-step sibling thread still works'
+        );
+        expect(order.indexOf('continue')).toBeGreaterThan(order.indexOf('helper-'));
+
+        holdOtherLane.release();
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_done_threads')?.state === 'succeeded',
+            'run to complete once sibling finishes'
+        );
+    });
+
+    test('waits for a thread step whose own child thread is still working before capturing its final report', async () => {
+        const holdDeep = latch();
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead start')) {
+                yield* turn.call('automation_done', { result: 'led' });
+            } else if (prompt.includes('Worker thread')) {
+                yield* turn.call('thread_spawn', { title: 'Deep', prompt: 'Deep subtask' });
+                yield { type: 'text', delta: 'waiting on Deep', done: true };
+                yield { type: 'done', result: 'waiting on Deep' };
+                return;
+            } else if (prompt.includes('Deep subtask')) {
+                await holdDeep.wait(turn.options.signal);
+                yield { type: 'text', delta: 'deep answer', done: true };
+                yield { type: 'done', result: 'deep answer' };
+                return;
+            } else if (prompt.includes('deep answer')) {
+                yield { type: 'text', delta: 'final worker report', done: true };
+                yield { type: 'done', result: 'final worker report' };
+                return;
+            } else if (prompt.includes('Close lead')) {
+                yield* turn.call('automation_done', { result: 'closed' });
+            }
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_thread_child',
+            projectId: project.id,
+            document: {
+                name: 'Thread With Child',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead start' },
+                    { agent: 't1', thread_of: 'lead', do: 'Worker thread' },
+                    { agent: 'close', continue: 'lead', do: 'Close lead' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_thread_child')?.steps[1]?.state === 'running',
+            'thread step running'
+        );
+        await Bun.sleep(150);
+        expect(h.daemon.services.automations.getRun('atr_thread_child')!.steps[1]!.state).toBe('running');
+        expect(h.daemon.services.automations.getRun('atr_thread_child')!.steps[2]!.state).toBe('pending');
+
+        holdDeep.release();
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_thread_child')?.state === 'succeeded',
+            'run to succeed after deep thread reports'
+        );
+        expect(h.daemon.services.automations.getRun('atr_thread_child')!.steps[1]!.result).toBe('final worker report');
+    });
+
+    test('serializes parallel continue and failed-script handoff targeting the same chat without swapping results', async () => {
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Seed lead')) {
+                yield* turn.call('automation_done', { result: 'seeded' });
+            } else if (prompt.includes('exit code 3')) {
+                yield* turn.call('automation_done', { result: 'script handled' });
+            } else if (prompt.includes('More work') && !prompt.includes('reminder')) {
+                // Rest once so the other lane's script finishes while `more` is still open.
+                await Bun.sleep(120);
+                yield { type: 'text', delta: 'resting', done: true };
+                yield { type: 'done', result: 'resting' };
+                return;
+            } else if (prompt.includes('reminder')) {
+                yield* turn.call('automation_done', { result: 'more handled' });
+            }
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_same_chat_lanes',
+            projectId: project.id,
+            document: {
+                name: 'Same Chat Parallel',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Seed lead' },
+                    {
+                        parallel: [
+                            { agent: 'more', continue: 'lead', do: 'More work' },
+                            { script: 'tests', run: 'sleep 0.05; exit 3', if_fails: { tell: 'lead' } },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_same_chat_lanes')?.state === 'succeeded',
+            'both parallel steps targeting the same chat to complete in order'
+        );
+        const run = h.daemon.services.automations.getRun('atr_same_chat_lanes')!;
+        expect(run.steps[1]!.result).toBe('more handled');
+        expect(run.steps[2]!.result).toBe('script handled');
+    });
+
+    test('resets reminders on question answers, avoids event spam across two waiting lanes, and keeps waitingChatId when one is answered', async () => {
+        // 1. Answering a question card resets reminder streak.
+        let askedOnce = false;
+        const { h: h1, project: p1 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (!askedOnce && turn.options.prompt.includes('reminder 3 of 3')) {
+                askedOnce = true;
+                yield* turn.call('ask_user', {
+                    questions: [{ id: 'q', prompt: 'Continue?', options: [{ id: 'y', label: 'Yes' }] }],
+                });
+            }
+            yield { type: 'text', delta: 'silent', done: true };
+            yield { type: 'done', result: 'silent' };
+        });
+
+        await h1.daemon.services.automations.start({
+            runId: 'atr_q_reset',
+            projectId: p1.id,
+            document: {
+                name: 'Question Resets Reminders',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Stay silent' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_q_reset')?.waitingReason === 'Waiting for your answer',
+            'run to wait for question answer after 3 reminders'
+        );
+        const qChat = h1.daemon.services.automations.getRun('atr_q_reset')!.rootChatId!;
+        const qRunId = getChat(h1.store.db, qChat)!.orchestratorRunId!;
+        const openQ = listOpenQuestions(h1.store.db, qRunId)[0]!;
+        h1.ok('run.answer', {
+            runId: qRunId,
+            questionId: (openQ.body as { questionId: string }).questionId,
+            answer: 'Yes',
+        });
+
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_q_reset')?.waitingReason === 'stopped without a result',
+            'run to send 3 fresh reminders after question answer'
+        );
+        const reminderCount = listItems(h1.store.db, qRunId, 0).filter(
+            item => item.body.kind === 'user' && item.body.text.includes('is still open (reminder')
+        ).length;
+        expect(reminderCount).toBe(6);
+
+        // 2. Two parallel waiting lanes emit zero redundant events while idle, and answering one points to the other.
+        const { h: h2, project: p2 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Close now')) {
+                yield* turn.call('automation_done', { result: 'closed by person' });
+            }
+            yield { type: 'text', delta: 'silent', done: true };
+            yield { type: 'done', result: 'silent' };
+        });
+
+        await h2.daemon.services.automations.start({
+            runId: 'atr_two_wait',
+            projectId: p2.id,
+            document: {
+                name: 'Two Waiting Lanes',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        parallel: [
+                            { agent: 'a', do: 'Lane A' },
+                            { agent: 'b', do: 'Lane B' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_two_wait')?.state === 'waiting_user',
+            'both lanes to wait for person'
+        );
+        await Bun.sleep(100);
+        const seqBefore = h2.daemon.services.automations.eventsSince('atr_two_wait').length;
+        for (let i = 0; i < 10; i++) {
+            const other = h2.ok('chat.create', { projectId: p2.id }).chat;
+            h2.ok('chat.rename', { chatId: other.id, title: `noise-${i}` });
+        }
+        await Bun.sleep(150);
+        expect(h2.daemon.services.automations.eventsSince('atr_two_wait').length).toBe(seqBefore);
+
+        const waiting = h2.daemon.services.automations.getRun('atr_two_wait')!;
+        expect(waiting.waitingStepId).toBe('a');
+        h2.ok('chat.send', { chatId: waiting.waitingChatId!, text: 'Close now' });
+
+        await waitFor(
+            () =>
+                h2.daemon.services.automations.getRun('atr_two_wait')?.steps[0]?.state === 'succeeded' &&
+                h2.daemon.services.automations.getRun('atr_two_wait')?.state === 'waiting_user',
+            'run to remain in waiting_user pointing to lane b'
+        );
+        const afterOne = h2.daemon.services.automations.getRun('atr_two_wait')!;
+        expect(afterOne.waitingStepId).toBe('b');
+        expect(afterOne.waitingChatId).toBe(afterOne.steps[1]!.chatId);
+    });
 });
 
 describe('automation security and CLI commands', () => {

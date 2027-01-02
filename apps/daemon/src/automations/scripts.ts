@@ -29,7 +29,12 @@ import { inheritedEnv } from '../process/env';
 import { killTree, processGroupAlive } from '../process/kill';
 import { SECRET_NAMES } from '../providers/updater';
 import { describeProcess, isAlive, isSameProcess, signalProcess } from '../runs/processes';
-import { deliverAutomationMessageInTx, resumeInterruptedChatIfNeeded, waitForRootOrContinueStep } from './agent-steps';
+import {
+    deliverAutomationMessageInTx,
+    drainPendingReportsForChat,
+    resumeInterruptedChatIfNeeded,
+    waitForRootOrContinueStep,
+} from './agent-steps';
 import { scriptFailurePrompt } from './prompts';
 
 import type { AutomationRunId, AutomationScriptStep, AutomationTriggerData } from '@clowdy/protocol';
@@ -682,6 +687,8 @@ async function handleScriptFailure(
 
     await runtime.withChatLock(live, targetRef.chatId, async () => {
         runtime.checkSignal(live, signal);
+        await drainPendingReportsForChat(runtime, live, targetRef.chatId, signal);
+        runtime.checkSignal(live, signal);
         const prompt = scriptFailurePrompt(latest.run, step, {
             exitCode: outcome.exitCode,
             timedOut: outcome.timedOut,
@@ -714,6 +721,7 @@ async function handleScriptFailure(
                 stepId: step.script,
                 kind: 'script',
                 phase: 'telling_agent',
+                scriptHandedOff: true,
                 chatId: targetRef.chatId,
                 targetAgentId: tellAgentId,
                 folderPath: lane.folderPath,
@@ -748,9 +756,14 @@ export async function executeScriptStep(
 
     if (stepRow.state === 'succeeded') return;
 
-    // Resuming a script failure already handed off to an agent before restart.
+    // Resuming a script failure already handed off to an agent before restart, regardless of whether the step
+    // is currently waiting for a person, between crash retries, or waiting on a durable question.
     const existingActive = stored.runtimeState.activeSteps[step.script];
-    if (existingActive?.phase === 'telling_agent' && existingActive.chatId) {
+    if (
+        existingActive &&
+        (existingActive.scriptHandedOff || existingActive.phase === 'telling_agent') &&
+        existingActive.chatId
+    ) {
         resumeInterruptedChatIfNeeded(runtime, runId, step.script, existingActive.chatId, existingActive);
         await runtime.withChatLock(live, existingActive.chatId, () =>
             waitForRootOrContinueStep(runtime, live, step.script, existingActive.chatId!, signal)
@@ -760,7 +773,7 @@ export async function executeScriptStep(
 
     // Script was running when the daemon restarted: NEVER rerun it silently.
     // Stop any surviving process tree first, never clearing `process` while it may still be alive.
-    if (existingActive?.phase === 'running') {
+    if (existingActive && !existingActive.scriptHandedOff) {
         if (existingActive.process) {
             const killed = await killInterruptedScript(
                 existingActive.process,

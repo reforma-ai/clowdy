@@ -40,6 +40,10 @@ export interface AutomationActiveStepState {
     /** Folder/worktree context of this step's lane. */
     folderPath?: string;
     workspaceId?: string;
+    /** True once a script command ended and its failure was handed off to an agent chat (survives waiting/retrying). */
+    scriptHandedOff?: boolean;
+    /** Per-step waiting reason when this step is in `waiting_user` (used to derive run-level waiting fields). */
+    waitingReason?: string;
     /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */
     process?: RunProcess;
 }
@@ -68,12 +72,15 @@ export interface AutomationRuntimeState {
 
 export interface StoredAutomationRun {
     run: AutomationRun;
+    /** Monotonic SQLite insertion order (`rowid`) for deterministic overlap tie-breaking. */
+    createdOrder: number;
     actAs?: ChatOwner;
     replacesRunId?: string;
     runtimeState: AutomationRuntimeState;
 }
 
 interface RunRow {
+    created_order?: number;
     id: string;
     project_id: string;
     automation_name: string;
@@ -188,6 +195,7 @@ const toRun = (row: RunRow, steps: AutomationStepRun[]): AutomationRun =>
 
 const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun => ({
     run: toRun(row, steps),
+    createdOrder: row.created_order ?? 0,
     ...(row.actor_backend_id && row.actor_user_id
         ? { actAs: { backendId: row.actor_backend_id, userId: row.actor_user_id } }
         : {}),
@@ -209,7 +217,9 @@ export function getAutomationStep(db: Database, runId: AutomationRunId, stepId: 
 }
 
 export function getStoredAutomationRun(db: Database, runId: AutomationRunId): StoredAutomationRun | undefined {
-    const row = db.query('SELECT * FROM automation_runs WHERE id = ?').get(runId) as RunRow | null;
+    const row = db
+        .query('SELECT rowid AS created_order, * FROM automation_runs WHERE id = ?')
+        .get(runId) as RunRow | null;
     if (!row) return undefined;
     return toStored(row, listAutomationSteps(db, runId));
 }
@@ -430,6 +440,14 @@ export function listAutomationRunEventsSince(
     return rows.map(row => JSON.parse(row.payload) as AutomationProgressEvent);
 }
 
+/** Timestamp (`at`) of the most recent persisted progress event for `runId`, if any. */
+export function lastAutomationRunEventAt(db: Database, runId: AutomationRunId): number | undefined {
+    const row = db.query('SELECT MAX(at) AS at FROM automation_run_events WHERE run_id = ?').get(runId) as {
+        at: number | null;
+    } | null;
+    return row?.at ?? undefined;
+}
+
 export interface AutomationRunQuery {
     projectId?: string;
     subject?: string;
@@ -528,9 +546,30 @@ export function listActiveAutomationRuns(db: Database, projectId?: string, subje
         params.push(subject);
     }
     const rows = db
-        .query(`SELECT * FROM automation_runs WHERE ${conditions.join(' AND ')} ORDER BY created_at, id`)
+        .query(`SELECT rowid AS created_order, * FROM automation_runs WHERE ${conditions.join(' AND ')} ORDER BY rowid`)
         .all(...params) as RunRow[];
     return rows.map(row => toStored(row, listAutomationSteps(db, row.id)));
+}
+
+/** Most recent earlier run for a `(projectId, subject)` (including finished ones), strictly older than `beforeOrder`. */
+export function latestSubjectRun(
+    db: Database,
+    projectId: string,
+    subject: string,
+    excludeRunId: string,
+    beforeOrder: number
+): StoredAutomationRun | undefined {
+    const row = db
+        .query(`
+            SELECT rowid AS created_order, *
+            FROM automation_runs
+            WHERE project_id = ? AND subject = ? AND id <> ? AND rowid < ?
+            ORDER BY rowid DESC
+            LIMIT 1
+        `)
+        .get(projectId, subject, excludeRunId, beforeOrder) as RunRow | null;
+    if (!row) return undefined;
+    return toStored(row, listAutomationSteps(db, row.id));
 }
 
 /** Most recent run for a `(projectId, subject)` that established a root chat, excluding `excludeRunId`. */
@@ -538,17 +577,27 @@ export function latestSubjectRootChat(
     db: Database,
     projectId: string,
     subject: string,
-    excludeRunId?: string
+    excludeRunId?: string,
+    beforeOrder?: number
 ): { runId: string; rootChatId: string; workspaceId?: string; worktreePath?: string } | undefined {
     const row = db
         .query(`
             SELECT id, root_chat_id, workspace_id, worktree_path
             FROM automation_runs
-            WHERE project_id = ? AND subject = ? AND root_chat_id IS NOT NULL AND (? IS NULL OR id <> ?)
-            ORDER BY created_at DESC, id DESC
+            WHERE project_id = ? AND subject = ? AND root_chat_id IS NOT NULL
+              AND (? IS NULL OR id <> ?)
+              AND (? IS NULL OR rowid < ?)
+            ORDER BY rowid DESC
             LIMIT 1
         `)
-        .get(projectId, subject, excludeRunId ?? null, excludeRunId ?? null) as {
+        .get(
+            projectId,
+            subject,
+            excludeRunId ?? null,
+            excludeRunId ?? null,
+            beforeOrder ?? null,
+            beforeOrder ?? null
+        ) as {
         id: string;
         root_chat_id: string;
         workspace_id: string | null;

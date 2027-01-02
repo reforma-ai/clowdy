@@ -466,6 +466,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 agents,
                 threads,
                 notices,
+                workflows,
                 gitNetwork,
                 autopilot,
             },

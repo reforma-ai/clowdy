@@ -1127,4 +1127,815 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             releaseSession.release();
         }
     });
+
+    test('failed script handed off to an agent never reruns on restart when waiting for a person, retrying, or waiting on a durable question', async () => {
+        const countLines = (file: string) =>
+            existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).length : 0;
+
+        // 1. Waiting for a person ("stopped without a result") across restart.
+        const countWait = join(tempDir('auto-handoff-wait'), 'n');
+        const waitScript: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Seed')) yield* turn.call('automation_done', { result: 'seeded' });
+            yield { type: 'text', delta: 'silent', done: true };
+            yield { type: 'done', result: 'silent' };
+        };
+        const h1 = await startHarness(
+            {},
+            { engines: scriptEngines(new ScriptEngine(waitScript)), automations: FAST_AUTO }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_ho_wait',
+            projectId: p1.id,
+            document: {
+                name: 'Handoff Wait',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Seed' },
+                    { script: 'tests', run: `echo r >> "${countWait}"; exit 9`, if_fails: { tell: 'lead' } },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_ho_wait')?.state === 'waiting_user',
+            'handoff waiting_user'
+        );
+        await h1.stop();
+        const h1b = await restartHarness(h1, {
+            engines: scriptEngines(new ScriptEngine(waitScript)),
+            automations: FAST_AUTO,
+        });
+        harnesses.push(h1b);
+        await Bun.sleep(200);
+        expect(countLines(countWait)).toBe(1);
+        expect(h1b.daemon.services.automations.getRun('atr_ho_wait')!.state).toBe('waiting_user');
+
+        // 2. Agent crashed and waiting for retry across restart.
+        const countRetry = join(tempDir('auto-handoff-retry'), 'n');
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        if (turn.options.prompt.includes('Seed'))
+                            yield* turn.call('automation_done', { result: 'seeded' });
+                        else throw new EngineFailure('boom', false);
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: { ...FAST_AUTO, retryDelayMs: 60_000 },
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_ho_retry',
+            projectId: p2.id,
+            document: {
+                name: 'Handoff Retry',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Seed' },
+                    { script: 'tests', run: `echo r >> "${countRetry}"; exit 9`, if_fails: { tell: 'lead' } },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_ho_retry')?.steps[1]?.state === 'retrying',
+            'handoff retrying'
+        );
+        await h2.stop();
+        const h2b = await restartHarness(h2, {
+            engines: scriptEngines(
+                new ScriptEngine(async function* (turn: Turn) {
+                    yield { type: 'session', sessionId: `s-${turn.number}` };
+                    yield* turn.call('automation_done', { result: 'handled after retry' });
+                    yield { type: 'done' };
+                })
+            ),
+            automations: FAST_AUTO,
+        });
+        harnesses.push(h2b);
+        await waitFor(
+            () => h2b.daemon.services.automations.getRun('atr_ho_retry')?.state === 'succeeded',
+            'handoff retry to succeed'
+        );
+        expect(countLines(countRetry)).toBe(1);
+
+        // 3. Agent asked a durable question across restart.
+        const countQ = join(tempDir('auto-handoff-q'), 'n');
+        const qScript: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Seed')) {
+                yield* turn.call('automation_done', { result: 'seeded' });
+            } else if (turn.options.prompt.includes('exit code 9')) {
+                const ask = turn.options.tools.find(tool => tool.name === 'ask_user')!;
+                await ask.execute(
+                    { questions: [{ id: 'q', prompt: 'Go?', options: [{ id: 'y', label: 'Yes' }] }] },
+                    turn.options.signal,
+                    true
+                );
+            } else {
+                yield* turn.call('automation_done', { result: 'handled after question' });
+            }
+            yield { type: 'done' };
+        };
+        const h3 = await startHarness(
+            {},
+            { engines: scriptEngines(new ScriptEngine(qScript)), automations: FAST_AUTO }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+        await h3.daemon.services.automations.start({
+            runId: 'atr_ho_q',
+            projectId: p3.id,
+            document: {
+                name: 'Handoff Question',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Seed' },
+                    { script: 'tests', run: `echo r >> "${countQ}"; exit 9`, if_fails: { tell: 'lead' } },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_ho_q')?.state === 'waiting_user',
+            'handoff durable question waiting_user'
+        );
+        await h3.stop();
+        const h3b = await restartHarness(h3, {
+            engines: scriptEngines(new ScriptEngine(qScript)),
+            automations: FAST_AUTO,
+        });
+        harnesses.push(h3b);
+        await Bun.sleep(200);
+        expect(countLines(countQ)).toBe(1);
+        expect(h3b.daemon.services.automations.getRun('atr_ho_q')!.state).toBe('waiting_user');
+    });
+
+    test('re-arms active work time limit after clean restart and excludes crash downtime from active work', async () => {
+        const holdScript: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            await latch().wait(turn.options.signal);
+            yield { type: 'done' };
+        };
+
+        // 1. Clean restart keeps enforcing runTimeoutMs.
+        const h1 = await startHarness(
+            {},
+            { engines: scriptEngines(new ScriptEngine(holdScript)), automations: { ...FAST_AUTO, runTimeoutMs: 400 } }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_clean_limit',
+            projectId: p1.id,
+            document: {
+                name: 'Clean Restart Limit',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Hold' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_clean_limit')?.steps[0]?.state === 'running',
+            'step running before clean restart'
+        );
+        await h1.stop();
+
+        const h1b = await restartHarness(h1, {
+            engines: scriptEngines(new ScriptEngine(holdScript)),
+            automations: { ...FAST_AUTO, runTimeoutMs: 400 },
+        });
+        harnesses.push(h1b);
+        await waitFor(
+            () => h1b.daemon.services.automations.getRun('atr_clean_limit')?.state === 'failed',
+            'work time limit to fire after clean restart'
+        );
+        expect(h1b.daemon.services.automations.getRun('atr_clean_limit')!.error).toContain('work time limit');
+
+        // 2. Crash downtime (7 hours) is not counted as active work.
+        const h2 = await startHarness(
+            {},
+            { engines: scriptEngines(new ScriptEngine(holdScript)), automations: FAST_AUTO }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_crash_downtime',
+            projectId: p2.id,
+            document: {
+                name: 'Crash Downtime',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Hold' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_crash_downtime')?.steps[0]?.state === 'running',
+            'step running before simulated crash'
+        );
+        const started = getStoredAutomationRun(h2.store.db, 'atr_crash_downtime')!.run.workStartedAt!;
+        await h2.stop();
+
+        const db = openDatabase(join(h2.config.dataDir, 'clowdy.db'));
+        try {
+            const stored = getStoredAutomationRun(db, 'atr_crash_downtime')!;
+            stored.run.workMs = 0;
+            stored.run.workStartedAt = started - 7 * 3600_000;
+            updateAutomationRun(db, stored);
+        } finally {
+            db.close();
+        }
+
+        const h2b = await restartHarness(h2, {
+            engines: scriptEngines(
+                new ScriptEngine(async function* (turn: Turn) {
+                    yield { type: 'session', sessionId: `s-${turn.number}` };
+                    yield* turn.call('automation_done', { result: 'survived downtime' });
+                    yield { type: 'done' };
+                })
+            ),
+            automations: FAST_AUTO,
+        });
+        harnesses.push(h2b);
+        await waitFor(
+            () => h2b.daemon.services.automations.getRun('atr_crash_downtime')?.state === 'succeeded',
+            'run to succeed without counting crash downtime'
+        );
+    });
+
+    test('cancelling a run purges pending thread notices (live and across restart) and cancels active workflows', async () => {
+        const holdSlow = latch();
+        const script: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+            else if (prompt.includes('Quick thread')) {
+                yield { type: 'text', delta: 'quick report', done: true };
+                yield { type: 'done', result: 'quick report' };
+                return;
+            } else if (prompt.includes('Slow thread')) await holdSlow.wait(turn.options.signal);
+            yield { type: 'done' };
+        };
+
+        // Live cancel purges pending thread_notices so no turn fires when notice window expires.
+        const eng1 = new ScriptEngine(script);
+        const h1 = await startHarness(
+            { timings: { ...testConfig().timings, noticeWindowMs: 200 } },
+            { engines: scriptEngines(eng1), automations: FAST_AUTO }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_cancel_notice_live',
+            projectId: p1.id,
+            document: {
+                name: 'Cancel Notice Live',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    {
+                        parallel: [
+                            { agent: 'q', thread_of: 'lead', do: 'Quick thread' },
+                            { agent: 's', thread_of: 'lead', do: 'Slow thread' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => Boolean(h1.store.db.query('SELECT 1 FROM thread_notices').get()), 'notice queued');
+        await h1.daemon.services.automations.cancel('atr_cancel_notice_live', 'enough');
+        const turnsAtCancel = eng1.turns.length;
+        await Bun.sleep(350);
+        expect(eng1.turns.length).toBe(turnsAtCancel);
+
+        // Restart recovery of a persisted cancel also purges pending thread_notices before notices.recover() fires.
+        const h2 = await startHarness(
+            { timings: { ...testConfig().timings, noticeWindowMs: 60_000 } },
+            { engines: scriptEngines(new ScriptEngine(script)), automations: FAST_AUTO }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_cancel_notice_restart',
+            projectId: p2.id,
+            document: {
+                name: 'Cancel Notice Restart',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    {
+                        parallel: [
+                            { agent: 'q', thread_of: 'lead', do: 'Quick thread' },
+                            { agent: 's', thread_of: 'lead', do: 'Slow thread' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.store.db.query('SELECT 1 FROM thread_notices').get()),
+            'notice queued before stop'
+        );
+        await h2.stop();
+        const db = openDatabase(join(h2.config.dataDir, 'clowdy.db'));
+        try {
+            const stored = getStoredAutomationRun(db, 'atr_cancel_notice_restart')!;
+            stored.run.state = 'stopping';
+            stored.run.cancelRequestedAt = Date.now();
+            stored.runtimeState.cancelReason = 'enough';
+            updateAutomationRun(db, stored);
+        } finally {
+            db.close();
+        }
+        const eng2b = new ScriptEngine(script);
+        const h2b = await restartHarness(
+            h2,
+            { engines: scriptEngines(eng2b), automations: FAST_AUTO },
+            { timings: { ...testConfig().timings, noticeWindowMs: 10 } }
+        );
+        harnesses.push(h2b);
+        await waitFor(
+            () => h2b.daemon.services.automations.getRun('atr_cancel_notice_restart')?.state === 'cancelled',
+            'persisted cancel to finish on restart'
+        );
+        await Bun.sleep(200);
+        expect(eng2b.turns.length).toBe(0);
+    });
+
+    test('delivers queued thread reports before a continue step even after parent crash or restart interruption', async () => {
+        const gates = { t1: latch(), t2: latch() };
+        const order: string[] = [];
+        const h = await startHarness(
+            { timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+                        else if (prompt.includes('Close it')) {
+                            order.push('close');
+                            yield* turn.call('automation_done', { result: 'closed' });
+                        } else if (prompt.includes('Thread t1')) {
+                            await gates.t1.wait(turn.options.signal);
+                            yield { type: 'text', delta: 'report t1', done: true };
+                            yield { type: 'done', result: 'report t1' };
+                            return;
+                        } else if (prompt.includes('Thread t2')) {
+                            await gates.t2.wait(turn.options.signal);
+                            yield { type: 'text', delta: 'report t2', done: true };
+                            yield { type: 'done', result: 'report t2' };
+                            return;
+                        } else if (prompt.includes('report t1')) {
+                            order.push('t1');
+                            throw new Error('parent crashed on t1');
+                        } else if (prompt.includes('report t2')) {
+                            order.push('t2');
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_report_order',
+            projectId: project.id,
+            document: {
+                name: 'Report Order After Crash',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    {
+                        parallel: [
+                            { agent: 't1', thread_of: 'lead', do: 'Thread t1' },
+                            { agent: 't2', thread_of: 'lead', do: 'Thread t2' },
+                        ],
+                    },
+                    { agent: 'close', continue: 'lead', do: 'Close it' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+
+        await waitFor(
+            () =>
+                h.daemon.services.automations.getRun('atr_report_order')?.steps.filter(s => s.state === 'running')
+                    .length === 2,
+            'both threads running'
+        );
+        gates.t1.release();
+        const leadChatId = h.daemon.services.automations.getRun('atr_report_order')!.steps[0]!.chatId!;
+        await waitFor(() => {
+            const rid = getChat(h.store.db, leadChatId)?.orchestratorRunId;
+            return rid !== undefined && getRun(h.store.db, rid)?.status === 'failed';
+        }, 'parent to crash on t1 report');
+        gates.t2.release();
+
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_report_order')?.state === 'succeeded',
+            'run to finish with close step'
+        );
+        expect(order).toEqual(['t1', 't2', 'close']);
+    });
+
+    test('orders concurrent same-subject starts without deadlock, waits for finished previous chat rest, and refuses retry while a newer run is active', async () => {
+        const holdPerson = latch();
+        let personBusy = false;
+        const h = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Person asks')) {
+                            personBusy = true;
+                            await holdPerson.wait(turn.options.signal);
+                            personBusy = false;
+                        } else if (prompt.includes('Fail once')) {
+                            yield* turn.call('automation_stop', { reason: 'bad', failed: true });
+                        } else {
+                            yield* turn.call('automation_done', { result: 'ok' });
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        const sameWhere = { checkout: 'existing', chat: 'same' } as const;
+
+        // 1. Concurrent starts on the same subject: later replaces earlier without deadlock.
+        await Promise.all([
+            h.daemon.services.automations.start({
+                runId: 'atr_conc_a',
+                projectId: project.id,
+                subject: 'conc-sub',
+                document: {
+                    name: 'Conc',
+                    triggers: [{ type: 'manual' }],
+                    where: sameWhere,
+                    flow: [{ agent: 'lead', do: 'First' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            }),
+            h.daemon.services.automations.start({
+                runId: 'atr_conc_b',
+                projectId: project.id,
+                subject: 'conc-sub',
+                document: {
+                    name: 'Conc',
+                    triggers: [{ type: 'manual' }],
+                    where: sameWhere,
+                    flow: [{ agent: 'lead', do: 'Second' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            }),
+        ]);
+        await waitFor(
+            () =>
+                h.daemon.services.automations.getRun('atr_conc_a')?.state === 'cancelled' &&
+                h.daemon.services.automations.getRun('atr_conc_b')?.state === 'succeeded',
+            'concurrent same-subject runs to resolve with newer winning'
+        );
+
+        // 2. Next run starting with a script waits in `preparing` while a person chats in the finished previous run's chat.
+        const chatId = h.daemon.services.automations.getRun('atr_conc_b')!.rootChatId!;
+        h.ok('chat.send', { chatId, text: 'Person asks' });
+        await waitFor(() => personBusy, 'person turn running');
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_conc_c',
+            projectId: project.id,
+            subject: 'conc-sub',
+            document: {
+                name: 'Conc',
+                triggers: [{ type: 'manual' }],
+                where: sameWhere,
+                flow: [
+                    { script: 's', run: 'true' },
+                    { agent: 'lead', do: 'Third' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await Bun.sleep(150);
+        expect(h.daemon.services.automations.getRun('atr_conc_c')!.state).toBe('preparing');
+        expect(h.daemon.services.automations.getRun('atr_conc_c')!.steps[0]!.state).toBe('pending');
+
+        // 3. Refuses retry of an older failed run while a newer run of the subject is active.
+        await h.daemon.services.automations.start({
+            runId: 'atr_retry_old',
+            projectId: project.id,
+            subject: 'retry-sub',
+            document: {
+                name: 'RetrySub',
+                triggers: [{ type: 'manual' }],
+                where: sameWhere,
+                flow: [{ agent: 'lead', do: 'Fail once' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_retry_old')?.state === 'failed',
+            'old run failed'
+        );
+
+        const holdNewer = latch();
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        if (turn.options.prompt.includes('Fail once')) {
+                            yield* turn.call('automation_stop', { reason: 'bad', failed: true });
+                        } else if (turn.options.prompt.includes('Hold newer')) {
+                            await holdNewer.wait(turn.options.signal);
+                            yield* turn.call('automation_done', { result: 'ok' });
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_r_old',
+            projectId: p2.id,
+            subject: 'conflict-sub',
+            document: {
+                name: 'C',
+                triggers: [{ type: 'manual' }],
+                where: sameWhere,
+                flow: [{ agent: 'lead', do: 'Fail once' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h2.daemon.services.automations.getRun('atr_r_old')?.state === 'failed', 'r_old failed');
+        await h2.daemon.services.automations.start({
+            runId: 'atr_r_new',
+            projectId: p2.id,
+            subject: 'conflict-sub',
+            document: {
+                name: 'C',
+                triggers: [{ type: 'manual' }],
+                where: sameWhere,
+                flow: [{ agent: 'lead', do: 'Hold newer' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h2.daemon.services.automations.getRun('atr_r_new')?.state === 'running', 'r_new running');
+        await expect(h2.daemon.services.automations.retry('atr_r_old')).rejects.toThrow('atr_r_new');
+
+        holdPerson.release();
+        holdNewer.release();
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_conc_c')?.state === 'succeeded',
+            'conc_c finishes'
+        );
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_r_new')?.state === 'succeeded',
+            'r_new finishes'
+        );
+    });
+
+    test('retry preserves accepted done, skips handled failed threads, updates rootChatId, unarchives continue target, reclaims chat ownership, and works from run.finished listener', async () => {
+        // 1. Accepted done while closing counts as succeeded on other lane failure (`7b`).
+        const dirB = tempDir('auto-7b');
+        const okB = join(dirB, 'ok');
+        const goB = join(dirB, 'go');
+        let laneACount = 0;
+        const hB = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        laneACount += 1;
+                        yield* turn.call('automation_done', { result: 'A done' });
+                        writeFileSync(goB, '');
+                        await Bun.sleep(150);
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(hB);
+        const pB = hB.openRepo();
+        await hB.daemon.services.automations.start({
+            runId: 'atr_retry_7b',
+            projectId: pB.id,
+            document: {
+                name: 'Accepted Done On Lane Fail',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        parallel: [
+                            { agent: 'a', do: 'Work A' },
+                            {
+                                script: 'sb',
+                                run: `while [ ! -f "${goB}" ]; do sleep 0.01; done; test -f "${okB}"`,
+                                if_fails: 'stop',
+                            },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hB.daemon.services.automations.getRun('atr_retry_7b')?.state === 'failed', '7b failed');
+        expect(hB.daemon.services.automations.getRun('atr_retry_7b')!.steps[0]!.state).toBe('succeeded');
+        writeFileSync(okB, '');
+        await hB.daemon.services.automations.retry('atr_retry_7b');
+        await waitFor(() => hB.daemon.services.automations.getRun('atr_retry_7b')?.state === 'succeeded', '7b retried');
+        expect(laneACount).toBe(1);
+
+        // 2. Handled failed thread does not re-run when retrying a later failed step (`7c`), and archived continue chat is unarchived (`7e`).
+        const okC = join(tempDir('auto-7ce'), 'ok');
+        let revRuns = 0;
+        const hC = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Thread rev') || prompt.includes('"rev" crashed')) {
+                            revRuns += 1;
+                            throw new Error('rev broke');
+                        }
+                        yield* turn.call('automation_done', { result: 'ok' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(hC);
+        const pC = hC.openRepo();
+        await hC.daemon.services.automations.start({
+            runId: 'atr_retry_7ce',
+            projectId: pC.id,
+            document: {
+                name: 'Retry Thread And Unarchive',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Thread rev' },
+                    { agent: 'deal', continue: 'lead', do: 'Deal' },
+                    { script: 'gate', run: `test -f "${okC}"`, if_fails: 'stop' },
+                    { agent: 'end', continue: 'lead', do: 'End' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hC.daemon.services.automations.getRun('atr_retry_7ce')?.state === 'failed', '7ce failed');
+        const revBefore = revRuns;
+        hC.ok('chat.setArchived', {
+            chatId: hC.daemon.services.automations.getRun('atr_retry_7ce')!.rootChatId!,
+            archived: true,
+        });
+        writeFileSync(okC, '');
+        await hC.daemon.services.automations.retry('atr_retry_7ce');
+        await waitFor(
+            () => hC.daemon.services.automations.getRun('atr_retry_7ce')?.state === 'succeeded',
+            '7ce retried'
+        );
+        expect(revRuns).toBe(revBefore);
+
+        // 3. Archived root chat replacement updates rootChatId (`7d`), retry reclaims chat ownership (`7g`), and synchronous listener retry starts (`7f`).
+        const okF = join(tempDir('auto-7f'), 'ok');
+        let failFirst = true;
+        const hD = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        yield* failFirst
+                            ? turn.call('automation_stop', { reason: 'bad', failed: true })
+                            : turn.call('automation_done', { result: 'ok' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(hD);
+        const pD = hD.openRepo();
+        const sameDoc: AutomationDocument = {
+            name: 'Same Root',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'Work' }],
+        };
+
+        // 7d: archive root chat, retry replaces it and updates rootChatId for next same-subject run.
+        await hD.daemon.services.automations.start({
+            runId: 'atr_7d_1',
+            projectId: pD.id,
+            subject: 'sub-7d',
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7d_1')?.state === 'failed', '7d_1 failed');
+        const archivedRoot = hD.daemon.services.automations.getRun('atr_7d_1')!.rootChatId!;
+        hD.ok('chat.setArchived', { chatId: archivedRoot, archived: true });
+        failFirst = false;
+        await hD.daemon.services.automations.retry('atr_7d_1');
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7d_1')?.state === 'succeeded', '7d_1 retried');
+        const replacedRoot = hD.daemon.services.automations.getRun('atr_7d_1')!.rootChatId!;
+        expect(replacedRoot).not.toBe(archivedRoot);
+        await hD.daemon.services.automations.start({
+            runId: 'atr_7d_2',
+            projectId: pD.id,
+            subject: 'sub-7d',
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7d_2')?.state === 'succeeded', '7d_2 succeeded');
+        expect(hD.daemon.services.automations.getRun('atr_7d_2')!.rootChatId).toBe(replacedRoot);
+
+        // 7g: retry reclaims chat ownership after newer finished run took over the same chat.
+        failFirst = true;
+        await hD.daemon.services.automations.start({
+            runId: 'atr_7g_1',
+            projectId: pD.id,
+            subject: 'sub-7g',
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7g_1')?.state === 'failed', '7g_1 failed');
+        failFirst = false;
+        await hD.daemon.services.automations.start({
+            runId: 'atr_7g_2',
+            projectId: pD.id,
+            subject: 'sub-7g',
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7g_2')?.state === 'succeeded', '7g_2 succeeded');
+        await hD.daemon.services.automations.retry('atr_7g_1');
+        await waitFor(() => hD.daemon.services.automations.getRun('atr_7g_1')?.state === 'succeeded', '7g_1 retried');
+
+        // 7f: synchronous retry inside `run.finished` listener starts immediately.
+        let listenerRetried = false;
+        hD.daemon.services.automations.subscribe(event => {
+            if (
+                event.runId === 'atr_7f_1' &&
+                event.type === 'run.finished' &&
+                event.run.state === 'failed' &&
+                !listenerRetried
+            ) {
+                listenerRetried = true;
+                writeFileSync(okF, '');
+                void hD.daemon.services.automations.retry('atr_7f_1');
+            }
+        });
+        await hD.daemon.services.automations.start({
+            runId: 'atr_7f_1',
+            projectId: pD.id,
+            document: {
+                name: 'Listener Retry',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 'gate', run: `test -f "${okF}"`, if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => hD.daemon.services.automations.getRun('atr_7f_1')?.state === 'succeeded',
+            '7f listener retry'
+        );
+    });
 });
