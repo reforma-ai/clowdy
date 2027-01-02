@@ -5,6 +5,10 @@ export interface TransportCapabilities {
     spaceCloneTarget?: boolean;
     spaceFolderReset?: boolean;
     deviceTools?: boolean;
+    /** A relay advertises key rotation. A direct device advertises it on the displayed key. */
+    sshKeyRotation?: boolean;
+    /** A relay can read and write the device's agent isolation policy. */
+    agentIsolation?: boolean;
     deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;
@@ -20,6 +24,9 @@ export interface TransportCapabilities {
     runConcurrencySettings?: boolean;
     /** The device accepts `chat.dismissCi`. A result token also advertises support on a direct connection. */
     ciDismiss?: boolean;
+    /** The connection can save a managed stash without switching branches. */
+    gitStashSave?: boolean;
+    gitStashSelection?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

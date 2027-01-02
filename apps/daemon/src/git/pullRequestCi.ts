@@ -1,6 +1,6 @@
 import { isCiFinished, parsePullRequestUrl } from '@clowdy/protocol';
 
-import { conflict, unavailable } from '../errors';
+import { conflict, errorMessage, unavailable } from '../errors';
 import { checksOf, restarted, resultOf } from './ciRuns';
 
 import type { GitChecks, GitPullRequest, GitPullRequestInfo } from '@clowdy/protocol';
@@ -14,11 +14,15 @@ export type PullRequestCiSource = Pick<CiReader, 'readChecks' | 'rerunFailed' | 
 export interface CiReading {
     snapshot: CiSnapshot;
     at: number;
+    /** When the graphs of a finished snapshot were published after its checks. */
+    graphsAt?: number;
 }
 
 export interface CiReadOptions {
     /** A reading that is not older is good enough. */
     maxAgeMs?: number;
+    /** The card may fetch just after a graph update even if its checks are older. */
+    acceptRecentGraphs?: boolean;
     /** What is known from before a restart: its logs are not read again. */
     known?: CiSnapshot;
 }
@@ -79,17 +83,23 @@ export class PullRequestCi {
     async read(
         place: Place | undefined,
         link: PullRequestAddress,
-        { maxAgeMs = 0, known }: CiReadOptions = {}
+        { maxAgeMs = 0, acceptRecentGraphs = false, known }: CiReadOptions = {}
     ): Promise<CiReading> {
         const entry = this.#entry(link.url);
 
-        if (entry.reading && this.#now() - entry.reading.at < maxAgeMs) return entry.reading;
+        const cached = entry.reading;
+        if (cached) {
+            const at = (acceptRecentGraphs ? cached.graphsAt : undefined) ?? cached.at;
+            if (this.#now() - at < maxAgeMs) return cached;
+        }
 
         entry.pending ??= this.#load(entry, place, link, known).finally(() => {
             entry.pending = undefined;
         });
 
-        return entry.pending;
+        const reading = await entry.pending;
+
+        return entry.reading ?? reading;
     }
 
     /** Starts the failed jobs again. They show as waiting at once, and the next reads bring what became of them. */
@@ -110,10 +120,12 @@ export class PullRequestCi {
 
         const at = this.#now();
         const entry = this.#entry(link.url);
+        const latest = entry.reading?.snapshot;
+        const finished = latest && resultOf(latest) === result ? latest : snapshot;
 
         entry.rerun = { of: result, at };
 
-        return this.#keep(entry, link.url, { snapshot: restarted(snapshot, at), at });
+        return this.#keep(entry, link.url, { snapshot: restarted(finished, at), at });
     }
 
     /** What a place answers of its pull request, with the checks filled in. */
@@ -182,17 +194,33 @@ export class PullRequestCi {
         if (!source) throw unavailable("CI can't be read");
 
         const at = this.#now();
-        const snapshot = await source.readChecks(place, link, entry.reading?.snapshot ?? known);
+        let lateGraphs: Promise<CiSnapshot | undefined> | undefined;
+        const snapshot = await source.readChecks(place, link, entry.reading?.snapshot ?? known, update => {
+            lateGraphs = update;
+        });
         const { rerun, reading } = entry;
 
         // The site has not taken in the re-run yet, or the read began before it.
-        if (rerun && reading && resultOf(snapshot) === rerun.of && this.#now() - rerun.at < RERUN_MS) {
-            return this.#keep(entry, link.url, { snapshot: reading.snapshot, at });
-        }
+        const preservingRerun =
+            rerun && reading && resultOf(snapshot) === rerun.of && this.#now() - rerun.at < RERUN_MS;
 
-        entry.rerun = undefined;
+        if (!preservingRerun) entry.rerun = undefined;
 
-        return this.#keep(entry, link.url, { snapshot, at });
+        const current = this.#keep(entry, link.url, { snapshot: preservingRerun ? reading.snapshot : snapshot, at });
+
+        void lateGraphs
+            ?.then(updated => {
+                if (!updated || preservingRerun || this.of(link.url) !== current) return;
+
+                this.#keep(entry, link.url, {
+                    snapshot: updated,
+                    at,
+                    ...(isCiFinished(updated.state) && { graphsAt: this.#now() }),
+                });
+            })
+            .catch(error => console.error(`[clowdy] updating CI workflow graphs failed: ${errorMessage(error)}`));
+
+        return current;
     }
 
     #keep(entry: Entry, url: string, reading: CiReading): CiReading {

@@ -6,7 +6,7 @@ import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUp, Clip, Collapse, EditPen, Message, Robot2, Trash } from '@clowdy/icons/14';
+import { ArrowUp, Clip, Collapse, EditPen, Mcp, Message, Robot2, Trash } from '@clowdy/icons/14';
 import { quoteDisplayLabel } from '@clowdy/protocol';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
@@ -27,6 +27,7 @@ import {
     autopilotLine,
     ciLine,
     eventLine,
+    mcpAuthLine,
     workflowLine,
     worstOutcome,
 } from '../../stream/threadMessages';
@@ -221,6 +222,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
     if (item.from?.kind === 'automation') return automationLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
     if (item.from?.kind === 'event') return eventLine(item.from);
+    if (item.from?.kind === 'mcpAuth') return mcpAuthLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
 
     if (item.author && !lookups.isMe?.(item.author.userId)) return `${item.author.name}: ${words}`;
@@ -607,6 +609,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
 
         return <OutcomeMark outcome={isPlainMerge ? 'finished' : CI_OUTCOME[from.state]} />;
     }
+    if (from.kind === 'mcpAuth') return <Mcp className={styles.mark} aria-hidden />;
 
     return <AgentMark engine={chatEngine(project.chats, project.runs, from.chatId)} />;
 }

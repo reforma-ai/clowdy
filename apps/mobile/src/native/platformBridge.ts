@@ -29,6 +29,7 @@ import { mobileBackends } from './mobileBackends';
 import { mobileOta } from './mobileOta';
 import { isSshApproval, MobilePushController } from './mobilePush';
 import { mobileSshKeys } from './mobileSshKeys';
+import { syncMobileSpaceIcons } from './spaceIconCache';
 
 import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
 import type { RootStore } from '@clowdy/app/stores';
@@ -73,6 +74,7 @@ export function attachMobileRoot(root: RootStore): () => void {
     activeRoot = root;
     checkForUpdates();
     const stopChannel = followAccountChannel();
+    const stopSpaceIcons = isNativeMobile() ? syncMobileSpaceIcons(root) : undefined;
     const stopChatWatch = pushController
         ? reaction(
               () => {
@@ -97,6 +99,7 @@ export function attachMobileRoot(root: RootStore): () => void {
         : undefined;
     return () => {
         stopChatWatch?.();
+        stopSpaceIcons?.();
         stopChannel?.();
         if (activeRoot === root) activeRoot = undefined;
     };
@@ -265,41 +268,44 @@ export function installPlatformBridge(): () => void {
                         if ((await LocalNotifications.checkPermissions()).display !== 'granted') return;
                         if (android) await ensureAndroidNotificationChannels();
                         if (disposed) return;
+                        const machineId = notification.daemonId
+                            ? parseEnrolledDaemonId(notification.daemonId)?.machineId
+                            : undefined;
+                        const statusPayload = {
+                            id: notificationId++ % 2_147_483_647,
+                            title: notification.title,
+                            body: notification.body,
+                            kind: notification.status ?? notification.kind ?? 'completion',
+                            ...(notification.spaceName && { space: notification.spaceName }),
+                            sound: playSound,
+                            ...(machineId && { machineId }),
+                            ...(notification.eventId && { eventId: notification.eventId }),
+                            extra: {
+                                projectId: notification.projectId,
+                                chatId: notification.chatId,
+                                daemonId: notification.daemonId,
+                            },
+                        } as const;
                         if (android) {
-                            const machineId = notification.daemonId
-                                ? parseEnrolledDaemonId(notification.daemonId)?.machineId
-                                : undefined;
-                            await ClowdyNative.showStatusNotification({
-                                id: notificationId++ % 2_147_483_647,
-                                title: notification.title,
-                                body: notification.body,
-                                kind: notification.status ?? notification.kind ?? 'completion',
-                                ...(notification.spaceName && { space: notification.spaceName }),
-                                sound: playSound,
-                                ...(machineId && { machineId }),
-                                ...(notification.eventId && { eventId: notification.eventId }),
-                                extra: {
-                                    projectId: notification.projectId,
-                                    chatId: notification.chatId,
-                                    daemonId: notification.daemonId,
-                                },
-                            });
+                            await ClowdyNative.showStatusNotification(statusPayload);
                             return;
+                        }
+                        try {
+                            await ClowdyNative.showStatusNotification(statusPayload);
+                            return;
+                        } catch {
+                            // Older iOS shells without native Communication Notifications fall back to Capacitor.
                         }
                         await LocalNotifications.schedule({
                             notifications: [
                                 {
-                                    id: notificationId++ % 2_147_483_647,
+                                    id: statusPayload.id,
                                     title: notification.title,
                                     body: notification.body,
                                     foreground: true,
                                     autoCancel: true,
                                     ...(playSound && { sound: 'default' }),
-                                    extra: {
-                                        projectId: notification.projectId,
-                                        chatId: notification.chatId,
-                                        daemonId: notification.daemonId,
-                                    },
+                                    extra: statusPayload.extra,
                                 },
                             ],
                         });

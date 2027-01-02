@@ -19,6 +19,8 @@ const HTTP_ONLY: readonly RegExp[] = [
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     // Admission uses the current Desktop credential on its own Cloud request.
     /^\/v1\/browser\/remote-turn$/,
+    // The answer carries the password of an account, which no shared socket needs to see.
+    /^\/v1\/sudo\/requests(?:\/[^/]+\/answer)?$/,
     /^\/v1\/projects\/[^/]+\/icon$/,
     /^\/v1\/git\/avatar$/,
     /^\/v1\/projects\/[^/]+\/path\/(?:image|file)$/,

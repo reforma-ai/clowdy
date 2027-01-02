@@ -75,6 +75,7 @@ import {
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
+import { SudoApprovalsStore } from '../features/sudo/SudoApprovalsStore';
 import { worktreeCache } from '../features/worktrees/worktreeCache';
 import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
@@ -969,8 +970,9 @@ export class RootStore {
     hasWorkingChatsOnDevice(daemonId: string, projectId?: ProjectId): boolean {
         const entry = this.daemons.entryOf(daemonId);
         if (entry && entry.status !== 'connected') return false;
-        if (this.activity.hasWorkingChatsOnDevice(daemonId, projectId)) return true;
         const session = this.daemons.sessions.get(daemonId) ?? this.enrolled.get(daemonId);
+        if (session && session.syncStatus !== 'connected') return false;
+        if (this.activity.hasWorkingChatsOnDevice(daemonId, projectId)) return true;
         if (!session || session.phase !== 'ready') return false;
         if (projectId !== undefined) {
             const direct = session.states.get(projectId);
@@ -1903,6 +1905,7 @@ export class RootStore {
     }
     communication: CommunicationStatus = { requests: [], unavailableWatches: 0 };
     communicationRecovered = false;
+    readonly sudoApprovals = new SudoApprovalsStore();
     /** Counts `skills.changed` events; the Skills settings refetch the catalog when it changes. */
     skillsRevision = 0;
     /** Counts `mcp.changed` events; the MCP settings refetch the catalog when it changes. */
@@ -1988,6 +1991,8 @@ export class RootStore {
     readonly #draftSyncProjects = new Set<string>();
     readonly #uiOrderSync = new Map<string, ProjectUiOrderSyncEntry>();
     readonly #uiOrderPushScheduled = new Set<ProjectId>();
+    /** Pre-connect directory snapshots that still showed a newly connected peer offline; ignored until a newer directory read arrives. */
+    readonly #ignoredOfflineDirectory = new Map<string, unknown>();
     readonly #pendingSpaceEnsure = new Map<
         string,
         Map<
@@ -2094,7 +2099,7 @@ export class RootStore {
                   undefined,
                   this.#storage
               );
-        if (this.primarySession) this.daemons.registerSession(this.primarySession);
+        if (this.primarySession) this.#registerSession(this.primarySession);
         this.#unavailableSession = new DaemonSession(
             UNRESOLVED_DAEMON_ID,
             'enrolled',
@@ -2266,6 +2271,7 @@ export class RootStore {
             organizationIcons: false,
             browserSettings: false,
             memory: false,
+            sudoApprovals: false,
             history: false,
             webProjects: observableRef,
             webAgents: observableRef,
@@ -4328,8 +4334,25 @@ export class RootStore {
     #prepareSessionProject(session: DaemonSession, project: Project): ProjectState {
         let state = session.states.get(project.id);
         if (!state) {
-            state = new ProjectState(session.gatedTransport, project, (snapshot, requestedAt) =>
-                this.#onProjectSnapshot(session.daemonId, snapshot, requestedAt)
+            state = new ProjectState(
+                session.gatedTransport,
+                project,
+                (snapshot, requestedAt) => this.#onProjectSnapshot(session.daemonId, snapshot, requestedAt),
+                error => {
+                    if (
+                        this.disposed ||
+                        this.enrolled.get(session.daemonId) !== session ||
+                        !isMachineConnectivityError(error)
+                    )
+                        return;
+                    if (this.daemons.entryOf(session.daemonId)?.status === 'connected') {
+                        this.applyWorkspaceStatus({
+                            daemonId: session.daemonId,
+                            status: 'offline',
+                            error: displayError(error),
+                        });
+                    }
+                }
             );
             this.#syncSessionSource(session, state);
             session.states.set(project.id, state);
@@ -4347,6 +4370,7 @@ export class RootStore {
         const space = this.spaceForUiProject(projectId);
         if (!space) return;
         for (const peer of this.enrolled.values()) {
+            if (peer.offlineStale || this.daemons.entryOf(peer.daemonId)?.status !== 'connected') continue;
             const link = peer.spaceLinks.find(
                 candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
             );
@@ -4639,9 +4663,15 @@ export class RootStore {
             },
             { fireImmediately: true, equals: sameStructure }
         );
+        const stopOffline = reaction(
+            () => [...backends.directories.values()],
+            () => this.#reconcileOfflineEnrolledPeers(),
+            { fireImmediately: true }
+        );
         return () => {
             this.watchLinksActive = false;
             stop();
+            stopOffline();
         };
     }
 
@@ -5351,7 +5381,7 @@ export class RootStore {
                 ) as EnrolledDaemonSession;
                 runInAction(() => {
                     this.enrolled.set(daemonId, peer!);
-                    this.daemons.registerSession(peer as DaemonSession);
+                    this.#registerSession(peer as DaemonSession);
                 });
             }
             if (entry.status !== 'connected') {
@@ -5483,7 +5513,7 @@ export class RootStore {
                     peer.loadError = '';
                 } else {
                     this.enrolled.set(peer.daemonId, peer);
-                    if (peer instanceof DaemonSession) this.daemons.registerSession(peer);
+                    if (peer instanceof DaemonSession) this.#registerSession(peer);
                 }
             });
 
@@ -5864,6 +5894,7 @@ export class RootStore {
                     }
                     this.activity.applySnapshot(snapshot.activity, session.projects, snapshot.cursor, session.daemonId);
                     if (!primary) {
+                        this.#rememberLiveDirectory(session);
                         for (const state of session.states.values()) {
                             this.#syncSessionSource(session, state);
                             this.#indexSessionState(peer!, state);
@@ -6060,8 +6091,14 @@ export class RootStore {
         this.#pendingSpaceEnsure.clear();
     }
 
+    #registerSession(session: DaemonSession): void {
+        session.showSudoRequestsIn(this.sudoApprovals, () => this.daemonLabel(session.daemonId));
+        this.daemons.registerSession(session);
+    }
+
     #disposePeer(peer: EnrolledDaemonSession): void {
         peer.resumeCursor = undefined;
+        this.#ignoredOfflineDirectory.delete(peer.daemonId);
         this.#finishResume(peer.daemonId);
         if (peer instanceof DaemonSession) peer.cancelReload();
         peer.dispose?.();
@@ -6112,6 +6149,7 @@ export class RootStore {
     #showResumedPeer(peer: EnrolledDaemonSession): void {
         if (!peer.resuming || peer.resumeCursor === undefined) return;
         peer.resumeCursor = undefined;
+        this.#rememberLiveDirectory(peer as DaemonSession);
         runInAction(() => {
             this.activity.resumePeer(peer.daemonId);
             clearTimeout(peer.offlineStaleTimer);
@@ -6120,6 +6158,7 @@ export class RootStore {
             peer.loadError = '';
         });
         this.#finishResume(peer.daemonId);
+        this.#syncLoadedPeerProjects(peer);
         this.#settleSelection();
         if (peer.agentsStatus !== 'ready') void this.refreshPeerAgents(peer);
         void this.#flushPendingSpaceEnsure(peer).catch(() => undefined);
@@ -6180,6 +6219,7 @@ export class RootStore {
             this.#finishResume(peer.daemonId);
             if (peer instanceof DaemonSession) peer.cancelReload();
             (peer as DaemonSession).stopFeed();
+            (peer as DaemonSession).dropSudoRequests();
             clearTimeout(peer.resyncTimer);
             if (payload.status === 'offline' && !peer.offlineStale && !peer.offlineStaleTimer) {
                 const expire = () => {
@@ -6206,6 +6246,7 @@ export class RootStore {
                 if (!resumable) this.activity.dropPeer(peer.daemonId);
             });
         } else if (payload.status === 'connected') {
+            this.#rememberLiveDirectory(peer as DaemonSession);
             clearTimeout(peer.offlineStaleTimer);
             peer.offlineStaleTimer = undefined;
             if (this.#resumePeer(peer)) return;
@@ -6227,6 +6268,7 @@ export class RootStore {
         this.#draftSyncProjects.clear();
         this.#uiOrderSync.clear();
         this.#uiOrderPushScheduled.clear();
+        this.#ignoredOfflineDirectory.clear();
         this.ui.dispose();
         for (const callback of this.#disposeCallbacks) callback();
         this.#disposeCallbacks.clear();
@@ -6257,8 +6299,63 @@ export class RootStore {
         if (this.primarySession) this.#handleSessionFeedStatus(this.primarySession, status);
     }
 
+    /** Ignores a pre-connect directory snapshot that still shows this peer offline until a newer directory read arrives. */
+    #rememberLiveDirectory(session: DaemonSession): void {
+        if (session.kind !== 'enrolled' || !session.connectionId || !session.machineId || !this.#backends) return;
+        const dir = this.#backends.directories.get(session.connectionId);
+        const machine =
+            dir && !dir.cached && !dir.machinesError
+                ? dir.machines.find(candidate => candidate.id === session.machineId)
+                : undefined;
+        if (dir && machine && !machine.online) this.#ignoredOfflineDirectory.set(session.daemonId, dir);
+        else this.#ignoredOfflineDirectory.delete(session.daemonId);
+    }
+
+    #isDirectoryMachineOffline(session: DaemonSession): boolean {
+        if (session.kind !== 'enrolled' || !session.connectionId || !session.machineId || !this.#backends) return false;
+        const conn = this.#backends.connectionOf(session.connectionId);
+        if (!conn || !isConnected(conn)) return false;
+        const dir = this.#backends.directories.get(conn.id);
+        if (!dir || dir.cached || dir.machinesError) return false;
+        if (dir === this.#ignoredOfflineDirectory.get(session.daemonId)) return false;
+        const machine = dir.machines.find(candidate => candidate.id === session.machineId);
+        if (!machine || machine.online) {
+            this.#ignoredOfflineDirectory.delete(session.daemonId);
+            return false;
+        }
+        return true;
+    }
+
+    /** Marks connected enrolled peers offline once a fresh directory confirms the machine went offline and its feed is not live. */
+    #reconcileOfflineEnrolledPeers(): void {
+        for (const peer of this.enrolled.values()) {
+            const entry = this.daemons.entryOf(peer.daemonId);
+            if (entry?.status !== 'connected') continue;
+            if (!this.#isDirectoryMachineOffline(peer as DaemonSession)) continue;
+            if (peer.syncStatus !== 'connected') {
+                this.applyWorkspaceStatus({
+                    daemonId: peer.daemonId,
+                    status: 'offline',
+                    error: 'The machine is offline',
+                });
+            } else if (entry.backendTunnel) {
+                peer.transport.wake?.();
+            }
+        }
+    }
+
     #handleSessionFeedStatus(session: DaemonSession, status: FeedStatus): void {
         const primary = session === this.primarySession;
+        if (!primary && status === 'reconnecting' && this.#isDirectoryMachineOffline(session)) {
+            if (this.daemons.entryOf(session.daemonId)?.status === 'connected') {
+                this.applyWorkspaceStatus({
+                    daemonId: session.daemonId,
+                    status: 'offline',
+                    error: 'The machine is offline',
+                });
+                return;
+            }
+        }
         session.handleFeedStatus(
             status,
             {
@@ -6284,14 +6381,24 @@ export class RootStore {
     }
 
     #recoverSessionFeed(session: DaemonSession): void {
-        if (this.disposed || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
+        const entry = this.daemons.entryOf(session.daemonId);
+        if (this.disposed || entry?.status !== 'connected') return;
         const startedAt = session.reloadStartedAt;
         if (startedAt !== undefined && Date.now() - startedAt < RESYNC_STALL_MS) return;
+        if (this.#isDirectoryMachineOffline(session)) {
+            this.applyWorkspaceStatus({
+                daemonId: session.daemonId,
+                status: 'offline',
+                error: 'The machine is offline',
+            });
+            return;
+        }
         if (session.phase === 'ready' && !session.reloadFailing) {
             session.transport.wake?.();
             // Without a network for a while the cursor is as good as it was, and the daemon answers `resync` when it is not. Everything again would be
             // megabytes from a device with a long history. A refused feed never comes back this way: the reload fails, and the device is opened again.
-            if (startedAt === undefined && !session.transport.feedStopped)
+            // A direct backend tunnel has no main-process health monitor, so after a full recovery period reload to prove the machine is still reachable.
+            if (startedAt === undefined && !session.transport.feedStopped && !entry.backendTunnel)
                 return this.#followSession(session, session.cursor);
         }
         void this.#reloadSession(session, true);

@@ -170,6 +170,9 @@
 }
 
 .triggerButton {
+    /* Transparent tap trigger wraps the row's status slot; keep it borderless so the row height stays equal. */
+    --clowdy-button-border-width: 0;
+
     position: relative;
     pointer-events: auto;
     border-radius: var(--radius-full);

@@ -2,6 +2,7 @@ import { EngineFailure, errorMessage } from '../../errors';
 import { inheritedEnv } from '../../process/env';
 import { readClaudeCompactWindow } from '../../providers/claude/compact-window';
 import { spawnInOwnGroup } from '../process';
+import { MCP_ENTRY } from './bridge';
 import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
 import { wait } from './layer';
@@ -12,6 +13,7 @@ import { V2Layer } from './v2';
 
 import type { AgentFile } from '../../attachments/message';
 import type { Shim } from '../../cli/shim';
+import type { AgentIsolationRunner } from '../agentIsolation';
 import type { AgentProcess } from '../process';
 import type {
     EngineEvent,
@@ -50,6 +52,7 @@ export interface SessionDeps {
      * `PATH` and the variables it reaches the daemon with; without a shim the agent gets neither.
      */
     shim?: Shim;
+    isolation?: AgentIsolationRunner;
     /** The daemon's own environment, which the agent's is built from. */
     env: Env;
     /** The daemon's data directory: where the file with the system prompt of an agent that reads it from its configuration is written (`AgentSpec.systemPromptEnv`). Without it such an agent gets the prompt in front of the first message. */
@@ -180,6 +183,8 @@ export class AcpSession implements EngineSession {
     private settled = false;
     /** The system prompt is in the environment of the process that was started last (`AgentSpec.systemPromptEnv`). */
     private systemPromptInEnv = false;
+    private systemPromptPath?: string;
+    private includesAdditionalDirectory?: (path: string) => boolean;
     private tookTitle: () => void = () => undefined;
     private titleTaken = new Promise<void>(resolve => {
         this.tookTitle = resolve;
@@ -553,14 +558,43 @@ export class AcpSession implements EngineSession {
             this.deps.shim,
             agent.id
         );
-        const env = { ...full, ...agent.withoutQuestionTool?.(full) };
-
-        return (this.deps.spawn ?? spawnInOwnGroup)({
+        const questionEnv = agent.withoutQuestionTool?.(full);
+        const env = withRtk({ ...full, ...questionEnv }, this.deps.env.CLOWDY_RTK);
+        const prepared = await this.withSystemPrompt(agent, env);
+        const spawn = this.deps.spawn ?? spawnInOwnGroup;
+        const spec = {
             command: agent.command,
             args: agent.args,
             cwd: this.options.cwd,
-            env: await this.withSystemPrompt(agent, withRtk(env, this.deps.env.CLOWDY_RTK)),
-        });
+            env: prepared,
+        };
+        if (!this.deps.isolation) return spawn(spec);
+
+        const result = await this.deps.isolation.launch(
+            spec,
+            {
+                agentId: agent.id,
+                program: agent.program,
+                adapterPackage: agent.adapterPackage,
+                explicitEnvironment: {
+                    ...agent.env,
+                    ...questionEnv,
+                    ...Object.fromEntries(Object.entries(prepared).filter(([key, value]) => value !== env[key])),
+                },
+                scope: this.options.isolationScope,
+                bridgePort: this.access ? this.deps.bridge.port : undefined,
+                readPaths: [
+                    ...(this.access?.server ? [MCP_ENTRY] : []),
+                    ...(this.systemPromptPath ? [this.systemPromptPath] : []),
+                    ...(this.options.files ?? []).map(file => file.path),
+                ],
+                shim: this.access?.cli ? this.deps.shim : undefined,
+                signal: this.signal,
+            },
+            spawn
+        );
+        this.includesAdditionalDirectory = result?.includes;
+        return result?.process;
     }
 
     /**
@@ -573,19 +607,22 @@ export class AcpSession implements EngineSession {
         const { dataDir } = this.deps;
 
         this.systemPromptInEnv = false;
+        this.systemPromptPath = undefined;
 
         if (!agent.systemPromptEnv || !systemPrompt || !dataDir) {
             return env;
         }
 
         try {
-            const added = agent.systemPromptEnv(await systemPromptFile(dataDir, systemPrompt), env);
+            const path = await systemPromptFile(dataDir, systemPrompt);
+            const added = agent.systemPromptEnv(path, env);
 
             if (!added) {
                 return env;
             }
 
             this.systemPromptInEnv = true;
+            this.systemPromptPath = path;
 
             return { ...env, ...added };
         } catch (error) {
@@ -700,7 +737,13 @@ export class AcpSession implements EngineSession {
 
     /** The layer for the agent's protocol, with what the session lends it. */
     private startLayer(agent: ResolvedAgent, proc: AgentProcess, protocol: AgentProtocol): ProtocolLayer {
-        const { options, deps, signal } = this;
+        const { deps, signal } = this;
+        const options = this.includesAdditionalDirectory
+            ? {
+                  ...this.options,
+                  additionalDirectories: this.options.additionalDirectories?.filter(this.includesAdditionalDirectory),
+              }
+            : this.options;
 
         const layer = new LAYERS[protocol]({
             agent,

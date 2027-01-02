@@ -135,7 +135,8 @@ export function listItemPage(db: Database, runId: string, before: number, flagge
                 `${base} WHERE s.run_id = ? AND s.seq < ? AND (
                 (${isKind('s.body', 'approval')} AND json_extract(s.body, '$.state') = 'open') OR
                 (${isKind('s.body', 'question')} AND json_extract(s.body, '$.answer') IS NULL
-                    AND COALESCE(json_extract(s.body, '$.state'), '') NOT IN ('cancelled', 'expired', 'dismissed'))
+                    AND COALESCE(json_extract(s.body, '$.state'), '') NOT IN ('cancelled', 'expired', 'dismissed')) OR
+                (${isKind('s.body', 'mcp_auth')} AND json_extract(s.body, '$.state') = 'pending')
             ) ORDER BY s.seq`
             )
             .all(runId, boundary) as ItemRow[];
@@ -262,6 +263,65 @@ export function listOpenApprovals(db: Database, runId: string): StreamItem[] {
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
+}
+
+/** An existing pending MCP sign-in card in a run for the same server and scope, to avoid duplicates. */
+export function findPendingMcpAuth(
+    db: Database,
+    runId: string,
+    serverId: string,
+    projectId: string | undefined
+): StreamItem | undefined {
+    const row = (
+        projectId === undefined
+            ? db
+                  .query(
+                      `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'mcp_auth')}
+                       AND json_extract(body, '$.state') = 'pending'
+                       AND json_extract(body, '$.serverId') = ?
+                       AND json_extract(body, '$.projectId') IS NULL
+                       ORDER BY seq DESC LIMIT 1`
+                  )
+                  .get(runId, serverId)
+            : db
+                  .query(
+                      `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'mcp_auth')}
+                       AND json_extract(body, '$.state') = 'pending'
+                       AND json_extract(body, '$.serverId') = ?
+                       AND json_extract(body, '$.projectId') = ?
+                       ORDER BY seq DESC LIMIT 1`
+                  )
+                  .get(runId, serverId, projectId)
+    ) as ItemRow | null;
+
+    return row ? toItem(row, false) : undefined;
+}
+
+/** All pending MCP sign-in cards across runs matching a server and scope (Space or Global). */
+export function listPendingMcpAuthItems(db: Database, serverId: string, projectId: string | undefined): StreamItem[] {
+    const rows = (
+        projectId === undefined
+            ? db
+                  .query(
+                      `SELECT * FROM stream_items WHERE ${isKind('body', 'mcp_auth')}
+                       AND json_extract(body, '$.state') = 'pending'
+                       AND json_extract(body, '$.serverId') = ?
+                       AND json_extract(body, '$.projectId') IS NULL
+                       ORDER BY seq`
+                  )
+                  .all(serverId)
+            : db
+                  .query(
+                      `SELECT * FROM stream_items WHERE ${isKind('body', 'mcp_auth')}
+                       AND json_extract(body, '$.state') = 'pending'
+                       AND json_extract(body, '$.serverId') = ?
+                       AND json_extract(body, '$.projectId') = ?
+                       ORDER BY seq`
+                  )
+                  .all(serverId, projectId)
+    ) as ItemRow[];
+
+    return rows.map(row => toItem(row, false));
 }
 
 /** The tool calls of a run whose item still says they run. */

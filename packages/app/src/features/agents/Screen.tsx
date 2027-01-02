@@ -62,7 +62,7 @@ export function Screen() {
     const bindings = root.projectBindings(spaceProject.id);
     const machineChoices = root.spaceMachineChoices(spaceProject.id);
     const secondaryReady = root.secondaryDataReady;
-    const bindingsData = useSpaceBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
+    const bindingsData = useSpaceBindingsData(root, bindings, ui.groupByWorktree, secondaryReady);
     const [ensuringState, setEnsuringState] = useState<{
         daemonId: string;
         folderId?: FolderId;

@@ -94,6 +94,8 @@ export interface ProcessSpec {
     cwd: string;
     /** The whole environment of the process; nothing is inherited. */
     env: Record<string, string>;
+    /** Already opened mounts the Linux sandbox consumes before it starts the agent. */
+    mountFds?: number[];
 }
 
 /** A started agent program. Its stdin and stdout are the ACP connection. */
@@ -149,13 +151,13 @@ export async function stderrOf(proc: AgentProcess): Promise<string> {
  * included, as far as `watch` and `stop` saw them), and the runtime can kill the group by the pid it was told about even after a daemon crash.
  * Rejects with the spawn error (`ENOENT` when the program is not there).
  */
-export function spawnInOwnGroup({ command, args, cwd, env }: ProcessSpec): Promise<AgentProcess> {
+export function spawnInOwnGroup({ command, args, cwd, env, mountFds = [] }: ProcessSpec): Promise<AgentProcess> {
     return new Promise((resolve, reject) => {
         const launch = windowsScriptCommand(command, args, process.platform, env);
         const child = spawn(launch.command, launch.args, {
             cwd,
             env: launch.env,
-            stdio: ['pipe', 'pipe', 'pipe'],
+            stdio: ['pipe', 'pipe', 'pipe', ...mountFds],
             detached: process.platform !== 'win32',
             windowsHide: true,
         });

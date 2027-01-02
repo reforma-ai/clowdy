@@ -1262,6 +1262,50 @@ describe('StreamView', () => {
         expect(container.textContent).toContain('Run this command');
     });
 
+    it('keeps a durable mcp_auth card visible after the turn ends and renders mcpAuth continuation as a quiet note', async () => {
+        const previousDesktop = window.desktop;
+        Object.assign(window, { desktop: { mcpOAuth: { begin: vi.fn(), complete: vi.fn(), cancel: vi.fn() } } });
+        try {
+            const onMcpSignIn = vi.fn(() => ({ done: Promise.resolve(), cancel: vi.fn() }));
+            const pendingCard = item(2, {
+                kind: 'mcp_auth',
+                authId: 'mcp_1',
+                serverId: 'srv_reforma',
+                serverName: 'reforma',
+                url: 'https://mcp.reforma.dev/mcp',
+                scope: 'space',
+                projectId: 'prj_1',
+                spaceName: 'Crypto',
+                state: 'pending',
+            });
+            const continued = item(5, {
+                kind: 'user',
+                text: 'Signed in to reforma. Continue.',
+                from: { kind: 'mcpAuth', serverName: 'reforma' },
+            });
+
+            await act(async () =>
+                root.render(
+                    <StreamView
+                        items={[items[0], items[1], pendingCard, items[3], continued]}
+                        onMcpSignIn={onMcpSignIn}
+                    />
+                )
+            );
+
+            expect(container.textContent).toContain('Sign in to reforma');
+            expect(container.textContent).toContain('Signed in to reforma');
+            const signInButton = [...container.querySelectorAll('button')].find(
+                button => button.textContent === 'Sign in'
+            );
+            expect(signInButton).toBeDefined();
+            await act(async () => signInButton!.click());
+            expect(onMcpSignIn).toHaveBeenCalledWith(pendingCard.body);
+        } finally {
+            Object.assign(window, { desktop: previousDesktop });
+        }
+    });
+
     it('puts the action it is given at the end of an error', async () => {
         const failed = [
             ...items,

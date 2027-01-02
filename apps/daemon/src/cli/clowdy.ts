@@ -15,6 +15,20 @@ import { isatty } from 'node:tty';
 import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 
 import { readImageFile } from '../imageFiles';
+import {
+    isRestrictedSudoEnvName,
+    parseSudoInvocation,
+    SUDO_CHANNEL_STDERR,
+    SUDO_CHANNEL_STDIN,
+    SUDO_CHANNEL_STDOUT,
+    SUDO_ENV_NAME_RE,
+    SUDO_FLOW_ACK_BATCH_BYTES,
+    SUDO_FLOW_RESUME_BYTES,
+    SUDO_FLOW_WINDOW_BYTES,
+    type SudoInvocation,
+    TRUSTED_SUDO_PATHS,
+    verifyTrustedSudoBinary,
+} from '../sudo/parse';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
@@ -46,6 +60,11 @@ export interface CliIo {
     readText(source: string): string | Promise<string>;
     stdout(text: string): void | Promise<void>;
     stderr(text: string): void | Promise<void>;
+    /** Writes raw command output bytes without UTF-8 decoding or newline changes. */
+    stdoutBytes?(chunk: Uint8Array): void | Promise<void>;
+    stderrBytes?(chunk: Uint8Array): void | Promise<void>;
+    /** Raw stdin byte stream forwarded to `sudo` after daemon approval. */
+    stdinStream?(): ReadableStream<Uint8Array>;
 }
 
 /**
@@ -401,6 +420,513 @@ function unreachable(error: unknown): string {
     return `The Clowdy daemon could not be reached: ${message}${/EPERM|not permitted|sandbox/i.test(message) ? '. Your shell looks sandboxed, which forbids this connection: run the same command again with escalated permissions, outside the sandbox' : ''}`;
 }
 
+function spawnRealSudo(args: readonly string[], io: CliIo): Promise<number> {
+    const realSudo = io.env.CLOWDY_REAL_SUDO || '/usr/bin/sudo';
+    const childEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(io.env)) {
+        if (value !== undefined && key !== 'CLOWDY_REAL_SUDO') {
+            childEnv[key] = value;
+        }
+    }
+    return new Promise<number>(resolve => {
+        const child = spawn(realSudo, [...args], { stdio: 'inherit', env: childEnv });
+        const onInt = () => child.kill('SIGINT');
+        const onTerm = () => child.kill('SIGTERM');
+        process.on('SIGINT', onInt);
+        process.on('SIGTERM', onTerm);
+        let failedToStart = false;
+        child.on('error', error => {
+            failedToStart = true;
+            void io.stderr(`sudo: cannot start ${realSudo}: ${error.message}`);
+        });
+        child.on('close', (status, signal) => {
+            (process as EventEmitter).removeListener('SIGINT', onInt);
+            (process as EventEmitter).removeListener('SIGTERM', onTerm);
+            resolve(failedToStart ? 127 : (status ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1)));
+        });
+    });
+}
+
+function collectPreservedEnv(
+    preserveEnv: 'none' | 'all' | string[],
+    env: Record<string, string | undefined>
+): Record<string, string> | undefined {
+    if (preserveEnv === 'none') return undefined;
+    const result: Record<string, string> = {};
+    let count = 0;
+    let totalBytes = 0;
+    const MAX_ENTRIES = 256;
+    const MAX_VALUE_LEN = 16_384;
+    const MAX_TOTAL_BYTES = 64 * 1024;
+    const add = (key: string, value: string | undefined) => {
+        if (value === undefined || count >= MAX_ENTRIES) return;
+        if (!SUDO_ENV_NAME_RE.test(key) || isRestrictedSudoEnvName(key)) return;
+        if (value.length > MAX_VALUE_LEN) return;
+        const size = Buffer.byteLength(key) + Buffer.byteLength(value);
+        if (totalBytes + size > MAX_TOTAL_BYTES) return;
+        result[key] = value;
+        count++;
+        totalBytes += size;
+    };
+    if (preserveEnv === 'all') {
+        for (const [key, value] of Object.entries(env)) add(key, value);
+    } else {
+        for (const name of preserveEnv) add(name, env[name]);
+    }
+    return count > 0 ? result : undefined;
+}
+
+const NONINTERACTIVE_NEEDS_PASSWORD_RE = /a password is required|interactive authentication is required/i;
+const NONINTERACTIVE_STDERR_BUFFER_BYTES = 4096;
+
+function resolveTrustedSudoForPreprobe(env: Record<string, string | undefined>): string | undefined {
+    if (env.CLOWDY_SUDO_TEST_SKIP_NONINTERACTIVE === '1') return undefined;
+    if (env.CLOWDY_REAL_SUDO) {
+        return verifyTrustedSudoBinary(env.CLOWDY_REAL_SUDO);
+    }
+    for (const candidate of TRUSTED_SUDO_PATHS) {
+        const verified = verifyTrustedSudoBinary(candidate);
+        if (verified) return verified;
+    }
+    return undefined;
+}
+
+/**
+ * Attempts `LC_ALL=C <realSudo> -k -n <sudoFlags> <envAssignments> -- <commandArgs>` inheriting stdin and stdout
+ * while buffering up to 4 KiB of stderr.
+ * - When a password is required, `sudo -k -n` fails before exec'ing the command and never reads stdin; we discard
+ *   its refusal line and return `{ ran: false }` so `runSudoCarry` opens the WebSocket approval flow.
+ * - When no password is required (partial `NOPASSWD`, `sudo -u <self>`), the command runs natively to completion
+ *   with full stdin/stdout/stderr and returns `{ ran: true, exitCode }`.
+ */
+export async function tryNonInteractiveSudo(
+    binary: string,
+    parsed: SudoInvocation,
+    io: CliIo
+): Promise<{ ran: false } | { ran: true; exitCode: number }> {
+    const childEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(io.env)) {
+        if (
+            value !== undefined &&
+            key !== 'CLOWDY_REAL_SUDO' &&
+            key !== 'CLOWDY_SUDO_URL' &&
+            key !== 'CLOWDY_SUDO_AUTH' &&
+            key !== 'CLOWDY_CLI_URL' &&
+            key !== 'CLOWDY_CLI_AUTH' &&
+            key !== 'SUDO_ASKPASS'
+        ) {
+            childEnv[key] = value;
+        }
+    }
+    childEnv.LC_ALL = 'C';
+
+    const writeStderr = async (chunk: Uint8Array): Promise<void> => {
+        if (chunk.byteLength === 0) return;
+        if (io.stderrBytes) {
+            try {
+                await io.stderrBytes(chunk);
+            } catch {
+                // Ignore broken stderr pipe.
+            }
+            return;
+        }
+        const text = new TextDecoder().decode(chunk);
+        const line = text.endsWith('\n') ? text.slice(0, -1) : text;
+        await io.stderr(line);
+    };
+
+    const args = ['-k', '-n', ...parsed.sudoFlags, ...parsed.envAssignments, '--', ...parsed.commandArgs];
+
+    return new Promise(resolve => {
+        const child = spawn(binary, args, {
+            cwd: parsed.cwd,
+            env: childEnv,
+            stdio: ['inherit', 'inherit', 'pipe'],
+        });
+        const onInt = () => child.kill('SIGINT');
+        const onTerm = () => child.kill('SIGTERM');
+        process.on('SIGINT', onInt);
+        process.on('SIGTERM', onTerm);
+
+        let flushed = false;
+        const buffered: Buffer[] = [];
+        let bufferedBytes = 0;
+        let stderrChain = Promise.resolve();
+        let failedToStart = false;
+
+        const flushBuffered = () => {
+            if (flushed) return;
+            flushed = true;
+            if (buffered.length > 0) {
+                const combined = Buffer.concat(buffered.splice(0));
+                stderrChain = stderrChain.then(() => writeStderr(combined));
+            }
+        };
+
+        child.stderr?.on('data', (chunk: Buffer) => {
+            if (flushed) {
+                stderrChain = stderrChain.then(() => writeStderr(chunk));
+                return;
+            }
+            if (bufferedBytes + chunk.byteLength <= NONINTERACTIVE_STDERR_BUFFER_BYTES) {
+                buffered.push(Buffer.from(chunk));
+                bufferedBytes += chunk.byteLength;
+                return;
+            }
+            flushBuffered();
+            stderrChain = stderrChain.then(() => writeStderr(chunk));
+        });
+
+        child.on('error', () => {
+            failedToStart = true;
+        });
+
+        child.on('close', (status, signal) => {
+            (process as EventEmitter).removeListener('SIGINT', onInt);
+            (process as EventEmitter).removeListener('SIGTERM', onTerm);
+
+            if (failedToStart) {
+                resolve({ ran: false });
+                return;
+            }
+
+            const exitCode = status ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1);
+            if (!flushed && exitCode === 1) {
+                const stderrText = Buffer.concat(buffered).toString('utf8');
+                if (NONINTERACTIVE_NEEDS_PASSWORD_RE.test(stderrText)) {
+                    resolve({ ran: false });
+                    return;
+                }
+            }
+
+            flushBuffered();
+            void stderrChain.finally(() => resolve({ ran: true, exitCode }));
+        });
+    });
+}
+
+async function runSudoCarry(args: readonly string[], io: CliIo): Promise<number> {
+    const sudoUrl = io.env.CLOWDY_SUDO_URL;
+    const sudoAuth = io.env.CLOWDY_SUDO_AUTH;
+    if (!sudoUrl || !sudoAuth) {
+        return spawnRealSudo(args, io);
+    }
+
+    let cwd: string;
+    try {
+        cwd = process.cwd();
+    } catch {
+        await io.stderr('sudo: current working directory does not exist');
+        return EXIT.refused;
+    }
+
+    let parsed: SudoInvocation;
+    let preservedEnv: Record<string, string> | undefined;
+    try {
+        const result = parseSudoInvocation(args, cwd);
+        if (!result) {
+            return spawnRealSudo(args, io);
+        }
+        parsed = result;
+        preservedEnv = collectPreservedEnv(parsed.preserveEnv, io.env);
+    } catch (error) {
+        await io.stderr(`sudo: ${error instanceof Error ? error.message : String(error)}`);
+        return EXIT.refused;
+    }
+
+    // Try non-interactive `sudo -k -n` first (zero timer, full inherited stdin/stdout for partial NOPASSWD rules).
+    const trustedSudo = resolveTrustedSudoForPreprobe(io.env);
+    if (trustedSudo) {
+        const preprobe = await tryNonInteractiveSudo(trustedSudo, parsed, io);
+        if (preprobe.ran) {
+            return preprobe.exitCode;
+        }
+    }
+
+    const writeBytes = async (channel: 'stdout' | 'stderr', chunk: Uint8Array): Promise<void> => {
+        if (chunk.byteLength === 0) return;
+        const writer = channel === 'stdout' ? io.stdoutBytes : io.stderrBytes;
+        if (writer) {
+            await writer(chunk);
+            return;
+        }
+        const text = new TextDecoder().decode(chunk);
+        const line = text.endsWith('\n') ? text.slice(0, -1) : text;
+        await (channel === 'stdout' ? io.stdout(line) : io.stderr(line));
+    };
+
+    const wsUrl = sudoUrl.startsWith('http://')
+        ? `ws://${sudoUrl.slice('http://'.length)}`
+        : sudoUrl.startsWith('https://')
+          ? `wss://${sudoUrl.slice('https://'.length)}`
+          : sudoUrl;
+
+    const outcome = await new Promise<
+        { kind: 'exit'; code: number } | { kind: 'native' } | { kind: 'error'; message: string; exitCode: number }
+    >(resolve => {
+        let settled = false;
+        let aborted = false;
+        let writeChain = Promise.resolve();
+        let queuedOutChunks = 0;
+        let pendingOutAckBytes = 0;
+        let inFlightInBytes = 0;
+        const inCreditWaiters = new Set<() => void>();
+        let stdinReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let stdinStarted = false;
+        let ws: WebSocket;
+
+        const wakeInCredit = () => {
+            for (const wake of [...inCreditWaiters]) {
+                inCreditWaiters.delete(wake);
+                wake();
+            }
+        };
+
+        const cleanupListeners = () => {
+            (process as EventEmitter).removeListener('SIGINT', onInt);
+            (process as EventEmitter).removeListener('SIGTERM', onTerm);
+            (process as EventEmitter).removeListener('SIGPIPE', onBrokenPipe);
+            process.stdout.removeListener('error', onPipeError);
+            process.stderr.removeListener('error', onPipeError);
+        };
+
+        const finish = (
+            result:
+                | { kind: 'exit'; code: number }
+                | { kind: 'native' }
+                | { kind: 'error'; message: string; exitCode: number },
+            immediate = false
+        ) => {
+            if (settled) return;
+            settled = true;
+            if (immediate) aborted = true;
+            cleanupListeners();
+            wakeInCredit();
+            void stdinReader?.cancel().catch(() => undefined);
+            if (immediate) {
+                resolve(result);
+            } else {
+                void writeChain.finally(() => resolve(result));
+            }
+        };
+
+        const onBrokenPipe = () => {
+            try {
+                ws?.close(1000, 'EPIPE');
+            } catch {
+                // Ignore.
+            }
+            finish({ kind: 'exit', code: 141 }, true);
+        };
+        const onPipeError = (error: NodeJS.ErrnoException) => {
+            if (error?.code === 'EPIPE' || error?.code === 'ERR_STREAM_DESTROYED') {
+                onBrokenPipe();
+            }
+        };
+        const onInt = () => {
+            try {
+                ws?.close(1000, 'SIGINT');
+            } catch {
+                // Ignore.
+            }
+            finish({ kind: 'exit', code: 130 }, true);
+        };
+        const onTerm = () => {
+            try {
+                ws?.close(1000, 'SIGTERM');
+            } catch {
+                // Ignore.
+            }
+            finish({ kind: 'exit', code: 143 }, true);
+        };
+        process.on('SIGINT', onInt);
+        process.on('SIGTERM', onTerm);
+        process.on('SIGPIPE', onBrokenPipe);
+        process.stdout.on('error', onPipeError);
+        process.stderr.on('error', onPipeError);
+
+        const waitForInCredit = async (): Promise<boolean> => {
+            if (inFlightInBytes >= SUDO_FLOW_WINDOW_BYTES) {
+                while (!settled && !aborted && inFlightInBytes >= SUDO_FLOW_RESUME_BYTES) {
+                    await new Promise<void>(wake => inCreditWaiters.add(wake));
+                }
+            }
+            return !settled && !aborted;
+        };
+
+        const startStdinPump = () => {
+            if (stdinStarted) return;
+            stdinStarted = true;
+            const stream = io.stdinStream?.();
+            if (!stream) {
+                try {
+                    ws.send(JSON.stringify({ type: 'stdin-end' }));
+                } catch {
+                    // Ignore.
+                }
+                return;
+            }
+            const reader = stream.getReader();
+            stdinReader = reader;
+            void (async () => {
+                try {
+                    for (;;) {
+                        if (!(await waitForInCredit())) break;
+                        const { done, value } = await reader.read();
+                        if (done || settled || aborted) break;
+                        if (value && value.byteLength > 0) {
+                            for (let offset = 0; offset < value.byteLength; offset += 64 * 1024) {
+                                if (!(await waitForInCredit())) break;
+                                const slice = value.subarray(offset, Math.min(offset + 64 * 1024, value.byteLength));
+                                const frame = new Uint8Array(1 + slice.byteLength);
+                                frame[0] = SUDO_CHANNEL_STDIN;
+                                frame.set(slice, 1);
+                                ws.send(frame);
+                                inFlightInBytes += slice.byteLength;
+                            }
+                        }
+                    }
+                    if (!settled && !aborted) {
+                        ws.send(JSON.stringify({ type: 'stdin-end' }));
+                    }
+                } catch {
+                    // Socket closed or stdin ended.
+                } finally {
+                    reader.releaseLock();
+                }
+            })();
+        };
+
+        const enqueueOutputWrite = (channel: 'stdout' | 'stderr', payload: Uint8Array) => {
+            const bytes = payload.byteLength;
+            queuedOutChunks++;
+            writeChain = writeChain.then(() => {
+                if (aborted) return;
+                return writeBytes(channel, payload)
+                    .then(() => {
+                        queuedOutChunks--;
+                        pendingOutAckBytes += bytes;
+                        if (
+                            !settled &&
+                            !aborted &&
+                            (pendingOutAckBytes >= SUDO_FLOW_ACK_BATCH_BYTES || queuedOutChunks === 0)
+                        ) {
+                            const ack = pendingOutAckBytes;
+                            pendingOutAckBytes = 0;
+                            try {
+                                ws.send(JSON.stringify({ type: 'out-ack', bytes: ack }));
+                            } catch {
+                                // Socket already closing.
+                            }
+                        }
+                    })
+                    .catch(() => {
+                        queuedOutChunks = Math.max(0, queuedOutChunks - 1);
+                        onBrokenPipe();
+                    });
+            });
+        };
+
+        try {
+            ws = new WebSocket(wsUrl, {
+                headers: { authorization: `Bearer ${sudoAuth}` },
+            } as unknown as string[]);
+            ws.binaryType = 'arraybuffer';
+        } catch (error) {
+            finish({ kind: 'error', message: unreachable(error), exitCode: EXIT.unreachable });
+            return;
+        }
+
+        ws.addEventListener('open', () => {
+            if (settled) return;
+            ws.send(JSON.stringify({ type: 'start', args, cwd, ...(preservedEnv && { preservedEnv }) }));
+        });
+
+        ws.addEventListener('message', event => {
+            if (settled) return;
+            const data = event.data;
+            if (typeof data === 'string') {
+                let msg: { type?: string; code?: number; message?: string; bytes?: number };
+                try {
+                    msg = JSON.parse(data) as typeof msg;
+                } catch {
+                    return;
+                }
+                if (msg.type === 'in-ack' && typeof msg.bytes === 'number' && msg.bytes > 0) {
+                    inFlightInBytes = Math.max(0, inFlightInBytes - msg.bytes);
+                    if (inFlightInBytes < SUDO_FLOW_RESUME_BYTES) {
+                        wakeInCredit();
+                    }
+                } else if (msg.type === 'ready') {
+                    startStdinPump();
+                } else if (msg.type === 'native') {
+                    try {
+                        ws.close(1000, 'native');
+                    } catch {
+                        // Ignore.
+                    }
+                    finish({ kind: 'native' });
+                } else if (msg.type === 'exit') {
+                    try {
+                        ws.close(1000, 'done');
+                    } catch {
+                        // Ignore.
+                    }
+                    finish({ kind: 'exit', code: typeof msg.code === 'number' ? msg.code : 1 });
+                } else if (msg.type === 'error') {
+                    try {
+                        ws.close(1000, 'error');
+                    } catch {
+                        // Ignore.
+                    }
+                    finish({
+                        kind: 'error',
+                        message: msg.message ?? 'sudo request refused',
+                        exitCode: EXIT.refused,
+                    });
+                }
+                return;
+            }
+
+            const bytes =
+                data instanceof ArrayBuffer ? new Uint8Array(data) : data instanceof Uint8Array ? data : undefined;
+            if (!bytes || bytes.byteLength <= 1) return;
+            const channel = bytes[0];
+            const payload = bytes.subarray(1);
+            if (channel === SUDO_CHANNEL_STDOUT) {
+                enqueueOutputWrite('stdout', payload);
+            } else if (channel === SUDO_CHANNEL_STDERR) {
+                enqueueOutputWrite('stderr', payload);
+            }
+        });
+
+        ws.addEventListener('error', () => {
+            finish({
+                kind: 'error',
+                message: 'The Clowdy daemon could not be reached for sudo approval',
+                exitCode: EXIT.unreachable,
+            });
+        });
+
+        ws.addEventListener('close', () => {
+            finish({
+                kind: 'error',
+                message: 'The Clowdy sudo session ended before the command completed',
+                exitCode: EXIT.unreachable,
+            });
+        });
+    });
+
+    if (outcome.kind === 'native') {
+        return spawnRealSudo(args, io);
+    }
+    if (outcome.kind === 'error') {
+        await io.stderr(`sudo: ${outcome.message}`);
+        return outcome.exitCode;
+    }
+    return outcome.code;
+}
+
 /** Runs one command line (`argv` without the program's name) and returns the exit code. */
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
     const json = wantsJson(argv);
@@ -415,6 +941,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     };
     const base = io.env.CLOWDY_CLI_URL;
     const auth = io.env.CLOWDY_CLI_AUTH;
+
+    if (argv[0] === 'sudo-carry') {
+        return runSudoCarry(argv.slice(1), io);
+    }
 
     if (isLocalCliCommand(argv[0])) {
         if (base || auth) return fail('refused', 'This command is for a local terminal outside an agent session');
@@ -839,6 +1369,17 @@ async function write(target: typeof Bun.stdout, text: string): Promise<void> {
     }
 }
 
+/** Writes raw bytes through Node's WriteStream so backpressure and EPIPE work reliably without Bun.write FD conflicts. */
+function writeBytes(stream: NodeJS.WriteStream, chunk: Uint8Array): Promise<void> {
+    if (chunk.byteLength === 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        stream.write(chunk, error => {
+            if (error) reject(error);
+            else resolve();
+        });
+    });
+}
+
 if (import.meta.main) {
     const idle = Number(process.env.CLOWDY_CLI_STDIN_IDLE_MS);
     const code = await runCli(process.argv.slice(2), {
@@ -847,6 +1388,9 @@ if (import.meta.main) {
         readText: source => readSource(source, processStdin(), idle > 0 ? idle : STDIN_IDLE_MS),
         stdout: text => write(Bun.stdout, text),
         stderr: text => write(Bun.stderr, text),
+        stdoutBytes: chunk => writeBytes(process.stdout, chunk),
+        stderrBytes: chunk => writeBytes(process.stderr, chunk),
+        stdinStream: () => Bun.stdin.stream(),
     });
 
     process.exit(code);

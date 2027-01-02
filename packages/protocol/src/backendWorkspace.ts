@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { agentIsolationPolicySchema } from './agentIsolation';
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
@@ -64,8 +65,9 @@ import {
     remoteBrowserTurnSchema,
 } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
-import { SSH_KEY_TYPES } from './sshKey';
+import { SSH_KEY_TYPES, sshKeyRotationSchema } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
+import { sudoApprovalAnswerSchema } from './sudo';
 import { isTerminalSize } from './terminals';
 import { DEVICE_TOOL_IDS } from './tools';
 
@@ -261,8 +263,8 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.takePreferences': OWNER_COMMAND_4,
 
     // Automations
-    'automation.cancel': { access: 'owner', since: 12 },
-    'automation.retry': { access: 'owner', since: 12 },
+    'automation.cancel': { access: 'owner', since: 13 },
+    'automation.retry': { access: 'owner', since: 13 },
 
     // Skills
     'skills.setEnabled': OWNER_COMMAND,
@@ -762,7 +764,7 @@ const OPERATION_SPECS = [
         path: `/v1/automation-runs/${ID_TEXT}/steps/${ID_TEXT}/log`,
         query: { tail: digits(5) },
         // For the runs of Cloud, on a connection of the Automations account. The daemon refuses an ordinary member.
-        memberSince: 12,
+        memberSince: 13,
     }),
     defineOp({
         operation: 'project-automations-check',
@@ -1250,6 +1252,22 @@ const OPERATION_SPECS = [
         }),
     }),
 
+    // --- Sudo approvals (any member with machine access; password validated on host) ---
+    defineOp({
+        operation: 'sudo-requests',
+        method: 'GET',
+        path: '/v1/sudo/requests',
+        memberSince: 12,
+    }),
+    defineOp({
+        operation: 'sudo-answer',
+        method: 'POST',
+        path: `/v1/sudo/requests/${ID_TEXT}/answer`,
+        memberSince: 12,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: sudoApprovalAnswerSchema,
+    }),
+
     // --- Terminals (per-actor & per-project isolated natively in daemon) ---
     defineOp({
         operation: 'terminal-list',
@@ -1416,6 +1434,26 @@ const OPERATION_SPECS = [
         ]),
     }),
 
+    defineOp({
+        operation: 'git-stash-save',
+        method: 'POST',
+        path: `${P}/git/stash-save`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({ ...at$, branch: branch$, commit: oid$ }),
+    }),
+    defineOp({
+        operation: 'git-stash-save-selected',
+        method: 'POST',
+        path: `${P}/git/stash-save-selected`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            branch: branch$,
+            commit: oid$,
+            paths: z.array(named$).min(1).max(MAX_GIT_COMMIT_PATHS),
+        }),
+    }),
+
     // --- Native worktree removal options & status ---
     defineOp({
         operation: 'worktree-removal-options',
@@ -1432,6 +1470,14 @@ const OPERATION_SPECS = [
     }),
 
     // --- Owner-only Settings & machine management routes (blocked for granted members at both tunnel endpoints) ---
+    defineOp({ operation: 'agent-isolation-get', method: 'GET', path: '/v1/agent-isolation', ownerOnly: true }),
+    defineOp({
+        operation: 'agent-isolation-set',
+        method: 'POST',
+        path: '/v1/agent-isolation',
+        ownerOnly: true,
+        bodySchema: agentIsolationPolicySchema,
+    }),
     defineOp({
         operation: 'agent-sign-in-terminal',
         method: 'POST',
@@ -1675,6 +1721,14 @@ const OPERATION_SPECS = [
         bodySchema: z.strictObject({ type: z.enum(SSH_KEY_TYPES).optional() }),
     }),
     defineOp({
+        operation: 'ssh-key-rotate',
+        method: 'POST',
+        path: '/v1/ssh-key/rotate',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: sshKeyRotationSchema,
+    }),
+    defineOp({
         operation: 'mcp-list',
         method: 'GET',
         path: '/v1/mcp',
@@ -1722,6 +1776,7 @@ const OPERATION_SPECS = [
             code: z.string().max(4000).optional(),
             error: z.string().max(500).optional(),
             errorDescription: z.string().max(2000).optional(),
+            continueRunId: z.string().refine(id).optional(),
         }),
     }),
     defineOp({

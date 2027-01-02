@@ -120,6 +120,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     const drawsFallback = ready && !hasColumn;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
     const tabs = visiblePanelTabs(ui);
+    const firstTool = tabs[0] ?? tab;
     const usableWidth = safeWidth || window.innerWidth;
     const sideNavigation = wideTouch && usableWidth >= RAIL_MIN_WIDTH && ready && available;
     const infoFitsBesideChat = sideNavigation && usableWidth >= INFO_BESIDE_CHAT_MIN_WIDTH;
@@ -145,12 +146,12 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     useShellServices();
 
     const showTab = (next: SidePanelTab) => root.selectedProjectUi?.openSidePanelTab(next);
-    const show = (next: MobileView) => {
+    const show = (next: MobileView, tool = tab) => {
         const projectUi = root.selectedProjectUi;
 
         if (next === 'chat' || (next === 'list' && !besideChat)) projectUi?.closeSidePanel();
         ui.setChatListOpen(next === 'list');
-        if (next === 'tools') projectUi?.openSidePanelTab(tab);
+        if (next === 'tools') projectUi?.openSidePanelTab(tool);
     };
     // What is left under the list is the chat, with Info if it still fits beside it: a screen that was turned under the list may have no room for it now.
     const closeList = () => (besideChat ? ui.setChatListOpen(false) : show('chat'));
@@ -167,24 +168,27 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
         has: next => ready && (next !== 'tools' || (available && !sideNavigation)),
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
-        onShow: next => (view === 'list' ? closeList() : show(next)),
+        onShow: next => (view === 'list' ? closeList() : show(next, firstTool)),
         tab,
         tabs,
         onShowTab: showTab,
     });
-    const drawsTools = useLinger(view === 'tools' || besideChat || swipe.view === 'tools') && available;
-    const mountedTabs = tabs.includes(tab)
-        ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
-        : [tab];
+    // Keep the first pane on screen until a cancelled pull has slid shut.
+    const previewsTools = useLinger(view === 'chat' && swipe.view === 'tools') && view === 'chat';
+    const shownTab = previewsTools ? firstTool : tab;
+    const drawsTools = (useLinger(view === 'tools' || besideChat) || previewsTools) && available;
+    const mountedTabs = tabs.includes(shownTab)
+        ? tabs.filter(candidate => candidate === shownTab || candidate === swipe.tab || candidate === swipe.leavingTab)
+        : [shownTab];
 
     // Where the bar has no room for all of its items, the one on show is in sight with its neighbors.
     useLayoutEffect(() => {
         const bar = toolBar.current;
         const item = bar?.querySelector<HTMLElement>('[aria-current="page"]');
         if (bar && item && drawsTools) bar.scrollLeft = item.offsetLeft - (bar.clientWidth - item.offsetWidth) / 2;
-    }, [tab, view, drawsTools, usableWidth]);
+    }, [shownTab, view, previewsTools, drawsTools, usableWidth]);
 
-    const activeTabIndex = Math.max(0, tabs.indexOf(tab));
+    const activeTabIndex = Math.max(0, tabs.indexOf(shownTab));
     const navigationItems = (showLabels: boolean) => (
         <>
             <RailItem
@@ -192,12 +196,16 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                 icon={Message}
                 size={14}
                 showLabel={showLabels}
-                current={view === 'chat'}
+                current={view === 'chat' && !previewsTools}
                 onPress={() => show('chat')}
             />
             <WaitingButton kind="tools" showLabel={showLabels} />
             <ActivePlaceProvider>
-                <PanelTabItems current={view === 'tools' ? tab : undefined} showLabels={showLabels} onPress={showTab} />
+                <PanelTabItems
+                    current={view === 'tools' || previewsTools ? shownTab : undefined}
+                    showLabels={showLabels}
+                    onPress={showTab}
+                />
             </ActivePlaceProvider>
         </>
     );
@@ -293,7 +301,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                                                 className={styles.toolPane}
                                                 style={{ left: `${Math.max(0, tabs.indexOf(panelTab)) * 100}%` }}
                                                 data-tool-pane={panelTab}
-                                                inert={panelTab !== tab}
+                                                inert={panelTab !== shownTab}
                                             >
                                                 <SidePanelContent tab={panelTab} />
                                             </div>

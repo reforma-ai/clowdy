@@ -179,13 +179,15 @@ export class ProjectState implements TaskHost {
     constructor(
         readonly transport: Transport,
         project: Project,
-        private readonly onSnapshot?: (snapshot: ProjectSnapshot, requestedAt: number | undefined) => void
+        private readonly onSnapshot?: (snapshot: ProjectSnapshot, requestedAt: number | undefined) => void,
+        private readonly onLoadError?: (error: unknown) => void
     ) {
         this.id = project.id;
         this.project = project;
-        makeAutoObservable<ProjectState, 'transport' | 'onSnapshot'>(this, {
+        makeAutoObservable<ProjectState, 'transport' | 'onSnapshot' | 'onLoadError'>(this, {
             transport: false,
             onSnapshot: false,
+            onLoadError: false,
             project: observableRef,
             statuses: observableRef,
             labels: observableRef,
@@ -239,6 +241,7 @@ export class ProjectState implements TaskHost {
                     this.error = error;
                     this.#queue.length = 0;
                 });
+                this.onLoadError?.(error);
             }
 
             return false;

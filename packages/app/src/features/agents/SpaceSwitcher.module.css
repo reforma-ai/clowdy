@@ -8,9 +8,12 @@
 .tabs .items {
     display: flex;
     gap: 2px;
+    app-region: no-drag;
+}
+
+.tabs > .items {
     overflow-x: auto;
     scrollbar-width: none;
-    app-region: no-drag;
 }
 
 .tabs {
@@ -75,6 +78,14 @@
 .touch {
     flex: none;
     padding: var(--spacing-md) var(--spacing-md) 0;
+}
+
+.touchScroll {
+    flex: 1;
+}
+
+.touchScroll .items {
+    width: max-content;
 }
 
 .groupDivider {

@@ -1,0 +1,61 @@
+@reference '@clowdy/styles/rulesets';
+
+.heading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.headingIcon {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.url {
+    overflow-wrap: anywhere;
+}
+
+.error {
+    overflow-wrap: anywhere;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+}
+
+.status {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.signedIn {
+    composes: row from './Activity.module.css';
+
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 100%;
+    min-width: 0;
+    padding-inline: var(--spacing-sm);
+    line-height: var(--spacing-20);
+}
+
+.signedInIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--spacing-20);
+    color: var(--color-secondary-muted-text);
+}
+
+.signedInText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

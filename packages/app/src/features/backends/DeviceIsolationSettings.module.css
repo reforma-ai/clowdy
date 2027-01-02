@@ -1,0 +1,22 @@
+.actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.pathControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.pathList {
+    --clowdy-listbox-item-padding: 0;
+}
+
+.path {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}

@@ -27,11 +27,14 @@ import type {
 } from '@clowdy/protocol';
 import type { DaemonEntryKind } from '../daemon/registry';
 import type { CommandInput, FeedConnectedInfo, FeedStatus, Transport } from '../daemon/transport';
+import type { SudoApprovalsStore } from '../features/sudo/SudoApprovalsStore';
 import type { RootPhase, SyncStatus } from './RootStore';
 import type { KeyValueStorage } from './storage';
 
 const ITEMS_RETRY_MS = 2000;
 const ITEMS_RETRY_MAX_MS = 60_000;
+const SUDO_RETRY_MS = 2000;
+const SUDO_RETRIES = 3;
 /** Max missed events buffered during catch-up from a daemon without a server-side replay cap before falling back to a snapshot resync. */
 export const MAX_LEGACY_CATCHUP_EVENTS = 200;
 /** Idle window before falling back to a snapshot resync when a legacy daemon's replay has not reached `snapshot.cursor` (stalled, slow, or filtered tail). */
@@ -39,6 +42,7 @@ export const LEGACY_CATCHUP_SETTLE_MS = 500;
 
 export interface SessionEventBatchEffects {
     agentsChanged: boolean;
+    sudoChanged: boolean;
     modelsChanged: Set<string>;
     githubChanged: boolean;
     gitlabChanged: boolean;
@@ -54,6 +58,7 @@ export interface SessionEventBatchEffects {
 export function createSessionEventBatchEffects(): SessionEventBatchEffects {
     return {
         agentsChanged: false,
+        sudoChanged: false,
         modelsChanged: new Set(),
         githubChanged: false,
         gitlabChanged: false,
@@ -182,6 +187,10 @@ export class DaemonSession {
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
     #agentsScheduled = false;
+    #sudo?: { approvals: SudoApprovalsStore; deviceName: () => string };
+    #sudoSeq = 0;
+    #sudoScheduled = false;
+    #sudoTimer?: ReturnType<typeof setTimeout>;
     readonly #pendingModelChanges = new Set<string>();
     #modelChangesScheduled = false;
     #disposed = false;
@@ -444,6 +453,7 @@ export class DaemonSession {
             this.syncStatus = 'connected';
             this.bannerVisible = false;
             if (this.agentsStatus === 'failed') void this.refreshAgents();
+            void this.refreshSudoRequests();
             this.streams.retryFailed();
             this.#catchUpCallbacks = { caughtUp: callbacks.caughtUp, resync: callbacks.resync };
             callbacks.connected();
@@ -463,6 +473,8 @@ export class DaemonSession {
                 () =>
                     runInAction(() => {
                         this.bannerVisible = true;
+                        // A reconnect that nobody sees keeps the question, and the password typed in it.
+                        this.dropSudoRequests();
                     }),
                 bannerDelay
             );
@@ -502,6 +514,9 @@ export class DaemonSession {
         } else if (data.type === 'agents.changed') {
             if (batchEffects) batchEffects.agentsChanged = true;
             else this.scheduleAgents(isActive);
+        } else if (data.type === 'sudo.requests.changed') {
+            if (batchEffects) batchEffects.sudoChanged = true;
+            else this.scheduleSudoRequests(isActive);
         } else if (data.type === 'models.changed') {
             if (batchEffects) batchEffects.modelsChanged.add(data.agentId);
             else this.scheduleModelChange(data.agentId, isActive);
@@ -550,6 +565,7 @@ export class DaemonSession {
     flushBatchEffects(batchEffects: SessionEventBatchEffects, isActive: () => boolean): void {
         if (this.#disposed) return;
         if (batchEffects.agentsChanged) this.scheduleAgents(isActive);
+        if (batchEffects.sudoChanged) this.scheduleSudoRequests(isActive);
         for (const agentId of batchEffects.modelsChanged) this.scheduleModelChange(agentId, isActive);
         if (batchEffects.githubChanged) this.github.changed();
         if (batchEffects.gitlabChanged) this.gitlab.changed();
@@ -806,6 +822,52 @@ export class DaemonSession {
         });
     }
 
+    /** Where the sudo questions of this device are shown, and the name it has there. */
+    showSudoRequestsIn(approvals: SudoApprovalsStore, deviceName: () => string): void {
+        this.#sudo = { approvals, deviceName };
+    }
+
+    async refreshSudoRequests(isActive: () => boolean = () => true, retries = SUDO_RETRIES): Promise<void> {
+        const sudo = this.#sudo;
+        if (this.#disposed || !sudo) return;
+        const request = ++this.#sudoSeq;
+        clearTimeout(this.#sudoTimer);
+        const isCurrent = () => !this.#disposed && isActive() && request === this.#sudoSeq;
+        try {
+            const requests = await this.gatedTransport.sudoRequests();
+            if (!isCurrent()) return;
+            sudo.approvals.setSessionRequests(this.daemonId, sudo.deviceName(), requests, async (id, answer) => {
+                try {
+                    await this.gatedTransport.answerSudoRequest(id, answer);
+                } catch (error) {
+                    // A refusal can close the question on the device.
+                    this.scheduleSudoRequests(isActive);
+                    throw error;
+                }
+            });
+        } catch {
+            if (!isCurrent() || !this.#feedLive || retries === 0) return;
+            this.#sudoTimer = setTimeout(() => void this.refreshSudoRequests(isActive, retries - 1), SUDO_RETRY_MS);
+        }
+    }
+
+    scheduleSudoRequests(isActive: () => boolean = () => true): void {
+        if (this.#disposed || this.#sudoScheduled) return;
+        this.#sudoScheduled = true;
+        queueMicrotask(() => {
+            this.#sudoScheduled = false;
+            if (this.#disposed || !isActive()) return;
+            void this.refreshSudoRequests(isActive);
+        });
+    }
+
+    /** The device cannot be answered any more: its questions go, and a read under way brings none back. */
+    dropSudoRequests(): void {
+        this.#sudoSeq++;
+        clearTimeout(this.#sudoTimer);
+        this.#sudo?.approvals.dropSession(this.daemonId);
+    }
+
     scheduleModelChange(agentId: string, isActive: () => boolean = () => true): void {
         if (this.#disposed) return;
         this.#pendingModelChanges.add(agentId);
@@ -828,6 +890,7 @@ export class DaemonSession {
         this.#cancelBanner?.();
         clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
+        this.dropSudoRequests();
         this.#pendingModelChanges.clear();
         this.#clearCatchUp();
         this.stopFeed();

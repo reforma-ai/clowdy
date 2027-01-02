@@ -5,6 +5,7 @@ import {
     type CommandType,
     classifyBackendWorkspaceRoute,
     commandSchema,
+    DEFAULT_AGENT_ISOLATION_POLICY,
     getBackendWorkspaceOperation,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
@@ -77,7 +78,8 @@ function createRecorder(isLocal = false) {
                 target: { sessionId: DRAFT_UUID, tabId: 'tab_1', url: 'http://localhost:3000/' },
             });
         }
-        if (url.pathname.includes('/git/stash')) {
+        if (/\/git\/stash-save(?:-selected)?$/.test(url.pathname)) return Response.json(STASH);
+        if (url.pathname.endsWith('/git/stash')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'list') return Response.json({ stashes: [] });
             if (parsed.action === 'files') return Response.json({ diff: { files: [] } });
@@ -300,6 +302,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     saveGitIdentity: t => t.saveGitIdentity({ name: 'Dana', email: 'dana@example.com' }),
     getSshKey: t => t.getSshKey('rsa'),
     createSshKey: t => t.createSshKey('rsa'),
+    rotateSshKey: t => t.rotateSshKey({ path: '~/.ssh/id_ed25519', publicKey: 'ssh-ed25519 AAAA' }),
     getGitLabAccount: t => t.getGitLabAccount('gitlab.com'),
     publishGit: t => t.publishGit('prj_1', PLACE, { name: 'app', private: true }),
     fetchGit: t => t.fetchGit('prj_1', PLACE),
@@ -315,6 +318,10 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     deleteGitBranch: t => t.deleteGitBranch('prj_1', PLACE, { action: 'preview', branch: 'old' }),
     switchGitBranch: t => t.switchGitBranch('prj_1', { folderId: 'fld_1' }, 'main'),
     listGitStashes: t => t.listGitStashes('prj_1', PLACE),
+    saveGitStash: async t => {
+        await t.saveGitStash('prj_1', { ...PLACE, branch: 'main', commit: SHA });
+        await t.saveGitStash('prj_1', { ...PLACE, branch: 'main', commit: SHA, paths: ['src/app.ts'] });
+    },
     getGitStashFile: t => t.getGitStashFile('prj_1', PLACE, STASH, 'src/app.ts'),
     getGitStashDiff: t => t.getGitStashDiff('prj_1', PLACE, STASH),
     restoreGitStash: t => t.restoreGitStash('prj_1', PLACE, STASH),
@@ -388,6 +395,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     finishMcpOAuth: t => t.finishMcpOAuth({ state: 'st_1', code: 'code_1' }),
     signOutMcp: t => t.signOutMcp({ id: 'linear' }),
     getPowerSettings: t => t.getPowerSettings(),
+    getAgentIsolationSettings: t => t.getAgentIsolationSettings(),
+    setAgentIsolationPolicy: t => t.setAgentIsolationPolicy(DEFAULT_AGENT_ISOLATION_POLICY),
     setSleepMode: t => t.setSleepMode('while-working'),
     hostedBrowser: t => t.hostedBrowser('prj_1', { action: 'frame', sessionId: DRAFT_UUID }),
     resolveHostedRunTarget: t => t.resolveHostedRunTarget('prj_1', { runId: 'run_1', tabId: 'tab_1', place: PLACE }),
@@ -462,6 +471,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getUsage: t => t.getUsage(),
     getHealth: t => t.getHealth(),
     getAgents: t => t.getAgents(),
+    sudoRequests: t => t.sudoRequests(),
+    answerSudoRequest: t => t.answerSudoRequest('sud_1', { allow: true, password: 'secret', remember: 'once' }),
     getAgentModels: t => t.getAgentModels('claude', true),
     listTerminals: t => t.listTerminals(),
     createTerminal: t => t.createTerminal({ projectId: 'prj_1', folderId: 'fld_1', cols: 80, rows: 24 }),
@@ -705,4 +716,22 @@ describe('file preview capability negotiation', () => {
             transport.close();
         }
     });
+});
+
+it('exposes agent isolation through a relay that supports both policy operations', () => {
+    const transport = new TestHttpTransport({
+        url: 'http://127.0.0.1:4310',
+        token: 'test',
+        backendTunnel: true,
+        workspaceOperations: ['agent-isolation-get', 'agent-isolation-set'],
+    });
+    expect(transport.capabilities.agentIsolation).toBe(true);
+
+    transport.setAddress({
+        url: 'http://127.0.0.1:4311',
+        token: 'test',
+        workspaceOperations: ['agent-isolation-get'],
+    });
+    expect(transport.capabilities.agentIsolation).toBe(false);
+    transport.close();
 });

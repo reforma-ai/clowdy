@@ -81,6 +81,11 @@ const isLfsSignIn = (stderr: string): boolean =>
 const LFS_UNAVAILABLE =
     'Git LFS could not sign in to send its files: the Clowdy GitHub App is used for the commits only. Push from a checkout that signs in to GitHub itself';
 
+type BaseWarning = NonNullable<Extract<GitRemoteResult, { state: 'done' }>['baseWarning']>;
+
+const stripSingleSentencePeriod = (text: string): string =>
+    text.endsWith('.') && !text.slice(0, -1).includes('. ') ? text.slice(0, -1) : text;
+
 /** What the person is told beside the hook's line when a hook refused to commit a merge: the merge is still there, with its files staged. */
 const MERGE_OPEN_HINT = 'The merge is still open. Change its message and complete it, or abort the merge.';
 
@@ -373,8 +378,8 @@ export class GitRemote {
 
     /**
      * `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. With `syncBase` the local base is brought up to origin
-     * too: a diverged base that merges cleanly with `origin` is merged and pushed first before updating this branch, while a strictly-behind checked-out base is moved last once this place's
-     * locks are released; when a checked-out base cannot be fast-forwarded, `baseWarning` says so.
+     * too: a diverged base that merges cleanly with `origin` is merged and pushed first before updating this branch, falling back to merging the local base with `baseWarning` when syncing
+     * the base is blocked; a strictly-behind checked-out base is moved last once this place's locks are released, reporting `baseWarning` if it cannot be fast-forwarded.
      */
     async update(
         place: Place,
@@ -386,8 +391,14 @@ export class GitRemote {
 
         if ('diverged' in outcome) {
             const { branch, local, remote } = outcome.diverged;
-            await this.#reconcileDivergedBase(place, branch, local, remote, member);
-            outcome = await this.#updateOnce(place, baseOptions, syncBase, false);
+            let fallbackWarning: BaseWarning | undefined;
+            try {
+                await this.#reconcileDivergedBase(place, branch, local, remote, member);
+            } catch (error) {
+                if (this.#stopper.signal.aborted) throw error;
+                fallbackWarning = this.#reconcileBaseWarning(branch, error);
+            }
+            outcome = await this.#updateOnce(place, baseOptions, syncBase, false, fallbackWarning);
         }
 
         const { result, checkedOutBase } = outcome;
@@ -423,13 +434,15 @@ export class GitRemote {
         place: Place,
         baseOptions: () => Promise<BaseOptions>,
         syncBase: boolean,
-        allowReconcile: false
+        allowReconcile: false,
+        fallbackWarning?: BaseWarning
     ): Promise<{ result: GitRemoteResult; checkedOutBase?: { branch: string; commit: string } }>;
     async #updateOnce(
         place: Place,
         baseOptions: () => Promise<BaseOptions>,
         syncBase: boolean,
-        allowReconcile: boolean
+        allowReconcile: boolean,
+        fallbackWarning?: BaseWarning
     ): Promise<
         | { diverged: { branch: string; local: string; remote: string } }
         | { result: GitRemoteResult; checkedOutBase?: { branch: string; commit: string } }
@@ -470,7 +483,14 @@ export class GitRemote {
 
                 const sync =
                     syncBase || base.name.startsWith(`${ORIGIN}/`)
-                        ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase, allowReconcile)
+                        ? await this.#advanceUpdateBase(
+                              place,
+                              baseBranch,
+                              base.commit,
+                              syncBase,
+                              allowReconcile,
+                              fallbackWarning
+                          )
                         : undefined;
                 if (sync && typeof sync === 'object' && 'diverged' in sync) {
                     diverged = sync.diverged;
@@ -561,12 +581,9 @@ export class GitRemote {
         branch: string,
         selected: string,
         syncBase: boolean,
-        allowReconcile: boolean
-    ): Promise<
-        | Extract<GitRemoteResult, { state: 'done' }>['baseWarning']
-        | 'local'
-        | { diverged: { branch: string; local: string; remote: string } }
-    > {
+        allowReconcile: boolean,
+        fallbackWarning?: BaseWarning
+    ): Promise<BaseWarning | 'local' | { diverged: { branch: string; local: string; remote: string } } | undefined> {
         const localRef = `${HEADS}${branch}`;
         const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
         const [local, remote] = await Promise.all([commitAt(place.path, localRef), commitAt(place.path, remoteRef)]);
@@ -594,14 +611,15 @@ export class GitRemote {
         const counts = await this.#apart(place, `${local}...${remote}`);
         if (!counts) throw unavailable("Couldn't compare the base with origin");
         if (counts.ahead && counts.behind) {
-            if (!allowReconcile) throw conflict(`${branch} and ${ORIGIN}/${branch} have diverged`);
             if (selected !== local) throw conflict(`${branch} changed while updating; try again`);
+            if (!allowReconcile)
+                return fallbackWarning?.branch === branch ? fallbackWarning : { branch, reason: 'unavailable' };
             return { diverged: { branch, local, remote } };
         }
         if (counts.ahead) {
             // The local base already contains origin. Keep it intact and merge the selected tip without publishing.
             if (selected !== local) throw conflict(`${branch} changed while updating; try again`);
-            return undefined;
+            return fallbackWarning?.branch === branch ? fallbackWarning : undefined;
         }
         if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
         const { status, checkedOutPath } = await tryFastForwardLocalBranch({
@@ -616,6 +634,33 @@ export class GitRemote {
         });
         if (checkedOutPath) return { branch, reason: 'checked_out' };
         return status === 'advanced' || status === 'unchanged' ? undefined : { branch, reason: 'unavailable' };
+    }
+
+    /** Turn a blocked diverged-base sync into a non-blocking `baseWarning` so the current branch can still merge local base commits. */
+    #reconcileBaseWarning(branch: string, error: unknown): BaseWarning {
+        if (!(error instanceof CommandError)) return { branch, reason: 'unavailable' };
+
+        const details = error.details as GitErrorDetails | undefined;
+        const message = stripSingleSentencePeriod(error.message.trim());
+        const stayedLocalPrefix = `Merged ${ORIGIN}/${branch} into local ${branch}`;
+        let detail: string;
+
+        if (details?.hint?.startsWith(stayedLocalPrefix)) {
+            const hint = stripSingleSentencePeriod(details.hint.trim());
+            detail = message ? `${hint}: ${message}` : hint;
+        } else if (details?.overwrittenFiles && details.overwrittenFiles.length > 0) {
+            const shown = details.overwrittenFiles.slice(0, 3).join(', ');
+            const more = details.overwrittenFiles.length > 3 ? ` and ${details.overwrittenFiles.length - 3} more` : '';
+            detail = `Couldn't sync ${branch}: local changes to ${shown}${more} would be overwritten`;
+        } else if (message.startsWith(`Couldn't sync ${branch}`)) {
+            detail = message;
+        } else if (message) {
+            detail = `Couldn't sync ${branch}: ${message}`;
+        } else {
+            return { branch, reason: 'unavailable' };
+        }
+
+        return { branch, reason: 'unavailable', detail };
     }
 
     /**

@@ -5,6 +5,7 @@ import { listWorkspacesOfProject } from '../db/workspaces';
 import { gitRead } from '../domain/git';
 import { unavailable } from '../errors';
 import { baseOf, parseWorktrees, placeOf, workingTreeRoot } from './state';
+import { resolveRef } from './status';
 
 import type { GitBranches, GitBranchHolder, GitLocalBranch, GitRemoteBranch, Project } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
@@ -193,12 +194,15 @@ export async function placeBranches(store: Store, project: Project, place: Place
 
     if (!(await workingTreeRoot(cwd))) return { isRepository: false };
 
-    const [localOutput, remoteOutput, reflog, held, base] = await Promise.all([
+    const [localOutput, remoteOutput, reflog, held, { base, start }] = await Promise.all([
         readRefs(cwd, ['%(refname)', '%(upstream:short)', '%(committerdate:unix)', '%(HEAD)'], ['refs/heads']),
         readRefs(cwd, ['%(refname)', '%(committerdate:unix)'], [`refs/remotes/${ORIGIN}`]),
         gitRead(cwd, ['reflog', 'show', '--format=%gs', '-n', String(REFLOG_LINES), 'HEAD', '--']),
         heldBranches(store, project, place),
-        baseOf({ ...place.folder, path: cwd }),
+        baseOf({ ...place.folder, path: cwd }).then(async base => ({
+            base,
+            start: base === undefined ? undefined : await resolveRef(cwd, base),
+        })),
     ]);
     const listed = parseLocalBranches(localOutput);
     const names = new Set(listed.map(branch => branch.name));
@@ -224,6 +228,7 @@ export async function placeBranches(store: Store, project: Project, place: Place
     return {
         isRepository: true,
         ...(defaultBranch !== undefined && { defaultBranch }),
+        ...(start && { defaultStart: { name: start.name, commit: start.commit } }),
         local: cut(local),
         remote: cut(remote),
         ...(origin.length > 0 && { origin: cut(origin) }),

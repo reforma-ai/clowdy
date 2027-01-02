@@ -80,3 +80,8 @@ export function workflowLine(from: Extract<MessageSource, { kind: 'workflow' }>)
 export function automationLine(from: Extract<MessageSource, { kind: 'automation' }>): string {
     return m.desktop_automation_line({ name: from.automationName, step: from.stepId });
 }
+
+/** One line for an MCP server OAuth sign-in that automatically continued the chat: `Signed in to reforma`. */
+export function mcpAuthLine(from: Extract<MessageSource, { kind: 'mcpAuth' }>): string {
+    return m.desktop_conversation_mcp_signed_in_line({ name: from.serverName });
+}

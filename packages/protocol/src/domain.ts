@@ -1100,7 +1100,8 @@ export type MessageSource =
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
     | { kind: 'automation'; runId: string; automationName: string; stepId: string }
     | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true }
-    | { kind: 'event'; by?: string; title: string; url: string };
+    | { kind: 'event'; by?: string; title: string; url: string }
+    | { kind: 'mcpAuth'; serverName: string };
 
 /**
  * The person who wrote a message in a chat several people write in, which has another owner than them: an automation chat of a Space. Absent where the
@@ -1930,6 +1931,25 @@ export type StreamItemBody =
           decisions: ApprovalDecision[];
           state: ApprovalState;
           decision?: ApprovalDecision;
+      }
+    /**
+     * A durable request to sign in to an HTTP MCP server directly from the chat stream.
+     * Stays interactive across turn endings and restarts until OAuth succeeds, then settles
+     * to `authorized` and triggers a follow-up turn so the agent loads the server's tools.
+     */
+    | {
+          kind: 'mcp_auth';
+          authId: string;
+          serverId: string;
+          serverName: string;
+          url?: string;
+          scope: 'space' | 'global';
+          projectId?: string;
+          spaceName?: string;
+          machine?: string;
+          state: 'pending' | 'authorized';
+          detail?: string;
+          authorizedAt?: number;
       }
     | { kind: 'error'; text: string; textMessage?: MessageDescriptor };
 

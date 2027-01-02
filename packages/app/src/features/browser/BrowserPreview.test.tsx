@@ -442,7 +442,6 @@ describe('the compact browser preview', () => {
         expect([...header.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
             'Agent working',
             'Expand preview',
-            'Collapse preview',
         ]);
 
         await report({ x: 600, y: 500, width: 372, height: 220 });

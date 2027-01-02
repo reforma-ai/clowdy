@@ -160,7 +160,9 @@ export function describeItem({ body }: StreamItem): string {
                         ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
                         : from.kind === 'event'
                           ? `${from.by ?? 'somebody'} at ${from.url}`
-                          : `${from.kind} "${from.title}" (${from.chatId})`;
+                          : from.kind === 'mcpAuth'
+                            ? `MCP "${from.serverName}"`
+                            : `${from.kind} "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';
@@ -193,6 +195,8 @@ export function describeItem({ body }: StreamItem): string {
         }
         case 'approval':
             return `approval: ${clip(oneLine(body.title), 200)} (${body.state === 'decided' ? `decided: ${body.decision}` : body.state})`;
+        case 'mcp_auth':
+            return `mcp_auth: ${clip(oneLine(body.serverName), 200)} (${body.state})`;
         case 'session-handoff':
             return body.reason === 'provider'
                 ? `Chat handed off to ${body.providerName}`

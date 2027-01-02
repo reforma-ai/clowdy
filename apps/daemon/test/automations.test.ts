@@ -97,6 +97,39 @@ async function setupEngine(
     return { h, engine, project };
 }
 
+describe('what asks a person who sits at the device', () => {
+    test('a chat of a run is given neither the password dialog of sudo nor the sign-in card of MCP, and an ordinary chat both', async () => {
+        const given = new Map<string, { sudo: boolean; signIn: boolean }>();
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            const { prompt, env, tools } = turn.options;
+            given.set(prompt.includes('Step work') ? 'run' : 'chat', {
+                sudo: env?.CLOWDY_SUDO_URL !== undefined,
+                signIn: tools?.some(({ name }) => name === 'mcp_sign_in') ?? false,
+            });
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (prompt.includes('Step work')) yield* turn.call('automation_done', { result: 'Done' });
+            yield { type: 'done', result: 'ok' };
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_unattended',
+            projectId: project.id,
+            document: {
+                name: 'Unattended',
+                triggers: [{ type: 'manual' }],
+                flow: [{ agent: 'work', do: 'Step work' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
+        await waitFor(() => given.size === 2, 'both agents to start');
+
+        expect(given.get('run')).toEqual({ sudo: false, signIn: false });
+        expect(given.get('chat')).toEqual({ sudo: process.platform !== 'win32', signIn: true });
+    });
+});
+
 describe('automation engine core flows', () => {
     test('runs steps in order (agent -> script -> continue), sets CLOWDY_CONTEXT without credentials, marks chats, and streams growing progress seq', async () => {
         const seenPrompts: string[] = [];
