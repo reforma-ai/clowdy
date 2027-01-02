@@ -682,12 +682,16 @@ describe('FixtureTransport', () => {
         const tree = await transport.getDocsTree(FIXTURE_PROJECT_ID);
 
         expect(tree.map(folder => folder.folderId)).toEqual(['fld_car_rental']);
-        expect(tree[0].sources.map(({ id, label, root }) => [id, label, root])).toEqual([
-            ['briefback', 'Briefback', '.briefback'],
-            ['documents', 'Documents', '.clowdy/docs'],
+        expect(tree[0].sources.map(({ id, label, root, labelMessage }) => [id, label, root, labelMessage])).toEqual([
+            ['work', 'Work', '.clowdy/work', { key: 'daemon_104ab9213e28' }],
+            ['documents', 'Documents', '.clowdy/docs', { key: 'daemon_b4e929d8bcfe' }],
+            ['briefback', 'Briefback', '.briefback', { key: 'daemon_efdce651536c' }],
         ]);
 
-        const [briefback, documents] = tree[0].sources;
+        const [work, documents, briefback] = tree[0].sources;
+
+        expect(work.nodes.map(node => `${node.kind}:${node.path}`)).toEqual(['dir:pricing-refresh']);
+        expect(work.nodes[0].children?.map(node => node.path)).toEqual(['pricing-refresh/plan.md']);
 
         expect(briefback.nodes.map(node => `${node.kind}:${node.path}`)).toEqual(['dir:weekend-pricing']);
         expect(briefback.nodes[0].children?.map(node => node.path)).toEqual([
@@ -712,6 +716,7 @@ describe('FixtureTransport', () => {
 
         expect(paths).toEqual(
             expect.arrayContaining([
+                '.clowdy/work/pricing-refresh/plan.md',
                 '.briefback/weekend-pricing/plan.md',
                 '.briefback/weekend-pricing/research/competitors.md',
                 '.clowdy/docs/decisions/pricing.md',
@@ -734,8 +739,9 @@ describe('FixtureTransport', () => {
             tree.map(folder => folder.sources.map(source => [source.id, source.nodes.map(node => node.path)]))
         ).toEqual([
             [
-                ['briefback', ['weekend-pricing']],
+                ['work', ['pricing-refresh']],
                 ['documents', ['decisions', 'specs', 'README.md']],
+                ['briefback', ['weekend-pricing']],
             ],
             [['documents', ['decisions', 'endpoints.md']]],
             [],
@@ -995,10 +1001,22 @@ describe('FixtureTransport', () => {
                 ).rejects.toMatchObject({ code: 'NotFound' });
                 expect(await listed()).not.toContain('.briefback/weekend-surcharge/plan.md');
 
-                expect(await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).toEqual([
-                    { folderId: FOLDER, path: 'src/booking/weekend.ts' },
-                ]);
-                expect(await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).toEqual([]);
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).map(
+                        file => file.path
+                    )
+                ).toContain('src/booking/weekend.ts');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend', 40, WORKSPACE)).map(
+                        file => file.path
+                    )
+                ).toContain('.briefback/weekend-surcharge/plan.md');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).map(file => file.path)
+                ).not.toContain('src/booking/weekend.ts');
+                expect(
+                    (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'weekend')).map(file => file.path)
+                ).not.toContain('.briefback/weekend-surcharge/plan.md');
                 // What both have is in both lists.
                 expect(
                     (await transport.getProjectFiles(FIXTURE_PROJECT_ID, 'price', 40, WORKSPACE)).map(file => file.path)
@@ -1226,8 +1244,9 @@ describe('FixtureTransport', () => {
         const other = (added as { data: { project: { id: string } } }).data.project;
 
         expect((await transport.getDocsTree(other.id))[1].sources.map(source => source.id)).toEqual([
-            'briefback',
+            'work',
             'documents',
+            'briefback',
         ]);
     });
 

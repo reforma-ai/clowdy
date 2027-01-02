@@ -78,6 +78,14 @@
     flex: none;
 }
 
+.editorActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex: none;
+    max-width: 100%;
+}
+
 .sliderRow {
     display: flex;
     align-items: center;
@@ -134,20 +142,6 @@
 }
 
 .sliderValue {
-    min-width: 24px;
-    text-align: right;
-}
-
-.translucencyRow {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    width: 252px;
-    max-width: 100%;
-    height: var(--spacing-30);
-}
-
-.translucencyValue {
     min-width: 34px;
     text-align: right;
 }
@@ -173,5 +167,14 @@
 
     .editorControl {
         width: 100%;
+    }
+
+    .editorActions {
+        width: 100%;
+    }
+
+    .editorActions .editorControl {
+        flex: 1;
+        width: auto;
     }
 }

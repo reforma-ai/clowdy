@@ -138,7 +138,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/workflow-runs/:id?limit=&cursor= -> WorkflowRunDetail (the run, its calls by number, and the lines it logged; `limit` 1 to 100, default 100, and `cursor` page the calls
  *                                            as above; `not_found` for no such run)
  * GET  /v1/projects/:id/docs              -> DocsTree (one entry per folder in the project's order, with the document sources it has: the roots of
- *                                            `DOC_SOURCES` that are folders (`.briefback`, `.clowdy/docs`, Spec Kit's, OpenSpec's, Kiro's), each with its
+ *                                            `DOC_SOURCES` that are folders (`.clowdy/work`, `.clowdy/docs`, `.briefback`, Spec Kit's, OpenSpec's, Kiro's), each with its
  *                                            Markdown tree; a source with no Markdown file, or that is a link out of the folder, is left out, so a folder
  *                                            with none has an entry with `sources: []`. A missing main folder is `unavailable`; another folder that is
  *                                            missing is left out). `?workspaceId=` lists the documents of that worktree in place of those of its folder's
@@ -216,8 +216,8 @@ export interface RunPromptSuggestion {
  *                                            for a read a removal acts on)
  * GET  /v1/projects/:id/files?query=&limit=&workspaceId= -> ProjectFileMatch[] (files of the project's folders whose path contains every word of `query`,
  *                                            the folder's name counting as part of the path when there are several; best match first,
- *                                            at most `limit` (default 40, most 100); git's tracked and unignored files, or a walk outside
- *                                            a repository; never a `.clowdy` folder). A missing main folder is `unavailable`; another is skipped.
+ *                                            at most `limit` (default 40, most 100); git's tracked and unignored files plus non-hidden files in
+ *                                            `VISIBLE_DOT_FOLDERS` even when gitignored, or a walk outside a repository). A missing main folder is `unavailable`; another is skipped.
  *                                            `workspaceId` (optional) lists the files of that worktree in place of its folder's own checkout (a file only
  *                                            the worktree has is included, one only the checkout has is not), under the folder's id and name; the other
  *                                            folders are listed as before. The errors are those of `docs`
@@ -252,9 +252,6 @@ export interface RunPromptSuggestion {
  *                                            come back `interrupted` at the next start, nothing is marked cancelled).
  *                                            `?ifGitIdle=1` refuses with 409 while Git operations are running or a follow-up sync may be about to start.
  * GET  /v1/skills?projectId=              -> SkillCatalog (system and user skills; with `projectId` also that project's skills)
- * GET  /v1/skills/briefback               -> BriefbackStatus
- * POST /v1/skills/briefback               -> BriefbackStatus (body: { fingerprint })
- * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
  * GET  /v1/mcp?projectId=                 -> McpCatalog (global Clowdy MCP servers and provider config paths; with `projectId`, that Space's servers and folder configs)
  * POST /v1/mcp/provider-config            -> { path: string } (ensures a provider's MCP config file exists so it can be opened; body: { providerId, projectId?, folderId? })
  * POST /v1/mcp/probe                      -> McpAuthResult (probes an HTTP MCP server to detect whether authorization is required; body: { id, projectId? })
@@ -418,8 +415,6 @@ export const ROUTES = {
     serversStart: '/v1/servers/start',
     serversStop: '/v1/servers/stop',
     skills: '/v1/skills',
-    briefback: '/v1/skills/briefback',
-    briefbackUpdate: '/v1/skills/briefback/update',
     mcp: '/v1/mcp',
     mcpProviderConfig: '/v1/mcp/provider-config',
     mcpProbe: '/v1/mcp/probe',

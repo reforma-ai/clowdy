@@ -702,7 +702,7 @@ export interface Transport {
     /** A page of the project's archived tasks, newest archived first. */
     getArchivedTasks?: (projectId: ProjectId, page?: PageQuery) => Promise<TaskArchivePage>;
     /**
-     * The project's documents: one entry per folder, in the project's order, with the document sources it has (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), each a Markdown tree; a folder with none has none.
+     * The project's documents: one entry per folder, in the project's order, with the document sources it has (`.clowdy/work`, `.clowdy/docs`, `.briefback`, the roots of Spec Kit, OpenSpec and Kiro), each a Markdown tree; a folder with none has none.
      * With a `workspaceId` (a worktree of one of the folders, made) the entry of that worktree's folder lists the worktree's documents in place of the folder's own checkout's.
      */
     getDocsTree: (projectId: ProjectId, workspaceId?: WorkspaceId) => Promise<DocsTree>;
@@ -807,9 +807,6 @@ export interface Transport {
     signOutMcp: (
         input: import('@clowdy/protocol').McpOAuthSignOutInput
     ) => Promise<import('@clowdy/protocol').McpAuthResult>;
-    getBriefbackStatus: () => Promise<import('@clowdy/protocol').BriefbackStatus>;
-    checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
-    installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;

@@ -33,6 +33,8 @@ export interface FileManagerOptions {
     exclude?: readonly string[];
     /** Globs for paths the explorer shows only with "Show hidden files", e.g. dotfiles. */
     hidden?: readonly string[];
+    /** Exact paths exempt from `hidden` globs (their own nested hidden descendants still follow `hidden`). */
+    visible?: readonly string[];
     /** Searches file contents, e.g. with ripgrep on a server. Without it, search reads the shown text files through the provider. */
     search?: SearchService;
     /** The system clipboard's files. Without it the tree has no Copy and no Paste: there is nowhere to copy to. */
@@ -79,9 +81,18 @@ export class FileManager {
     #resyncTimer: ReturnType<typeof setTimeout> | undefined;
     #resyncDelay = 2000;
 
-    constructor({ provider, saveParticipants = [], notify, exclude, hidden, search, clipboard }: FileManagerOptions) {
+    constructor({
+        provider,
+        saveParticipants = [],
+        notify,
+        exclude,
+        hidden,
+        visible,
+        search,
+        clipboard,
+    }: FileManagerOptions) {
         this.provider = provider;
-        this.tree = new FileTree(provider, { exclude, hidden });
+        this.tree = new FileTree(provider, { exclude, hidden, visible });
         this.search = new TextSearch(this, search);
         this.saveParticipants = saveParticipants;
         this.clipboard = clipboard;

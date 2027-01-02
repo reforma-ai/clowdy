@@ -20,6 +20,7 @@ import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageEr
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 import { CARRY_NATIVE, parseGitInvocation } from './git-carry';
 import { parseGitCommitInvocation } from './git-wrapper';
+import { isLocalCliCommand, LOCAL_CLI_HELP, runLocalCli } from './local';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
 import type { CarryResult } from '../git/agentGit';
@@ -73,7 +74,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'EOF',
         'clowdy task create "Audit dark mode contrast" --status backlog      # park a future idea in Backlog without triggering Autopilot',
         'clowdy task create "Wire the button" --parent CLW-3                 # a task inside CLW-3, such as a stage of an epic',
-        'clowdy task create "Sync the cache" --references .briefback/cache/plan.md,.briefback/cache/research/   # the files and folders it works from, listed on the task',
+        'clowdy task create "Sync the cache" --references .clowdy/work/cache/plan.md,.clowdy/work/cache/research/   # the files and folders it works from, listed on the task',
         'clowdy task create "Pick a payment vendor" --labels Blocked,design   # a name no label has yet makes one; Blocked marks a task that waits for the user',
         'clowdy task create "Fix the crash" --attach ./shot.png               # files uploaded to the task once it exists',
     ],
@@ -82,9 +83,9 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task update CLW-3 --add-depends-on CLW-5 --remove-depends-on CLW-2',
         'clowdy task update CLW-7 --parent CLW-3     # moves CLW-7, with the tasks inside it, under CLW-3',
         'clowdy task update CLW-7 --clear-parent     # makes it a top-level task again',
-        'clowdy task update CLW-3 --add-references .briefback/cache/plan.md   # a file or folder the task points at; the user opens it from the task',
+        'clowdy task update CLW-3 --add-references .clowdy/work/cache/plan.md   # a file or folder the task points at; the user opens it from the task',
         'clowdy task update CLW-3 --add-references "[Fix the cache](https://github.com/acme/app/pull/12)"   # a pull request or any URL, bare or with a title; in a bare URL write a comma as %2C',
-        'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md,https://github.com/acme/app/pull/12',
+        'clowdy task update CLW-3 --remove-references .clowdy/work/cache/plan.md,https://github.com/acme/app/pull/12',
         'clowdy task update CLW-3 --attach ./shot.png,./log.txt   # uploads more files to the task',
         'clowdy task update CLW-3 --add-labels Blocked --remove-labels design   # Blocked: not finished, and it waits for a decision or input only the user can give',
     ],
@@ -356,6 +357,15 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     };
     const base = io.env.CLOWDY_CLI_URL;
     const auth = io.env.CLOWDY_CLI_AUTH;
+
+    if (isLocalCliCommand(argv[0])) {
+        if (base || auth) return fail('refused', 'This command is for a local terminal outside an agent session');
+        return runLocalCli(argv, io);
+    }
+    if (!base && !auth && (argv.length === 0 || (argv.length === 1 && isHelp(argv[0])))) {
+        await io.stdout(LOCAL_CLI_HELP);
+        return EXIT.done;
+    }
 
     if (!base || !auth) {
         return fail(

@@ -76,7 +76,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 
 ### Set up skills and MCP servers once
 
-Keep shared skills in Clowdy and add project-specific skills where you need them. Use the same Briefback workflow with the agents you run in that Space. Built-in skills cover how agents plan, delegate, review and verify work.
+Keep shared skills in Clowdy and add project-specific skills where you need them. Built-in skills cover how agents research, plan, delegate, test, review, verify and document work across every supported provider.
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
 
@@ -174,19 +174,21 @@ For repeatable jobs, define a scripted workflow using the providers and models y
 
 Clowdy records every call and shows workflow activity in chat. If the daemon restarts, completed calls are preserved and the workflow can recover without repeating finished work. See the [workflow guide](./packages/system-skills/skills/workflows/SKILL.md).
 
+**Local CLI (preview, awaiting integration):** Start a new chat from a terminal and get its reply as JSON or follow run events as JSON Lines. On macOS and Windows, **Settings → About → Install CLI** adds the command to PATH and lets it start the daemon when needed. [Install and use the CLI](./docs/local-cli.md).
+
 ### Tasks and specifications that keep everyone on track
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
 Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`. [Work on a task with an agent](./docs/tasks.md).
 
-The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
+Project documentation folders such as `.clowdy`, `.briefback`, `.specify` and `.kiro` stay visible directly in the Files panel and file search.
 
 ### A polished interface, down to the smallest detail
 
 Inspired by Linear, Clowdy pays attention to typography, spacing, transitions, responsive controls and keyboard navigation. It should feel genuinely enjoyable to spend your day here.
 
-Rather than turning every tool into another top-level tab, your conversation has a permanent home. Dedicated panels put Git, files, documents, the browser, terminal and tasks within reach. Open what you need without losing your place.
+Rather than turning every tool into another top-level tab, your conversation has a permanent home. Dedicated panels put Git, files, the browser, terminal and tasks within reach. Open what you need without losing your place.
 
 Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme, animated mascot, chat layout, agent permissions, notification sounds and default behavior.
 
@@ -219,21 +221,21 @@ Clowdy brings the developer tools and the conversation together:
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
-Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). The server can download and verify a release while chats are active and apply it when the device can restart safely (awaiting integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package. Source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
+Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Devices**, over SSH or an authorized Cloud connection (awaiting release integration). The server can download and verify a release while chats are active and apply it when the device can restart safely (awaiting integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package. Source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
 Each device keeps its own agents, permissions, limits, memory and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
 
 Your own preferences follow your account to every device: panel order, language, chat and diff behavior, Autopilot profiles, delegation and Git habits (awaiting integration). The color theme, the Space switcher and the side rails stay on each device, so a tablet and a computer can look different.
 
-The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks, edit files, and use Terminal and Browser. Ask needs a larger screen.
+The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks, edit files, and use Terminal. Browser and Ask need a larger screen.
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 
-**Where you work** in **Settings → Cloud & Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
+**Where you work** in **Settings → Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
 
-The backend tunnels requests from authorized desktop clients directly to an enrolled machine's native daemon API (`POST /v1/machines/:id/daemon/v1/*`), so standard chats, worktrees, Files, Docs, Terminal, Changes, search, and dev server controls work across machines from one window. Machine workspace access is private by default. An explicit grant gives another member access as the machine’s OS account, scoped to their own chats on shared Spaces.
+The backend tunnels requests from authorized desktop clients directly to an enrolled machine's native daemon API (`POST /v1/machines/:id/daemon/v1/*`), so standard chats, worktrees, Files, Terminal, Changes, search, and dev server controls work across machines from one window. Machine workspace access is private by default. An explicit grant gives another member access as the machine’s OS account, scoped to their own chats on shared Spaces.
 
 Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and signed-in browsers and Desktop clients share Cloud Account, Organization, People and Space settings—with canonical Personal Space merging, synced Space icons, cross-Organization Space moves, an Organization switcher for multi-Organization accounts, and sidebar invitation cards—leaving chat creation locked in a web Space until a paired execution machine is online. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
 
@@ -263,7 +265,7 @@ Here's where we want to take it:
 - **Mobile app (development preview):** Check on your agents, answer their questions and steer work from your phone. Side-by-side chat and tool panes for wide phones and foldables are awaiting integration.
 - **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
 - **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
-- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.
+- **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate alongside external specification workflows.
 - **Space dashboards:** Get an overview of a project's development activity, including branches, worktrees, merges and task progress, without opening every repository or chat.
 - **Agent-powered code review:** Find open pull requests, request independent agent reviews and inspect findings alongside your code.
 - **Connected issue trackers:** Bring external work into Clowdy through integrations such as Linear, with the goal of letting issues trigger and participate in software factory workflows.
@@ -304,6 +306,10 @@ Clowdy does not collect product analytics or route prompts through its own AI se
 
 Remote Linux execution and self-hosted collaboration are available in preview. See the [Linux installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md) for setup.
 
+**Can I start a chat from a script?**
+
+The local CLI preview can start a chat with the app window closed, collect its result from another process, and send a follow-up. The [local CLI guide](./docs/local-cli.md) covers installation, script examples, and using JSON Lines events for evaluations.
+
 **Is Clowdy open source? Can I contribute?**
 
 Yes. The code is licensed under Apache 2.0. Explore the [development guide](./DEVELOPING.md), report issues or submit contributions on GitHub.
@@ -325,7 +331,7 @@ Clowdy is licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOT
 
 Hi, I'm [Maksim Kachurin](https://github.com/kachurun), the creator of Clowdy and co-founder of Reforma.
 
-I was paying for four agent subscriptions and juggling four main projects, twelve side projects, and sometimes five worktrees in a single project. I'd switch back to a project and have to remember which agent was working on what, which checkout it was in, and whether it had the same Briefback skills and MCP setup as the others.
+I was paying for four agent subscriptions and juggling four main projects, twelve side projects, and sometimes five worktrees in a single project. I'd switch back to a project and have to remember which agent was working on what, which checkout it was in, and whether it had the same skills and MCP setup as the others.
 
 I built Clowdy to make that routine manageable. Now I work in Clowdy and keep Zed around as a backup editor.
 

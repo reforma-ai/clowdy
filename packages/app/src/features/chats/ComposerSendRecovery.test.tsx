@@ -96,11 +96,13 @@ function DraftPage({
     initialId,
     waiting,
     scopeId,
+    rekeyBound = false,
 }: {
     drafts: NewChatDrafts;
     initialId?: string;
     waiting?: string;
     scopeId: string;
+    rekeyBound?: boolean;
 }) {
     const [, redraw] = useState(0);
     useEffect(
@@ -152,6 +154,16 @@ function DraftPage({
                 },
                 waiting,
                 onOpenBoundChat: chatId => opened.push(chatId),
+                ...(rekeyBound && {
+                    onRekeyBoundDraft: (boundKey: string) => {
+                        const oldId = boundKey.slice(`@new-chat:${scopeId}:`.length);
+                        const next = oldId ? drafts.rekey(oldId) : undefined;
+                        if (!next) return undefined;
+                        id.current = next.id;
+                        setDraftId(next.id);
+                        return { key: keyOf(next.id), journal: journalFor(next.id) };
+                    },
+                }),
                 onStarted: (chatId, key) => {
                     const draft = key?.slice(`@new-chat:${scopeId}:`.length) ?? draftId;
                     if (draft && !drafts.remove(draft)) return false;
@@ -168,14 +180,21 @@ async function mountPage(
     initialId?: string,
     waiting?: string,
     scopeId = 'p',
-    setup?: (root: ReturnType<typeof store>) => void
+    setup?: (root: ReturnType<typeof store>) => void,
+    rekeyBound = false
 ) {
     const root$ = { ...store(), ...(await modelStore()) };
     setup?.(root$);
     await act(async () => {
         root.render(
             <RootStoreProvider value={root$ as unknown as RootStore}>
-                <DraftPage drafts={drafts} initialId={initialId} waiting={waiting} scopeId={scopeId} />
+                <DraftPage
+                    drafts={drafts}
+                    initialId={initialId}
+                    waiting={waiting}
+                    scopeId={scopeId}
+                    rekeyBound={rekeyBound}
+                />
             </RootStoreProvider>
         );
     });
@@ -339,6 +358,83 @@ describe('the first message of a new chat, over the stored draft', () => {
             sent: [],
             draft: plainTextToDoc('Still unsent'),
         });
+    });
+
+    it('rekeys a bound draft without browser comments into a fresh draft so Send keeps working', async () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const { id } = drafts.createOrOpen(null, null);
+        drafts.updateDoc(id, plainTextToDoc('Brand new message'));
+        await mountPage(
+            drafts,
+            id,
+            undefined,
+            'p',
+            ({ transport }) => {
+                transport.getAnnotationDraftState.mockImplementation(async (_projectId, draftId) =>
+                    draftId === `@new-chat:p:${id}`
+                        ? { revision: 0, annotations: [], boundChatId: 'c-other' }
+                        : { revision: 0, annotations: [] }
+                );
+            },
+            true
+        );
+        await settle();
+
+        expect(button('Open chat')).toBeNull();
+        expect(button('Send')).not.toBeNull();
+        expect(drafts.get(id)).toBeUndefined();
+        expect(drafts.drafts).toHaveLength(1);
+        const freshId = drafts.drafts[0]!.id;
+        expect(freshId).not.toBe(id);
+
+        await act(async () => button('Send')!.click());
+        await settle();
+
+        expect(sent).toEqual([
+            expect.objectContaining({
+                type: 'chat.create',
+                annotationDraft: { draftId: `@new-chat:p:${freshId}`, screenshotIds: [] },
+            }),
+            expect.objectContaining({ type: 'chat.send', chatId: 'c-new', text: 'Brand new message' }),
+        ]);
+        expect(started).toEqual(['c-new']);
+        expect(opened).toEqual([]);
+    });
+
+    it('rekeys and sends in one press if a draft becomes bound before Send runs', async () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const { id } = drafts.createOrOpen(null, null);
+        let bound = false;
+        await mountPage(
+            drafts,
+            id,
+            undefined,
+            'p',
+            ({ transport }) => {
+                transport.getAnnotationDraftState.mockImplementation(async (_projectId, draftId) =>
+                    bound && draftId === `@new-chat:p:${id}`
+                        ? { revision: 0, annotations: [], boundChatId: 'c-other' }
+                        : { revision: 0, annotations: [] }
+                );
+            },
+            true
+        );
+        type('Send right after mobile sent the old draft');
+        bound = true;
+
+        await pressEnter();
+        await settle();
+
+        expect(sent[0]).toMatchObject({ type: 'chat.create' });
+        const create = sent[0] as Extract<CommandInput, { type: 'chat.create' }>;
+        expect(create.annotationDraft?.draftId).not.toBe(`@new-chat:p:${id}`);
+        expect(sent[1]).toMatchObject({
+            type: 'chat.send',
+            chatId: 'c-new',
+            text: 'Send right after mobile sent the old draft',
+        });
+        expect(started).toEqual(['c-new']);
+        expect(toasts.info).not.toHaveBeenCalled();
     });
 
     it('sends a file with no words, makes the chat and lets go of the draft', async () => {

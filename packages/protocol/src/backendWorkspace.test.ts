@@ -194,7 +194,6 @@ describe('workspace route boundary', () => {
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
-            ['GET', '/v1/skills/briefback', 'http'],
             ['POST', '/v1/mcp/provider-config', 'http'],
             ['GET', '/v1/server-update', 'http'],
             ['POST', '/v1/server-update', 'http'],
@@ -707,7 +706,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(10);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(11);
+        expect(workspaceCommandRevision({ type: 'chat.dismissCi', ...chat })).toBe(11);
         expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);

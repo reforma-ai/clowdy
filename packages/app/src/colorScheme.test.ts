@@ -131,11 +131,27 @@ describe('colorScheme', () => {
         expect(highBorderRatio).toBeGreaterThan(lowBorderRatio);
     });
 
-    it('formats and parses 3-part, 2-part, 6-part, legacy Linear, and JSON theme strings', () => {
+    it('formats and parses 4-part, 3-part, 2-part, 6-part, legacy Linear, and JSON theme strings', () => {
         const formatted = formatThemeString({ base: '#14151a', accent: '#6c79f2', contrast: 45 });
         expect(formatted).toBe('#14151A,#6C79F2,45');
         expect(parseThemeString(formatted)).toEqual({
             config: { base: '#14151a', accent: '#6c79f2', contrast: 45 },
+            inferredMode: 'dark',
+        });
+
+        const withTranslucency = formatThemeString({
+            base: '#14151a',
+            accent: '#6c79f2',
+            contrast: 45,
+            translucency: 20,
+        });
+        expect(withTranslucency).toBe('#14151A,#6C79F2,45,20');
+        expect(parseThemeString(withTranslucency)).toEqual({
+            config: { base: '#14151a', accent: '#6c79f2', contrast: 45, translucency: 20 },
+            inferredMode: 'dark',
+        });
+        expect(parseThemeString('#14151A,#6C79F2,45,20%')).toEqual({
+            config: { base: '#14151a', accent: '#6c79f2', contrast: 45, translucency: 20 },
             inferredMode: 'dark',
         });
 
@@ -156,15 +172,18 @@ describe('colorScheme', () => {
             inferredMode: 'light',
         });
 
-        expect(parseThemeString('{"name":"Velvet","base":"#1c1622","accent":"#a975f7","contrast":72}')).toEqual({
+        expect(
+            parseThemeString('{"name":"Velvet","base":"#1c1622","accent":"#a975f7","contrast":72,"translucency":15}')
+        ).toEqual({
             name: 'Velvet',
-            config: { base: '#1c1622', accent: '#a975f7', contrast: 72 },
+            config: { base: '#1c1622', accent: '#a975f7', contrast: 72, translucency: 15 },
             inferredMode: 'dark',
         });
 
         expect(parseThemeString('')).toBeNull();
         expect(parseThemeString('not a theme')).toBeNull();
         expect(parseThemeString('#ffffff,#000000,notanumber')).toBeNull();
+        expect(parseThemeString('#ffffff,#000000,40,notanumber')).toBeNull();
     });
 
     it('sanitizes custom themes and migrates legacy array and v1 stored formats safely', () => {
@@ -173,17 +192,17 @@ describe('colorScheme', () => {
                 id: 'custom-1',
                 name: 'Old',
                 mode: 'light',
-                config: { base: 'invalid', accent: '#123', contrast: 999 },
+                config: { base: 'invalid', accent: '#123', contrast: 999, translucency: 150 },
             },
             {
                 id: 'custom-2',
                 name: 'Dark',
                 mode: 'dark',
-                config: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
+                config: { base: '#121824', accent: '#4f8cf5', contrast: 55, translucency: 'bad' },
             },
         ]);
         expect(fromLegacyArray).toEqual({
-            light: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
+            light: { base: '#f8f7f5', accent: '#112233', contrast: 100, translucency: 100 },
             dark: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
         });
 
@@ -249,17 +268,43 @@ describe('colorScheme', () => {
 
         expect(DARK_PRESETS.find(preset => preset.id === 'synthwave-84')).toBeUndefined();
         expect(
-            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark', {})
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark')
         ).toBe(50);
         expect(
-            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'catppuccin' } }, 'dark', {})
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'catppuccin' } }, 'dark')
         ).toBe(18);
+        expect(resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'cobalt2' } }, 'dark')).toBe(
+            14
+        );
         expect(
-            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'cobalt2' } }, 'dark', {})
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'solarized' } }, 'dark')
         ).toBe(14);
         expect(
-            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'solarized' } }, 'dark', {})
-        ).toBe(14);
+            resolveWindowTranslucency(
+                {
+                    selection: { light: 'default', dark: 'custom' },
+                    customThemes: { dark: { base: '#242526', accent: '#d97348', contrast: 40, translucency: 12 } },
+                },
+                'dark'
+            )
+        ).toBe(12);
+        // Unchanged preset preview preserves the preset's tuned translucency (e.g. Everforest 50%).
+        const everforest = DARK_PRESETS.find(preset => preset.id === 'everforest')!;
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark', {
+                mode: 'dark',
+                config: everforest.config,
+                forceMode: true,
+            })
+        ).toBe(50);
+        // Preview carrying an explicit translucency clamps and uses it immediately.
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark', {
+                mode: 'dark',
+                config: { ...everforest.config, translucency: 120 },
+                forceMode: true,
+            })
+        ).toBe(100);
         expect(computeAutoTranslucency('#242526', 'dark')).toBe(50);
         expect(computeAutoTranslucency('#002b36', 'dark')).toBeLessThanOrEqual(20);
         expect(computeAutoTranslucency('#000000', 'dark')).toBeLessThanOrEqual(20);

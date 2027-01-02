@@ -23,6 +23,7 @@ import {
     MAX_BROWSER_COMMENT_IMAGE_TOTAL_BYTES,
     MAX_BROWSER_COMMENTS,
     MAX_TASK_ATTACHMENTS,
+    parseNewChatDraftKey,
 } from '@clowdy/protocol';
 
 import {
@@ -47,6 +48,7 @@ import {
     unsentAttachmentIdsBefore,
 } from '../db/attachments';
 import { getChat } from '../db/chats';
+import { deleteNewChatDraft } from '../db/clientState';
 import { conflict, invalid, notFound, TooLargeError } from '../errors';
 import { newId } from '../ids';
 import { safeImageDimensions } from '../imageDimensions';
@@ -719,6 +721,10 @@ export class AttachmentsService {
             this.store.db
                 .query('DELETE FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
                 .run(projectId, draftId);
+            const parsed = parseNewChatDraftKey(projectId, draftId);
+            if (parsed && !parsed.ask) {
+                deleteNewChatDraft(this.store, projectId, parsed.id, actor);
+            }
             const ids = (
                 this.store.db
                     .query(
@@ -760,6 +766,10 @@ export class AttachmentsService {
             this.store.db
                 .query('DELETE FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
                 .run(projectId, draftId);
+            const parsed = parseNewChatDraftKey(projectId, draftId);
+            if (parsed && !parsed.ask) {
+                deleteNewChatDraft(this.store, projectId, parsed.id, actor);
+            }
             this.store.db
                 .query(
                     'INSERT INTO annotation_draft_state (project_id, draft_id, revision, annotations, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?)'

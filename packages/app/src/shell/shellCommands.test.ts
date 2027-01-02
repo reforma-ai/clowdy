@@ -496,7 +496,6 @@ describe('the keymap', () => {
             'sidePanel.tab.info',
             'sidePanel.tab.files',
             'sidePanel.tab.changes',
-            'sidePanel.tab.docs',
             'sidePanel.tab.terminal',
             'sidePanel.tab.tasks',
             'sidePanel.tab.browser',
@@ -826,16 +825,16 @@ describe('the tabs of the side panel', () => {
         expect(state()).toEqual({ open: false, tab: 'info' });
 
         digit('3');
-        expect(state()).toEqual({ open: true, tab: 'docs' });
-
-        digit('4');
         expect(state()).toEqual({ open: true, tab: 'terminal' });
 
-        digit('5');
+        digit('4');
         expect(state()).toEqual({ open: true, tab: 'tasks' });
 
+        digit('5');
+        expect(state()).toEqual({ open: true, tab: 'browser' });
+
         runInAction(() => ui.forProject('p').toggleSidePanel());
-        expect(state()).toEqual({ open: false, tab: 'tasks' });
+        expect(state()).toEqual({ open: false, tab: 'browser' });
 
         digit('2');
         expect(state()).toEqual({ open: true, tab: 'changes' });
@@ -896,9 +895,9 @@ describe('the tabs of the side panel', () => {
 
     it('has Cmd on a Mac and Ctrl elsewhere, and shows the key as the hint of the tab', () => {
         expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
-        expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '4']]);
-        expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'win32')).toEqual([['ctrl', '5']]);
-        expect(commandPresses({ keys: sidePanelTabKeys('browser') }, 'win32')).toEqual([['ctrl', '6']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '3']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'win32')).toEqual([['ctrl', '4']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('browser') }, 'win32')).toEqual([['ctrl', '5']]);
         expect(commandPresses({ keys: sidePanelTabKeys('changes') }, 'win32')).toEqual([['ctrl', '2']]);
         expect(commandHint('sidePanel.tab.files', registry)).toEqual([['meta', '1']]);
 

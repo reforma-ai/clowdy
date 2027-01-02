@@ -10,6 +10,7 @@ import {
     downloadOutsideFile,
     downloadPlaceFile,
     imageDownloadName,
+    loadShownImage,
 } from './downloadFile';
 
 import type { Transport } from '../../daemon/transport';
@@ -124,5 +125,15 @@ describe('downloadFile helpers', () => {
         await task;
         expect(close).toHaveBeenCalledOnce();
         expect(saveFile).toHaveBeenCalledOnce();
+    });
+
+    it('reads a data: image without fetching it', async () => {
+        const fetched = vi.spyOn(globalThis, 'fetch');
+        const svg = await loadShownImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg>Шаг, 1</svg>')}`);
+        expect(svg.type).toBe('image/svg+xml');
+        expect(await svg.text()).toBe('<svg>Шаг, 1</svg>');
+        expect(await (await loadShownImage(`data:image/png;base64,${btoa('png')}`)).text()).toBe('png');
+        expect(fetched).not.toHaveBeenCalled();
+        fetched.mockRestore();
     });
 });

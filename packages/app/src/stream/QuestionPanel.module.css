@@ -41,13 +41,81 @@
 .card {
     display: flex;
     flex-direction: column;
-    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
-    padding: var(--spacing-xs);
     border: 1px solid var(--color-secondary-muted-border);
     background-color: var(--color-surface-float);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     transition: border-color var(--transition-duration-fast);
+}
+
+.cardChoices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
+    padding: var(--spacing-xs);
+}
+
+.noteTray {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--color-secondary-muted-border);
+    background-color: var(--color-secondary-muted-light);
+    border-bottom-left-radius: calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    border-bottom-right-radius: calc((var(--radius-lg) - 1px) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.noteTray:not([data-answered]) {
+    cursor: text;
+}
+
+.noteTrayInput {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
+    min-width: 0;
+}
+
+.noteTrayIcon {
+    flex-shrink: 0;
+    margin-block-start: var(--spacing-xxs);
+    color: var(--color-secondary-muted-text);
+}
+
+.noteTrayField {
+    flex: 1;
+    min-width: 0;
+}
+
+.noteTrayField .plain {
+    --clowdy-textarea-border-width: 0px;
+
+    display: flex;
+    width: 100%;
+}
+
+.noteTrayBody {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    padding: var(--spacing-10) calc(var(--spacing-xs) + var(--spacing-6));
+    min-width: 0;
+}
+
+.noteTrayTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.noteTrayAnsweredText {
+    min-width: 0;
+    color: var(--color-text);
+}
+
+.noteTrayAnsweredText > div {
+    line-height: var(--leading-md);
 }
 
 .card:focus {

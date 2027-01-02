@@ -70,30 +70,21 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_S
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
-export const SIDE_PANEL_TABS = [
-    'info',
-    'files',
-    'changes',
-    'docs',
-    'terminal',
-    'tasks',
-    'browser',
-    'sideChats',
-] as const;
+export const SIDE_PANEL_TABS = ['info', 'files', 'changes', 'terminal', 'tasks', 'browser', 'sideChats'] as const;
 
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 
 /** The sizes of the side panel the corner button offers: not shown, beside the chat, and in the chat's place. */
 export type SidePanelSize = 'hide' | 'half' | 'wide';
 
-/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Docs, Changes, Tasks). */
+/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Changes, Tasks). */
 export type NoHalfReason = 'tab' | 'window';
 
 /** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
 const FULL_TABS: readonly SidePanelTab[] = [];
 
-/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
-const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
+/** The tabs that are a list beside a view (Files: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
+const TREE_TABS: readonly SidePanelTab[] = ['files', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
 export interface ProjectView {
@@ -653,6 +644,16 @@ export class ProjectUi {
         this.#defaultDaemonId = () =>
             newChatDraftSync?.deviceForProject?.(projectId) ?? newChatDraftSync?.resolveTarget(projectId)?.daemonId;
         this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
+        this.newChatDrafts.setLifecycleHooks({
+            onRekeyed: (oldId, newId) => this.#handleDraftRekeyed(oldId, newId),
+            onRemoteDeleted: draftId => {
+                if (this.draft && this.draftId === draftId) {
+                    this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId, {
+                        automaticWorkspace: this.draftWorkspaceAutomatic,
+                    });
+                }
+            },
+        });
         this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
         const completionKey = completionsKey(projectId);
@@ -1772,6 +1773,36 @@ export class ProjectUi {
         else this.#agentsFoldedByChat.set(chatId, folded);
     }
 
+    /** Replaces a bound new-chat draft's ID with a fresh UUID while keeping its content and open selection. */
+    rekeyNewChatDraft(draftId: string) {
+        return this.newChatDrafts.rekey(draftId);
+    }
+
+    #handleDraftRekeyed(oldId: string, newId: string): void {
+        if (this.draftId === oldId) {
+            this.draftId = newId;
+        }
+        const pending = this.pendingByDraft.get(oldId);
+        if (pending) {
+            this.pendingByDraft.delete(oldId);
+            this.pendingByDraft.set(newId, pending);
+        }
+        const fromKey = `draft:${oldId}`;
+        const toKey = `draft:${newId}`;
+        const saved = this.#chatPanels.get(fromKey);
+        if (saved) {
+            this.#chatPanels.delete(fromKey);
+            if (!this.#chatPanels.has(toKey)) {
+                this.#setBoundedPanel(
+                    this.#chatPanels,
+                    toKey,
+                    { open: saved.open, tab: saved.tab, expandedTabs: { ...saved.expandedTabs } },
+                    SIDE_PANEL_CHATS_LIMIT
+                );
+            }
+        }
+    }
+
     /** Moves a draft's remembered per-chat side panel state onto the real chat once its first message starts it. */
     promoteDraftSidePanel(draftId: string, chatId: ChatId): void {
         const fromKey = `draft:${draftId}`;
@@ -2195,6 +2226,8 @@ export class UiStore {
     windowFitsHalf = true;
     /** The mobile shell supplies navigation. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
+    /** A phone (`COMPACT_SCREEN_QUERY`: under 768px, or a short touch screen). Wider touch tablets use `MobileShell` without being phones. */
+    phone = isCompactScreen();
     mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
     /** On a phone: the list of chats is on show, over whatever of the project was. */
@@ -2314,8 +2347,9 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
-    setCompact(compact: boolean): void {
+    setCompact(compact: boolean, phone = compact): void {
         this.compact = compact;
+        this.phone = compact && phone;
         if (!compact) {
             this.mobileInfoBesideChat = false;
             this.chatListOpen = false;
@@ -2330,9 +2364,10 @@ export class UiStore {
         this.chatListOpen = open;
     }
 
-    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and Ask has no place beside the chat on a phone. Whatever offers a tool asks this first. */
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on and a screen wider than a phone, and Ask has no place beside the chat in the mobile shell. Whatever offers a tool asks this first. */
     hasPanelTab(tab: SidePanelTab): boolean {
         if (this.compact && tab === 'sideChats') return false;
+        if (this.phone && tab === 'browser') return false;
 
         return tab !== 'browser' || this.browserEnabled();
     }

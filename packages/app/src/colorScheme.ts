@@ -24,6 +24,8 @@ export interface ColorSchemeConfig {
     accent: string;
     /** Relative contrast level (0..100, default 40). */
     contrast: number;
+    /** Optional desktop window blur translucency (0 = solid theme color, 100 = full native blur); omitted uses auto-tuned translucency. */
+    translucency?: number;
 }
 
 export interface CodeSyntaxPalette {
@@ -59,12 +61,6 @@ export interface ColorSchemePreset {
     shikiTheme?: CodeHighlighterTheme;
     /** Syntax token colors (`--color-code-*`) for CodeMirror editors and diff views. */
     codeTokens?: CodeSyntaxPalette;
-}
-
-/** Device-local manual translucency overrides per mode (`0..100`); `undefined` follows the active theme's auto value. */
-export interface WindowTranslucencyOverrides {
-    light?: number;
-    dark?: number;
 }
 
 /** Account-synced custom theme per mode (at most one custom light and one custom dark theme). */
@@ -488,7 +484,7 @@ export function defaultSelection(): ActiveColorSchemeSelection {
 }
 
 export function isSameColorConfig(a: ColorSchemeConfig, b: ColorSchemeConfig): boolean {
-    return a.base === b.base && a.accent === b.accent && a.contrast === b.contrast;
+    return a.base === b.base && a.accent === b.accent && a.contrast === b.contrast && a.translucency === b.translucency;
 }
 
 export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): ColorSchemeConfig {
@@ -501,8 +497,17 @@ export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): Color
         typeof candidate.contrast === 'number' && Number.isFinite(candidate.contrast)
             ? Math.round(clamp(candidate.contrast, 0, 100))
             : fallback.contrast;
+    const translucency =
+        typeof candidate.translucency === 'number' && Number.isFinite(candidate.translucency)
+            ? Math.round(clamp(candidate.translucency, 0, 100))
+            : fallback.translucency;
 
-    return { base, accent, contrast };
+    return {
+        base,
+        accent,
+        contrast,
+        ...(translucency !== undefined && { translucency }),
+    };
 }
 
 export function hasSavedCustomThemes(customThemes: SavedCustomThemes): boolean {
@@ -622,47 +627,39 @@ export function computeAutoTranslucency(baseHex: string, mode: ThemeMode): numbe
     );
 }
 
-export function sanitizeWindowTranslucency(raw: unknown): WindowTranslucencyOverrides {
-    if (!raw || typeof raw !== 'object') return {};
-    const candidate = raw as Record<string, unknown>;
-    const result: WindowTranslucencyOverrides = {};
-    if (typeof candidate.light === 'number' && Number.isFinite(candidate.light)) {
-        result.light = Math.round(clamp(candidate.light, 0, 100));
-    }
-    if (typeof candidate.dark === 'number' && Number.isFinite(candidate.dark)) {
-        result.dark = Math.round(clamp(candidate.dark, 0, 100));
-    }
-
-    return result;
-}
-
-/** Returns the active theme's auto-tuned translucency (`0..100`), ignoring any manual override. */
-export function resolveDefaultTranslucency(
+/** Returns the effective window translucency (`0..100`) for a mode, honoring custom theme values and preset defaults. */
+export function resolveWindowTranslucency(
     state: ColorSchemeState,
     mode: ThemeMode,
     preview?: ColorSchemePreviewOverride | null
 ): number {
     if (preview && preview.mode === mode) {
+        if (preview.config.translucency !== undefined) {
+            return Math.round(clamp(preview.config.translucency, 0, 100));
+        }
+        const activeId = resolveActiveId(state, mode);
+        const preset = findPreset(mode, activeId);
+        if (preset?.translucency !== undefined && isSameColorConfig(preview.config, preset.config)) {
+            return preset.translucency;
+        }
+
         return computeAutoTranslucency(preview.config.base, mode);
     }
+
     const activeId = resolveActiveId(state, mode);
+    if (activeId === CUSTOM_THEME_ID && state.customThemes[mode]) {
+        const custom = state.customThemes[mode];
+        if (custom.translucency !== undefined) {
+            return Math.round(clamp(custom.translucency, 0, 100));
+        }
+
+        return computeAutoTranslucency(custom.base, mode);
+    }
+
     const preset = findPreset(mode, activeId);
     if (preset?.translucency !== undefined) return preset.translucency;
 
     return computeAutoTranslucency(resolveModeConfig(state, mode).base, mode);
-}
-
-/** Returns the effective window translucency (`0..100`), applying any device-local override over the theme's auto value. */
-export function resolveWindowTranslucency(
-    state: ColorSchemeState,
-    mode: ThemeMode,
-    overrides: WindowTranslucencyOverrides,
-    preview?: ColorSchemePreviewOverride | null
-): number {
-    const manual = overrides[mode];
-    if (manual !== undefined) return Math.round(clamp(manual, 0, 100));
-
-    return resolveDefaultTranslucency(state, mode, preview);
 }
 
 /** Returns the Shiki syntax theme matching the active preset, or a polarity-safe default for Custom schemes. */
@@ -687,11 +684,16 @@ function applyCodeSyntaxTokens(tokens: Record<string, string>, palette?: CodeSyn
     tokens['--color-code-tag'] = palette.tag;
 }
 
-/** Formats a mode's scheme into a compact Linear-style shareable string. */
+/** Formats a mode's scheme into a compact shareable string (appending translucency as a 4th value when customized). */
 export function formatThemeString(config: ColorSchemeConfig): string {
     const base = (normalizeHex(config.base) ?? '#f8f7f5').toUpperCase();
     const accent = (normalizeHex(config.accent) ?? '#d97348').toUpperCase();
     const contrast = Math.round(clamp(config.contrast, 0, 100));
+    if (config.translucency !== undefined) {
+        const translucency = Math.round(clamp(config.translucency, 0, 100));
+
+        return `${base},${accent},${contrast},${translucency}`;
+    }
 
     return `${base},${accent},${contrast}`;
 }
@@ -704,9 +706,9 @@ export interface ParsedThemeString {
 
 /**
  * Parses a pasted theme string:
- * - Clowdy / Linear 3-part: `#F8F7F5,#D97348,40` (or 2-part `#F8F7F5,#D97348`, or 6-part strings where trailing sidebar values are ignored)
+ * - Clowdy / Linear 3-part or 4-part: `#F8F7F5,#D97348,40` or `#F8F7F5,#D97348,40,25` (or 2-part `#F8F7F5,#D97348`, or 6-part strings where trailing sidebar values are ignored)
  * - Legacy Linear 6-hex string (e.g. from linear.style): `#bg,#text,#sidebar,#sidebarText,#accent,#accentText`
- * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40 }`
+ * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40, "translucency"?: 25 }`
  */
 export function parseThemeString(raw: string): ParsedThemeString | null {
     const text = raw.trim();
@@ -722,11 +724,15 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
                 typeof parsed.contrast === 'number' && Number.isFinite(parsed.contrast)
                     ? Math.round(clamp(parsed.contrast, 0, 100))
                     : DEFAULT_CONTRAST;
+            const translucency =
+                typeof parsed.translucency === 'number' && Number.isFinite(parsed.translucency)
+                    ? Math.round(clamp(parsed.translucency, 0, 100))
+                    : undefined;
             const name =
                 typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 48) : undefined;
 
             return {
-                config: { base, accent, contrast },
+                config: { base, accent, contrast, ...(translucency !== undefined && { translucency }) },
                 inferredMode: inferModeFromBase(base),
                 ...(name && { name }),
             };
@@ -765,8 +771,15 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
         contrast = Math.round(clamp(parsedNumber, 0, 100));
     }
 
+    let translucency: number | undefined;
+    if (parts.length === 4 && parts[3] !== undefined) {
+        const parsedTranslucency = Number(parts[3].replace(/%$/, ''));
+        if (!Number.isFinite(parsedTranslucency)) return null;
+        translucency = Math.round(clamp(parsedTranslucency, 0, 100));
+    }
+
     return {
-        config: { base, accent, contrast },
+        config: { base, accent, contrast, ...(translucency !== undefined && { translucency }) },
         inferredMode: inferModeFromBase(base),
     };
 }

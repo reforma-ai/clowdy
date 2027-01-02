@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .header {
     display: flex;
     flex-shrink: 0;
@@ -88,16 +90,49 @@
     white-space: nowrap;
 }
 
+.branches {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.branchHead,
+.branchBase {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.branchHead {
+    flex: 0 1 auto;
+}
+
+.branchBase {
+    flex: 0 0 auto;
+    max-width: 45%;
+}
+
+.branchArrow {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.srOnly {
+    @ruleset visually-hidden;
+}
+
 .summary {
     margin-inline-start: auto;
 }
 
-/* Eight jobs of two lines with their gaps. More scroll. In a low window the whole card does. */
-.jobs {
-    flex-shrink: 0;
-    /* The room of a row around its words counts: as far from the bars as the head is. */
-    margin-top: calc(-1 * var(--spacing-xs));
-    max-height: calc(8 * (var(--spacing-20) + var(--spacing-xxs) + var(--leading-xs)) + 7 * var(--spacing-xs));
+.ciDetails {
+    min-height: 0;
+    /* The CI details supply their own insets, including the space around the rows. */
+    margin-inline: calc(-1 * var(--spacing-lg));
+    margin-block-end: calc(-1 * var(--spacing-xs));
 }
 
 .note {

@@ -132,6 +132,7 @@ describe('opening a file in the browser', () => {
                 folderId: folder.id,
                 path: `${folder.path}-wt`,
                 branch: 'feat/other',
+                managed: true,
                 ready: true,
             };
             preview.mockResolvedValueOnce({ url: 'http://127.0.0.1:41234/p/wt/research/layout.html' });

@@ -70,7 +70,7 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
     });
 
 describe('QuestionPanel', () => {
-    it('scrolls to the very bottom when Add a note is pressed', async () => {
+    it('scrolls to the very bottom when Add a note is pressed on a multi-question card', async () => {
         container.style.overflowY = 'auto';
         Object.defineProperties(container, {
             clientHeight: { value: 200 },
@@ -87,7 +87,16 @@ describe('QuestionPanel', () => {
         await act(async () => {
             root.render(
                 <OwnAnswerContext value={{ questionId: 'q1', own: note, note }}>
-                    <QuestionPanel question={question({ acceptsNote: true })} onAnswer={vi.fn()} />
+                    <QuestionPanel
+                        question={question({
+                            acceptsNote: true,
+                            questions: [
+                                { id: 'first', prompt: 'First?', options: [{ id: 'a', label: 'Alpha' }] },
+                                { id: 'second', prompt: 'Second?', options: [{ id: 'b', label: 'Beta' }] },
+                            ],
+                        })}
+                        onAnswerQuestions={vi.fn()}
+                    />
                 </OwnAnswerContext>
             );
         });
@@ -98,6 +107,170 @@ describe('QuestionPanel', () => {
         await act(async () => addNote!.click());
 
         expect(container.scrollTop).toBe(container.scrollHeight);
+    });
+
+    it('hides the global Add a note button on single-question cards and shows a footer note tray after picking a preset option', async () => {
+        const note = {
+            empty: true,
+            focus: vi.fn(),
+            take: () => undefined,
+            clear: vi.fn(),
+            render: () => <textarea aria-label={m.desktop_conversation_additional_note()} />,
+        };
+        const onAnswer = vi.fn();
+        const onAnswerQuestions = vi.fn();
+
+        await act(async () => {
+            root.render(
+                <OwnAnswerContext value={{ questionId: 'q1', own: note, note }}>
+                    <QuestionPanel
+                        question={question({
+                            acceptsNote: true,
+                            acceptsQuestionNotes: true,
+                            questions: [
+                                {
+                                    id: 'export',
+                                    prompt: 'Who can export orders?',
+                                    options: [
+                                        { id: 'admins', label: 'Admins only', recommended: true },
+                                        { id: 'everyone', label: 'Everyone who sees orders' },
+                                    ],
+                                },
+                            ],
+                        })}
+                        onAnswer={onAnswer}
+                        onAnswerQuestions={onAnswerQuestions}
+                    />
+                </OwnAnswerContext>
+            );
+        });
+
+        // No global Add a note button on a single-question card, and no tray before picking an option.
+        expect(
+            [...container.querySelectorAll('button')].find(
+                button => button.textContent === m.desktop_conversation_add_a_note()
+            )
+        ).toBeUndefined();
+        expect(container.querySelector('[data-question-note-tray]')).toBeNull();
+
+        // Picking Option 1 reveals the separated footer tray with its inline placeholder field.
+        await act(async () => row('Admins only')!.click());
+        const initialTextarea = container.querySelector<HTMLTextAreaElement>(
+            `[data-question-note-tray] textarea[aria-label="${m.desktop_question_note_on_option({ number: 1 })}"]`
+        );
+        expect(initialTextarea?.placeholder).toBe(m.desktop_question_add_note_to_choice());
+
+        // Switching to Other while the note is still empty hides the tray cleanly.
+        await act(async () => own().click());
+        expect(container.querySelector('[data-question-note-tray]')).toBeNull();
+
+        // Picking Option 1 reveals the tray again, labeled for option 1.
+        await act(async () => row('Admins only')!.click());
+        const noteTextarea = container.querySelector<HTMLTextAreaElement>(
+            `[data-question-note-tray] textarea[aria-label="${m.desktop_question_note_on_option({ number: 1 })}"]`
+        );
+        expect(noteTextarea).not.toBeNull();
+
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+                noteTextarea,
+                'Log every export'
+            );
+            noteTextarea!.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        // Once a note has content, switching to Other keeps it visible so nothing is silently discarded.
+        await act(async () => own().click());
+        expect(container.querySelector<HTMLTextAreaElement>('[data-question-note-tray] textarea')?.value).toBe(
+            'Log every export'
+        );
+
+        await act(async () => row('Admins only')!.click());
+        expect(container.querySelector<HTMLTextAreaElement>('[data-question-note-tray] textarea')?.value).toBe(
+            'Log every export'
+        );
+
+        await act(async () => send()!.click());
+
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(onAnswerQuestions).toHaveBeenCalledWith({
+            export: {
+                answer: 'Admins only',
+                note: { text: 'Log every export' },
+            },
+        });
+    });
+
+    it('omits a per-question note when its inline text is cleared back to empty', async () => {
+        const onAnswer = vi.fn();
+        await act(async () =>
+            root.render(
+                <QuestionPanel
+                    question={question({
+                        acceptsQuestionNotes: true,
+                        questions: [
+                            {
+                                id: 'export',
+                                prompt: 'Who can export orders?',
+                                options: [{ id: 'admins', label: 'Admins only' }],
+                            },
+                        ],
+                    })}
+                    onAnswer={onAnswer}
+                    onAnswerQuestions={vi.fn()}
+                />
+            )
+        );
+
+        await act(async () => row('Admins only')!.click());
+        const noteTextarea = container.querySelector<HTMLTextAreaElement>('[data-question-note-tray] textarea')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+                noteTextarea,
+                'Temporary caveat'
+            );
+            noteTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(noteTextarea, '');
+            noteTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        await act(async () => send()!.click());
+        expect(onAnswer).toHaveBeenCalledWith('Admins only');
+    });
+
+    it('renders saved per-question notes inside the answered card footer tray', async () => {
+        await act(async () =>
+            root.render(
+                <AnsweredQuestion
+                    question={question({
+                        answer: 'Admins only',
+                        questions: [
+                            {
+                                id: 'export',
+                                prompt: 'Who can export orders?',
+                                options: [
+                                    { id: 'admins', label: 'Admins only' },
+                                    { id: 'everyone', label: 'Everyone' },
+                                ],
+                            },
+                        ],
+                        answers: {
+                            export: {
+                                answer: 'Admins only',
+                                note: { text: 'Keep an audit trail' },
+                            },
+                        },
+                    })}
+                />
+            )
+        );
+
+        const subnote = container.querySelector('[data-slot="question-subnote"]');
+        expect(subnote).not.toBeNull();
+        expect(subnote?.textContent).toContain('Note on option 1');
+        expect(subnote?.textContent).toContain('Keep an audit trail');
     });
 
     it('lists the options as numbered rows with their consequence, marks the recommended one, and starts unselected', async () => {

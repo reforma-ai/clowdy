@@ -52,7 +52,11 @@ const restsForEdit = (run: Run): boolean =>
 const filesOf = (items: readonly StreamItem[]): string[] =>
     items.flatMap(({ body }) => {
         if (body.kind === 'question')
-            return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+            return [
+                ...(body.attachments ?? []),
+                ...Object.values(body.answers ?? {}).flatMap(entry => entry.note?.attachments ?? []),
+                ...(body.note?.attachments ?? []),
+            ].map(file => file.id);
         return body.kind === 'user' ? (body.attachments ?? []).map(file => file.id) : [];
     });
 

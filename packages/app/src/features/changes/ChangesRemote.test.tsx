@@ -1941,6 +1941,27 @@ describe('merging branches from the sync menu', () => {
         expect(sync.mock.calls[1]?.[2]).toEqual({ branch: 'main', commit: 'c'.repeat(40), destination: true });
     });
 
+    it('lists blocking files in Details when post-merge sync fails with overwrittenFiles', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const error = vi.spyOn(toast, 'error');
+        vi.spyOn(transport, 'syncGit').mockRejectedValueOnce(
+            new TransportError(
+                'error: Your local changes to the following files would be overwritten by merge:',
+                409,
+                undefined,
+                { overwrittenFiles: ['packages/components/src/ConfirmButton/ConfirmButton.tsx'] }
+            )
+        );
+        await open('Merge into branch…');
+        await press(button('Merge'));
+        await settle();
+        expect(dialog()).toBeNull();
+        act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
+        await settle();
+        expect(dialog()?.querySelectorAll('[data-file-list] li')).toHaveLength(1);
+        expect(dialog()?.textContent).toContain('ConfirmButton.tsx');
+    });
+
     it('points to the destination checkout when background sync stops on conflicts', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         const warning = vi.spyOn(toast, 'warning');
@@ -2865,7 +2886,7 @@ describe('Pull request actions in Sync', () => {
         expect(archive).not.toHaveBeenCalled();
     });
 
-    it('keeps a merged PR out of the archive while the chat shows its CI', async () => {
+    it('dismisses completed CI results while keeping the current PR and archived history', async () => {
         await start({
             chatId: 'c-9',
             tweak: data => {
@@ -2909,11 +2930,61 @@ describe('Pull request actions in Sync', () => {
         changed();
         await settle();
         expect(active()).toEqual(['128', '125']);
+        expect(buttonOf('Dismiss PR #125')).toBeUndefined();
 
-        read.mockResolvedValue({ runs: [] });
+        const merged = { ...ci, state: 'passed' as const, dismissToken: 'merge-result' };
+        const open = { ...merged, id: 'cci_open', url: historyPr(128, 'open', '').url };
+        const release: ChatCiRun = {
+            id: 'cci_release',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-9',
+            kind: 'run',
+            title: 'Release Stable',
+            url: 'https://github.com/acme/car-rental/actions/runs/100',
+            state: 'passed',
+            startedAt: Date.now(),
+            jobs: [],
+            dismissToken: 'release-result',
+        };
+        let runs = [open, merged, release];
+        read.mockResolvedValue({ runs });
         changed();
         await settle();
+        expect(active()).toEqual(['128', '125']);
+        expect(buttonOf('Dismiss PR #128')).toBeUndefined();
+        const command = vi.spyOn(store, 'commandFor').mockImplementation(async (_transport, input) => {
+            if (input.type !== 'chat.dismissCi') throw new Error('Expected a dismiss command');
+            runs = runs.filter(run => run.id !== input.ciRunId);
+            read.mockResolvedValue({ runs });
+            changed();
+            return { ok: true, requestId: 'dismissed', data: { dismissed: true } };
+        });
+
+        await press(buttonOf('Dismiss PR #125')!);
+        await settle();
         expect(active()).toEqual(['128']);
+        expect(command).toHaveBeenNthCalledWith(1, transport, {
+            type: 'chat.dismissCi',
+            chatId: 'c-9',
+            ciRunId: 'cci_merge',
+            token: 'merge-result',
+        });
+        await press(buttonOf('Archived PR')!);
+        await settle();
+        expect(container.querySelector('[aria-label="Archived PRs"]')?.textContent).toContain('Release booking form');
+        expect(buttonOf('Dismiss PR #125')).toBeUndefined();
+
+        await press(buttonOf('Dismiss Release Stable')!);
+        await settle();
+        expect(active()).toEqual(['128']);
+        expect(container.querySelector('[data-ci-run-card="cci_release"]')).toBeNull();
+        expect(command).toHaveBeenNthCalledWith(2, transport, {
+            type: 'chat.dismissCi',
+            chatId: 'c-9',
+            ciRunId: 'cci_release',
+            token: 'release-result',
+        });
+        expect(opened).toEqual([]);
     });
 
     it('shows only the latest merged PR without an open PR, ignoring earlier manual archive marks', async () => {

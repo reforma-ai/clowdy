@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DOC_SOURCES, docSourcesOf, isDocumentPath, isMarkdownFile } from './docSources';
+import { DOC_SOURCES, docSourcesOf, isDocumentPath, isMarkdownFile, VISIBLE_DOT_FOLDERS } from './docSources';
 
 /** A folder that has exactly these folders (and so every folder above them). */
 const has = (...folders: string[]) => {
@@ -20,6 +20,7 @@ describe('the document sources of a folder', () => {
     });
 
     it('are found by their root, each tool by its own folders', () => {
+        expect(ids('.clowdy/work')).toEqual(['work']);
         expect(ids('.briefback')).toEqual(['briefback']);
         expect(ids('.clowdy/docs')).toEqual(['documents']);
         expect(ids('openspec/specs', 'openspec/changes/archive')).toEqual(['openspec-specs', 'openspec-changes']);
@@ -51,7 +52,12 @@ describe('the document sources of a folder', () => {
         expect(docSourcesOf(has(...[...all, '.specify'].toReversed())).map(source => source.id)).toEqual(
             DOC_SOURCES.map(source => source.id)
         );
-        expect(ids('.kiro/specs', '.clowdy/docs', '.briefback')).toEqual(['briefback', 'documents', 'kiro-specs']);
+        expect(ids('.kiro/specs', '.briefback', '.clowdy/docs', '.clowdy/work')).toEqual([
+            'work',
+            'documents',
+            'briefback',
+            'kiro-specs',
+        ]);
     });
 
     it("have an id and a root of their own, and a label that is not another's", () => {
@@ -64,6 +70,7 @@ describe('the document sources of a folder', () => {
 describe('a document path', () => {
     it('is a Markdown file below the root of a source, of any tool', () => {
         for (const path of [
+            '.clowdy/work/docs-sources/plan.md',
             '.briefback/docs-sources/plan.md',
             '.clowdy/docs/decisions/pricing.md',
             'specs/001-chat/spec.md',
@@ -86,6 +93,10 @@ describe('a document path', () => {
             '.briefback.md',
             '.briefbackup/plan.md',
             '.clowdy/index.md',
+            '.clowdy/work',
+            '.clowdy/work.md',
+            '.clowdy/work-cache/plan.md',
+            '.clowdy/work/probe.ts',
             '.specify/templates/spec-template.md',
             'openspec/config.yaml',
             'openspec/project.md',
@@ -100,5 +111,11 @@ describe('markdown files', () => {
     it('are the ones that end in .md or .markdown, in any case', () => {
         expect(['a.md', 'A.MD', 'b.markdown', 'c.Markdown', 'dir/d.md'].every(isMarkdownFile)).toBe(true);
         expect(['a.txt', 'md', 'a.md.png', 'a.mdx', 'a.md.bak'].some(isMarkdownFile)).toBe(false);
+    });
+});
+
+describe('visible dot folders', () => {
+    it('lists the unique top-level dot folders from DOC_SOURCES in order', () => {
+        expect(VISIBLE_DOT_FOLDERS).toEqual(['.clowdy', '.briefback', '.specify', '.kiro']);
     });
 });

@@ -56,32 +56,25 @@ describe('the Browser tab while the built-in browser is turned off', () => {
 
         expect(before.map(command => command.id)).toContain('sidePanel.tab.browser');
         expect(await root.browserSettings.setEnabled(false)).toBe(true);
-        expect(panelOrder.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        expect(panelOrder.order).toEqual(['info', 'files', 'changes', 'terminal', 'tasks']);
 
         const after = shellCommands(root as never).filter(command => command.id.startsWith('sidePanel.tab.'));
 
         expect(after.map(command => command.id)).not.toContain('sidePanel.tab.browser');
-        expect(after.map(command => command.keys)).toEqual([
-            '$mod+0',
-            '$mod+1',
-            '$mod+2',
-            '$mod+3',
-            '$mod+4',
-            '$mod+5',
-        ]);
+        expect(after.map(command => command.keys)).toEqual(['$mod+0', '$mod+1', '$mod+2', '$mod+3', '$mod+4']);
     });
 
     it('comes back at its place when the setting is turned on again, also after the order was changed while it was away', async () => {
         const storage = memory();
 
         await start(storage);
-        panelOrder.setOrder(['info', 'browser', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        panelOrder.setOrder(['info', 'browser', 'files', 'changes', 'terminal', 'tasks']);
         await root.browserSettings.setEnabled(false);
-        expect(panelOrder.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        expect(panelOrder.order).toEqual(['info', 'files', 'changes', 'terminal', 'tasks']);
         // Dragging the tabs that are left keeps the hidden one after the tab it followed.
-        panelOrder.setOrder(['info', 'tasks', 'files', 'changes', 'docs', 'terminal']);
+        panelOrder.setOrder(['info', 'tasks', 'files', 'changes', 'terminal']);
         await root.browserSettings.setEnabled(true);
-        expect(panelOrder.order).toEqual(['info', 'browser', 'tasks', 'files', 'changes', 'docs', 'terminal']);
+        expect(panelOrder.order).toEqual(['info', 'browser', 'tasks', 'files', 'changes', 'terminal']);
     });
 
     it('is not a tab a project can be left on: a project that was, and a page address that names it, show Info', async () => {

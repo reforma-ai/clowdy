@@ -43,6 +43,7 @@ const remote: RemoteBridge = {
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
+    ensureDaemon: id => invokePlain(REMOTE_CHANNELS.ensureDaemon, id),
     disconnect: id => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect, id),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
@@ -305,6 +306,12 @@ const desktop: DesktopBridge = {
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],
+    ...(ipcRenderer.sendSync(IPC_CHANNELS.cliInstallAvailable) === true && {
+        cliInstaller: {
+            installed: () => ipcRenderer.invoke(IPC_CHANNELS.cliInstalled),
+            install: () => ipcRenderer.invoke(IPC_CHANNELS.installCli),
+        },
+    }),
     material: process.argv.includes(WINDOW_MATERIAL_ARGUMENT),
     nativeScroll: {
         available: ipcRenderer.sendSync(IPC_CHANNELS.nativeScrollAvailable) === true,

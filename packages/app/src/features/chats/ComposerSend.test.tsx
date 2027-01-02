@@ -54,3 +54,30 @@ it('keeps the same button and ring from sending through running and stopping', a
         container.remove();
     }
 });
+
+it('omits the redundant tooltip when the button shows its label text', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () =>
+            root.render(
+                <ComposerSend
+                    canSend
+                    showLabel
+                    label="Open chat"
+                    running={false}
+                    isStopping={false}
+                    onSend={vi.fn()}
+                    onStop={vi.fn()}
+                />
+            )
+        );
+        const button = container.querySelector('button')!;
+        expect(button.textContent).toBe('Open chat');
+        expect(button.getAttribute('aria-describedby')).toBeNull();
+    } finally {
+        act(() => root.unmount());
+        container.remove();
+    }
+});

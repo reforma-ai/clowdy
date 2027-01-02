@@ -3,15 +3,11 @@ import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
 import { ChatIcon } from '../agents/ChatIcon';
-import { compareDocs } from '../files/docsScope';
 import { StatusIcon } from '../tasks/status';
-import { mentionIcon } from './MentionChip';
 
 import type { RichInputTriggerItem } from '@clowdy/components/RichInput';
 import type {
     Chat,
-    DocNode,
-    DocsTree,
     FolderId,
     ProjectFileMatch,
     ProjectFolder,
@@ -24,9 +20,6 @@ import type {
 /** How many of each kind the `@` menu lists: it is a pick list, not a search page. */
 export const TASKS_SHOWN = 6;
 export const CHATS_SHOWN = 6;
-export const DOCS_SHOWN = 6;
-/** The most documents of one source the menu lists, so that a source with many plans does not take the whole list from the others. */
-export const DOCS_PER_SOURCE = 4;
 export const FILES_SHOWN = 20;
 
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -102,11 +95,6 @@ export function chatItems(
         });
 }
 
-/** The paths of a source's files, relative to its root. */
-export function docPaths(nodes: readonly DocNode[]): string[] {
-    return nodes.flatMap(node => (node.kind === 'dir' ? docPaths(node.children ?? []) : [node.path]));
-}
-
 /** `relative` (with `/`) below an absolute folder, with the folder's own separator, so a Windows path stays one. */
 function underFolder(folder: string, relative: string): string {
     const windows = folder.includes('\\') && !folder.includes('/');
@@ -125,78 +113,6 @@ const agentPathOf = (
     home: FolderId | undefined,
     path: string
 ) => ((home ?? folders[0]?.id) === folder.id ? path : underFolder(folder.path, path));
-
-/**
- * Documents whose path has every word typed, source by source and folder by folder in the order the tree lists them. The path is the document's own in the project
- * folder (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/acp/plan.md, `.clowdy/docs/decisions/pricing.md`: the root of its source, then its path), which is what the words are matched in. A document of the
- * folder the chat works in (`home`, the main folder for none) reaches the agent by that path, relative to its working directory, which is the worktree when the chat has
- * one, and the tree is the worktree's (`getDocsTree` with the workspace); another folder's by its absolute path. With several folders the suggestion names the folder,
- * and the folder's name counts as part of the path when searching.
- */
-export function docItems(
-    tree: DocsTree,
-    folders: readonly ProjectFolder[],
-    query: string,
-    home?: FolderId
-): RichInputTriggerItem[] {
-    const words = wordsOf(query);
-    const names = folderNames(folders);
-    const several = tree.length > 1;
-    const docs = tree.flatMap(({ folderId, sources }) => {
-        const index = folders.findIndex(folder => folder.id === folderId);
-        const folder = folders[index];
-
-        if (!folder) return [];
-
-        const name = names[index] ?? '';
-
-        return sources.flatMap(({ id, root, nodes }) =>
-            docPaths(nodes).map(relative => {
-                const path = `${root}/${relative}`;
-
-                return {
-                    folderId,
-                    source: `${folderId}/${id}`,
-                    path,
-                    shown: several ? `${name}/${path}` : path,
-                    agentPath: agentPathOf(folders, folder, home, path),
-                };
-            })
-        );
-    });
-
-    const ranked = compareDocs(query);
-
-    // Ranked before it is cut, and no source gives more than its share, or the first source would fill the menu: a dozen plans of `.briefback` would hide the one
-    // document of the others.
-    const taken = new Map<string, number>();
-
-    return docs
-        .filter(doc => hasAll(words, doc.shown.toLowerCase()))
-        .toSorted((a, b) => ranked(a.path, b.path))
-        .filter(doc => {
-            const count = taken.get(doc.source) ?? 0;
-
-            taken.set(doc.source, count + 1);
-
-            return count < DOCS_PER_SOURCE;
-        })
-        .slice(0, DOCS_SHOWN)
-        .map(({ folderId, path, shown, agentPath }) => {
-            const data = { path: agentPath };
-
-            return {
-                value: `doc:${folderId}:${path}`,
-                label: baseName(path),
-                description: folderOf(shown) || undefined,
-                icon: mentionIcon({ kind: 'doc', data }, 14),
-                section: m.desktop_conversation_documents(),
-                kind: 'doc',
-                displayText: baseName(path),
-                data,
-            };
-        });
-}
 
 /**
  * The files the daemon found, as it ranked them. A file of the folder the chat works in (`home`, the main folder for none) reaches the agent by its path from there, its

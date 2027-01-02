@@ -10,9 +10,10 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type WebSocket, WebSocketServer } from 'ws';
 
-import { enrolledDaemonId } from '../../shared/daemons';
+import { enrolledDaemonId, sshDaemonId } from '../../shared/daemons';
 import { BrowserRouteError, type DeviceChannelTarget } from '../backends/service';
 import { CloudBrowserControlClient } from '../remote/browserControlCloud';
+import { parseDeviceBrowserTarget } from './deviceBrowserIpc';
 import { parseBrowserPanelContext, RemoteBrowserControllers } from './remoteBrowserControllers';
 
 import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowdy/protocol';
@@ -103,8 +104,9 @@ async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
 
 describe('parseBrowserPanelContext', () => {
     const daemonA = enrolledDaemonId('conn_1', 'mch_a');
+    const sshDaemon = sshDaemonId('env_abc12345');
 
-    it('accepts valid enrolled panel context and null, and rejects local/malformed/extra inputs', () => {
+    it('accepts valid enrolled and direct SSH panel context and null, and rejects local/malformed/extra inputs', () => {
         expect(parseBrowserPanelContext(null)).toBeNull();
         expect(
             parseBrowserPanelContext({
@@ -118,6 +120,17 @@ describe('parseBrowserPanelContext', () => {
             projectId: 'prj_1',
             place: { folderId: 'fld_1', workspaceId: 'wsp_1' },
             chatId: 'cht_1',
+        });
+        expect(
+            parseBrowserPanelContext({
+                daemonId: sshDaemon,
+                projectId: 'prj_1',
+                place: { folderId: 'fld_1' },
+            })
+        ).toEqual({
+            daemonId: sshDaemon,
+            projectId: 'prj_1',
+            place: { folderId: 'fld_1' },
         });
         expect(
             parseBrowserPanelContext({
@@ -136,6 +149,9 @@ describe('parseBrowserPanelContext', () => {
             'str',
             [],
             { daemonId: 'local', projectId: 'prj_1', place: { folderId: 'fld_1' } },
+            { daemonId: 'ssh:', projectId: 'prj_1', place: { folderId: 'fld_1' } },
+            { daemonId: 'ssh:a:b', projectId: 'prj_1', place: { folderId: 'fld_1' } },
+            { daemonId: 'ssh:../bad', projectId: 'prj_1', place: { folderId: 'fld_1' } },
             { daemonId: daemonA, projectId: '', place: { folderId: 'fld_1' } },
             { daemonId: daemonA, projectId: 'prj_1', place: { folderId: '../bad' } },
             { daemonId: daemonA, projectId: 'prj_1', place: { folderId: 'fld_1', extra: 'no' } },
@@ -143,6 +159,29 @@ describe('parseBrowserPanelContext', () => {
             { daemonId: daemonA, projectId: 'prj_1', place: { folderId: 'fld_1' }, token: 'secret' },
         ]) {
             expect(parseBrowserPanelContext(bad)).toBeUndefined();
+        }
+    });
+
+    it('parseDeviceBrowserTarget accepts enrolled and direct SSH targets and rejects local or malformed ids', () => {
+        expect(parseDeviceBrowserTarget({ daemonId: daemonA, space: 'prj_1' })).toEqual({
+            daemonId: daemonA,
+            space: 'prj_1',
+        });
+        expect(parseDeviceBrowserTarget({ daemonId: sshDaemon, space: 'prj_1' })).toEqual({
+            daemonId: sshDaemon,
+            space: 'prj_1',
+        });
+
+        for (const bad of [
+            null,
+            {},
+            { daemonId: 'local', space: 'prj_1' },
+            { daemonId: 'ssh:', space: 'prj_1' },
+            { daemonId: 'ssh:a:b', space: 'prj_1' },
+            { daemonId: 'ssh:../bad', space: 'prj_1' },
+            { daemonId: sshDaemon, space: '' },
+        ]) {
+            expect(() => parseDeviceBrowserTarget(bad)).toThrow('Invalid device browser');
         }
     });
 });

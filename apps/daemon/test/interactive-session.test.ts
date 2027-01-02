@@ -109,7 +109,7 @@ test.each([
     ['GET', '/v1/projects/p%2Fsecret/git/status', '/v1/projects/:id/git/status'],
     ['GET', '/v1/projects/git/tasks/secret-task/detail', 'unclassified'],
     ['POST', '/v1/projects/private/git/pull-requests/archive', '/v1/projects/:id/git/pull-requests/archive'],
-    ['GET', '/v1/skills/briefback/update', '/v1/skills/briefback/update'],
+    ['GET', '/v1/skills/briefback/update', 'unclassified'],
     ['GET', '/v1/projects/secret/unknown', 'unclassified'],
 ] as const)('describes the admitted %s route without dynamic path segments', (method, path, expected) => {
     expect(describeInteractiveRoute(method, path)).toBe(expected);

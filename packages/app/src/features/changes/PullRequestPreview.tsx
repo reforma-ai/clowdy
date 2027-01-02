@@ -1,16 +1,14 @@
 import { Button } from '@clowdy/components/Button';
-import { Scrollable } from '@clowdy/components/Scrollable';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
+import { ArrowRight, ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { isCiFinished } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useId } from 'react';
 
-import { CiFailure, CiRunSummary, JobBars, JobList } from '../ciRuns/CiRunDetails';
-import { failedJobs, orderedJobs } from '../ciRuns/ciRun';
+import { CiRunDetails, CiRunSummary } from '../ciRuns/CiRunDetails';
 import { usePullRequestCi } from '../ciRuns/usePullRequestCi';
 import { pullRequestNumber } from './forgeWords';
 import styles from './PullRequestPreview.module.css';
@@ -46,8 +44,8 @@ export const PullRequestPreview = observer(function PullRequestPreview({
     const { run, failed } = usePullRequestCi(projectId, pr.url);
     const number = pullRequestNumber(pr.number, provider);
     const Site = provider === 'gitlab' ? Gitlab : Github;
-    const jobs = orderedJobs(run?.jobs ?? []);
-    const hasNoChecks = run !== undefined && jobs.length === 0 && !isCiFinished(run.state);
+    const hasJobs = Boolean(run?.jobs.length);
+    const hasNoChecks = run !== undefined && !hasJobs && !isCiFinished(run.state);
     const detailsId = useId();
     const openLabel = pr.title
         ? `${m.desktop_git_request_open({ request: number })}: ${pr.title}`
@@ -69,6 +67,14 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                         <PullRequestStatus state={pr.state} />
                         {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
                     </Text>
+                    {pr.head && pr.base && (
+                        <Text variant="xs" color="secondary" className={styles.branches} data-pr-branches>
+                            <span className={styles.branchHead}>{pr.head}</span>
+                            <ArrowRight size={10} className={styles.branchArrow} aria-hidden="true" />
+                            <span className={styles.srOnly}> → </span>
+                            <span className={styles.branchBase}>{pr.base}</span>
+                        </Text>
+                    )}
                     {warning && (
                         <Text variant="xs" color="warning">
                             {warning}
@@ -91,7 +97,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
 
     return (
         <>
-            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
+            <div className={styles.header} data-line={!hasJobs || undefined}>
                 {onOpen ? (
                     <Button
                         variant="filling"
@@ -109,14 +115,10 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                     headerContent
                 )}
             </div>
-            {jobs.length > 0 ? (
-                <>
-                    <JobBars jobs={jobs} />
-                    <Scrollable className={styles.jobs}>
-                        <JobList jobs={jobs} />
-                    </Scrollable>
-                    {run?.state === 'failed' && <CiFailure jobs={failedJobs(run)} brief />}
-                </>
+            {run && hasJobs ? (
+                <div className={styles.ciDetails}>
+                    <CiRunDetails run={run} />
+                </div>
             ) : (
                 <Text variant="xs" color="secondary" className={styles.note}>
                     {run ? (

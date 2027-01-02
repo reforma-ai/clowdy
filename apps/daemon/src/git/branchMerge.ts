@@ -6,7 +6,7 @@ import { exclusive } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport } from '../github/gitTransport';
 import { writeLine } from './commit';
-import { type CheckoutGuard, checkGitWrite, othersCheckout, runGitWrite } from './remote';
+import { type CheckoutGuard, checkGitWrite, othersCheckout, runGitWrite, stagedOverwriteFiles } from './remote';
 import { checkoutOf, workingTreeRoot } from './state';
 import { parseCommits } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
@@ -557,7 +557,14 @@ export class GitBranchMerge {
             };
         }
 
-        checkGitWrite(run, this.#environment, 'merge', `update ${source} from ${incomingName}`);
+        checkGitWrite(
+            run,
+            this.#environment,
+            'merge',
+            `update ${source} from ${incomingName}`,
+            undefined,
+            await stagedOverwriteFiles(cwd, run.stderr)
+        );
         return { updated: true };
     }
 
@@ -671,7 +678,14 @@ export class GitBranchMerge {
                 checkGitWrite(rollback, this.#environment, 'reset', 'roll back the squash');
                 throw mergeConflict(plan, 'squash');
             }
-            checkGitWrite(run, this.#environment, 'merge', 'squash the branches');
+            checkGitWrite(
+                run,
+                this.#environment,
+                'merge',
+                'squash the branches',
+                undefined,
+                await stagedOverwriteFiles(path, run.stderr)
+            );
 
             // The post-merge hook or another Git process can stage unrelated changes before the commit.
             const [stagedTree, newOperation] = await Promise.all([
@@ -729,7 +743,14 @@ export class GitBranchMerge {
             throw mergeConflict(plan, 'merge');
         }
 
-        checkGitWrite(run, this.#environment, 'merge', 'merge the branches');
+        checkGitWrite(
+            run,
+            this.#environment,
+            'merge',
+            'merge the branches',
+            undefined,
+            await stagedOverwriteFiles(path, run.stderr)
+        );
 
         return this.#done(path, target);
     }

@@ -101,7 +101,7 @@ Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the 
 
 ### Automatic updates
 
-New managed execution devices installed from an official release update automatically, from the channel they were installed from. The release channel the owner chooses for their account in Settings → About replaces it: an app of the owner delivers the choice, and the server keeps it in `release-channel` beside its other settings. The server verifies the new channel with a key from its own signed package, and going back to Stable waits for a higher version. Existing installations stay off when they upgrade. The device setting in Cloud & Devices or `clowdy-server auto-update on` or `off` changes the persisted choice. Hosts that also run the collaboration backend, externally supervised daemons started with `clowdy-server run`, and local packages built from source keep their operator-managed update lifecycle.
+New managed execution devices installed from an official release update automatically, from the channel they were installed from. The release channel the owner chooses for their account in Settings → About replaces it: an app of the owner delivers the choice, and the server keeps it in `release-channel` beside its other settings. The server verifies the new channel with a key from its own signed package, and going back to Stable waits for a higher version. Existing installations stay off when they upgrade. The device setting in Devices or `clowdy-server auto-update on` or `off` changes the persisted choice. Hosts that also run the collaboration backend, externally supervised daemons started with `clowdy-server run`, and local packages built from source keep their operator-managed update lifecycle.
 
 The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
 
@@ -477,7 +477,7 @@ At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 
 
 ## macOS and Windows
 
-There is no server package for macOS or Windows. On those systems the desktop app runs only the local daemon and signs in through a browser to Clowdy Cloud or a self-hosted collaboration backend. Open Settings → Cloud & Devices to inspect this computer and its backend enrollment. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+There is no server package for macOS or Windows. On those systems the desktop app runs only the local daemon and signs in through a browser to Clowdy Cloud or a self-hosted collaboration backend. Open Settings → Devices to inspect this computer and its backend enrollment. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
 
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine

@@ -230,14 +230,23 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                 signal
             );
             const answers: Record<string, string> = {};
-            const allFiles = byQuestion ? normalized.flatMap(q => byQuestion[q.id]?.files ?? []) : files;
+            const allFiles = byQuestion
+                ? normalized.flatMap(q => [
+                      ...(byQuestion[q.id]?.files ?? []),
+                      ...(byQuestion[q.id]?.note?.files ?? []),
+                  ])
+                : files;
 
             for (const question of normalized) {
                 const entry =
                     byQuestion?.[question.id] ??
                     (normalized.length === 1 ? { words, files } : { words: '', files: [] });
                 const resolved = resolveSingleOption(question, entry.words);
-                answers[question.prompt] = messageWithFiles(resolved, entry.files);
+                const baseAnswer = messageWithFiles(resolved, entry.files);
+                const entryNote = entry.note
+                    ? `Note: ${messageWithFiles(entry.note.text, entry.note.files)}`
+                    : undefined;
+                answers[question.prompt] = entryNote ? `${baseAnswer}\n${entryNote}` : baseAnswer;
             }
 
             const answer =

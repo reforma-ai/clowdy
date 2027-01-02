@@ -275,7 +275,7 @@ describe('Machines page', () => {
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('This device');
         expect(buttonNamed(thisMacCard as HTMLElement, m.common_rename())).toBeDefined();
-        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).toBeNull();
     });
 
     it('falls back to friendly hardware model title when unpaired and ignores raw Apple identifiers', async () => {
@@ -550,31 +550,32 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain(m.desktop_connections_connected_with_cloud());
     });
 
-    it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
+    it('opens the SSH form signed out while Desktop and Linux server still require Cloud sign-in', async () => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
         await draw([CLOUD_OUT], [MINE]);
 
-        bridge.signIn.mockImplementation(async () => {
-            bridge.send([CLOUD_IN]);
-            return CLOUD_IN;
-        });
-
         await press(buttonNamed(container, 'Connect device'));
-        await settle();
-        await press(buttonNamed(document.body, 'SSH'));
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
         expect(document.body.querySelector('input[aria-label="Host"]')).toBeNull();
         expect(buttonNamed(document.body, 'Connect')).toBeUndefined();
 
-        await press(buttonNamed(document.body, 'Sign in with browser'));
+        await press(buttonNamed(document.body, 'Linux server'));
         await settle();
+        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
+        expect(document.body.querySelector('input[aria-label="Host"]')).toBeNull();
+        expect(buttonNamed(document.body, 'Connect')).toBeUndefined();
+
+        await press(buttonNamed(document.body, 'SSH'));
+        await settle();
+        expect(text(document.body)).not.toContain('Sign in to Clowdy Cloud');
         expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
         expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
         expect(buttonNamed(document.body, 'Connect')).not.toBeUndefined();
+        expect(bridge.signIn).not.toHaveBeenCalled();
     });
 
     it.each(['stable', 'dev'] as const)('shows Linux installation and pairing commands for %s', async channel => {
@@ -597,7 +598,7 @@ describe('Machines page', () => {
         });
         await press(buttonNamed(container, 'Connect device'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Cloud & Devices');
+        expect(text(document.body)).toContain('Settings > Devices');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Enter an existing pairing code');
 
@@ -2698,8 +2699,8 @@ describe('Machines page', () => {
             button.textContent?.includes(m.resource_access_detach())
         )!;
         await press(detach);
-        await settle();
-        await press(detach);
+        expect(attached).toBe(true);
+        await act(async () => confirm.mock.calls[0]![0].onConfirm());
         await settle();
         expect(attached).toBe(false);
         expect(

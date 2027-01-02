@@ -21,6 +21,7 @@ import {
     folderNames,
     followedPreset,
     isBusyRunStatus,
+    isCiFinished,
     isSafeRelativePath,
     isTerminalRunStatus,
     isValidComposerDraftKey,
@@ -29,9 +30,11 @@ import {
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
+    newChatAnnotationDraftKey,
     normalizeAutopilotPolicy,
     normalizeAutopilotProfiles,
     PROTOCOL_VERSION,
+    parseNewChatDraftKey,
     parsePullRequestUrl,
     projectUiOrderInputSchema,
     resolveAutopilotPolicy,
@@ -532,6 +535,7 @@ export class FixtureTransport implements Transport {
     #chatOutputs: ChatOutput[];
     #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    readonly #ciDismissTokens = new WeakMap<ChatCiRun, string>();
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
@@ -918,6 +922,13 @@ export class FixtureTransport implements Transport {
         this.#project(projectId);
         if (!/^[A-Za-z0-9_-]{1,200}$/.test(draftId)) {
             throw new TransportError('Invalid new-chat draft id', 400);
+        }
+        const annotationKey = newChatAnnotationDraftKey(projectId, draftId);
+        if (this.#annotationBindings.has(JSON.stringify([projectId, annotationKey]))) {
+            throw new TransportError('This draft already belongs to a chat', 409);
+        }
+        if (this.#discardedAnnotationDrafts.has(`${projectId}\0${annotationKey}`)) {
+            throw new TransportError('This draft was discarded', 409);
         }
 
         const mapKey = `${projectId}\0${draftId}`;
@@ -2510,7 +2521,18 @@ export class FixtureTransport implements Transport {
         const runs = this.#ciRuns.filter(
             run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
         );
-        return { runs: structuredClone(runs) };
+        return {
+            runs: structuredClone(
+                runs.map(run => {
+                    if (run.settling || !isCiFinished(run.state)) return run;
+                    const token =
+                        this.#ciDismissTokens.get(run) ??
+                        `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '');
+                    this.#ciDismissTokens.set(run, token);
+                    return { ...run, dismissToken: token };
+                })
+            ),
+        };
     }
 
     async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
@@ -3261,8 +3283,9 @@ export class FixtureTransport implements Transport {
             return {
                 folderId: folder.id,
                 sources: docsSources({
-                    briefback: this.#data.briefback[root] ?? this.#data.briefback[folder.path],
+                    work: this.#data.work?.[root] ?? this.#data.work?.[folder.path],
                     documents: this.#data.docs[root] ?? this.#data.docs[folder.path],
+                    briefback: this.#data.briefback[root] ?? this.#data.briefback[folder.path],
                 }),
             };
         });
@@ -3281,13 +3304,30 @@ export class FixtureTransport implements Transport {
 
         const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
 
-        // Like the daemon: every folder's files (the worktree's in place of its folder's), the folder's name counting as part of the path when there are several.
+        // Like the daemon: every folder's files (the worktree's in place of its folder's), including visible doc dot-folders, the folder's name counting as part of the path when there are several.
         const names = folderNames(project.folders);
         const several = project.folders.length > 1;
         const found = project.folders.flatMap((folder, index) => {
             const root = this.#rootOf(folder, workspace);
+            const work = Object.keys(this.#data.work?.[root] ?? this.#data.work?.[folder.path] ?? {}).map(
+                path => `.clowdy/work/${path}`
+            );
+            const docs = Object.keys(this.#data.docs[root] ?? this.#data.docs[folder.path] ?? {}).map(
+                path => `.clowdy/docs/${path}`
+            );
+            const briefback = Object.keys(this.#data.briefback[root] ?? this.#data.briefback[folder.path] ?? {}).map(
+                path => `.briefback/${path}`
+            );
+            const paths = [
+                ...new Set([
+                    ...(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
+                    ...work,
+                    ...docs,
+                    ...briefback,
+                ]),
+            ];
 
-            return (this.#data.files[root] ?? this.#data.files[folder.path] ?? []).map(path => ({
+            return paths.map(path => ({
                 folderId: folder.id,
                 path,
                 searched: several ? `${names[index]}/${path}` : path,
@@ -3373,11 +3413,12 @@ export class FixtureTransport implements Transport {
         let fileSystem = this.#fileSystems.get(key);
 
         if (!fileSystem) {
-            // The folder's documents are files like the others, below the roots of their sources: `.clowdy/docs`, `.briefback`.
+            // The folder's documents are files like the others, below the roots of their sources: `.clowdy/work`, `.clowdy/docs`, `.briefback`.
             const below = (root: string, files: Record<string, string> | undefined) =>
                 Object.entries(files ?? {}).map(([path, text]) => [`${root}/${path}`, text] as const);
             const root = this.#rootOf(folder, workspace);
             const documents = Object.fromEntries([
+                ...below('.clowdy/work', this.#data.work?.[root] ?? this.#data.work?.[folder.path]),
                 ...below('.clowdy/docs', this.#data.docs[root] ?? this.#data.docs[folder.path]),
                 ...below('.briefback', this.#data.briefback[root] ?? this.#data.briefback[folder.path]),
             ]);
@@ -3484,6 +3525,10 @@ export class FixtureTransport implements Transport {
         if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
             throw new TransportError('A capture is still in progress', 409);
         this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
+        const parsed = parseNewChatDraftKey(projectId, draftId);
+        if (parsed && !parsed.ask && this.#newChatDrafts.delete(`${projectId}\0${parsed.id}`)) {
+            this.#emit(projectId, { type: 'newChatDraft.deleted', draftId: parsed.id });
+        }
     }
 
     async getAnnotationDraft(
@@ -3714,26 +3759,6 @@ export class FixtureTransport implements Transport {
         };
         if (entry) entry.auth = auth;
         return { auth };
-    }
-
-    #briefbackInstalled = false;
-
-    async getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
-        return {
-            copies: [0, 1].map(() => ({ exists: this.#briefbackInstalled, installed: this.#briefbackInstalled })),
-            fingerprint: String(this.#briefbackInstalled),
-            backups: [],
-        };
-    }
-
-    async checkBriefbackUpdate(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackUpdateStatus> {
-        return fingerprint === String(this.#briefbackInstalled) && this.#briefbackInstalled ? 'up-to-date' : 'unknown';
-    }
-
-    async installBriefback(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackStatus> {
-        if (fingerprint !== String(this.#briefbackInstalled)) throw new TransportError('Installation changed', 409);
-        this.#briefbackInstalled = true;
-        return this.getBriefbackStatus();
     }
 
     #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
@@ -5079,6 +5104,10 @@ export class FixtureTransport implements Transport {
                                 owner: { ...item.owner, draftId: id },
                             })),
                         });
+                    const parsed = parseNewChatDraftKey(chat.projectId, draft);
+                    if (parsed && !parsed.ask && this.#newChatDrafts.delete(`${chat.projectId}\0${parsed.id}`)) {
+                        this.#emit(chat.projectId, { type: 'newChatDraft.deleted', draftId: parsed.id });
+                    }
                 }
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
@@ -5283,6 +5312,28 @@ export class FixtureTransport implements Transport {
                 }
 
                 return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.dismissCi': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                const rootId = this.#rootChatId(chat.projectId, chat.id);
+                const run = this.#ciRuns.find(
+                    each =>
+                        each.id === command.ciRunId &&
+                        each.chatId === rootId &&
+                        (chat.id === rootId || each.sourceChatId === chat.id)
+                );
+                if (
+                    !run ||
+                    run.settling ||
+                    !isCiFinished(run.state) ||
+                    this.#ciDismissTokens.get(run) !== command.token
+                )
+                    return ok({ dismissed: false });
+
+                this.#ciRuns = this.#ciRuns.filter(each => each !== run);
+                this.#emit(chat.projectId, { type: 'chat.ci.changed', chatId: rootId });
+                return ok({ dismissed: true });
             }
             case 'chat.compact': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
@@ -6310,6 +6361,7 @@ export class FixtureTransport implements Transport {
                     if (body.attachments) body.attachments = body.attachments.map(copyFile);
                     for (const answer of Object.values(body.answers ?? {})) {
                         if (answer.attachments) answer.attachments = answer.attachments.map(copyFile);
+                        if (answer.note?.attachments) answer.note.attachments = answer.note.attachments.map(copyFile);
                     }
                     if (body.note?.attachments) body.note.attachments = body.note.attachments.map(copyFile);
                 } else if (body.kind === 'tool' && body.state === 'running') {
@@ -6385,7 +6437,11 @@ export class FixtureTransport implements Transport {
             dropped.flatMap(({ body }) => {
                 if (body.kind === 'user') return (body.attachments ?? []).map(file => file.id);
                 if (body.kind === 'question')
-                    return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+                    return [
+                        ...(body.attachments ?? []),
+                        ...Object.values(body.answers ?? {}).flatMap(answer => answer.note?.attachments ?? []),
+                        ...(body.note?.attachments ?? []),
+                    ].map(file => file.id);
                 return [];
             })
         );
@@ -7011,7 +7067,7 @@ export class FixtureTransport implements Transport {
         input: {
             answer?: string;
             attachmentIds: string[];
-            answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+            answers?: Record<string, { answer: string; attachmentIds?: string[]; note?: QuestionNoteInput }>;
             note?: QuestionNoteInput;
         }
     ): Outcome {
@@ -7027,7 +7083,10 @@ export class FixtureTransport implements Transport {
         const claimedFiles = new Set<StoredFile>();
         const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
             const files: StoredFile[] = [];
-            for (const id of new Set(ids)) {
+            const seenInCall = new Set<string>();
+            for (const id of ids) {
+                if (seenInCall.has(id)) return fail('invalid', 'A file is listed more than once');
+                seenInCall.add(id);
                 const stored = this.#files.get(id);
                 if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
                 if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
@@ -7041,7 +7100,12 @@ export class FixtureTransport implements Transport {
 
         let answer = '';
         let attachments: Attachment[] = [];
-        let storedAnswers: Record<string, { answer: string; attachments?: Attachment[] }> | undefined;
+        let storedAnswers:
+            | Record<
+                  string,
+                  { answer: string; attachments?: Attachment[]; note?: { text: string; attachments?: Attachment[] } }
+              >
+            | undefined;
 
         if (input.answers) {
             const questions = item.body.questions;
@@ -7064,7 +7128,21 @@ export class FixtureTransport implements Transport {
                 const claimed = claimFiles(ids);
                 if (!Array.isArray(claimed)) return claimed;
                 allFiles.push(...claimed);
-                storedAnswers[q.id] = { answer: words, ...(claimed.length > 0 && { attachments: claimed }) };
+
+                const entryNoteText = entry.note?.text.trim() ?? '';
+                const entryNoteIds = entry.note?.attachmentIds ?? [];
+                const entryNoteFiles = claimFiles(entryNoteIds);
+                if (!Array.isArray(entryNoteFiles)) return entryNoteFiles;
+                const entryNote =
+                    entryNoteText || entryNoteFiles.length > 0
+                        ? { text: entryNoteText, ...(entryNoteFiles.length > 0 && { attachments: entryNoteFiles }) }
+                        : undefined;
+
+                storedAnswers[q.id] = {
+                    answer: words,
+                    ...(claimed.length > 0 && { attachments: claimed }),
+                    ...(entryNote && { note: entryNote }),
+                };
             }
 
             attachments = allFiles;

@@ -5,14 +5,11 @@ import { makeAutoObservable, reaction } from 'mobx';
 
 import { type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { type Place, placeKey, placePath } from '../sidePanel/currentPlace';
-import { HIDDEN_GLOBS } from './hidden';
+import { HIDDEN_GLOBS, VISIBLE_HIDDEN_PATHS } from './hidden';
 import { clipboardOf } from './systemClipboard';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
-
-/** The two sets of tabs a place has: the files the person opened, and the documents. The Docs tab is the Files view with a tree of its own and tabs of its own. */
-export type FilesKind = 'files' | 'docs';
 
 /**
  * How many places keep a file manager, and so a watch of the disk, at once: each manager of a worktree holds a stream open to the daemon, and a person who works in many
@@ -21,8 +18,7 @@ export type FilesKind = 'files' | 'docs';
 export const MAX_OPEN_PLACES = 3;
 
 /** Where a place's tabs are kept: under the worktree's id for a chat's worktree, the folder's for its own checkout, so the one never shows the other's tabs. */
-const tabsKey = (projectId: ProjectId, place: Place, kind: FilesKind) =>
-    `clowdy:${kind}:${projectId}:${placeKey(place)}`;
+const tabsKey = (projectId: ProjectId, place: Place) => `clowdy:files:${projectId}:${placeKey(place)}`;
 
 function storedTabs(storage: KeyValueStorage | undefined, key: string): TabsSnapshot | undefined {
     const stored = readStored(storage, key) as Partial<TabsSnapshot> | undefined;
@@ -40,13 +36,11 @@ function storedTabs(storage: KeyValueStorage | undefined, key: string): TabsSnap
  * first asked for and kept while the place is among the last `MAX_OPEN_PLACES` that were asked for, so the tabs open in a place and what is typed in them are still there
  * when another chat or another place has been on show. A place that falls out of those is closed (its manager disposed and its watch stopped) unless a tab of it has unsaved
  * edits, which keeps it as long as they last; its tabs were kept as they changed, so they come back when it is asked for again. A worktree has a manager of its own, shared by
- * the chats that work in it, and its own watch. The tabs open in a place are kept between runs. A place has two managers, the Files tab's and the Docs tab's, which come and go
- * together: the view is the same, but each has its own tabs, so a document opened in the Docs tab is not a tab of the Files tab, and a TypeScript file opened there never shows up
- * among the documents. A worktree that is not made yet has no manager: ask for the place once it is (`isPlaceReady`).
+ * the chats that work in it, and its own watch. The tabs open in a place are kept between runs. A worktree that is not made yet has no manager: ask for the place once it is (`isPlaceReady`).
  */
 export class FilesStore {
     readonly #managers = new Map<string, FileManager>();
-    /** The places that have managers, the one asked for longest ago first: a place's id to the keys of its managers (the Files tab's and the Docs tab's). */
+    /** The places that have managers, the one asked for longest ago first: a place's id to the key of its manager. */
     readonly #places = new Map<string, Set<string>>();
     /** Settles when a folder's manager has listed the folder and brought its tabs back. */
     readonly #started = new Map<string, Promise<void>>();
@@ -70,10 +64,10 @@ export class FilesStore {
         });
     }
 
-    /** The file manager of a place of a project, the Files tab's or the Docs tab's. */
-    managerOf(projectId: ProjectId, place: Place, kind: FilesKind = 'files'): FileManager {
+    /** The file manager of a place of a project. */
+    managerOf(projectId: ProjectId, place: Place): FileManager {
         if (this.#disposed) throw new Error('Files unavailable');
-        const key = tabsKey(projectId, place, kind);
+        const key = tabsKey(projectId, place);
         const placeId = `${projectId}/${placeKey(place)}`;
         const keys = this.#places.get(placeId) ?? new Set<string>();
 
@@ -93,18 +87,18 @@ export class FilesStore {
     }
 
     /** Read an already open view without restoring a background tab. */
-    existingManagerOf(projectId: ProjectId, place: Place, kind: FilesKind): FileManager | undefined {
-        return this.#managers.get(tabsKey(projectId, place, kind));
+    existingManagerOf(projectId: ProjectId, place: Place): FileManager | undefined {
+        return this.#managers.get(tabsKey(projectId, place));
     }
 
     /**
      * The file manager of a place once it has listed the place and reopened the tabs it had: a file opened before that is a tab the reopening then
      * takes the focus from. For whoever opens a file as soon as a manager is made.
      */
-    async startedManagerOf(projectId: ProjectId, place: Place, kind: FilesKind = 'files'): Promise<FileManager> {
-        const manager = this.managerOf(projectId, place, kind);
+    async startedManagerOf(projectId: ProjectId, place: Place): Promise<FileManager> {
+        const manager = this.managerOf(projectId, place);
 
-        await this.#started.get(tabsKey(projectId, place, kind));
+        await this.#started.get(tabsKey(projectId, place));
 
         return manager;
     }
@@ -178,6 +172,7 @@ export class FilesStore {
             provider: files,
             search: files.search?.bind(files),
             hidden: HIDDEN_GLOBS,
+            visible: VISIBLE_HIDDEN_PATHS,
             clipboard: this.nativeClipboard ? clipboardOf(placePath(place), this.transport) : undefined,
             notify: (message, error) =>
                 void toast.error({ title: message, message: error === undefined ? undefined : errorMessage(error) }),

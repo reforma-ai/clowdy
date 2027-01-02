@@ -77,7 +77,15 @@ export function turnsOf(items: readonly StreamItem[]): Turn[] {
                         for (const q of body.questions) {
                             const entry = body.answers[q.id];
                             add('assistant', `Asked: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}`);
-                            if (entry) add('person', `Answered: ${entry.answer}`);
+                            if (entry) {
+                                const noteFiles = entry.note?.attachments?.map(file => file.name).join(', ');
+                                const notePart = entry.note
+                                    ? ['Note', entry.note.text, noteFiles ? `Attached: ${noteFiles}` : '']
+                                          .filter(Boolean)
+                                          .join('\n\n')
+                                    : '';
+                                add('person', [`Answered: ${entry.answer}`, notePart].filter(Boolean).join('\n\n'));
+                            }
                         }
                     } else {
                         add('assistant', `Asked: ${[body.title, body.description].filter(Boolean).join('\n\n')}`);

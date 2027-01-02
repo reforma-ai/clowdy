@@ -117,6 +117,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
                         countCarrying(project.archivedKnown.values(), label.id)
                     }
                     onBack={() => setEditing(null)}
+                    onAskDelete={onClose}
                 />
             ) : (
                 <>

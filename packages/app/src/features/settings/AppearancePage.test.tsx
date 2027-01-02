@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
-import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { INFO_PANEL_BLOCKS, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { panelMemory } from '../sidePanel/panelMemoryPreference';
@@ -46,7 +45,6 @@ beforeEach(() => {
     localStorage.removeItem('clowdy:side-panel-memory');
     localStorage.removeItem('clowdy:color-scheme');
     localStorage.removeItem('clowdy:custom-themes');
-    localStorage.removeItem('clowdy:window-translucency');
     window.desktop = undefined;
     initTheme();
     alwaysShowInfo.setEnabled(true);
@@ -73,24 +71,9 @@ afterEach(async () => {
     spaceSwitcher.setMode('selector');
     panelMemory.setMode('place');
     localStorage.removeItem('clowdy:side-panel-memory');
-    localStorage.removeItem('clowdy:chat-diagram-style');
-    diagramStylePreference.reload();
 });
 
 describe('AppearancePage', () => {
-    it('persists the chat diagram style and falls back to classic for unknown values', () => {
-        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
-        act(() => card('Hand-drawn').click());
-        expect(localStorage.getItem('clowdy:chat-diagram-style')).toBe('"handDrawn"');
-        expect(card('Hand-drawn').getAttribute('aria-pressed')).toBe('true');
-
-        act(() => {
-            localStorage.setItem('clowdy:chat-diagram-style', '"unknown"');
-            diagramStylePreference.reload();
-        });
-        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
-    });
-
     it('places the always-show-info switch in the side panel section and saves changes', () => {
         const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
         const section = heading.closest('section')!;
@@ -394,13 +377,26 @@ describe('AppearancePage', () => {
         expect(document.querySelector('input[placeholder*="BASE"]')).not.toBeNull();
     });
 
-    it('shows the Window translucency slider only when desktop material is available and supports resetting to Auto', () => {
+    it('shows the Window translucency slider inside the custom editor when desktop material is available and syncs it in custom themes', () => {
+        // Without desktop material, opening the custom editor shows Contrast but omits the translucency slider.
+        const initialRefine = container.querySelector<HTMLButtonElement>('button[aria-label="Refine as custom"]')!;
+        act(() => initialRefine.click());
+        expect(container.querySelector('input[aria-label="Contrast"]')).not.toBeNull();
         expect(container.querySelector('input[aria-label="Window translucency"]')).toBeNull();
 
         window.desktop = { material: true } as unknown as typeof window.desktop;
         act(() => root.unmount());
         root = createRoot(container);
         act(() => root.render(<Settings />));
+
+        // Not shown as a standalone row outside the custom editor.
+        expect(container.querySelector('input[aria-label="Window translucency"]')).toBeNull();
+
+        // Opening Refine as custom on Light shows the slider inside the custom editor.
+        const refineButtons = [
+            ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Refine as custom"]'),
+        ];
+        act(() => refineButtons[0].click());
 
         const slider = container.querySelector<HTMLInputElement>('input[aria-label="Window translucency"]')!;
         expect(slider).not.toBeNull();
@@ -414,11 +410,18 @@ describe('AppearancePage', () => {
             slider.dispatchEvent(new Event('change', { bubbles: true }));
         });
         expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('90%');
+        expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}')).toEqual({
+            light: { base: '#f8f7f5', accent: '#d97348', contrast: 40, translucency: 10 },
+        });
+        expect(localStorage.getItem('clowdy:window-translucency')).toBeNull();
 
         const resetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Use theme default"]')!;
         expect(resetBtn).not.toBeNull();
         act(() => resetBtn.click());
         expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('');
+        expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}')).toEqual({
+            light: { base: '#f8f7f5', accent: '#d97348', contrast: 40 },
+        });
         expect(container.querySelector('button[aria-label="Use theme default"]')).toBeNull();
     });
 });

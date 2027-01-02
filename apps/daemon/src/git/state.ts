@@ -287,31 +287,29 @@ export async function rebaseUnderWay(cwd: string): Promise<boolean> {
 /** A `status` of a large tree may take a while; past this it is given up (`unavailable`). One limit for the Changes panel, the worktree list and the checks before a switch or a merge. */
 export const STATUS_TIMEOUT_MS = 15_000;
 
-/** The `status` that counts a worktree's changed files: a new file or folder is one, a changed submodule too, whatever the person's configuration says of either. */
-const CHANGES_STATUS = [
-    '-c',
-    'core.longpaths=true',
-    'status',
-    '--porcelain',
-    '--untracked-files=normal',
-    '--ignore-submodules=none',
-];
-
 /** How many worktrees have their `status` read at once for the worktree list. */
 const DIRTY_READS = 4;
 
 /**
- * How many files of a worktree have uncommitted changes, a new file or a changed submodule too, whatever the person's git configuration says of untracked files and of
- * submodules (a renamed file is one, and a new folder is one: `--untracked-files=normal`). Nothing when the `status` fails, is cut short or does not answer in time.
+ * Counts uncommitted changes, including changed submodules and, by default, untracked files and directories.
+ * Returns undefined when status fails, is cut short, or does not answer in time.
  * Uses a private index copy in the daemon's data folder (with `core.untrackedCache=true`) so the user's repository and index are never written while status stays fast.
  */
-export async function countChanges(path: string): Promise<number | undefined> {
+export async function countChanges(path: string, { includeUntracked = true } = {}): Promise<number | undefined> {
+    const args = [
+        '-c',
+        'core.longpaths=true',
+        'status',
+        '--porcelain',
+        includeUntracked ? '--untracked-files=normal' : '--untracked-files=no',
+        '--ignore-submodules=none',
+    ];
     const lease = await acquirePrivateIndex(path);
 
     if (lease) {
         let failed = false;
         try {
-            const read = await gitRead(path, [...lease.configArgs, ...CHANGES_STATUS], {
+            const read = await gitRead(path, [...lease.configArgs, ...args], {
                 timeoutMs: STATUS_TIMEOUT_MS,
                 env: lease.env,
             });
@@ -329,7 +327,7 @@ export async function countChanges(path: string): Promise<number | undefined> {
         await lease.invalidate();
     }
 
-    const output = await gitOutput(path, CHANGES_STATUS, { timeoutMs: STATUS_TIMEOUT_MS });
+    const output = await gitOutput(path, args, { timeoutMs: STATUS_TIMEOUT_MS });
 
     return output?.split('\n').filter(line => line !== '').length;
 }

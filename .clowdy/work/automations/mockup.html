@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Automations mockup</title>
+<style>
+:root{color-scheme:light dark;--text:light-dark(#2b2622,#f3efea);--muted:light-dark(#857d75,#a39b93);--border:light-dark(#e3ddd6,#3b3632);--surface:light-dark(#faf8f5,#211e1b);--fill:light-dark(#eeeae5,#302c28);--accent:#cd7650;--accent-text:#fff}
+body{margin:8px;background:light-dark(#e9e5e0,#151311);font-family:Onest,system-ui,sans-serif}
+</style>
+<style>
+.am{display:flex;gap:8px;font-size:13px;line-height:18px;color:var(--text);min-height:520px}
+.am *{box-sizing:border-box}
+.am button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+.am .plate{background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.am .side{width:184px;flex:none;padding:8px}
+.am .sp{font-size:16px;font-weight:500;padding:6px 8px 10px}
+.am .nav{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border-radius:8px}
+.am .nav:hover,.am .row:hover,.am .node:hover{background:var(--fill)}
+.am .on{background:var(--fill)}
+.am .lbl{font-size:11px;color:var(--muted);padding:14px 8px 4px}
+.am .main{flex:1;min-width:0;display:flex;flex-direction:column}
+.am .head{display:flex;align-items:center;gap:8px;min-height:48px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.am .h{font-size:14px;font-weight:500;flex:1;min-width:120px}
+.am .btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;background:var(--fill);white-space:nowrap}
+.am .pri{background:var(--accent);color:var(--accent-text)}
+.am .body{padding:8px;flex:1}
+.am .row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border-radius:8px}
+.am .grow{flex:1;min-width:0}
+.am .cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am .m{color:var(--muted);font-size:12px;line-height:16px}
+.am .end{text-align:right;flex:none}
+.am .ic{width:16px;height:16px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:10px;line-height:1}
+.am .ok{color:#4f8a5b;border:1px solid}.am .bad{color:#c9473f;border:1px solid}.am .ask{background:#d79a2b;color:#fff}
+.am .todo{border:1px dashed var(--muted)}.am .run{border:2px solid var(--border);border-top-color:var(--accent);animation:ams 1s linear infinite}
+@keyframes ams{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.am .run{animation:none}}
+.am .chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:7px;background:var(--fill);font-size:11px;white-space:nowrap}
+.am .amber{background:color-mix(in oklab,#d79a2b 22%,transparent)}
+.am .split{display:flex;flex:1;min-height:0}
+.am .tree{width:204px;flex:none;border-right:1px solid var(--border);padding:8px}
+.am .node{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:5px 8px;border-radius:8px}
+.am .sub{padding-left:32px}
+.am .view{flex:1;min-width:0;padding:16px;display:flex;flex-direction:column;gap:12px}
+.am .card{border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.am .opt{display:flex;gap:8px;align-items:flex-start;width:100%;padding:8px;border-radius:8px;background:var(--fill)}
+.am .opt[aria-pressed=true]{outline:1px solid var(--accent)}
+.am pre{margin:0;padding:12px;border-radius:10px;background:var(--fill);font:11px/17px Menlo,monospace;white-space:pre-wrap}
+.am .form{display:flex;flex-direction:column;gap:20px;padding:16px;max-width:660px}
+.am .sec{display:flex;flex-direction:column;gap:6px}
+.am .st{font-weight:500}
+.am .box{background:var(--fill);border-radius:10px;padding:0 12px}
+.am .set{display:flex;align-items:center;gap:12px;min-height:44px;padding:7px 0}
+.am .set+.set{border-top:1px solid var(--border)}
+.am .sel{display:inline-flex;gap:6px;align-items:center;min-height:28px;padding:4px 9px;border-radius:8px;background:var(--surface);border:1px solid var(--border)}
+.am .seg{display:flex;padding:2px;border-radius:8px;background:var(--surface);border:1px solid var(--border)}
+.am .seg button{padding:3px 9px;border-radius:6px}.am .seg [aria-pressed=true]{background:var(--fill)}
+.am .sw{width:30px;height:18px;border-radius:9px;background:var(--border);padding:2px!important;flex:none}
+.am .sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.am .sw[aria-pressed=true]{background:var(--accent)}.am .sw[aria-pressed=true] i{transform:translateX(12px)}
+.am .or{font-size:11px;color:var(--muted);padding-left:12px}
+.am .cols{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:8px;padding:12px;overflow-x:auto;flex:1}
+.am .col{background:var(--fill);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:8px}
+.am .task{background:var(--surface);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;width:100%}
+.am .wrap{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:640px){.am{flex-direction:column}.am .side{width:100%;display:flex;flex-wrap:wrap;gap:2px}.am .side .nav{width:auto}.am .side .lbl,.am .side .old,.am .sp{display:none}.am .split{flex-direction:column}.am .tree{width:100%;border-right:0;border-bottom:1px solid var(--border)}.am .set{flex-wrap:wrap}}
+</style>
+<h2 style="position:absolute;width:1px;height:1px;overflow:hidden">Автоматизации в Clowdy</h2>
+<div class="am">
+  <aside class="plate side">
+    <div class="sp">clowdy</div>
+    <button class="nav" data-go="runs"><span class="grow">Автоматизации</span><span class="chip amber" data-wait>1</span></button>
+    <button class="nav" data-go="board"><span class="grow">Доска задач</span></button>
+    <div class="lbl">Твои чаты</div>
+    <div class="nav old cut">Правки настроек</div>
+    <div class="nav old cut">План релиза</div>
+  </aside>
+  <section class="plate main" id="am-main"></section>
+</div>
+<script>
+(()=>{
+const S={page:'runs',node:'fix',filter:'all',answered:false,pick:0,same:true,overlap:0,sw:{ask:true,tests:true,review:true}};
+const el=document.getElementById('am-main');
+const ic=k=>({ok:'<span class="ic ok">✓</span>',bad:'<span class="ic bad">!</span>',ask:'<span class="ic ask">?</span>',run:'<span class="ic run"></span>',todo:'<span class="ic todo"></span>'})[k];
+const fixState=()=>S.answered?'run':'ask';
+const runs=()=>[
+ {s:fixState(),n:'Починить баг',w:'CLO-412 Оплата падает на пустом купоне',t:S.answered?'Шаг 2 из 4, Исправить':'Агент задал вопрос',e:'14 мин',go:1},
+ {s:'run',n:'Ревью PR',w:'PR 171, тегнул Макс',t:'Шаг 1 из 2, Проверить код',e:'3 мин'},
+ {s:'ok',n:'Ревью PR',w:'PR 168 открыт',t:'09:40',e:'6 мин'},
+ {s:'ok',n:'Утренний отчёт',w:'По расписанию',t:'08:00',e:'4 мин'},
+ {s:'bad',n:'Обновить зависимости',w:'По расписанию',t:'Устройство не в сети',e:'03:00'}];
+const row=r=>`<button class="row" ${r.go?'data-go="run"':''}>${ic(r.s)}<span class="grow"><span class="cut" style="display:block">${r.n}</span><span class="m cut" style="display:block">${r.w}</span></span><span class="end"><span style="display:block" class="${r.s=='bad'?'':'m'}">${r.t}</span><span class="m">${r.e}</span></span></button>`;
+const sw=k=>`<button class="sw" aria-label="${k}" aria-pressed="${S.sw[k]}" data-sw="${k}"><i></i></button>`;
+const pages={
+runs(){const f=S.filter,all=runs(),want={all:()=>1,ask:r=>r.s=='ask',run:r=>r.s=='run',bad:r=>r.s=='bad'}[f],l=all.filter(want);
+ const act=l.filter(r=>r.s=='ask'||r.s=='run'),old=l.filter(r=>r.s=='ok'||r.s=='bad');
+ return `<div class="head"><span class="h">Автоматизации</span><button class="btn" data-go="list">Настроить</button></div>
+ <div class="body"><div class="wrap" style="padding:4px 8px 8px">${[['all','Все'],['ask','Ждут ответа'],['run','Идут'],['bad','С ошибкой']].map(([k,t])=>`<button class="btn" style="height:26px;${f==k?'':'background:none'}" aria-pressed="${f==k}" data-f="${k}">${t}</button>`).join('')}</div>
+ ${act.length?`<div class="lbl" style="padding-top:4px">Сейчас</div>${act.map(row).join('')}`:''}${old.length?`<div class="lbl">Сегодня</div>${old.map(row).join('')}`:''}${l.length?'':'<div class="m" style="padding:16px 8px">Ничего нет</div>'}</div>`},
+run(){const n=S.node,N=(k,i,t,c='')=>`<button class="node ${c} ${n==k?'on':''}" data-n="${k}">${i}<span class="cut">${t}</span></button>`;
+ const q=S.answered?`<div class="card"><span class="m">Макс ответил</span><span>${['Считать пустой купон отсутствующим','Показать ошибку'][S.pick]}</span></div><div>Понял, продолжаю в том же worktree</div>`:
+ `<div class="card"><span class="st">Что делать с пустым купоном?</span>${['Считать пустой купон отсутствующим','Показать ошибку'].map((t,i)=>`<button class="opt" aria-pressed="${S.pick==i}" data-p="${i}">${t}</button>`).join('')}<div><button class="btn pri" data-answer>Ответить</button></div></div>`;
+ const v={env:`<span class="st">Подготовка</span><pre>Устройство: build-server\nНовый worktree: clowdy/clo-412\nГотово за 8 секунд</pre>`,
+ fix:`<div class="m">Чат шага, обычный чат Clowdy</div><div>Нашёл причину: пустая строка купона уходит в расчёт скидки. Есть два способа исправить, и это решает, что увидит покупатель.</div>${q}`,
+ dev:`<div class="m">Субагент Developer</div><div>Воспроизвёл ошибку тестом. Она появляется, если поле купона очистили перед оплатой.</div>`,
+ test:`<span class="st">Прогнать тесты</span><div class="m">Запустится после шага «Исправить»</div><pre>bun run test --affected</pre>`,
+ rev:`<span class="st">Проверить</span><div class="m">Новый чат, роль Reviewer. Результат сдаётся как PR</div>`}[n];
+ return `<div class="head"><button class="btn" style="background:none" data-go="runs">Назад</button><span class="h cut">Починить баг</span><span class="chip ${S.answered?'':'amber'}">${S.answered?'Работает':'Ждёт ответа'}</span><button class="btn">Отменить</button></div>
+ <div class="split"><nav class="tree" aria-label="Шаги">${N('env',ic('ok'),'Подготовка')}${N('fix',ic(fixState()),'Исправить')}${N('dev',ic('ok'),'Developer','sub')}${N('test',ic('todo'),'Прогнать тесты')}${N('rev',ic('todo'),'Проверить')}
+ <div class="lbl">Причина запуска</div><div class="m" style="padding:0 8px">CLO-412 назначена на Developer и Reviewer</div></nav><div class="view">${v}</div></div>`},
+list(){return `<div class="head"><button class="btn" style="background:none" data-go="runs">Назад</button><span class="h">Настройка автоматизаций</span><button class="btn pri" data-go="form">Новая</button></div><div class="body">${[['Починить баг','Задача подходит под условия'],['Ревью PR','Открыт PR или тегнули агента'],['Утренний отчёт','Каждый день в 08:00'],['Обновить зависимости','По понедельникам в 03:00']].map(([a,b])=>`<button class="row" data-go="form"><span class="grow"><span style="display:block">${a}</span><span class="m">${b}</span></span><span class="chip">Включена</span></button>`).join('')}</div>`},
+form(){const set=(a,b,c)=>`<div class="set"><span class="grow"><span style="display:block">${a}</span>${b?`<span class="m">${b}</span>`:''}</span>${c}</div>`;
+ const seg=(items,cur,key)=>`<span class="seg">${items.map((t,i)=>`<button aria-pressed="${i==cur}" data-${key}="${i}">${t}</button>`).join('')}</span>`;
+ return `<div class="head"><button class="btn" style="background:none" data-go="list">Назад</button><span class="h">Ревью PR</span><button class="btn">Запустить</button><button class="btn pri" data-go="list">Сохранить</button></div><div class="form">
+ <div class="sec"><span class="st">Когда запускать</span><div class="box">${set('GitHub: открыт PR','Не черновик, ветка main','<span class="sel">Изменить</span>')}</div><span class="or">или</span><div class="box">${set('GitHub: агента тегнули в PR','Агент получит текст комментария','<span class="sel">Изменить</span>')}</div><div><button class="btn">Добавить триггер</button></div>
+ <div class="box">${set('Кто может запускать','Свои – все, кто может пушить в репозиторий','<span class="sel">Свои</span>')}</div></div>
+ <div class="sec"><span class="st">Где работать</span><div class="box">${set('Устройство','','<span class="sel">build-server</span>')}${set('Папка','','<span class="sel">clowdy, новый worktree</span>')}${set('Чат',S.same?'У каждого PR свой, агент помнит прошлое ревью':'Каждый запуск начинается с нуля',seg(['Тот же','Новый'],S.same?0:1,'chat'))}${set('Если прошлый запуск ещё идёт','',S.same?'<span class="m">Отменить его и писать в тот же чат</span>':seg(['Запустить рядом','Отменить прошлый'],S.overlap,'ov'))}</div></div>
+ <div class="sec"><span class="st">Шаги</span><div class="box">${set('1. Агент: проверить код','Оркестратор сам зовёт нужные роли','<span class="sel">Новый чат</span>')}${set('2. Скрипт: отправить итог','Получает результат шага 1','<span class="sel">Изменить</span>')}</div><div class="wrap"><button class="btn">Добавить агента</button><button class="btn">Добавить скрипт</button></div></div>
+ <div class="sec"><span class="st">Как работать</span><div class="box">${set('Спрашивать о важных решениях','Запуск остановится и подождёт человека',sw('ask'))}${set('Запускать тесты','',sw('tests'))}${set('Независимое ревью','',sw('review'))}${set('Куда сдавать результат','','<span class="sel">Комментарии в PR</span>')}</div></div></div>`},
+board(){const c=(t,l)=>`<div class="col"><span class="m">${t}</span>${l}</div>`,w=`<button class="task" data-go="run"><span class="m">CLO-412</span><span>Оплата падает на пустом купоне</span><span class="wrap"><span class="chip">Developer</span><span class="chip">Reviewer</span></span>${S.answered?'':'<span class="chip amber" style="align-self:flex-start">Ответить</span>'}</button>`;
+ return `<div class="head"><span class="h">Доска задач</span></div><div class="cols">${c('К работе','<div class="task"><span class="m">CLO-420</span><span>Экспорт в CSV</span></div>')}${c('В работе',(S.answered?w:'')+'<div class="task"><span class="m">CLO-409</span><span>Ускорить поиск</span><span class="wrap"><span class="chip">Developer</span></span></div>')}${c('Ждёт ответа',S.answered?'<span class="m">Пусто</span>':w)}${c('Review','<div class="task"><span class="m">CLO-398</span><span>Тёмная тема писем</span><span class="wrap"><span class="chip">Макс</span></span></div>')}</div>`}};
+function draw(){el.innerHTML=pages[S.page]();document.querySelectorAll('.am .side [data-go]').forEach(b=>b.classList.toggle('on',(b.dataset.go=='board')==(S.page=='board')));document.querySelector('[data-wait]').style.display=S.answered?'none':''}
+document.querySelector('.am').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.go)S.page=d.go,d.go=='run'&&(S.node='fix');else if(d.n)S.node=d.n;else if(d.f)S.filter=d.f;else if(d.p)S.pick=+d.p;else if('answer' in d)S.answered=true;else if(d.sw)S.sw[d.sw]=!S.sw[d.sw];else if(d.chat)S.same=d.chat=='0';else if(d.ov)S.overlap=+d.ov;else return;draw()});
+draw();
+})();
+</script>

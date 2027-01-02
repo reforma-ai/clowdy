@@ -9,6 +9,11 @@ Version 2.0: the design system and its styles (packages/components, packages/sty
 the icon packs (packages/icons), the file tree and text editor (packages/file-manager),
 the Loader animation, and the Biome configuration (biome.json).
 
+Portions of the system skills (packages/system-skills) are adapted from Briefback,
+Copyright (c) 2026 Reforma contributors, and mattpocock/skills, Copyright (c) 2026
+Matt Pocock, under the MIT license; their notices and licenses are in
+THIRD-PARTY-LICENSES.md.
+
 The browser cookie import includes code adapted from BB, Copyright 2026 Michael Yong,
 under the MIT license; its notice and license are in THIRD-PARTY-LICENSES.md.
 

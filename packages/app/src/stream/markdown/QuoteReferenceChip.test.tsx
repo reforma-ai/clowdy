@@ -171,11 +171,9 @@ describe('QuoteReferenceChip in UserBubble', () => {
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
         expect(ui.sidePanelOpen).toBe(true);
         expect(ui.sidePanelTab).toBe('files');
-        const manager = filesStoreOf(store).managerOf(
-            FIXTURE_PROJECT_ID,
-            { folder: store.selectedProject!.project.folders[0]! },
-            'files'
-        );
+        const manager = filesStoreOf(store).managerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+        });
         expect(manager.tabs.active?.path).toBe('src/booking/price.ts');
     });
 

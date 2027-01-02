@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem, Menu, MenuItem, MenuTrigger, RowControls } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
@@ -36,6 +35,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME } from '../../../bridge/backends';
 import { LinkButton } from '../../../shared/LinkButton';
 import { useRootStore } from '../../../stores';
+import { CloudSection, hasCloudCardSignOut } from '../../backends/BackendsPage';
+import { backends } from '../../backends/backendsStore';
 import { isThisComputer, platformLabel } from '../../backends/backendsView';
 import { ClientTrustNotice } from '../../backends/ClientTrustNotice';
 import { describeClientAgent } from '../../backends/clientDevice';
@@ -336,7 +337,15 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
     );
 }
 
-function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; onOpenSessions: () => void }) {
+function SecuritySection({
+    webAuth,
+    showSignOut,
+    onOpenSessions,
+}: {
+    webAuth: WebAuthBridge;
+    showSignOut: boolean;
+    onOpenSessions: () => void;
+}) {
     const root = useRootStore();
     const [sessionCount, setSessionCount] = useState<number>();
     useEffect(() => {
@@ -578,12 +587,10 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                                                     description={identity.email ?? undefined}
                                                 >
                                                     <RowControls className={styles.inlineActions}>
-                                                        <ConfirmButton
+                                                        <Button
                                                             size="sm"
                                                             variant="filled"
                                                             color="secondary"
-                                                            confirmLabel={m.web_disconnect()}
-                                                            confirmColor="danger"
                                                             isDisabled={
                                                                 pending ||
                                                                 (!signInMethods.password &&
@@ -593,17 +600,27 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                                                                             providers.includes(other.provider)
                                                                     ))
                                                             }
-                                                            onConfirm={() =>
-                                                                run(async () => {
-                                                                    await webAuth.request('social/unlink', {
-                                                                        provider: identity.provider,
-                                                                    });
-                                                                    await refreshProviders();
+                                                            onPress={() =>
+                                                                openConfirmModal({
+                                                                    title: m.web_disconnect_title({
+                                                                        provider: PROVIDER_NAMES[identity.provider],
+                                                                    }),
+                                                                    message: m.web_disconnect_message(),
+                                                                    confirmLabel: m.web_disconnect(),
+                                                                    destructive: true,
+                                                                    initialFocus: 'cancel',
+                                                                    onConfirm: () =>
+                                                                        run(async () => {
+                                                                            await webAuth.request('social/unlink', {
+                                                                                provider: identity.provider,
+                                                                            });
+                                                                            await refreshProviders();
+                                                                        }),
                                                                 })
                                                             }
                                                         >
                                                             {m.web_disconnect()}
-                                                        </ConfirmButton>
+                                                        </Button>
                                                     </RowControls>
                                                 </SettingsLayout.Row>
                                             </Slot>
@@ -673,47 +690,49 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                 </SettingsLayout.Section>
             )}
 
-            <div className={styles.inlineActions}>
-                <Button
-                    color="secondary"
-                    variant="filled"
-                    size="sm"
-                    isPending={pending}
-                    onPress={() => {
-                        const store = root.backends;
-                        const connection = store?.connectionOfBackend(webAuth.session.backendId);
-                        const isCloud = !connection || connection.id === CLOUD_BACKEND_CONNECTION_ID;
-                        const directory = connection ? store?.directories.get(connection.id) : undefined;
-                        const thisDevice =
-                            connection && store
-                                ? directory?.machines.find(machine =>
-                                      isThisComputer(machine, connection.backendId, store.worker.memberships)
-                                  )
-                                : undefined;
-                        const name = connection?.name ?? CLOUD_BACKEND_NAME;
-                        openConfirmModal({
-                            title: m.desktop_connections_sign_out_of_v0({ v0: name }),
-                            message: root.isWebPage
-                                ? m.desktop_connections_sign_out_browser_message()
-                                : [
-                                      isCloud
-                                          ? m.desktop_connections_sign_out_cloud_message()
-                                          : m.desktop_connections_sign_out_server_message(),
-                                      ...leavesOrganizations(sharedOrganizationNames(thisDevice, directory?.teams)),
-                                  ].join(' '),
-                            confirmLabel: m.desktop_connections_sign_out(),
-                            destructive: true,
-                            errorIn: 'dialog',
-                            onConfirm: async () => {
-                                await webAuth.request('logout', {});
-                                webAuth.onSignedOut();
-                            },
-                        });
-                    }}
-                >
-                    {m.web_sign_out()}
-                </Button>
-            </div>
+            {showSignOut && (
+                <div className={styles.inlineActions}>
+                    <Button
+                        color="secondary"
+                        variant="filled"
+                        size="sm"
+                        isPending={pending}
+                        onPress={() => {
+                            const store = root.backends;
+                            const connection = store?.connectionOfBackend(webAuth.session.backendId);
+                            const isCloud = !connection || connection.id === CLOUD_BACKEND_CONNECTION_ID;
+                            const directory = connection ? store?.directories.get(connection.id) : undefined;
+                            const thisDevice =
+                                connection && store
+                                    ? directory?.machines.find(machine =>
+                                          isThisComputer(machine, connection.backendId, store.worker.memberships)
+                                      )
+                                    : undefined;
+                            const name = connection?.name ?? CLOUD_BACKEND_NAME;
+                            openConfirmModal({
+                                title: m.desktop_connections_sign_out_of_v0({ v0: name }),
+                                message: root.isWebPage
+                                    ? m.desktop_connections_sign_out_browser_message()
+                                    : [
+                                          isCloud
+                                              ? m.desktop_connections_sign_out_cloud_message()
+                                              : m.desktop_connections_sign_out_server_message(),
+                                          ...leavesOrganizations(sharedOrganizationNames(thisDevice, directory?.teams)),
+                                      ].join(' '),
+                                confirmLabel: m.desktop_connections_sign_out(),
+                                destructive: true,
+                                errorIn: 'dialog',
+                                onConfirm: async () => {
+                                    await webAuth.request('logout', {});
+                                    webAuth.onSignedOut();
+                                },
+                            });
+                        }}
+                    >
+                        {m.web_sign_out()}
+                    </Button>
+                </div>
+            )}
         </>
     );
 }
@@ -1012,45 +1031,60 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
     );
 }
 
-/** Settings > Account: profile avatar/name, verified email, password recovery, linked OAuth providers, and sessions. */
+/** Settings > Account: cloud connection card, profile avatar/name, verified email, password recovery, linked OAuth providers, and sessions. */
 export const AccountPage = observer(function AccountPage() {
     const root = useRootStore();
     const { push, stack } = useSettingsLayout();
     const webAuth = root.webAuth;
+    const backendStore = root.backends ?? backends;
+    const hasCloud = Boolean(backendStore.bridge) && root.ownsSignIn;
     const sessionsLabel = m.web_active_sessions();
 
     useEffect(() => {
         if (root.ui.settingsAccountSection === 'sessions') {
-            if (!stack.some(item => item.id === 'sessions')) {
+            if (webAuth && !stack.some(item => item.id === 'sessions')) {
                 push({ id: 'sessions', label: sessionsLabel });
             }
             root.ui.setSettingsAccountSection(null);
         }
-    }, [root.ui, root.ui.settingsAccountSection, push, stack, sessionsLabel]);
+    }, [root.ui, root.ui.settingsAccountSection, webAuth, push, stack, sessionsLabel]);
 
-    if (!webAuth) return null;
-    const showingSessions = stack.some(item => item.id === 'sessions');
+    if (!webAuth && !hasCloud) return null;
+    const showingSessions = Boolean(webAuth) && stack.some(item => item.id === 'sessions');
+    const cloudHasSignOut = hasCloudCardSignOut(backendStore);
 
     return (
         <>
             <SettingsLayout.Pane paneKey={showingSessions ? 'sessions' : undefined}>
-                {showingSessions && (
+                {showingSessions && webAuth && (
                     <SessionsPane
                         key={JSON.stringify([
                             webAuth.session.backendId,
                             webAuth.session.userId,
-                            root.backends?.activeRemote?.url,
+                            backendStore.activeRemote?.url,
                         ])}
                         webAuth={webAuth}
                     />
                 )}
             </SettingsLayout.Pane>
-            <SettingsLayout.Page description={m.web_choose_how_you_sign_in_to_clowdy()}>
-                <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />
-                <SecuritySection
-                    webAuth={webAuth}
-                    onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
-                />
+            <SettingsLayout.Page
+                description={
+                    webAuth
+                        ? m.web_choose_how_you_sign_in_to_clowdy()
+                        : m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()
+                }
+            >
+                <CloudSection />
+                {webAuth && (
+                    <>
+                        <ProfileSection webAuth={webAuth} onRefreshBackends={() => void backendStore.refresh()} />
+                        <SecuritySection
+                            webAuth={webAuth}
+                            showSignOut={!cloudHasSignOut}
+                            onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
+                        />
+                    </>
+                )}
             </SettingsLayout.Page>
         </>
     );

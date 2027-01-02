@@ -6,7 +6,7 @@ import type { SearchResult } from '@clowdy/file-manager/provider';
 import type { Chat, ChatId, Run, Task, TaskStatus } from '@clowdy/protocol';
 import type { ServerRow } from '../servers/serversStore';
 
-export type QuickSearchTab = 'all' | 'commands' | 'chats' | 'files' | 'docs' | 'text';
+export type QuickSearchTab = 'all' | 'commands' | 'chats' | 'files' | 'text';
 
 export const QUICK_SEARCH_TABS: ReadonlyArray<{ value: QuickSearchTab; label: string }> = [
     {
@@ -25,12 +25,6 @@ export const QUICK_SEARCH_TABS: ReadonlyArray<{ value: QuickSearchTab; label: st
         value: 'chats',
         get label() {
             return m.desktop_workspace_chats();
-        },
-    },
-    {
-        value: 'docs',
-        get label() {
-            return m.desktop_workspace_docs();
         },
     },
     {
@@ -82,13 +76,6 @@ export interface FoundFile {
     path: string;
 }
 
-/** A document whose path matches: `path` is its own in the project folder, below the root of a source (`.briefback`, `.clowdy/docs`), which the files tab does not look in. */
-export interface FoundDoc {
-    kind: 'doc';
-    id: string;
-    path: string;
-}
-
 /** A line of a file's content that matches: `line` and `column` are 1-based, `ranges` are offsets into `preview`. */
 export interface FoundLine {
     kind: 'line';
@@ -107,10 +94,10 @@ export interface FoundTask {
     status: TaskStatus | undefined;
 }
 
-export type Found = FoundCommand | FoundChat | FoundFile | FoundDoc | FoundLine | FoundTask;
+export type Found = FoundCommand | FoundChat | FoundFile | FoundLine | FoundTask;
 
 export interface FoundSection {
-    id: 'commands' | 'chats' | 'archived' | 'files' | 'docs' | 'text' | 'tasks';
+    id: 'commands' | 'chats' | 'archived' | 'files' | 'text' | 'tasks';
     title: string;
     items: Found[];
 }
@@ -136,8 +123,6 @@ export interface QuickSearchSource {
     tasksError?: () => string | undefined;
     /** The paths of the files whose name or folder matches `query`, the best match first. */
     files: (query: string) => Promise<string[]>;
-    /** The paths, from the project folder, of the documents whose path has `query`, the best match first. */
-    docs: (query: string) => Promise<string[]>;
     /** The lines of the files' content that have `query`. */
     text: (query: string) => Promise<SearchResult>;
     /** Runs the primary action on `found`. Returning `false` keeps the palette open. */
@@ -149,11 +134,10 @@ export interface QuickSearchSource {
 /** Typing searches once it pauses this long. */
 export const TYPING_DELAY = 150;
 const QUERY_HISTORY_LIMIT = 50;
-/** The rows of each list: the tab of one kind lists up to its own, the All tab a few of each. Documents come before files: they are what the project's work is written down in. */
+/** The rows of each list: the tab of one kind lists up to its own, the All tab a few of each. */
 export const COMMAND_ROWS = 100;
 export const CHAT_ROWS = 50;
 export const FILE_ROWS = 50;
-export const DOC_ROWS = 50;
 export const LINE_ROWS = 200;
 export const ALL_RECENT_COMMAND_ROWS = 8;
 export const ALL_COMMAND_ROWS = 6;
@@ -162,7 +146,6 @@ export const ALL_ARCHIVED_ROWS = 3;
 /** With nothing typed the All tab lists the latest chats and nothing else, so it has room for more of them. */
 export const ALL_RECENT_CHAT_ROWS = 8;
 export const ALL_FILE_ROWS = 6;
-export const ALL_DOC_ROWS = 4;
 export const ALL_LINE_ROWS = 12;
 const ALL_TASK_ROWS = 6;
 
@@ -184,19 +167,15 @@ export class QuickSearchModel {
     historyDraft: string | null = null;
     /** What the latest finished searches found, with the query each was for. */
     files: Done<string[]> | null = null;
-    docs: Done<string[]> | null = null;
     lines: Done<SearchResult> | null = null;
     filesError: string | null = null;
-    docsError: string | null = null;
     linesError: string | null = null;
     filesPending = false;
-    docsPending = false;
     linesPending = false;
     /** The id of the row the keys moved to; `null` while they have not. */
     activeId: string | null = null;
     #typing: ReturnType<typeof setTimeout> | undefined;
     #filesRun = 0;
-    #docsRun = 0;
     #linesRun = 0;
 
     constructor(
@@ -223,7 +202,6 @@ export class QuickSearchModel {
             (this.#wantsCommands && (this.source.commandsPending?.() ?? false)) ||
             (this.#wantsTasks && (this.source.tasksPending?.() ?? false)) ||
             (this.#wantsFiles && this.filesPending) ||
-            (this.#wantsDocs && this.docsPending) ||
             (this.#wantsLines && this.linesPending)
         );
     }
@@ -234,7 +212,6 @@ export class QuickSearchModel {
             (!this.#wantsCommands || (!(this.source.commandsPending?.() ?? false) && !this.source.commandsError?.())) &&
             (!this.#wantsTasks || (!(this.source.tasksPending?.() ?? false) && !this.source.tasksError?.())) &&
             (!this.#wantsFiles || this.files?.query === this.query) &&
-            (!this.#wantsDocs || this.docs?.query === this.query) &&
             (!this.#wantsLines || this.lines?.query === this.query)
         );
     }
@@ -247,7 +224,6 @@ export class QuickSearchModel {
             (this.#wantsCommands && (this.source.commandsError?.() ?? null)) ||
             (this.#wantsTasks && (this.source.tasksError?.() ?? null)) ||
             (this.#wantsFiles && this.filesError) ||
-            (this.#wantsDocs && this.docsError) ||
             (this.#wantsLines && this.linesError) ||
             null
         );
@@ -302,19 +278,6 @@ export class QuickSearchModel {
                         return m.desktop_workspace_archived_chats();
                     },
                     items: archived,
-                });
-        }
-
-        if (this.#wantsDocs && this.docs) {
-            const paths = this.docs.value.slice(0, all ? ALL_DOC_ROWS : DOC_ROWS);
-
-            if (paths.length > 0)
-                sections.push({
-                    id: 'docs',
-                    get title() {
-                        return m.desktop_workspace_docs();
-                    },
-                    items: paths.map((path): Found => ({ kind: 'doc', id: `doc:${path}`, path })),
                 });
         }
 
@@ -479,7 +442,6 @@ export class QuickSearchModel {
     dispose(): void {
         this.#rememberTypedQuery();
         this.#filesRun++;
-        this.#docsRun++;
         this.#linesRun++;
         this.source.dispose?.();
     }
@@ -500,26 +462,18 @@ export class QuickSearchModel {
         return this.tab === 'all' || this.tab === 'files';
     }
 
-    get #wantsDocs(): boolean {
-        return this.tab === 'all' || this.tab === 'docs';
-    }
-
     get #wantsLines(): boolean {
         return this.tab === 'all' || this.tab === 'text';
     }
 
     #clear(): void {
         this.#filesRun++;
-        this.#docsRun++;
         this.#linesRun++;
         this.files = null;
-        this.docs = null;
         this.lines = null;
         this.filesError = null;
-        this.docsError = null;
         this.linesError = null;
         this.filesPending = false;
-        this.docsPending = false;
         this.linesPending = false;
         this.activeId = null;
     }
@@ -529,8 +483,6 @@ export class QuickSearchModel {
         const { query } = this;
 
         if (this.#wantsFiles && this.files?.query !== query) void this.#searchFiles(query);
-
-        if (this.#wantsDocs && this.docs?.query !== query) void this.#searchDocs(query);
 
         if (this.#wantsLines && this.lines?.query !== query) void this.#searchLines(query);
     }
@@ -557,32 +509,6 @@ export class QuickSearchModel {
                     this.files = null;
                     this.filesError = errorMessage(error);
                     this.filesPending = false;
-                })
-        );
-    }
-
-    async #searchDocs(query: string): Promise<void> {
-        const run = ++this.#docsRun;
-
-        runInAction(() => {
-            this.docsPending = true;
-        });
-
-        await this.source.docs(query).then(
-            value =>
-                run === this.#docsRun &&
-                runInAction(() => {
-                    this.docs = { query, value };
-                    this.docsError = null;
-                    this.docsPending = false;
-                    this.activeId = null;
-                }),
-            (error: unknown) =>
-                run === this.#docsRun &&
-                runInAction(() => {
-                    this.docs = null;
-                    this.docsError = errorMessage(error);
-                    this.docsPending = false;
                 })
         );
     }

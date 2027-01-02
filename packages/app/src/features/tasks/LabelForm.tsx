@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { openConfirmModal } from '@clowdy/components/modals';
@@ -19,19 +18,20 @@ import type { TaskLabel } from '@clowdy/protocol';
 export interface LabelFormProps {
     label: TaskLabel;
     isCreating?: boolean;
-    confirmInDialog?: boolean;
     /** How many tasks carry the label, which deleting it takes it off. */
     carriers: number;
     /** Back to the list of labels, after a save or a delete, or by the button. */
     onBack: () => void;
+    /** Called before the question about a delete opens: a popover that holds the form goes away first. */
+    onAskDelete?: () => void;
 }
 
 /**
  * The form of one label, in the picker's popover: its name (`Blocked` cannot be renamed, so its field is off and says so), the colors to choose from with the current one marked
- * (`Blocked` can be recolored), **Save**, and **Delete** with a confirm step that says how many tasks lose the label (`Blocked` cannot be deleted). A refusal of the daemon is said
- * in the form, and nothing closes.
+ * (`Blocked` can be recolored), **Save**, and **Delete**, which asks in a dialog and says how many tasks lose the label (`Blocked` cannot be deleted). A refusal of the daemon is said
+ * in the form, or in that dialog, and nothing closes.
  */
-export function LabelForm({ label, carriers, onBack, isCreating = false, confirmInDialog = false }: LabelFormProps) {
+export function LabelForm({ label, carriers, onBack, isCreating = false, onAskDelete }: LabelFormProps) {
     const root = useRootStore();
     const project = useProjectState();
     const isBuiltIn = isBlockedLabel(label);
@@ -67,15 +67,10 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
     };
 
     const remove = async () => {
-        setError(undefined);
-
         const result = await root.commandForProject(project, { type: 'task.label.delete', labelId: label.id });
 
-        if (result.ok) onBack();
-        else {
-            setError(displayError(result.error));
-            if (confirmInDialog) throw new Error(displayError(result.error));
-        }
+        if (!result.ok) throw new Error(displayError(result.error));
+        onBack();
     };
 
     return (
@@ -154,38 +149,25 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                 )}
 
                 <div className={styles.actions}>
-                    {!isCreating && !confirmInDialog && (
-                        <ConfirmButton
-                            variant="filling"
-                            color="danger"
-                            size="sm"
-                            confirmColor="danger"
-                            confirmVariant="filled"
-                            isDisabled={isBuiltIn || isSaving}
-                            disabledReason={m.desktop_protected_blocked_label()}
-                            onConfirm={remove}
-                        >
-                            {m.common_delete()}
-                        </ConfirmButton>
-                    )}
-                    {!isCreating && confirmInDialog && (
+                    {!isCreating && (
                         <Button
                             variant="filling"
                             color="danger"
                             size="sm"
                             isDisabled={isBuiltIn || isSaving}
                             disabledReason={m.desktop_protected_blocked_label()}
-                            onPress={() =>
+                            onPress={() => {
+                                onAskDelete?.();
                                 openConfirmModal({
-                                    title: `Delete ${label.name}?`,
-                                    message: `Delete this label from the Space? ${carriers} loaded ${carriers === 1 ? 'task carries' : 'tasks carry'} it.`,
+                                    title: m.desktop_label_delete_title({ name: label.name }),
+                                    message: m.desktop_label_delete_message({ count: carriers }),
                                     initialFocus: 'cancel',
                                     errorIn: 'dialog',
-                                    confirmLabel: m.desktop_label_delete(),
+                                    confirmLabel: m.common_delete(),
                                     destructive: true,
                                     onConfirm: remove,
-                                })
-                            }
+                                });
+                            }}
                         >
                             {m.common_delete()}
                         </Button>
@@ -200,13 +182,6 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                         {isCreating ? m.desktop_workspace_create_label() : m.common_save()}
                     </Button>
                 </div>
-                {!isBuiltIn && !isCreating && (
-                    <Text variant="xs" color="secondary">
-                        {carriers === 0
-                            ? 'No task carries it'
-                            : `Deleting it takes it off ${carriers} ${carriers === 1 ? 'task' : 'tasks'}`}
-                    </Text>
-                )}
             </div>
         </form>
     );

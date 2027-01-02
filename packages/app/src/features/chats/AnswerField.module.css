@@ -34,3 +34,7 @@
 .field[data-note] .attach {
     inset-block-end: 0;
 }
+
+.field[data-subnote] .attach {
+    inset-inline-end: calc((var(--leading-md) - var(--leading-xl)) / 2);
+}

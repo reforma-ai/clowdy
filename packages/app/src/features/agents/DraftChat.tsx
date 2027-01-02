@@ -533,6 +533,11 @@ export const DraftChat = observer(function DraftChat({
                                         : open();
                                 },
                                 onOpenBoundChat: chatId => ui.openChat(chatId),
+                                onRekeyBoundDraft: boundKey => {
+                                    const id = boundKey.slice(keyFor('').length);
+                                    const next = id ? ui.rekeyNewChatDraft(id) : undefined;
+                                    return next ? { key: keyFor(next.id), journal: journalFor(next.id) } : undefined;
+                                },
                                 defaults,
                                 onModelPick: choice => {
                                     if (draftId)

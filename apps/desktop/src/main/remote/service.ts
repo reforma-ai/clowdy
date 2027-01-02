@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
     PROTOCOL_VERSION,
     ROUTES,
@@ -6,6 +7,7 @@ import {
     type ServerUpdateStatus,
 } from '@clowdy/protocol';
 
+import { sshDaemonId } from '../../shared/daemons';
 import { daemonCaller } from '../localProcess';
 import {
     type BrowserCarrier,
@@ -24,7 +26,7 @@ import { uninstallServer } from './uninstall';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { DaemonErrorEnvelope } from '@clowdy/protocol';
-import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
+import type { RemoteDaemonBinding, RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
 import type { PackageSource } from './packages';
 
 /** What the IPC handlers call. Every payload is `unknown`: it comes from a page, and is checked here. */
@@ -33,6 +35,7 @@ export interface RemoteActions {
     save: (input: unknown) => Promise<RemoteEnvironment>;
     remove: (id: unknown) => Promise<void>;
     connect: (id: unknown) => Promise<void>;
+    ensureDaemon: (id: unknown) => Promise<RemoteDaemonBinding>;
     disconnect: (id: unknown) => Promise<void>;
     trust: (id: unknown, fingerprint: unknown) => Promise<void>;
     install: (id: unknown, operationId?: unknown) => Promise<void>;
@@ -85,6 +88,8 @@ export class RemoteService implements RemoteActions {
     readonly #disconnectGeneration = new Map<string, number>();
     readonly #pendingChecks = new Map<string, { abort: AbortController; promise: Promise<void> }>();
     readonly #pairedSignatures = new Map<string, string>();
+    readonly #connecting = new Map<string, Promise<RemoteStatus>>();
+    readonly #ensuring = new Map<string, Promise<RemoteDaemonBinding>>();
     #queue: Promise<unknown> = Promise.resolve();
     readonly #pairQueues = new Map<string, Promise<void>>();
     #disposed = false;
@@ -146,6 +151,38 @@ export class RemoteService implements RemoteActions {
         return { state: recoverable ? 'unavailable' : 'unsupported' };
     }
 
+    /** The SSH browser carrier for a saved SSH environment directly, without Cloud enrollment. */
+    browserRouteByEnvironment(environmentId: string): RemoteBrowserRoute {
+        if (!this.#deps.browserEgress || this.#disposed) return { state: 'unsupported' };
+        const environment = this.#deps.store.get(environmentId);
+        if (!environment || environment.transport === 'direct') return { state: 'unsupported' };
+        const connection = this.#connections.get(environmentId);
+        const carrier = connection?.browserCarrier;
+        if (carrier) return { state: 'available', environmentId, carrier };
+        // Connected without a carrier: this host only takes the ordinary tunnel.
+        if (connection?.status.state === 'connected') return { state: 'unsupported' };
+        return { state: 'unavailable' };
+    }
+
+    /** Stable opaque identity for a saved SSH environment's browser profile, changing if the target host changes. */
+    browserDeviceKey(environmentId: string): string | undefined {
+        if (this.#disposed) return undefined;
+        const environment = this.#deps.store.get(environmentId);
+        if (!environment || environment.transport === 'direct') return undefined;
+        return createHash('sha256')
+            .update(
+                JSON.stringify([
+                    'ssh',
+                    environment.id,
+                    environment.host,
+                    environment.port ?? 22,
+                    environment.user ?? '',
+                    environment.dataDir ?? '',
+                ])
+            )
+            .digest('hex');
+    }
+
     /** Nudges any reconnecting SSH environments to try again at once after wake. */
     reconnectNow(): void {
         if (this.#disposed) return;
@@ -172,6 +209,8 @@ export class RemoteService implements RemoteActions {
         this.#connections.clear();
         this.#statuses.clear();
         this.#pairedSignatures.clear();
+        this.#connecting.clear();
+        this.#ensuring.clear();
     }
 
     save = (input: unknown): Promise<RemoteEnvironment> => {
@@ -319,6 +358,33 @@ export class RemoteService implements RemoteActions {
         await pending?.done;
     };
 
+    ensureDaemon = async (id: unknown): Promise<RemoteDaemonBinding> => {
+        const environmentId = parseRemoteId(id);
+        this.#assertEnabled();
+        if (this.#disposed) return this.#bindingFor(environmentId);
+        if (!this.#deps.store.get(environmentId)) throw new RemoteInputError('That environment does not exist');
+        if (this.#statuses.get(environmentId)?.state === 'connected' && this.address(environmentId)) {
+            return this.#bindingFor(environmentId);
+        }
+        const existing = this.#ensuring.get(environmentId);
+        if (existing) return existing;
+
+        const pending = (async (): Promise<RemoteDaemonBinding> => {
+            const inflight = this.#connecting.get(environmentId);
+            if (inflight) {
+                await inflight;
+            } else {
+                await this.connect(environmentId);
+            }
+            this.#assertEnabled();
+            return this.#bindingFor(environmentId);
+        })().finally(() => {
+            if (this.#ensuring.get(environmentId) === pending) this.#ensuring.delete(environmentId);
+        });
+        this.#ensuring.set(environmentId, pending);
+        return pending;
+    };
+
     /** Connects all saved SSH environments unless they were explicitly disconnected. */
     async connectAuto(): Promise<void> {
         if (this.#disposed || this.#paused) return;
@@ -352,6 +418,7 @@ export class RemoteService implements RemoteActions {
             return;
         }
         this.#connectionOperations.abort(new RemoteInputError('Remote device connections are paused'));
+        this.#ensuring.clear();
 
         const targets = this.#deps.store.list().filter(environment => environment.transport !== 'direct');
         const stopping = Promise.allSettled(
@@ -839,6 +906,55 @@ export class RemoteService implements RemoteActions {
         if (changed && !this.#disposed) this.#emit();
     }
 
+    #bindingFor(environmentId: string): RemoteDaemonBinding {
+        const daemonId = sshDaemonId(environmentId);
+        const status = this.#statuses.get(environmentId);
+        const address = this.address(environmentId);
+        if (status?.state === 'connected' && address) {
+            return {
+                daemonId,
+                environmentId,
+                url: address.url,
+                token: address.token,
+                status: 'connected',
+            };
+        }
+        if (status?.state === 'connecting') {
+            return { daemonId, environmentId, url: '', token: '', status: 'connecting' };
+        }
+        if (status?.state === 'reconnecting') {
+            return {
+                daemonId,
+                environmentId,
+                url: '',
+                token: '',
+                status: 'offline',
+                ...(status.reason ? { error: status.reason } : {}),
+            };
+        }
+        if (status?.state === 'needs-trust') {
+            return {
+                daemonId,
+                environmentId,
+                url: '',
+                token: '',
+                status: 'failed',
+                error: 'Verify this host key before connecting',
+            };
+        }
+        if (status?.state === 'failed') {
+            return {
+                daemonId,
+                environmentId,
+                url: '',
+                token: '',
+                status: status.failure === 'unreachable' ? 'offline' : 'failed',
+                error: status.message,
+            };
+        }
+        return { daemonId, environmentId, url: '', token: '', status: 'offline' };
+    }
+
     /** Stops the connection for `id`. */
     async #end(id: string): Promise<void> {
         const connection = this.#connections.get(id);
@@ -846,6 +962,7 @@ export class RemoteService implements RemoteActions {
         this.#connections.delete(id);
         this.#statuses.delete(id);
         this.#pairedSignatures.delete(id);
+        this.#connecting.delete(id);
         this.#deps.daemonDisconnected?.(id);
         await connection?.stop();
     }
@@ -893,6 +1010,11 @@ export class RemoteService implements RemoteActions {
         this.#statuses.set(id, { state: 'connecting' });
         this.#emit();
 
-        return { done: connection.start().then(() => connection.status) };
+        const done = connection.start().then(() => connection.status);
+        this.#connecting.set(id, done);
+        void done.finally(() => {
+            if (this.#connecting.get(id) === done) this.#connecting.delete(id);
+        });
+        return { done };
     }
 }

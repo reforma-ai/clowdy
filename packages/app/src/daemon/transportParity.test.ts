@@ -155,6 +155,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     },
     'chat.setModel': { type: 'chat.setModel', chatId: 'cht_1', model: 'sonnet' },
     'chat.compact': { type: 'chat.compact', chatId: 'cht_1' },
+    'chat.dismissCi': { type: 'chat.dismissCi', chatId: 'cht_1', ciRunId: 'cci_1', token: '1'.repeat(64) },
     'chat.retrySetup': { type: 'chat.retrySetup', chatId: 'cht_1', skipFailed: true },
     'chat.setArchived': {
         type: 'chat.setArchived',
@@ -384,9 +385,6 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     startMcpOAuth: t => t.startMcpOAuth({ id: 'linear', redirectUri: 'http://127.0.0.1:4321/cb' }),
     finishMcpOAuth: t => t.finishMcpOAuth({ state: 'st_1', code: 'code_1' }),
     signOutMcp: t => t.signOutMcp({ id: 'linear' }),
-    getBriefbackStatus: t => t.getBriefbackStatus(),
-    checkBriefbackUpdate: t => t.checkBriefbackUpdate('fp_1'),
-    installBriefback: t => t.installBriefback('fp_1'),
     getPowerSettings: t => t.getPowerSettings(),
     setSleepMode: t => t.setSleepMode('while-working'),
     hostedBrowser: t => t.hostedBrowser('prj_1', { action: 'frame', sessionId: DRAFT_UUID }),

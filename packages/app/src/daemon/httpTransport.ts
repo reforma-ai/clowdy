@@ -226,6 +226,10 @@ const withRevision = (channel: ChannelConfig, revision: number | undefined): Cha
         ...(revision !== undefined && {
             setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
         }),
+        ciDismiss:
+            revision === undefined && channel.kind !== 'cloud-web'
+                ? undefined
+                : (revision ?? 0) >= workspaceCommandRevision({ type: 'chat.dismissCi' }),
         runConcurrencySettings:
             revision === undefined && channel.kind !== 'cloud-web'
                 ? undefined
@@ -468,7 +472,6 @@ const ENDPOINTS = {
     getGitHubSetup: { method: 'GET', path: ROUTES.github, shared: true },
     getGitLabSetup: { method: 'GET', path: ROUTES.gitlab, shared: true },
     getDeviceTools: { method: 'GET', path: ROUTES.tools, shared: true },
-    getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
@@ -1385,7 +1388,15 @@ export class HttpTransport implements Transport {
                     onProgress?.(progress);
                 }
                 if (event.type === 'result') return event.result;
-                if (event.type === 'error') throw new TransportError(event.message, event.status, event.hint);
+                if (event.type === 'error')
+                    throw new TransportError(
+                        event.message,
+                        event.status,
+                        event.hint,
+                        event.details,
+                        undefined,
+                        event.messageDescriptor
+                    );
             }
         }
 
@@ -1949,16 +1960,6 @@ export class HttpTransport implements Transport {
         input: import('@clowdy/protocol').McpOAuthSignOutInput
     ): Promise<import('@clowdy/protocol').McpAuthResult> {
         return this.#write(ROUTES.mcpOauthSignOut, input);
-    }
-
-    getBriefbackStatus: Transport['getBriefbackStatus'] = this.#endpoint('getBriefbackStatus');
-
-    checkBriefbackUpdate(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackUpdateStatus> {
-        return this.#read(`${ROUTES.briefbackUpdate}?fingerprint=${encodeURIComponent(fingerprint)}`);
-    }
-
-    installBriefback(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackStatus> {
-        return this.#write(ROUTES.briefback, { fingerprint });
     }
 
     getPowerSettings: Transport['getPowerSettings'] = this.#endpoint('getPowerSettings');

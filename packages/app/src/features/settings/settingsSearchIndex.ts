@@ -27,6 +27,8 @@ export interface SettingsSearchPageMeta {
 export interface SettingsSearchContext {
     cloudOnly?: boolean;
     compact?: boolean;
+    hasWebAuth?: boolean;
+    hasCloud?: boolean;
     hasRemoteAccess?: boolean;
     hasWorkPlace?: boolean;
     hasSshKeys?: boolean;
@@ -126,27 +128,19 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
                 m.desktop_color_scheme_background(),
                 m.desktop_color_scheme_accent(),
                 m.desktop_color_scheme_contrast(),
+                m.desktop_window_translucency(),
             ]),
         ],
         keywords:
-            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai everforest dracula solarized tokyo night rose pine vitesse base background accent contrast colors presets',
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai everforest dracula solarized tokyo night rose pine vitesse base background accent contrast translucency colors presets',
     },
     {
         id: 'appearance.window-translucency',
         pageId: 'appearance',
-        targetId: 'appearance.window-translucency',
+        targetId: 'appearance.color-scheme',
         label: m.desktop_window_translucency,
         description: m.desktop_window_translucency_description,
         keywords: 'blur glass transparency vibrancy mica material opacity solid frame chrome',
-    },
-    {
-        id: 'appearance.diagram-style',
-        pageId: 'appearance',
-        targetId: 'appearance.diagram-style',
-        label: m.desktop_diagram_style,
-        description: m.desktop_diagram_style_description,
-        options: () => [m.desktop_diagram_style_classic(), m.desktop_diagram_style_hand_drawn()],
-        keywords: 'mermaid chart flowchart sketch',
     },
     {
         id: 'appearance.space-switcher',
@@ -835,11 +829,21 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
 
     // Account
     {
+        id: 'account.cloud',
+        pageId: 'account',
+        targetId: 'account.cloud',
+        label: () => CLOUD_BACKEND_NAME,
+        description: m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere,
+        keywords: 'cloud self-hosted server sign in sign out',
+        when: context => context.hasCloud !== false,
+    },
+    {
         id: 'account.profile',
         pageId: 'account',
         targetId: 'account.profile',
         label: m.web_profile,
         keywords: 'avatar name',
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.email',
@@ -847,6 +851,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'account.email',
         label: m.web_email,
         description: m.web_your_verified_email_is_used_for_account_recovery,
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.security',
@@ -854,6 +859,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'account.security',
         label: m.web_account_and_security,
         keywords: 'email password sign in',
+        when: context => context.hasWebAuth !== false,
     },
     {
         id: 'account.sessions',
@@ -862,6 +868,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         stack: () => [{ id: 'sessions', label: m.web_active_sessions() }],
         label: m.web_active_sessions,
         description: m.web_devices_that_can_access_your_account,
+        when: context => context.hasWebAuth !== false,
     },
 
     // Providers
@@ -986,14 +993,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'skills.enable-system',
         label: m.desktop_settings_copy_enable_system_skills,
         description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
-    },
-    {
-        id: 'skills.recommended',
-        pageId: 'skills',
-        targetId: 'skills.recommended',
-        label: m.desktop_settings_copy_recommended_skills,
-        description: m.desktop_briefback_desc,
-        options: () => ['Briefback'],
     },
     {
         id: 'skills.custom',

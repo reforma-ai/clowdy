@@ -371,8 +371,6 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'about',
 ]);
 
-const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization']);
-
 /**
  * Global settings, drawn by the shared `SettingsLayout`: a sidebar of the pages in their groups (no title over it), the page chosen in it under its title, and, over Projects, the page of
  * one project with a path back in the title. The window state keeps both (`UiStore.settingsPage`, `settingsProjectId`), and the layout only asks to change them.
@@ -380,7 +378,8 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
-    const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
+    const { ui, allSharedSpaces: sharedSpaces } = root;
+    const localProjects = [...root.projects, ...root.directSshProjects];
     // A keyboard on the screen has no keys to press a shortcut with.
     const hasShortcuts = !usesScreenKeyboard();
     const [searchQuery, setSearchQuery] = useState('');
@@ -388,6 +387,9 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const webAuth = root.webAuth;
     const hasWebAuth = Boolean(webAuth);
+    const activeBackends = root.backends ?? backends;
+    const hasCloud = Boolean(activeBackends.bridge);
+    const hasAccount = hasWebAuth || (hasCloud && root.ownsSignIn);
     const hasAppVersion = Boolean(getMobilePlatformHooks().getAppVersion);
     const hasManagedSession = root.ownSessions.some(session => !(window.desktop && session === root.primarySession));
     const hasReleaseChannel =
@@ -402,15 +404,16 @@ export const SettingsWindow = observer(function SettingsWindow() {
                     return candidate.id === 'about' && (hasAppVersion || hasReleaseChannel);
                 }
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
-                if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (candidate.id === 'account' && !hasAccount) return false;
+                if (candidate.id === 'organization' && !hasWebAuth) return false;
                 return true;
             }),
-        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel, hasSshKeys, hasDevices]
+        [root.isWebPage, hasWebAuth, hasAccount, hasShortcuts, hasAppVersion, hasReleaseChannel, hasSshKeys, hasDevices]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);
     const scopedAgents = scopedTransport ? root.agentsFor({ transport: scopedTransport }).agents : [];
-    const cloud = backends.activeRemote;
+    const cloud = activeBackends.activeRemote;
     const indicator = notificationPreferences.effectiveIndicator(notificationPreferences.resolvedCapabilities());
     const searchResults = searchQuery.trim()
         ? searchSettings(
@@ -423,8 +426,10 @@ export const SettingsWindow = observer(function SettingsWindow() {
               {
                   cloudOnly: root.cloudOnly,
                   compact: ui.compact,
-                  hasRemoteAccess: Boolean(backends.bridge && cloud),
-                  hasWorkPlace: Boolean(backends.bridge?.setRemoteDevicesPaused),
+                  hasWebAuth,
+                  hasCloud,
+                  hasRemoteAccess: Boolean(activeBackends.bridge && cloud),
+                  hasWorkPlace: Boolean(activeBackends.bridge?.setRemoteDevicesPaused),
                   hasSshKeys,
                   // Of the web pages only the phone app has keys to lend.
                   isPhoneSshKeys: root.isWebPage,

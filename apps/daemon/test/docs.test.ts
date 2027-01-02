@@ -74,6 +74,7 @@ describe('document sources', () => {
         put(fx.path, {
             '.kiro/steering/product.md': '# Product',
             '.clowdy/docs/decisions/pricing.md': '# Pricing',
+            '.clowdy/work/docs-sources/plan.md': '# Active plan',
             '.briefback/docs-sources/plan.md': '# Plan',
             '.briefback/docs-sources/research/spec-formats.md': '# Formats',
             'openspec/specs/booking/spec.md': '# Spec',
@@ -81,13 +82,14 @@ describe('document sources', () => {
 
         const [folder] = await docsTree(fx.project);
 
-        expect(folder?.sources.map(({ id, label, root }) => [id, label, root])).toEqual([
-            ['briefback', 'Briefback', '.briefback'],
-            ['documents', 'Documents', '.clowdy/docs'],
-            ['openspec-specs', 'OpenSpec specs', 'openspec/specs'],
-            ['kiro-steering', 'Kiro steering', '.kiro/steering'],
+        expect(folder?.sources.map(({ id, label, root, labelMessage }) => [id, label, root, labelMessage])).toEqual([
+            ['work', 'Work', '.clowdy/work', { key: 'daemon_104ab9213e28' }],
+            ['documents', 'Documents', '.clowdy/docs', { key: 'daemon_b4e929d8bcfe' }],
+            ['briefback', 'Briefback', '.briefback', { key: 'daemon_efdce651536c' }],
+            ['openspec-specs', 'OpenSpec specs', 'openspec/specs', { key: 'daemon_9e7c415942d4' }],
+            ['kiro-steering', 'Kiro steering', '.kiro/steering', { key: 'daemon_5557740451a0' }],
         ]);
-        expect(compact(folder?.sources[0]?.nodes ?? [])).toEqual([
+        expect(compact(folder?.sources[2]?.nodes ?? [])).toEqual([
             {
                 'docs-sources': [
                     { 'docs-sources/research': ['docs-sources/research/spec-formats.md'] },
@@ -95,6 +97,7 @@ describe('document sources', () => {
                 ],
             },
         ]);
+        expect(compact(folder?.sources[0]?.nodes ?? [])).toEqual([{ 'docs-sources': ['docs-sources/plan.md'] }]);
         expect(compact(folder?.sources[1]?.nodes ?? [])).toEqual([{ decisions: ['decisions/pricing.md'] }]);
     });
 
@@ -387,10 +390,10 @@ describe('over the API', () => {
             }>;
 
             expect(entry?.sources.map(source => [source.id, source.label, source.root])).toEqual([
-                ['briefback', 'Briefback', '.briefback'],
                 ['documents', 'Documents', '.clowdy/docs'],
+                ['briefback', 'Briefback', '.briefback'],
             ]);
-            expect(entry?.sources[1]?.nodes).toEqual([
+            expect(entry?.sources[0]?.nodes).toEqual([
                 {
                     path: 'plan',
                     name: 'plan',

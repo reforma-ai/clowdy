@@ -1050,10 +1050,10 @@ describe('UiStore', () => {
 
         expect(ui.sidePanelTab).toBe('files');
 
-        ui.showSidePanelTab('docs');
-        expect(ui.sidePanelTab).toBe('docs');
+        ui.showSidePanelTab('changes');
+        expect(ui.sidePanelTab).toBe('changes');
         expect(store.forProject('p2').sidePanelTab).toBe('files');
-        expect(new UiStore(storage).forProject('p1').sidePanelTab).toBe('docs');
+        expect(new UiStore(storage).forProject('p1').sidePanelTab).toBe('changes');
     });
 
     it('shuts the side panel, and does nothing to a shut one', () => {
@@ -1193,7 +1193,7 @@ describe('UiStore', () => {
         expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([true, true]);
     });
 
-    it("puts Files and Docs in the chat's place while the window is too narrow for them beside it, and leaves the other tabs and the choice alone", () => {
+    it("puts Files in the chat's place while the window is too narrow for it beside it, and leaves the other tabs and the choice alone", () => {
         const store = new UiStore(memoryStorage());
         const ui = store.forProject('p1');
 
@@ -1202,9 +1202,6 @@ describe('UiStore', () => {
 
         store.setWindowFitsHalf(false);
         expect([ui.sidePanelTabIsFull, ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([true, true, false]);
-
-        ui.showSidePanelTab('docs');
-        expect(ui.sidePanelCoversChat).toBe(true);
 
         for (const tab of ['terminal'] as const) {
             ui.showSidePanelTab(tab);
@@ -1231,16 +1228,16 @@ describe('UiStore', () => {
         expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([false, false]);
     });
 
-    it('knows that Files, Docs, Changes and Tasks are a list beside a view', () => {
+    it('knows that Files, Changes and Tasks are a list beside a view', () => {
         const ui = new UiStore(memoryStorage()).forProject('p1');
 
         expect(
-            (['files', 'docs', 'terminal', 'tasks', 'changes'] as const).map(tab => {
+            (['files', 'terminal', 'tasks', 'changes'] as const).map(tab => {
                 ui.showSidePanelTab(tab);
 
                 return ui.sidePanelTabHasTree;
             })
-        ).toEqual([true, true, false, true, true]);
+        ).toEqual([true, false, true, true]);
     });
 
     it("puts Changes beside the chat while the window fits it, and in the chat's place while it does not, as Files is", () => {
@@ -1350,12 +1347,12 @@ describe('UiStore', () => {
             sidePanelTab: 'files',
         });
         expect(initialUiFromSearch('?panelTab=terminal')).toEqual({ sidePanelTab: 'terminal' });
-        expect(initialUiFromSearch('?panelTab=docs')).toEqual({ sidePanelTab: 'docs' });
+        expect(initialUiFromSearch('?panelTab=docs')).toEqual({});
         expect(initialUiFromSearch('?panelTab=tasks')).toEqual({ sidePanelTab: 'tasks' });
         expect(initialUiFromSearch('?panelTab=changes')).toEqual({ sidePanelTab: 'changes' });
         expect(
             new UiStore(memoryStorage({ 'clowdy:ui:p1': '{"sidePanelTab":"docs"}' })).forProject('p1').sidePanelTab
-        ).toBe('docs');
+        ).toBe('files');
         expect(
             new UiStore(memoryStorage({ 'clowdy:ui:p1': '{"sidePanelTab":"changes"}' })).forProject('p1').sidePanelTab
         ).toBe('changes');
@@ -1965,7 +1962,7 @@ describe('UiStore', () => {
             // Exceeding the cap drops the oldest place.
             for (let i = 0; i <= SIDE_PANEL_PLACES_LIMIT + 5; i++) {
                 place = `wks_cap_${i}`;
-                ui.openSidePanelTab('docs');
+                ui.openSidePanelTab('tasks');
             }
             const saved = JSON.parse(storage.data['clowdy:ui:p1']!) as { sidePanelByPlace: Record<string, unknown> };
             expect(Object.keys(saved.sidePanelByPlace)).toHaveLength(SIDE_PANEL_PLACES_LIMIT);
@@ -1989,14 +1986,14 @@ describe('UiStore', () => {
             // Draft keeps its own tab and hands it over to the created chat.
             ui.openDraft();
             const draftId = ui.draftId!;
-            ui.openSidePanelTab('docs');
+            ui.openSidePanelTab('tasks');
             ui.promoteDraftSidePanel(draftId, 'c3');
             ui.openChat('c3');
-            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'docs']);
+            expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'tasks']);
 
             const restored = new UiStore(storage, {}, undefined, () => true, { mode: () => 'chat' }).forProject('p1');
             restored.openChat('c3');
-            expect([restored.sidePanelOpen, restored.sidePanelTab]).toEqual([true, 'docs']);
+            expect([restored.sidePanelOpen, restored.sidePanelTab]).toEqual([true, 'tasks']);
 
             for (let i = 0; i <= SIDE_PANEL_CHATS_LIMIT + 5; i++) {
                 ui.openChat(`c_cap_${i}`);
@@ -2230,18 +2227,25 @@ describe('the window of a phone', () => {
         return ui;
     };
 
-    it('has every tool but Ask, which has no place beside the chat', () => {
+    it('hides Browser and Ask on phones, keeps Browser on tablets, and restores both on wide screens', () => {
         const ui = phone();
         const project = ui.forProject('p');
 
-        for (const tab of ['info', 'changes', 'tasks', 'files', 'docs', 'terminal', 'browser'] as const)
+        for (const tab of ['info', 'changes', 'tasks', 'files', 'terminal'] as const)
             expect(ui.hasPanelTab(tab)).toBe(true);
 
+        for (const tab of ['browser', 'sideChats'] as const) {
+            expect(ui.hasPanelTab(tab)).toBe(false);
+            project.openSidePanelTab(tab);
+            expect(project.sidePanelOpen).toBe(false);
+        }
+
+        ui.setCompact(true, false);
+        expect(ui.hasPanelTab('browser')).toBe(true);
         expect(ui.hasPanelTab('sideChats')).toBe(false);
-        project.openSidePanelTab('sideChats');
-        expect(project.sidePanelOpen).toBe(false);
 
         ui.setCompact(false);
+        expect(ui.hasPanelTab('browser')).toBe(true);
         expect(ui.hasPanelTab('sideChats')).toBe(true);
     });
 

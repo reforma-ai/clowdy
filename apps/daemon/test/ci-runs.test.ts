@@ -813,6 +813,81 @@ describe('CiRuns', () => {
             ]);
         });
 
+        test('dismissing a finished card acknowledges its grouped results in that chat only', async () => {
+            const chat = chatWith();
+            const otherChat = createChat(h.store, { projectId: chat.projectId, title: 'Other chat' });
+            run = snapshot('passed');
+            await ci.follow(chat.id, RUN_URL);
+            const otherUrl = RUN_URL.replace('/7', '/8');
+            run = snapshot('passed', { title: 'Build frontend', url: otherUrl, runIds: [8] });
+            await ci.follow(chat.id, otherUrl);
+            const unrelated = RUN_URL.replace('/7', '/9');
+            run = snapshot('running', { title: 'Deploy', url: unrelated, runIds: [9], commit: 'c2' });
+            await ci.follow(chat.id, unrelated);
+
+            const cards = shown(chat);
+            const card = cards.find(row => row.state === 'passed');
+            const pending = cards.find(row => row.state === 'running');
+            expect(card?.dismissToken).toMatch(/^[0-9a-f]{64}$/);
+            expect(pending?.dismissToken).toBeUndefined();
+            const args = { ciRunId: card!.id, token: card!.dismissToken! };
+            expect(h.ok('chat.dismissCi', { chatId: otherChat.id, ...args })).toEqual({ dismissed: false });
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: true });
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: false });
+            expect(shown(chat)).toEqual([pending!]);
+            const records = listCiRuns(h.store.db, chat.id);
+            expect(records).toHaveLength(3);
+            const grouped = records.filter(record => record.snapshot?.commit === 'c1');
+            expect(grouped.every(record => record.watch.dismissed?.length === 64)).toBe(true);
+            expect(grouped.every(record => record.watch.seen === undefined)).toBe(true);
+
+            const first = grouped.find(record => record.id === card!.id)!;
+            saveCiRun(h.store.db, { ...first, snapshot: { ...first.snapshot!, attempt: 2 } });
+            const retry = shown(chat).find(row => row.id === card!.id);
+            expect(retry?.dismissToken).toMatch(/^[0-9a-f]{64}$/);
+            expect(retry?.dismissToken).not.toBe(args.token);
+            expect(h.ok('chat.dismissCi', { chatId: chat.id, ...args })).toEqual({ dismissed: false });
+            expect(shown(chat)).toContainEqual(retry!);
+        });
+
+        test('a merged PR dismissal hides its completed workflow without ending an agent wait', async () => {
+            const chat = chatWith();
+            run = snapshot('passed');
+            await ci.follow(chat.id, RUN_URL);
+            const merged = checks('passed', {
+                closed: true,
+                merge: { at: now, commit: 'c1', branch: 'main' },
+                settling: true,
+            });
+            const record = {
+                id: 'cci_merge',
+                projectId: chat.projectId,
+                chatId: chat.id,
+                target: PR_URL,
+                snapshot: merged,
+                watch: { changedAt: now, asks: [{ chatId: chat.id, at: now }] },
+                createdAt: now,
+            };
+            saveCiRun(h.store.db, record);
+            expect(shown(chat)).toMatchObject([{ id: record.id, settling: true }]);
+            expect(shown(chat)[0]?.dismissToken).toBeUndefined();
+
+            saveCiRun(h.store.db, { ...record, snapshot: { ...merged, settling: undefined } });
+            const [card] = shown(chat);
+            expect(ci.dismiss(chat.id, card!.id, card!.dismissToken!)).toBe(true);
+            expect(shown(chat)).toEqual([]);
+            expect(waitsForCi(h.store, chat, now)).toBe(true);
+            expect(listCiRuns(h.store.db, chat.id)).toHaveLength(2);
+
+            const recorded = listCiRuns(h.store.db, chat.id).find(each => each.id === record.id)!;
+            saveCiRun(h.store.db, {
+                ...recorded,
+                snapshot: { ...recorded.snapshot!, finishedAt: now + 1, jobs: [job('another-attempt', 'passed')] },
+            });
+            expect(shown(chat)).toMatchObject([{ id: card!.id, state: 'passed' }]);
+            expect(ci.dismiss(chat.id, card!.id, card!.dismissToken!)).toBe(false);
+        });
+
         describe('whose graph was not there when it ended', () => {
             const workflow = { id: '7', name: 'Release', state: 'passed' as const, jobIds: ['1'] };
             const graph = [{ id: 'build', name: 'build', needs: [], jobIds: ['1'] }];

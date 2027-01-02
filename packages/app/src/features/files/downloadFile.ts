@@ -86,6 +86,24 @@ export function downloadImageBlob(label: string, load: () => Promise<Blob>): Pro
     return downloadBlobFile(clean, load, blob => imageDownloadName(label, blob.type));
 }
 
+/** The bytes of a shown image. A `data:` address is decoded here, since the web app's policy does not let it be fetched. */
+export async function loadShownImage(src: string): Promise<Blob> {
+    const data = /^data:([^,;]*)([^,]*),(.*)$/s.exec(src);
+    if (data) {
+        const [, type = '', options = '', body = ''] = data;
+        const text = decodeURIComponent(body);
+        return new Blob(
+            [options.endsWith(';base64') ? Uint8Array.from(atob(text), char => char.charCodeAt(0)) : text],
+            {
+                type,
+            }
+        );
+    }
+    const response = await fetch(src);
+    if (!response.ok) throw new Error('Image unavailable');
+    return response.blob();
+}
+
 /** Downloads a file inside a project folder or worktree through `fs/file`. */
 export function downloadPlaceFile(
     transport: Transport,

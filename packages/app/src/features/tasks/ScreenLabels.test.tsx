@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { openConfirmModal } from '@clowdy/components/modals';
 import { MAX_TASK_LABEL_NAME, TASK_LABEL_COLORS } from '@clowdy/protocol';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ import {
 import type { CommandResult } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
-// `Modal` cannot load under the desktop's Vitest (decorators), and neither dialog is opened here.
+// The dialogs are not drawn here: a test reads what the question says and answers it.
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('./CreateTaskDialog', () => ({ openCreateTask: vi.fn() }));
 
@@ -393,6 +394,14 @@ const form = () => document.querySelector<HTMLFormElement>('[data-picker-popover
 /** The delete button asks first and then confirms in place: one button, whose words change. */
 const deleteButton = () =>
     [...form().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Delete'));
+/** Presses Delete, and returns the question it asks. */
+async function askDelete() {
+    vi.mocked(openConfirmModal).mockClear();
+    await act(async () => deleteButton()!.click());
+    await draw();
+
+    return vi.mocked(openConfirmModal).mock.calls[0]![0];
+}
 const nameField = () => form().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
 const swatches = () => [...form().querySelectorAll<HTMLElement>('[role="radio"]')];
 const currentSwatch = () => swatches().filter(swatch => swatch.getAttribute('aria-checked') === 'true');
@@ -516,16 +525,18 @@ describe('the form of a label', () => {
         await openPicker('CAR-24');
         await editLabel('Design');
 
+        const question = await askDelete();
+
         // CAR-24, CAR-32 and CAR-35 are on the board; the archived CAR-38 is not one the window has read.
-        expect(formText()).toContain('Deleting it takes it off 3 tasks');
-
-        // The first press only asks.
-        await act(async () => deleteButton()!.click());
-        await draw();
-
+        expect(question).toMatchObject({
+            title: 'Delete label Design?',
+            message: expect.stringContaining('Loaded tasks with this label: 3'),
+        });
         expect(sentLabels()).toEqual([]);
+        // The popover would hold the focus over the dialog.
+        expect(document.querySelector('[data-picker-popover]')).toBeNull();
 
-        await act(async () => deleteButton()!.click());
+        await act(async () => question.onConfirm());
         await wait(0);
         await draw();
 
@@ -533,35 +544,17 @@ describe('the form of a label', () => {
         expect(project().labelById.has(design)).toBe(false);
         expect(task('t-24').labelIds).toBeUndefined();
         expect(task('t-32').labelIds).toEqual([payments, bug]);
-        // The picker is back on the list, without the label.
-        expect(rowNames()).toEqual(['Blocked', 'Payments', 'Bug', LONG]);
         expect(pillLabels('CAR-24')).toEqual([]);
     });
 
-    it('says no task carries a label that nothing has', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
-        await act(async () => {
-            await page.store.command({ type: 'task.label.create', projectId: FIXTURE_PROJECT_ID, name: 'Unused' });
-        });
-        await draw();
-        await openPicker('CAR-28');
-        await editLabel('Unused');
-
-        expect(formText()).toContain('No task carries it');
-    });
-
-    it('says a refusal of a delete in the form, and the label stays', async () => {
+    it('hands a refusal of a delete to the dialog, and the label stays', async () => {
         refuse = input => (input.type === 'task.label.delete' ? 'The label is in use elsewhere' : undefined);
         await mountScreen({ prepare: window => window.openTask('t-24'), transport: daemon });
         await openPicker('CAR-24');
         await editLabel('Bug');
-        await act(async () => deleteButton()!.click());
-        await draw();
-        await act(async () => deleteButton()!.click());
-        await wait(0);
-        await draw();
+        const question = await askDelete();
 
-        expect(form().querySelector('[role="alert"]')?.textContent).toBe('The label is in use elsewhere');
+        await expect(question.onConfirm()).rejects.toThrow('The label is in use elsewhere');
         expect(project().labelById.has(bug)).toBe(true);
     });
 

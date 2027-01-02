@@ -820,14 +820,13 @@ describe('Composer', () => {
             });
         };
 
-        it('lists tasks, chats, documents and files after @, and sends a chosen task as its key', async () => {
+        it('lists tasks, chats and files after @, and sends a chosen task as its key', async () => {
             await mount(accepted);
             await open('Do @');
 
             expect(optionTexts()).toEqual([
                 expect.stringContaining('CAR-24'),
                 expect.stringContaining(otherChat.title),
-                expect.stringContaining('pricing.md'),
                 expect.stringContaining('index.tsx'),
                 expect.stringContaining('price.ts'),
             ]);
@@ -891,7 +890,10 @@ describe('Composer', () => {
             ]);
         });
 
-        it('sends a document as @path from the project folder', async () => {
+        it('sends a file under .clowdy/docs as @path from the project folder', async () => {
+            transport.getProjectFiles.mockImplementation(async () => [
+                { folderId: 'fld_p', path: '.clowdy/docs/decisions/pricing.md' },
+            ]);
             await mount(accepted);
             await open('Follow @decisions');
             await choose('pricing.md');
@@ -904,41 +906,6 @@ describe('Composer', () => {
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Follow @.clowdy/docs/decisions/pricing.md',
-                    mode: 'steer',
-                },
-            ]);
-        });
-
-        it('sends a document of another folder by its absolute path, and names the folder in the suggestion', async () => {
-            transport.getDocsTree.mockImplementation(async () => [
-                ...docs,
-                {
-                    folderId: 'fld_api',
-                    sources: [
-                        {
-                            id: 'documents',
-                            label: 'Documents',
-                            root: '.clowdy/docs',
-                            nodes: [{ path: 'endpoints.md', name: 'endpoints.md', kind: 'file' }],
-                        },
-                    ],
-                },
-            ]);
-            await mount(accepted, undefined, [...FOLDERS, { id: 'fld_api', path: '/work/api' }]);
-            await open('Read @endpoints');
-
-            expect(optionTexts()).toEqual([expect.stringMatching(/endpoints\.md.*api/)]);
-
-            await choose('endpoints.md');
-            await press('Enter');
-
-            expect(sent).toEqual([
-                {
-                    type: 'chat.send',
-                    annotationRevision: 0,
-                    requestId: expect.any(String),
-                    chatId: chat.id,
-                    text: 'Read @/work/api/.clowdy/docs/endpoints.md',
                     mode: 'steer',
                 },
             ]);
@@ -986,15 +953,13 @@ describe('Composer', () => {
                 ready,
             });
 
-            it("lists the files and the documents of the chat's worktree, and sends a path from there, which is the agent's working directory", async () => {
+            it("lists the files of the chat's worktree, and sends a path from there, which is the agent's working directory", async () => {
                 chat = { ...chat, workspace: worktree('fld_p') };
                 transport.getProjectFiles.mockClear();
-                transport.getDocsTree.mockClear();
                 await mount(accepted);
                 await open('Look at @price');
 
                 expect(transport.getProjectFiles).toHaveBeenCalledWith('p', 'price', 20, 'wks_1');
-                expect(transport.getDocsTree).toHaveBeenCalledWith('p', 'wks_1');
 
                 await choose('price.ts');
                 await press('Enter');
@@ -1011,10 +976,9 @@ describe('Composer', () => {
                 ]);
             });
 
-            it("lists no file and no document while the worktree is not made yet, whatever the folder's own checkout has, and still the tasks", async () => {
+            it("lists no file while the worktree is not made yet, whatever the folder's own checkout has, and still the tasks", async () => {
                 chat = { ...chat, workspace: worktree('fld_p', false) };
                 transport.getProjectFiles.mockClear();
-                transport.getDocsTree.mockClear();
                 await mount(accepted);
                 await open('Do @');
 
@@ -1023,7 +987,6 @@ describe('Composer', () => {
                     expect.stringContaining(otherChat.title),
                 ]);
                 expect(transport.getProjectFiles).not.toHaveBeenCalled();
-                expect(transport.getDocsTree).not.toHaveBeenCalled();
             });
 
             describe('of the new-chat page', () => {
@@ -1043,35 +1006,29 @@ describe('Composer', () => {
                     ready: true,
                 };
 
-                it('lists the files and the documents of the worktree it chose once its row is there, the same place the chat will have', async () => {
+                it('lists the files of the worktree it chose once its row is there, the same place the chat will have', async () => {
                     transport.getProjectFiles.mockClear();
-                    transport.getDocsTree.mockClear();
                     await mount(accepted, undefined, FOLDERS, page(found));
                     await open('Look at @price');
 
                     expect(transport.getProjectFiles).toHaveBeenCalledWith('p', 'price', 20, 'wks_found');
-                    expect(transport.getDocsTree).toHaveBeenCalledWith('p', 'wks_found');
                 });
 
                 it("lists the folder's own checkout until the row is there, and for a worktree that is not made yet", async () => {
                     transport.getProjectFiles.mockClear();
-                    transport.getDocsTree.mockClear();
                     await mount(accepted, undefined, FOLDERS, page());
                     await open('Look at @price');
 
                     expect(transport.getProjectFiles).toHaveBeenCalledWith('p', 'price', 20, undefined);
-                    expect(transport.getDocsTree).toHaveBeenCalledWith('p', undefined);
                 });
             });
 
             it("asks for the folder's own checkout for a chat that has no worktree, with no workspace named", async () => {
                 transport.getProjectFiles.mockClear();
-                transport.getDocsTree.mockClear();
                 await mount(accepted);
                 await open('Look at @price');
 
                 expect(transport.getProjectFiles).toHaveBeenCalledWith('p', 'price', 20, undefined);
-                expect(transport.getDocsTree).toHaveBeenCalledWith('p', undefined);
             });
 
             it("cites a file of the folder the chat works in from there, and the main folder's by its absolute path, when the chat is in another folder of the project", async () => {
@@ -1109,7 +1066,6 @@ describe('Composer', () => {
             expect(optionTexts()).toEqual([
                 expect.stringContaining('CAR-24'),
                 expect.stringContaining(otherChat.title),
-                expect.stringContaining('pricing.md'),
             ]);
         });
 

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { isTerminalRunStatus } from '@clowdy/protocol';
+import { isTerminalRunStatus, parseNewChatDraftKey } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { workerStoreFor } from '../backend/client';
@@ -7,6 +7,7 @@ import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } f
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
+import { deleteNewChatDraft } from '../db/clientState';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { recordUsage } from '../db/usage';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -52,6 +53,7 @@ type ChatCommand =
     | 'chat.setAutopilot'
     | 'chat.setModel'
     | 'chat.compact'
+    | 'chat.dismissCi'
     | 'chat.setArchived'
     | 'chat.delete'
     | 'chat.send'
@@ -239,13 +241,18 @@ function makeChat(
     );
 
     if (command.annotationDraft) {
+        const actor = services.actor ?? LOCAL_OWNER_ACTOR;
         services.attachments.bindAnnotationDraft(
             project.id,
             chat.id,
             command.annotationDraft.draftId,
             command.annotationDraft.screenshotIds,
-            services.actor ?? LOCAL_OWNER_ACTOR
+            actor
         );
+        const parsedDraft = parseNewChatDraftKey(project.id, command.annotationDraft.draftId);
+        if (parsedDraft && !parsedDraft.ask) {
+            deleteNewChatDraft(store, project.id, parsedDraft.id, actor);
+        }
     }
 
     if (backend) {
@@ -289,6 +296,10 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     },
 
     'chat.rename': ({ store }, command) => ({ chat: renameChat(store, command.chatId, command.title) }),
+
+    'chat.dismissCi': ({ ciRuns }, { chatId, ciRunId, token }) => ({
+        dismissed: ciRuns.dismiss(chatId, ciRunId, token),
+    }),
 
     'chat.setMode': ({ store }, command) => ({ chat: setChatMode(store, command.chatId, command.mode) }),
 
@@ -355,10 +366,20 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
     /** The person's message: see `sendMessage`. */
     'chat.send': (services, command) => {
+        const { store } = services;
+        let cursor: number | undefined;
+        if (command.mode === 'idle') {
+            const chat = requireChat(store, command.chatId);
+            const run = chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+            if ((run && !isTerminalRunStatus(run.status)) || chat.queue?.length) {
+                throw conflict('Wait for the chat to finish before sending another message');
+            }
+            cursor = store.headCursor();
+        }
         const { chatId, runId, projectId } = sendMessage(services, command.chatId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
-            mode: command.mode === 'handoff' ? undefined : command.mode,
+            mode: command.mode === 'handoff' || command.mode === 'idle' ? undefined : command.mode,
             queueAfter: command.queueAfter,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
@@ -375,7 +396,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
         recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });
 
-        return { chatId, runId };
+        return { chatId, runId, ...(cursor !== undefined && { cursor }) };
     },
 
     'chat.removeQueued': ({ queue }, command) => ({
