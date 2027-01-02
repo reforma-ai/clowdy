@@ -178,9 +178,14 @@ class ClowdyWebOtaPlugin : Plugin() {
 
     @PluginMethod
     fun applyUpdate(call: PluginCall) {
+        val path = try {
+            manager.applied()
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Could not apply the web update")
+            return
+        }
         activity.runOnUiThread {
             try {
-                val path = manager.applied()
                 if (path != null) bridge.setServerBasePath(path) else bridge.setServerAssetPath("public")
                 call.resolve()
             } catch (error: Exception) { call.reject(error.message ?: "Could not apply the web update") }
