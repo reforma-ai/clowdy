@@ -648,6 +648,19 @@ for (const dialect of DIALECTS) {
             expect(phones.sent.map(({ kind }) => kind)).toEqual(['attention', 'attention', 'failure']);
         });
 
+        test('does not come again for a failure that a refused retry left as it was', async () => {
+            const { c, phones } = await phonesOf('alice');
+            const id = await working(c);
+            await c.report(id, { seq: 2, state: 'failed' });
+            await c.pass(AUTOMATION_PUSH_DELAY_MS);
+            expect(phones.sent).toHaveLength(1);
+            await playDevice(c, () => ({ taken: false, later: false, reason: 'busy' }));
+            expect((await c.alice('POST', `automation-runs/${id}/retry`, {})).status).toBe(409);
+            await c.pass(HOUR);
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([id]);
+            expect(phones.sent).toHaveLength(1);
+        });
+
         test('comes again when an answer was dropped, for the one who started the run', async () => {
             const { c, phones } = await phonesOf('alice');
             const id = await asking(c);

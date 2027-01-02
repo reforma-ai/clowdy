@@ -20,15 +20,14 @@ async function peopleToCall(_tx: BackendTransaction, run: Pick<RunRow, 'startedB
     return run.startedBy === null ? [] : [(JSON.parse(run.startedBy) as AutomationAuthor).userId];
 }
 
-/** Puts the run on the lists of its people, with a push a little later. A push about the same thing is never sent twice. */
+/** Puts the run on the lists of its people, with a push a little later. `takePushes` sends none about the same thing twice. */
 export async function callPeople(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
     await tx.execute('UPDATE automation_calls SET "pushAt"=NULL WHERE "runId"=$1', [run.id]);
     if (run.callKey === null) return;
     for (const userId of new Set(await peopleToCall(tx, run)))
         await tx.execute(
             `INSERT INTO automation_calls ("runId", "userId", "pushAt", shown) VALUES ($1,$2,$3,0)
-             ON CONFLICT ("runId", "userId") DO UPDATE SET "pushAt"=excluded."pushAt"
-             WHERE automation_calls."pushedKey" IS NULL OR automation_calls."pushedKey"<>$4`,
-            [run.id, userId, now + AUTOMATION_PUSH_DELAY_MS, run.callKey]
+             ON CONFLICT ("runId", "userId") DO UPDATE SET "pushAt"=excluded."pushAt"`,
+            [run.id, userId, now + AUTOMATION_PUSH_DELAY_MS]
         );
 }
