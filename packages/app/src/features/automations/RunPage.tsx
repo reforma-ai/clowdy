@@ -28,7 +28,6 @@ import { SideSheet } from './SideSheet';
 import { StepLog } from './StepLog';
 import {
     answeredText,
-    costText,
     failureText,
     handedText,
     noteText,
@@ -38,8 +37,8 @@ import {
     STEP_STATES,
     shownState,
     titleOfId,
-    tokensText,
     triggersText,
+    usageFacts,
 } from './text';
 import { removeRunNotification } from './waitingRuns';
 
@@ -299,7 +298,7 @@ function RunFacts({
         formatMessageTime(run.createdAt, now),
         run.device.name,
         ...(run.workMs > 0 ? [m.automation_run_took({ time: formatDuration(run.workMs) })] : []),
-        ...(run.usage ? [tokensText(run.usage), costText(run.usage)] : []),
+        ...usageFacts(run.usage),
     ];
     return (
         <div className={styles.facts}>
@@ -391,7 +390,7 @@ const StepOfRun = observer(function StepOfRun({
             : []),
         ...(step.exitCode !== undefined ? [m.automation_exit_code({ code: step.exitCode })] : []),
         ...(step.attempts > 1 ? [m.automation_attempts({ count: step.attempts })] : []),
-        ...(step.usage ? [tokensText(step.usage), costText(step.usage)] : []),
+        ...usageFacts(step.usage),
     ];
 
     return (

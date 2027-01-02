@@ -294,14 +294,25 @@ const money = (usd: number) =>
         maximumFractionDigits: 2,
     }).format(usd);
 
-export const tokensText = ({ inputTokens, outputTokens }: AutomationUsage): string =>
+const tokensText = ({ inputTokens, outputTokens }: AutomationUsage): string =>
     m.automation_usage_tokens({ tokens: formatTokens(inputTokens + outputTokens) });
 
-/** What it would cost at API prices. The real cost is higher when some turn was not counted. */
-export const costText = ({ costUsd, incomplete }: AutomationUsage): string =>
-    incomplete
-        ? m.automation_usage_cost_at_least({ cost: money(costUsd) })
+const CENT = 0.01;
+
+/**
+ * What it would cost at API prices. The real cost is higher when some turn was not counted, so with less than a cent known there is nothing to say: an agent that reports
+ * no cost would read as one that is free.
+ */
+export function costText({ costUsd, incomplete }: AutomationUsage): string | undefined {
+    if (incomplete) return costUsd < CENT ? undefined : m.automation_usage_cost_at_least({ cost: money(costUsd) });
+    return costUsd > 0 && costUsd < CENT
+        ? m.automation_usage_cost_less({ cost: money(CENT) })
         : m.automation_usage_cost({ cost: money(costUsd) });
+}
+
+/** What the work took, in words, each fact on its own. */
+export const usageFacts = (usage: AutomationUsage | undefined): string[] =>
+    usage ? [tokensText(usage), costText(usage)].filter(fact => fact !== undefined) : [];
 
 /* -------------------------------- Automations ------------------------------- */
 

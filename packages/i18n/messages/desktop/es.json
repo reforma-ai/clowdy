@@ -5494,5 +5494,6 @@
         }
     ],
     "automation_handed_to": "Falló, pasó a {name}",
-    "automation_handed_done": "Falló, se encargó {name}"
+    "automation_handed_done": "Falló, se encargó {name}",
+    "automation_usage_cost_less": "Menos de {cost} a precios de API"
 }

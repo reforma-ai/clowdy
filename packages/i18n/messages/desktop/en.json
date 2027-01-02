@@ -5491,5 +5491,6 @@
         }
     ],
     "automation_handed_to": "Failed, passed to {name}",
-    "automation_handed_done": "Failed, handled by {name}"
+    "automation_handed_done": "Failed, handled by {name}",
+    "automation_usage_cost_less": "Less than {cost} at API prices"
 }
