@@ -64,9 +64,21 @@ export interface ClaimRow extends Omit<BackendTaskClaim, 'actor' | 'backendId' |
     runId: string | null;
 }
 
+/** Hears of tasks inside the transaction that changes them, and not of an import or the archive: there nobody decided about a single task. */
+export interface TaskWatcher {
+    /** Without `before` the task is new. */
+    changed(
+        tx: BackendTransaction,
+        change: { spaceId: string; before?: BackendTask; after: BackendTask; actor: BackendActor }
+    ): Promise<void>;
+    /** The task is gone. `row` is its last state. */
+    removed(tx: BackendTransaction, row: TaskRow): Promise<void>;
+}
+
 export interface TaskContext {
     readonly store: BackendStore;
     readonly machines: BackendMachines;
+    readonly watcher?: TaskWatcher;
 }
 
 export const HYDRATE_CHUNK_SIZE = 500;
@@ -207,7 +219,7 @@ export async function authenticateActor(
 }
 
 /** Statuses and numbering are made with the first task access of a Space, in the same write. */
-async function ensureSpace(tx: BackendTransaction, space: BackendSpace): Promise<void> {
+export async function ensureSpace(tx: BackendTransaction, space: Pick<BackendSpace, 'id' | 'name'>): Promise<void> {
     if (await queryOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [space.id])) return;
     const letters = space.name.toUpperCase().replace(/[^A-Z]/g, '');
     await tx.execute('INSERT INTO task_spaces ("spaceId",prefix,"nextNumber",revision) VALUES ($1,$2,1,0)', [

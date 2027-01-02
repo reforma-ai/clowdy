@@ -27,6 +27,18 @@ Show these actions by role. Admins edit, confirm, switch and delete. Everyone wi
 - `automation.version` and `automation.name` of a run that waits can still change: it takes the newest verified version when it starts.
 - `failure` is a reason of Cloud's own, to translate. `error` is text of an agent, a script or the check of the device. An error of Git, of the system or of the engine comes in general words, such as `The device could not prepare the folder`, and the whole one stays on the device.
 
+## Starting from a task
+
+Rules and reasons are in [task-trigger.md](task-trigger.md).
+
+- **Form.** A trigger `{ type: 'task', when: { status, labels, priority, assignees } }`, each an optional list. Leave out a field without values. Statuses and labels come from `GET .../tasks` (the board), people from `GET .../assignees`. Send IDs or names. The document comes back with names, or with the ID where two things share a name, so match a value by ID first and then by name without regard to case. Without any condition `check` says `no_conditions` at `triggers[n].when`. A value that is gone is `unknown_status`, `unknown_label` or `unknown_assignee` at its own path.
+- `problem: 'condition_missing'` means that one field of a task trigger has no value left. `nextRunAt` stays and Run works, so show it as a warning.
+- **Run with a task.** `POST .../automations/:id/runs` with `{ task }`, an ID or a key. It works for every automation. One with only task triggers needs it: `409` with `task_needed`, so open the picker at once. An archived task is refused with `invalid`.
+- **Run again** repeats with the same task, and is refused with `task_missing` when the task was deleted.
+- **Links.** `run.task` has `id`, `key` and `title`. With `deleted: true` show the last known words without a link. `GET .../automation-runs?task=<id or key>` has the runs of a task for its page, with pages and filters as usual. For a deleted task give the ID.
+- `trigger.type` is `task`, `trigger.when` has the conditions that fired in the names of that moment, `trigger.by` is whoever changed the task, and `trigger.causedBy` is the run whose agent did it.
+- New reasons in `failure`: `replaced` and `task_missing` on a `cancelled` run, `line_full`, `chain_limit` and `place_missing` on a `failed` one. A replaced run that is on a device has `cancelRequestedAt` until it has stopped.
+
 ## Chats, logs and answers
 
 **Everyone with access to the Space can read the chats and the logs of a run, whoever started it and whoever owns the device.** A script that prints a secret shows it to all of them. The page of a run and the form of an automation have to say that everyone with access to the Space can read its chats and logs.
@@ -53,8 +65,8 @@ They stay on the device and need it online. They go through `/v1/machines/:machi
 
 **Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. It counts every run that waits and at most the newest 100 failures. A device that goes away or comes back changes this revision too.
 
-- Only whoever started a run is called, and a schedule calls nobody. Everybody with access to the Space sees `waitingRuns` on the Automations button.
-- A failed run leaves the list when it is retried, when a later run of the same automation succeeds or when the person takes it off with `POST /v1/automations/waiting/:run/dismiss`. That is for this person only. Only a row of the kind `failed` can be taken off.
+- The people of the task are called, otherwise whoever started the run. A schedule calls nobody. Everybody with access to the Space sees `waitingRuns` on the Automations button.
+- A failed run leaves the list when it is retried, when a later run of the same automation about the same task succeeds (for a run without a task, a later one without a task) or when the person takes it off with `POST /v1/automations/waiting/:run/dismiss`. That is for this person only. Only a row of the kind `failed` can be taken off.
 
 **Push.** Cloud sends it to the phones and installed web apps of the person who is called, 30 seconds after the run began to wait or failed and when that is still so. Its title is the name of the automation, its text is the one of every chat ("needs attention", "failed") and the Space stands beside it. It never has words of a question or an error. The choices for chat notifications apply.
 
@@ -79,7 +91,7 @@ As with tasks, the app asks `GET .../automations/revision` every 3 seconds while
 - At most four starts are on their way to one device at once. The others wait as `waiting_device`, and one that never left ends after its hour.
 - An answer is checked when it is given and again when it goes to the device. Somebody who lost access to the Space in between directs no agent any more: the answer is dropped and the question is open again.
 - A cancel wins over an answer that has not reached the device.
-- At most 50 runs of an automation stand in line. The next start by hand is refused with `too_many`.
+- At most 50 runs by hand of an automation stand in line. The next start by hand is refused with `too_many`.
 - Only a clear no of the readiness check holds a start back. Push and pull request access matter only when `work.result` needs them.
 - A save without changes by an admin in person confirms the newest version, like any other save of theirs.
 - A folder that leaves the Space ends the run that works in it with `access_lost`.

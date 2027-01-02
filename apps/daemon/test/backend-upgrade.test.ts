@@ -1586,6 +1586,8 @@ const AUTOMATION_TABLES = [
     'automation_stops',
     'automation_answers',
     'automation_calls',
+    'automation_chats',
+    'automation_task_triggers',
     'automation_runs',
     'automation_schedules',
     'automation_versions',

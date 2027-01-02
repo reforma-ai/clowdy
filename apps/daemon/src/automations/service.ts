@@ -79,6 +79,7 @@ import type {
     AutomationStepLog,
     AutomationStepRun,
     AutomationTriggerData,
+    Chat,
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
@@ -204,6 +205,8 @@ export interface LiveAutomationRun {
     chatLocks: Map<string, Promise<void>>;
     wakeups: Set<() => void>;
     done: Promise<void>;
+    /** Threads of its chats that were told of since the daemon started. */
+    toldThreads?: Set<string>;
 }
 
 /** Changes a step, its place among the open steps and the run around it. It gives back `false` when there is nothing to change. */
@@ -413,7 +416,8 @@ export class AutomationService implements AutomationRunController {
         this.unsubscribeStore = deps.store.subscribe(events => {
             if (this.active.size === 0) return;
             for (const { data } of events)
-                if (data.type === 'chat.pullRequests.changed') this.pullRequestsChanged(data.chatId);
+                if (data.type === 'chat.pullRequests.changed') this.tellAgain(data.chatId);
+                else if (data.type === 'chat.upserted') this.threadStarted(data.chat);
             const relevant = events.some(
                 event =>
                     event.data.type === 'run.upserted' ||
@@ -2421,8 +2425,16 @@ export class AutomationService implements AutomationRunController {
         for (const live of this.active.values()) this.wake(live);
     }
 
-    /** A link to a pull request is part of what is told about a run, so a new one is news of the run. */
-    private pullRequestsChanged(chatId: string): void {
+    /** Cloud has to know a thread as the run's before the thread changes anything there. */
+    private threadStarted({ id, parentChatId, automationRunId }: Chat): void {
+        const live = automationRunId === undefined ? undefined : this.active.get(automationRunId);
+        if (!live || parentChatId === undefined || live.toldThreads?.has(id)) return;
+        live.toldThreads = new Set(live.toldThreads).add(id);
+        this.tellAgain(id);
+    }
+
+    /** A link to a pull request and a thread are part of what is told about a run, so a new one is news of the run. */
+    private tellAgain(chatId: string): void {
         const { store } = this.deps;
         for (const runId of this.active.keys()) {
             const stored = getStoredAutomationRun(store.db, runId);

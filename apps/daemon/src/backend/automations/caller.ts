@@ -8,12 +8,15 @@ import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 import type { BackendStore } from '../store';
 import type { BackendExecution } from '../tasks';
+import type { AskingAgent } from './origin';
 
 /** Who asks for something about the automations of a Space. */
 export interface AutomationAsker {
     author: AutomationAuthor;
     /** The person's own session, and no device or agent in between. */
     inPerson: boolean;
+    /** The agent that asks for the person. */
+    agent?: AskingAgent;
 }
 
 /**
@@ -102,6 +105,7 @@ export async function askerOf(
     return {
         author: { kind: 'agent', ...(await nameOf(tx, userId)), chatId: execution.chatId },
         inPerson: false,
+        agent: { machineId: machine.id, chatId: execution.chatId, ownerUserId: userId },
     };
 }
 

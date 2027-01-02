@@ -273,7 +273,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
 
         defineTool(
             'automation_run',
-            'Starts a saved and verified automation of this Space by its name, on the device it names. With a YAML file instead of a name it validates the file and starts a local run on this device, for the machine owner. Requires full access permissions; returns runId and initial state.',
+            'Starts a saved and verified automation of this Space by its name, on the device it names, about a task when one is given. With a YAML file instead of a name it validates the file and starts a local run on this device, for the machine owner. Requires full access permissions; returns runId and initial state.',
             z
                 .object({
                     automation: z
@@ -283,6 +283,14 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                         .optional()
                         .describe('The name or ID of a saved automation, instead of a file'),
                     content: automationContent.optional(),
+                    task: z
+                        .string()
+                        .min(1)
+                        .max(200)
+                        .optional()
+                        .describe(
+                            'The key or ID of the task a saved automation works on. One that only tasks start needs it'
+                        ),
                     runId: z
                         .string()
                         .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
@@ -304,8 +312,9 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     if (input.runId !== undefined || input.subject !== undefined)
                         throw invalid('runId and subject are only for a run from a file');
                     assertMayRunCloud();
-                    return cloudRuns.start(cloud, input.automation);
+                    return cloudRuns.start(cloud, input.automation, given(input.task));
                 }
+                if (input.task !== undefined) throw invalid('A task is only for a saved automation');
                 assertCallerMayRunAutomation(deps, caller);
                 const checked = validateInput(input.content!, 'run');
                 if (!checked.ok || !checked.document) {
@@ -345,6 +354,12 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             z.object({
                 state: z.enum(AUTOMATION_RUN_STATES).optional().describe('Filter by run state'),
                 name: z.string().optional().describe('Filter by exact automation name'),
+                task: z
+                    .string()
+                    .min(1)
+                    .max(200)
+                    .optional()
+                    .describe('Only runs about this task, by key or ID, in Cloud'),
                 limit: z
                     .number()
                     .int()
@@ -360,6 +375,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     return cloudRuns.list(cloud, {
                         state: input.state,
                         name: given(input.name),
+                        task: given(input.task),
                         limit: input.limit,
                         cursor: given(input.cursor),
                     });

@@ -74,6 +74,24 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'automation_runs_task',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE INDEX automation_runs_task ON automation_runs ("taskId", position) WHERE "taskId" IS NOT NULL',
+    },
+    {
+        type: 'index',
+        name: 'automation_task_triggers_space',
+        tbl_name: 'automation_task_triggers',
+        sql: 'CREATE INDEX automation_task_triggers_space ON automation_task_triggers ("spaceId")',
+    },
+    {
+        type: 'index',
+        name: 'automation_chats_run',
+        tbl_name: 'automation_chats',
+        sql: 'CREATE INDEX automation_chats_run ON automation_chats ("runId")',
+    },
+    {
+        type: 'index',
         name: 'automation_schedules_next',
         tbl_name: 'automation_schedules',
         sql: 'CREATE INDEX automation_schedules_next ON automation_schedules ("nextAt")',
@@ -394,7 +412,19 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL,\n        "causedBy" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_chats',
+        tbl_name: 'automation_chats',
+        sql: 'CREATE TABLE automation_chats (\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "chatId" TEXT NOT NULL,\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        PRIMARY KEY("machineId", "chatId")\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_task_triggers',
+        tbl_name: 'automation_task_triggers',
+        sql: 'CREATE TABLE automation_task_triggers (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        conditions TEXT NOT NULL,\n        PRIMARY KEY("automationId", position)\n    )',
     },
     {
         type: 'table',
@@ -1243,6 +1273,36 @@ export const TABLES: {
                 pk: 0,
             },
             {
+                name: 'triggerWhen',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskTitle',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'depth',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'causedBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
                 name: 'stepsTotal',
                 type: 'INTEGER',
                 pk: 0,
@@ -1370,6 +1430,51 @@ export const TABLES: {
             {
                 name: 'revision',
                 type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_chats',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_task_triggers',
+        columns: [
+            {
+                name: 'automationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'conditions',
+                type: 'TEXT',
                 pk: 0,
             },
         ],

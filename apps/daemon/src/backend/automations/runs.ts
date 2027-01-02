@@ -12,6 +12,7 @@ import {
 
 import { type DatabaseBinding, queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { findTaskRow, spacePrefix, taskArchivedAt } from '../tasks/context';
 import { readSpaceFolders } from '../tasks/folders';
 import { answerById, answerCopy, answerRun, answersOf, takeAnswered, withAsked } from './answers';
 import {
@@ -24,6 +25,7 @@ import {
 } from './automations';
 import { callKeyOf, callPeople, isMended, mendEarlier } from './calls';
 import { hostOfFolder, pullRequestLink } from './links';
+import { type AskingAgent, chainLimit, chainOf, keepChats, originOf } from './origin';
 import { missingPlace, placesOf, shown } from './places';
 import { refusal } from './refusal';
 import { bounded, fire } from './schedule';
@@ -32,6 +34,7 @@ import { requestStop } from './stops';
 import type {
     AutomationAnswer,
     AutomationAuthor,
+    AutomationDocument,
     AutomationListItem,
     AutomationRunDetail,
     AutomationRunFailure,
@@ -41,13 +44,17 @@ import type {
     AutomationRunReport,
     AutomationRunState,
     AutomationRunsList,
+    AutomationRunTask,
     AutomationRunTrigger,
     AutomationRunWait,
     AutomationScheduleTrigger,
     AutomationsRevision,
+    AutomationTaskConditions,
+    BackendTask,
 } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
+import type { TaskRow } from '../tasks/context';
 import type { AutomationRow } from './automations';
 
 export interface RunRow {
@@ -60,10 +67,20 @@ export interface RunRow {
     machineId: string;
     folderId: string | null;
     state: AutomationRunState;
-    triggerType: 'manual' | 'schedule';
+    triggerType: AutomationRunTrigger['type'];
     plannedAt: number;
     startedBy: string | null;
     againOf: string | null;
+    /** The conditions of a task trigger that began to fit, as JSON. */
+    triggerWhen: string | null;
+    /** The task it is about, which may be deleted by now: then the key and the title are the last known ones. */
+    taskId: string | null;
+    taskKey: string | null;
+    taskTitle: string | null;
+    /** Its place in a chain of runs that start each other, from 1. */
+    depth: number;
+    /** The run whose agent caused this one. */
+    causedBy: string | null;
     stepsTotal: number;
     waitSince: number | null;
     waitReason: 'device_offline' | 'device_not_ready' | null;
@@ -100,7 +117,7 @@ export interface RunRow {
 }
 
 const DAY = 24 * 60 * 60_000;
-/** Runs by hand that can stand in line for one automation. */
+/** Runs by hand, and by schedules, that can stand in line for one automation. */
 const MAX_RUNS_IN_LINE = 50;
 /** A run that could not be tried before, because Cloud was away or others were in front, gets at least this long. Devices need a moment to come back after Cloud does. */
 const SHORTEST_WINDOW_MS = 5 * 60_000;
@@ -246,20 +263,34 @@ export async function takeNewestVersion(
     return { ...run, ...changes };
 }
 
-async function createRun(
+/** What a run is made of, beside its automation. */
+export interface NewRun {
+    trigger: AutomationRunTrigger;
+    task?: Pick<BackendTask, 'id' | 'key' | 'title'>;
+    depth?: number;
+    causedBy?: string | null;
+}
+
+/** Whether a new run takes the place of the one before about the same task, as the engine does for everything with one subject. */
+export const replaces = ({ where }: AutomationDocument) => where?.chat === 'same' || where?.overlap === 'cancel';
+
+/** Makes a run and puts it in line. With `no` it is kept as one that failed at once, so people see that it did not start. */
+export async function createRun(
     tx: BackendTransaction,
     automation: AutomationRow,
     version: StoredVersion,
-    trigger: AutomationRunTrigger,
-    now: number
+    { trigger, task, depth = 1, causedBy = null }: NewRun,
+    now: number,
+    no?: { failure: AutomationRunFailure; error: string }
 ): Promise<string> {
     const id = `atr_${randomUUID()}`;
     const position = await grow(tx, automation.spaceId, 'runs');
     const made = fromVersion(automation, version);
     await tx.execute(
         `INSERT INTO automation_runs (id, "spaceId", "automationId", position, name, version, "machineId", "folderId", state, "triggerType",
-            "plannedAt", "startedBy", "againOf", "stepsTotal", "deviceSeq", "createdAt", revision)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$10,$11,$12,$13,0,$14,$4)`,
+            "plannedAt", "startedBy", "againOf", "stepsTotal", "deviceSeq", "createdAt", revision, "triggerWhen", "taskId", "taskKey", "taskTitle",
+            depth, "causedBy")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$10,$11,$12,$13,0,$14,$4,$15,$16,$17,$18,$19,$20)`,
         [
             id,
             automation.spaceId,
@@ -275,10 +306,52 @@ async function createRun(
             trigger.againOf ?? null,
             made.stepsTotal,
             now,
+            trigger.when ? JSON.stringify(trigger.when) : null,
+            task?.id ?? null,
+            task?.key ?? null,
+            task?.title ?? null,
+            depth,
+            causedBy,
         ]
     );
+    const run = (await runById(tx, id))!;
+    if (no) {
+        await failRun(tx, run, no.failure, no.error, now);
+        return id;
+    }
+    if (task && replaces(version.document)) await replaceEarlier(tx, run, now);
     await nextInLine(tx, automation.id, now, false);
     return id;
+}
+
+const REPLACED = 'A newer run about the same task took its place';
+
+/** Ends the runs about the same task that no device has, and has the others stopped. The device itself also waits for them before the new one begins. */
+async function replaceEarlier(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
+    const earlier = await queryAll<RunRow>(
+        tx,
+        `SELECT * FROM automation_runs WHERE "taskId"=$1 AND "automationId"=$2 AND id<>$3 AND "finishedAt" IS NULL ORDER BY position`,
+        [run.taskId, run.automationId, run.id]
+    );
+    // The line goes first, so nobody steps out of it.
+    for (const old of earlier.sort((a, b) => Number(b.state === 'queued') - Number(a.state === 'queued')))
+        if (old.takenAt === null) await failRun(tx, old, 'replaced', REPLACED, now, 'cancelled');
+        else if (old.cancelRequestedAt === null) {
+            await requestStop(tx, old, REPLACED, now);
+            await changeRun(tx, old, { cancelRequestedAt: now, failure: 'replaced' }, now);
+        }
+}
+
+/** The task a word of a person names, by ID or key. Nothing when there is none. */
+async function findTask(tx: BackendTransaction, spaceId: string, reference: string): Promise<TaskRow | undefined> {
+    // Before the first look at its tasks a Space has no keys.
+    if (!(await queryOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [spaceId]))) return undefined;
+    try {
+        return await findTaskRow(tx, spaceId, reference);
+    } catch (error) {
+        if (error instanceof BackendError && error.code === 'not_found') return undefined;
+        throw error;
+    }
 }
 
 /**
@@ -359,16 +432,19 @@ export class BackendAutomationRuns {
     async list(
         tx: BackendTransaction,
         spaceId: string,
-        query: { automation?: string; filter?: AutomationRunFilter; cursor?: string; limit: number }
+        query: { automation?: string; task?: string; filter?: AutomationRunFilter; cursor?: string; limit: number }
     ): Promise<AutomationRunsList> {
         const before = query.cursor === undefined ? Number.MAX_SAFE_INTEGER : Number(query.cursor);
         if (!Number.isSafeInteger(before) || before < 0) throw new BackendError('invalid', 'The cursor is not valid');
+        // A task that is gone is known by its ID only.
+        const taskId = query.task && ((await findTask(tx, spaceId, query.task))?.id ?? query.task);
+        const only = Object.entries({ automationId: query.automation, taskId }).filter(([, id]) => id !== undefined);
         const rows = await queryAll<RunRow>(
             tx,
             `SELECT * FROM automation_runs WHERE "spaceId"=$1 AND position<$2
-                ${query.automation === undefined ? '' : 'AND "automationId"=$3'} ${query.filter ? `AND ${FILTERS[query.filter]}` : ''}
+                ${only.map(([field], index) => `AND "${field}"=$${index + 3}`).join(' ')} ${query.filter ? `AND ${FILTERS[query.filter]}` : ''}
              ORDER BY position DESC LIMIT ${query.limit + 1}`,
-            [spaceId, before, ...(query.automation === undefined ? [] : [query.automation])]
+            [spaceId, before, ...only.map(([, id]) => id!)]
         );
         const page = rows.slice(0, query.limit);
         const runs: AutomationRunListItem[] = [];
@@ -408,7 +484,10 @@ export class BackendAutomationRuns {
                 at: run.plannedAt,
                 ...(by && { by }),
                 ...(run.againOf !== null && { againOf: run.againOf }),
+                ...(run.triggerWhen !== null && { when: JSON.parse(run.triggerWhen) as AutomationTaskConditions }),
+                ...(run.causedBy !== null && { causedBy: run.causedBy }),
             },
+            ...(run.taskId !== null && { task: await this.taskOf(tx, run, run.taskId) }),
             ...(wait && { wait }),
             device: {
                 machineId: run.machineId,
@@ -441,6 +520,22 @@ export class BackendAutomationRuns {
             ...(run.reportedAt !== null && { reportedAt: run.reportedAt }),
             revision: run.revision,
         };
+    }
+
+    /** The task of a run in today's words, or in the last known ones when it is gone. */
+    async taskOf(
+        tx: BackendTransaction,
+        run: Pick<RunRow, 'taskKey' | 'taskTitle'>,
+        id: string
+    ): Promise<AutomationRunTask> {
+        const task = await queryOne<{ title: string; number: number; prefix: string }>(
+            tx,
+            'SELECT t.title, t.number, s.prefix FROM tasks t JOIN task_spaces s ON s."spaceId"=t."spaceId" WHERE t.id=$1',
+            [id]
+        );
+        return task
+            ? { id, key: `${task.prefix}-${task.number}`, title: task.title }
+            : { id, key: run.taskKey!, title: run.taskTitle!, deleted: true };
     }
 
     private async pullRequestsOf(
@@ -510,25 +605,50 @@ export class BackendAutomationRuns {
         by: AutomationAuthor,
         spaceId: string,
         automationId: string,
-        againOf?: string
+        { task: reference, againOf, agent }: { task?: string; againOf?: string; agent?: AskingAgent } = {}
     ): Promise<AutomationRunListItem> {
         const automation = await automationOf(tx, spaceId, automationId);
         const version = await this.automations.assertReady(tx, automation);
+        if (reference === undefined && version.document.triggers.every(({ type }) => type === 'task'))
+            throw refusal('task_needed', 'This automation starts from a task, so name one');
+        const task = reference === undefined ? undefined : await this.taskToWorkOn(tx, spaceId, reference);
         const { n } = (await queryOne<{ n: number }>(
             tx,
-            `SELECT COUNT(*) AS n FROM automation_runs WHERE "automationId"=$1 AND state='queued'`,
+            `SELECT COUNT(*) AS n FROM automation_runs WHERE "automationId"=$1 AND state='queued' AND "triggerType"<>'task'`,
             [automationId]
         ))!;
         if (n >= MAX_RUNS_IN_LINE) throw refusal('too_many', 'Too many runs of this automation are in line');
         const now = this.now();
         const trigger: AutomationRunTrigger = { type: 'manual', at: now, by, ...(againOf && { againOf }) };
-        const id = await createRun(tx, automation, version, trigger, now);
+        const chain = chainOf(agent ? await originOf(tx, agent) : []);
+        const id = await createRun(
+            tx,
+            automation,
+            version,
+            { trigger, ...(task && { task }), ...chain },
+            now,
+            chainLimit(chain.depth)
+        );
         return this.item(tx, (await runById(tx, id))!);
     }
 
-    async again(tx: BackendTransaction, by: AutomationAuthor, spaceId: string, id: string) {
+    private async taskToWorkOn(tx: BackendTransaction, spaceId: string, reference: string) {
+        const row = await findTask(tx, spaceId, reference);
+        if (!row) throw new BackendError('not_found', `Task ${reference} not found`);
+        if ((await taskArchivedAt(tx, row.id)) !== null)
+            throw new BackendError('invalid', 'The task is archived: restore it first');
+        return { id: row.id, key: `${await spacePrefix(tx, spaceId)}-${row.number}`, title: row.title };
+    }
+
+    async again(tx: BackendTransaction, by: AutomationAuthor, spaceId: string, id: string, agent?: AskingAgent) {
         const run = await this.require(tx, spaceId, id);
-        return this.start(tx, by, spaceId, run.automationId, run.id);
+        if (run.taskId !== null && !(await queryOne(tx, 'SELECT 1 FROM tasks WHERE id=$1', [run.taskId])))
+            throw refusal('task_missing', 'The task was deleted');
+        return this.start(tx, by, spaceId, run.automationId, {
+            againOf: run.id,
+            ...(run.taskId !== null && { task: run.taskId }),
+            ...(agent && { agent }),
+        });
     }
 
     /**
@@ -681,7 +801,7 @@ export class BackendAutomationRuns {
             [automationId]
         );
         if (earlier) return undefined;
-        return createRun(tx, automation, version, { type: 'schedule', at }, now);
+        return createRun(tx, automation, version, { trigger: { type: 'schedule', at } }, now);
     }
 
     /* -------------------------------- Reports ------------------------------- */
@@ -703,6 +823,7 @@ export class BackendAutomationRuns {
         // A script that broke off with the restart of its device fails there before the stop arrives. Somebody had cancelled the run by then, and that is how it ended.
         const isCancelled = report.state === 'failed' && run.cancelRequestedAt !== null;
         await takeAnswered(tx, run, report, now);
+        await keepChats(tx, run, report);
         const waits = !ended && report.state !== 'stopping';
         // A device that waits for a person always says since when.
         const asked = waits
@@ -721,6 +842,8 @@ export class BackendAutomationRuns {
                 report: JSON.stringify(report),
                 reportedAt: now,
                 note: null,
+                // Asked to make room for a newer one, it may still have ended by itself.
+                failure: ended && report.state !== 'cancelled' && !isCancelled ? null : run.failure,
                 startedAt: within(report.startedAt ?? run.startedAt ?? run.takenAt),
                 finishedAt: ended ? within(report.finishedAt ?? now) : null,
             },
@@ -768,7 +891,7 @@ export class BackendAutomationRuns {
     async removeOldRuns(tx: BackendTransaction): Promise<void> {
         const old = await this.oldRuns(tx);
         if (old.length === 0) return;
-        for (const table of ['automation_answers', 'automation_calls'])
+        for (const table of ['automation_answers', 'automation_calls', 'automation_chats'])
             await tx.execute(
                 `DELETE FROM ${table} WHERE "runId" IN (${old.map((_, index) => `$${index + 1}`).join(',')})`,
                 old.map(({ id }) => id)

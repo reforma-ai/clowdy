@@ -1,6 +1,7 @@
 import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } from 'yaml';
 
 import type { AutomationUsage } from './automationStore';
+import type { TaskPriority } from './domain';
 
 /** Maximum number of agent and script steps in one automation document. */
 export const MAX_AUTOMATION_STEPS = 30;
@@ -120,10 +121,24 @@ export type AutomationScheduleTrigger =
       };
 
 /**
- * First-version triggers: `manual` and `schedule`.
- * Later parts extend this union and the trigger switch in `validateTrigger`.
+ * What a task has to be: any value of a field, and every field that has values. At least one value is needed in all of them. Cloud keeps statuses, labels and assignees
+ * by ID, a person as their user ID.
  */
-export type AutomationTrigger = AutomationManualTrigger | AutomationScheduleTrigger;
+export interface AutomationTaskConditions {
+    status?: string[];
+    labels?: string[];
+    priority?: TaskPriority[];
+    assignees?: string[];
+}
+
+/** Starts when a task goes from not fitting to fitting, in Cloud only. */
+export interface AutomationTaskTrigger {
+    type: 'task';
+    when: AutomationTaskConditions;
+}
+
+/** Later parts extend this union and the trigger switch in `validateTrigger`. */
+export type AutomationTrigger = AutomationManualTrigger | AutomationScheduleTrigger | AutomationTaskTrigger;
 
 export interface AutomationWhere {
     device?: string;
@@ -323,6 +338,9 @@ export interface AutomationResolvers {
     device?: (name: string) => AutomationNameResolution;
     folder?: (name: string) => AutomationNameResolution;
     role?: (name: string) => AutomationNameResolution;
+    status?: (name: string) => AutomationNameResolution;
+    label?: (name: string) => AutomationNameResolution;
+    assignee?: (name: string) => AutomationNameResolution;
 }
 
 export interface ResolvedAutomationRefs {
@@ -691,6 +709,11 @@ const SCRIPT_KEYS = new Set(['script', 'name', 'run', 'if_fails', 'timeout_minut
 const PARALLEL_KEYS = new Set(['id', 'name', 'parallel']);
 const SCHEDULE_KEYS = new Set(['type', 'every', 'days', 'at', 'timezone', 'once']);
 const MANUAL_KEYS = new Set(['type']);
+const TASK_KEYS = new Set(['type', 'when']);
+/** The fields of a task condition, with the resolver that knows their values. */
+const TASK_CONDITIONS = { status: 'status', labels: 'label', priority: undefined, assignees: 'assignee' } as const;
+const MAX_TASK_CONDITION_VALUES = 50;
+const TASK_PRIORITIES: readonly string[] = ['urgent', 'high', 'medium', 'low'] satisfies TaskPriority[];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -856,7 +879,7 @@ export function validateAutomationDocument(
         addError('triggers', 'too_many', `triggers may have at most ${MAX_AUTOMATION_TRIGGERS} entries`);
     } else {
         for (let i = 0; i < input.triggers.length; i++) {
-            validateTrigger(input.triggers[i], `triggers[${i}]`, addError);
+            validateTrigger(input.triggers[i], `triggers[${i}]`, addError, addWarning, options.resolvers);
         }
     }
 
@@ -1424,7 +1447,9 @@ function applyResolution(
 function validateTrigger(
     raw: unknown,
     path: string,
-    addError: (path: string, code: string, message: string) => void
+    addError: (path: string, code: string, message: string) => void,
+    addWarning: (path: string, code: string, message: string) => void,
+    resolvers?: AutomationResolvers
 ): void {
     if (!isRecord(raw)) {
         addError(path, 'invalid_type', 'Trigger must be an object');
@@ -1448,10 +1473,73 @@ function validateTrigger(
             validateScheduleTrigger(raw, path, addError);
             return;
         }
+        case 'task': {
+            validateTaskTrigger(raw, path, addError, addWarning, resolvers);
+            return;
+        }
         default: {
             addError(`${path}.type`, 'unsupported_trigger', `Unsupported trigger type "${raw.type}"`);
         }
     }
+}
+
+function validateTaskTrigger(
+    raw: Record<string, unknown>,
+    path: string,
+    addError: (path: string, code: string, message: string) => void,
+    addWarning: (path: string, code: string, message: string) => void,
+    resolvers?: AutomationResolvers
+): void {
+    for (const key of Object.keys(raw))
+        if (!TASK_KEYS.has(key)) addError(`${path}.${key}`, 'unknown_field', `Unknown field "${key}" on task trigger`);
+    const { when } = raw;
+    if (when !== undefined && !isRecord(when)) {
+        addError(`${path}.when`, 'invalid_type', 'when must be an object with status, labels, priority or assignees');
+        return;
+    }
+    let hasValues = false;
+    for (const [field, values] of Object.entries(when ?? {})) {
+        const at = `${path}.when.${field}`;
+        if (!Object.hasOwn(TASK_CONDITIONS, field)) {
+            addError(at, 'unknown_field', `Unknown condition "${field}"`);
+            continue;
+        }
+        if (!Array.isArray(values)) {
+            addError(at, 'invalid_type', `${field} must be a list`);
+            hasValues = true;
+            continue;
+        }
+        if (values.length > MAX_TASK_CONDITION_VALUES)
+            addError(at, 'too_many', `${field} may have at most ${MAX_TASK_CONDITION_VALUES} values`);
+        hasValues ||= values.length > 0;
+        const kind = TASK_CONDITIONS[field as keyof typeof TASK_CONDITIONS];
+        const seen = new Set<string>();
+        for (const [index, value] of values.slice(0, MAX_TASK_CONDITION_VALUES).entries()) {
+            const valuePath = `${at}[${index}]`;
+            if (typeof value !== 'string' || value.trim() === '') {
+                addError(valuePath, 'invalid_value', `Each value of ${field} must be a non-empty string`);
+                continue;
+            }
+            let id = value.trim();
+            if (kind === undefined) {
+                if (!TASK_PRIORITIES.includes(value)) {
+                    addError(valuePath, 'invalid_value', `Priority must be one of: ${TASK_PRIORITIES.join(', ')}`);
+                    continue;
+                }
+            } else if (resolvers?.[kind])
+                applyResolution(valuePath, kind, value, resolvers[kind](value), addError, addWarning, found => {
+                    id = found;
+                });
+            if (seen.has(id)) addError(valuePath, 'duplicate_value', `"${value}" is there twice`);
+            seen.add(id);
+        }
+    }
+    if (!hasValues)
+        addError(
+            `${path}.when`,
+            'no_conditions',
+            'A task trigger needs at least one status, label, priority or assignee'
+        );
 }
 
 function validateScheduleTrigger(

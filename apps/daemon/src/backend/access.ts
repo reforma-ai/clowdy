@@ -74,7 +74,7 @@ export class BackendAccess {
         );
     }
     /** The people who reach a Space: its directory and the humans eligible as assignees. */
-    async usersOf(tx: BackendTransaction, space: BackendSpace): Promise<BackendUser[]> {
+    async usersOf(tx: BackendTransaction, space: Pick<BackendSpace, 'id' | 'teamId'>): Promise<BackendUser[]> {
         return (await tx.all(
             `SELECT users.id, users.name FROM users
              WHERE ${spaceAccessSql('users.id', '$2', '$1')}

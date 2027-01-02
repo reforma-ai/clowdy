@@ -5,6 +5,9 @@
  * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, `"askedIds"` the last ones it asked with, and `"answerId"` the answer to it that the device has yet to take.
  * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, since when it is on their list (`since`, empty when it is not), whether their
  * phone shows it and what they took off. The list and the pushes read only these open rows, so old failures cost nothing.
+ * `automation_task_triggers` has the conditions of the task triggers that work now, so a change of a task reads only these. `automation_runs."taskId"` is the task a run is about,
+ * with no reference, since the run outlives it: `"taskKey"` and `"taskTitle"` are its last known words. `depth` is the place in a chain of runs that start each other and
+ * `"causedBy"` the one before. `automation_chats` says which run a chat of a device belongs to, from its reports.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
  */
 export const AUTOMATIONS_SCHEMA = `
@@ -40,6 +43,13 @@ export const AUTOMATIONS_SCHEMA = `
         "nextAt" INTEGER NOT NULL,
         PRIMARY KEY("automationId", position)
     );
+    CREATE TABLE IF NOT EXISTS automation_task_triggers (
+        "automationId" TEXT NOT NULL REFERENCES automations(id),
+        position INTEGER NOT NULL,
+        "spaceId" TEXT NOT NULL REFERENCES spaces(id),
+        conditions TEXT NOT NULL,
+        PRIMARY KEY("automationId", position)
+    );
     CREATE TABLE IF NOT EXISTS automation_runs (
         id TEXT PRIMARY KEY,
         "spaceId" TEXT NOT NULL REFERENCES spaces(id),
@@ -54,6 +64,12 @@ export const AUTOMATIONS_SCHEMA = `
         "plannedAt" INTEGER NOT NULL,
         "startedBy" TEXT,
         "againOf" TEXT,
+        "triggerWhen" TEXT,
+        "taskId" TEXT,
+        "taskKey" TEXT,
+        "taskTitle" TEXT,
+        depth INTEGER NOT NULL,
+        "causedBy" TEXT,
         "stepsTotal" INTEGER NOT NULL,
         "waitSince" INTEGER,
         "waitReason" TEXT,
@@ -103,6 +119,12 @@ export const AUTOMATIONS_SCHEMA = `
         "dismissedKey" TEXT,
         PRIMARY KEY("runId", "userId")
     );
+    CREATE TABLE IF NOT EXISTS automation_chats (
+        "machineId" TEXT NOT NULL REFERENCES machines(id),
+        "chatId" TEXT NOT NULL,
+        "runId" TEXT NOT NULL REFERENCES automation_runs(id),
+        PRIMARY KEY("machineId", "chatId")
+    );
     CREATE TABLE IF NOT EXISTS automation_stops (
         "runId" TEXT PRIMARY KEY,
         "machineId" TEXT NOT NULL REFERENCES machines(id),
@@ -120,6 +142,9 @@ export const AUTOMATIONS_SCHEMA = `
     CREATE INDEX IF NOT EXISTS automation_runs_automation ON automation_runs ("automationId", position);
     CREATE INDEX IF NOT EXISTS automation_runs_open ON automation_runs ("machineId") WHERE "finishedAt" IS NULL;
     CREATE INDEX IF NOT EXISTS automation_runs_finished ON automation_runs ("finishedAt");
+    CREATE INDEX IF NOT EXISTS automation_runs_task ON automation_runs ("taskId", position) WHERE "taskId" IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS automation_task_triggers_space ON automation_task_triggers ("spaceId");
+    CREATE INDEX IF NOT EXISTS automation_chats_run ON automation_chats ("runId");
     CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
     CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
     CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';
@@ -161,6 +186,13 @@ CREATE TABLE IF NOT EXISTS "automation_schedules" (
     "nextAt" BIGINT NOT NULL,
     PRIMARY KEY("automationId", position)
 );
+CREATE TABLE IF NOT EXISTS "automation_task_triggers" (
+    "automationId" TEXT COLLATE "C" NOT NULL REFERENCES "automations"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "position" BIGINT NOT NULL,
+    "spaceId" TEXT COLLATE "C" NOT NULL REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "conditions" TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY("automationId", position)
+);
 CREATE TABLE IF NOT EXISTS "automation_runs" (
     "id" TEXT COLLATE "C" PRIMARY KEY,
     "spaceId" TEXT COLLATE "C" NOT NULL REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE,
@@ -175,6 +207,12 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "plannedAt" BIGINT NOT NULL,
     "startedBy" TEXT COLLATE "C",
     "againOf" TEXT COLLATE "C",
+    "triggerWhen" TEXT COLLATE "C",
+    "taskId" TEXT COLLATE "C",
+    "taskKey" TEXT COLLATE "C",
+    "taskTitle" TEXT COLLATE "C",
+    "depth" BIGINT NOT NULL,
+    "causedBy" TEXT COLLATE "C",
     "stepsTotal" BIGINT NOT NULL,
     "waitSince" BIGINT,
     "waitReason" TEXT COLLATE "C",
@@ -224,6 +262,12 @@ CREATE TABLE IF NOT EXISTS "automation_calls" (
     "dismissedKey" TEXT COLLATE "C",
     PRIMARY KEY("runId", "userId")
 );
+CREATE TABLE IF NOT EXISTS "automation_chats" (
+    "machineId" TEXT COLLATE "C" NOT NULL REFERENCES "machines"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "chatId" TEXT COLLATE "C" NOT NULL,
+    "runId" TEXT COLLATE "C" NOT NULL REFERENCES "automation_runs"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    PRIMARY KEY("machineId", "chatId")
+);
 CREATE TABLE IF NOT EXISTS "automation_stops" (
     "runId" TEXT COLLATE "C" PRIMARY KEY,
     "machineId" TEXT COLLATE "C" NOT NULL REFERENCES "machines"("id") DEFERRABLE INITIALLY IMMEDIATE,
@@ -241,6 +285,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS automation_runs_space ON automation_runs ("spa
 CREATE INDEX IF NOT EXISTS automation_runs_automation ON automation_runs ("automationId", position);
 CREATE INDEX IF NOT EXISTS automation_runs_open ON automation_runs ("machineId") WHERE "finishedAt" IS NULL;
 CREATE INDEX IF NOT EXISTS automation_runs_finished ON automation_runs ("finishedAt");
+CREATE INDEX IF NOT EXISTS automation_runs_task ON automation_runs ("taskId", position) WHERE "taskId" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_task_triggers_space ON automation_task_triggers ("spaceId");
+CREATE INDEX IF NOT EXISTS automation_chats_run ON automation_chats ("runId");
 CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
 CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
 CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';

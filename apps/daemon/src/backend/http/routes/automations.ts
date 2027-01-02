@@ -34,6 +34,7 @@ const checkSchema = z.strictObject({ document: z.unknown(), automation: idSchema
 const verifySchema = z.strictObject({ version: safePositiveInt });
 const enabledSchema = z.strictObject({ enabled: z.boolean() });
 const onceSchema = z.strictObject(key);
+const startSchema = z.strictObject({ task: idSchema.optional(), ...key });
 const answerText$ = z.string().max(MAX_AUTOMATION_ANSWER_TEXT);
 const answerSchema = z.strictObject({
     questionId: idSchema,
@@ -53,6 +54,7 @@ const versionsQuery = z.strictObject({ before: number$.optional(), limit: limit$
 const changesQuery = z.strictObject({ from: number$, to: number$ });
 const runsQuery = z.strictObject({
     automation: idSchema.optional(),
+    task: idSchema.optional(),
     filter: z.enum(['active', 'waiting', 'finished', 'failed']).optional(),
     cursor: z
         .string()
@@ -222,10 +224,12 @@ export function automationRoutes({
         [
             'POST',
             at(`${AUTOMATION}/runs`),
-            context =>
-                once(context, 'run', parseJson(context.body, onceSchema), 'POST runs', ({ author }) =>
-                    runs.start(context.tx, author, context.params[0]!, context.params[1]!)
-                ),
+            context => {
+                const body = parseJson(context.body, startSchema);
+                return once(context, 'run', body, 'POST runs', ({ author, agent }) =>
+                    runs.start(context.tx, author, context.params[0]!, context.params[1]!, { task: body.task, agent })
+                );
+            },
         ],
         [
             'GET',
@@ -277,8 +281,8 @@ export function automationRoutes({
             'POST',
             at(`${RUN}/again`),
             context =>
-                once(context, 'run', parseJson(context.body, onceSchema), 'POST again', ({ author }) =>
-                    runs.again(context.tx, author, context.params[0]!, context.params[1]!)
+                once(context, 'run', parseJson(context.body, onceSchema), 'POST again', ({ author, agent }) =>
+                    runs.again(context.tx, author, context.params[0]!, context.params[1]!, agent)
                 ),
         ],
     ];

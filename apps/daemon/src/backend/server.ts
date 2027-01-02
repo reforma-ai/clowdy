@@ -13,6 +13,7 @@ import { BackendAutomationStore } from './automations/automations';
 import { DeviceRuns } from './automations/deviceRuns';
 import { type AutomationRunnerTimes, BackendAutomationRunner } from './automations/runner';
 import { BackendAutomationRuns } from './automations/runs';
+import { automationTaskWatcher } from './automations/taskStarts';
 import { BackendAutomationWaiting } from './automations/waiting';
 import { BackendClientTrust } from './clientTrust';
 import { digest } from './crypto';
@@ -140,7 +141,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const profiles = new BackendProfiles(store);
     const machines = new BackendMachines(store);
     const clientTrust = new BackendClientTrust(store);
-    const tasks = new BackendTasks(store, machines);
+    const tasks = new BackendTasks(store, machines, automationTaskWatcher(store, automations?.now));
     const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);

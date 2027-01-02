@@ -8,7 +8,8 @@ An automation is one document. Cloud stores it as JSON, the form and the graph e
 
 - On or off is not in the document, and neither is verified or not.
 - Each step has a stable `id`. Renaming a step or moving it keeps the `id`, so a change is shown as a change and not as a removal and an addition.
-- Devices, folders, roles, labels and connections are written by name and checked by Cloud. An ambiguous name is an error that lists the choices.
+- A `task` trigger has `when` with lists of `status`, `labels`, `priority` and `assignees`: any value within a field, every field that has values. At least one value is needed. See [task-trigger.md](task-trigger.md).
+- Devices, folders, roles, statuses, labels, people and connections are written by name and checked by Cloud. An ambiguous name is an error that lists the choices.
 - Secrets never appear in it.
 - Comments in YAML are not kept.
 

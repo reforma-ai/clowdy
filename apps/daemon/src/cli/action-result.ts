@@ -51,8 +51,10 @@ export function actionResultText(tool: string, result: unknown): string | undefi
                     'state',
                     'automationName',
                     'automation',
+                    'task',
                     'device',
                     'waitsFor',
+                    'error',
                     'subject',
                     'warnings',
                 ])

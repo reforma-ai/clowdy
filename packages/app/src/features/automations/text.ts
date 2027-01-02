@@ -122,16 +122,20 @@ function scheduleText(trigger: AutomationScheduleTrigger, isZoneNamed = false): 
 
 /** `isZoneNamed`: with the zone also when it is the person's own. */
 export const triggerText = (trigger: AutomationTrigger, isZoneNamed = false): string =>
-    trigger.type === 'manual' ? m.automation_trigger_manual() : scheduleText(trigger, isZoneNamed);
+    trigger.type === 'schedule'
+        ? scheduleText(trigger, isZoneNamed)
+        : trigger.type === 'task'
+          ? m.automation_trigger_task()
+          : m.automation_trigger_manual();
 
-/** What starts an automation, in one line: the first schedule, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
+/** What starts an automation, in one line: the first trigger that does it by itself, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
 export function triggersText(triggers: readonly AutomationTrigger[]): string {
-    const schedules = triggers.filter(trigger => trigger.type === 'schedule');
-    const [first] = schedules;
+    const own = triggers.filter(trigger => trigger.type !== 'manual');
+    const [first] = own;
     if (!first) return m.automation_trigger_manual();
-    return schedules.length === 1
+    return own.length === 1
         ? triggerText(first)
-        : m.automation_trigger_and_more({ trigger: triggerText(first), count: schedules.length - 1 });
+        : m.automation_trigger_and_more({ trigger: triggerText(first), count: own.length - 1 });
 }
 
 /* ---------------------------------- Steps ---------------------------------- */
@@ -212,6 +216,11 @@ const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => stri
     automation_changed: m.automation_failure_automation_changed,
     run_lost: m.automation_failure_run_lost,
     starter_lost_access: m.automation_failure_starter_lost_access,
+    chain_limit: m.automation_failure_chain_limit,
+    line_full: m.automation_failure_line_full,
+    place_missing: m.automation_failure_place_missing,
+    replaced: m.automation_failure_replaced,
+    task_missing: m.automation_failure_task_missing,
 };
 
 const NOTES: Record<AutomationRunNote, (input: { device: string }) => string> = {
@@ -283,7 +292,8 @@ export const offlineText = ({ device, reportedAt }: AutomationRunListItem): stri
 
 export function runTriggerText({ trigger }: AutomationRunListItem): string {
     if (trigger.type === 'schedule') return m.automation_started_by_schedule();
-    return trigger.by ? m.automation_started_by({ name: trigger.by.name }) : m.automation_trigger_manual();
+    if (trigger.by) return m.automation_started_by({ name: trigger.by.name });
+    return trigger.type === 'task' ? m.automation_started_by_task() : m.automation_trigger_manual();
 }
 
 const money = (usd: number) =>
@@ -321,6 +331,7 @@ const PROBLEMS: Record<AutomationProblem, () => string> = {
     device_missing: m.automation_problem_device_missing,
     folder_missing: m.automation_problem_folder_missing,
     role_missing: m.automation_problem_role_missing,
+    condition_missing: m.automation_problem_condition_missing,
 };
 
 /** Why an automation does not start, when it does not. */

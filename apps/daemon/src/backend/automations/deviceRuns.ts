@@ -121,7 +121,15 @@ export class DeviceRuns {
         what: 'start' | 'retry',
         body: AutomationRunStart | AutomationRunRetry
     ): Promise<Taken> {
-        const answer = await this.ask({ spaceId }, machineId, what, body, MAX_AUTOMATION_ANSWER_BYTES.taken);
+        let answer: unknown;
+        try {
+            answer = await this.ask({ spaceId }, machineId, what, body, MAX_AUTOMATION_ANSWER_BYTES.taken);
+        } catch (error) {
+            // An older device says so to a start it cannot read, and will not read it the next time either.
+            if (what === 'start' && error instanceof NoAnswer && error.message === '400')
+                return { taken: false, later: false, reason: 'invalid' };
+            throw error;
+        }
         const whole = automationRunTakenSchema.safeParse(answer);
         if (whole.success && (!whole.data.taken || whole.data.report.runId === body.runId)) return whole.data;
         readable(taken$, answer);

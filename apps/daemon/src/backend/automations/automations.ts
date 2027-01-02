@@ -10,9 +10,12 @@ import {
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { canonicalJson } from '../idempotency';
+import { ensureSpace } from '../tasks/context';
 import {
+    hasDeadCondition,
     type KnownNames,
     missingPlace,
+    PLACE_TEXT,
     placeOf,
     placesOf,
     renamed,
@@ -211,10 +214,10 @@ export class BackendAutomationStore {
             enabled: Boolean(row.enabled),
             version: row.version,
             verifiedVersion: row.verifiedVersion,
-            triggers: document.triggers,
+            triggers: shown(document, places, names).triggers,
             ...(place && { place }),
             ...(problem && { problem }),
-            nextRunAt: problem ? null : nextAt,
+            nextRunAt: problem && problem !== 'condition_missing' ? null : nextAt,
             ...(lastRun && { lastRun }),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
@@ -227,7 +230,8 @@ export class BackendAutomationStore {
         document: AutomationDocument,
         places: SpacePlaces
     ): AutomationProblem | undefined {
-        return isVerified(row) ? missingPlace(document, places) : 'not_verified';
+        if (!isVerified(row)) return 'not_verified';
+        return missingPlace(document, places) ?? (hasDeadCondition(document, places) ? 'condition_missing' : undefined);
     }
 
     async detail(tx: BackendTransaction, spaceId: string, id: string): Promise<AutomationDetail> {
@@ -318,7 +322,7 @@ export class BackendAutomationStore {
         changes: AutomationChange[];
     }> {
         const row = id === undefined ? undefined : await automationOf(tx, spaceId, id);
-        const places = await placesOf(tx, this.store, spaceId);
+        const places = await this.placesToName(tx, spaceId);
         const { stored, warnings, ...rest } = check(input, places);
         const problems = [...rest.problems];
         if (!stored) return { ok: false, problems, warnings, changes: [] };
@@ -349,7 +353,7 @@ export class BackendAutomationStore {
         input: unknown
     ): Promise<AutomationDetail> {
         await this.store.assertSpaceExists(tx, spaceId);
-        const stored = checked(input, await placesOf(tx, this.store, spaceId));
+        const stored = checked(input, await this.placesToName(tx, spaceId));
         const { n } = (await queryOne<{ n: number }>(
             tx,
             'SELECT COUNT(*) AS n FROM automations WHERE "spaceId"=$1 AND "deletedAt" IS NULL',
@@ -383,7 +387,7 @@ export class BackendAutomationStore {
             throw refusal('newer_version', 'Somebody saved a newer version', { currentVersion: row.version });
         const earlier = 'fromVersion' in save ? save.fromVersion : undefined;
         const source = earlier === undefined ? undefined : await versionOf(tx, id, earlier);
-        const places = await placesOf(tx, this.store, spaceId);
+        const places = await this.placesToName(tx, spaceId);
         const stored =
             'document' in save ? checked(save.document, places) : checked(source!.document, places, source!.names);
         await this.assertNameFree(tx, spaceId, stored.document.name, id);
@@ -408,7 +412,7 @@ export class BackendAutomationStore {
             );
         }
         if (asker.inPerson) await this.confirm(tx, asker, id, version);
-        await this.syncSchedules(tx, id);
+        await this.syncTriggers(tx, id);
         await grow(tx, spaceId, 'automations');
         return this.detail(tx, spaceId, id);
     }
@@ -426,7 +430,7 @@ export class BackendAutomationStore {
             throw refusal('newer_version', 'Somebody saved a newer version', { currentVersion: row.version });
         if (!isVerified(row)) {
             await this.confirm(tx, asker, id, version);
-            await this.syncSchedules(tx, id);
+            await this.syncTriggers(tx, id);
             await grow(tx, spaceId, 'automations');
         }
         return this.detail(tx, spaceId, id);
@@ -437,7 +441,7 @@ export class BackendAutomationStore {
         if (enabled) await this.assertReady(tx, row);
         if (Boolean(row.enabled) !== enabled) {
             await tx.execute('UPDATE automations SET enabled=$2 WHERE id=$1', [id, enabled ? 1 : 0]);
-            await this.syncSchedules(tx, id);
+            await this.syncTriggers(tx, id);
             await grow(tx, spaceId, 'automations');
         }
         return this.detail(tx, spaceId, id);
@@ -448,15 +452,7 @@ export class BackendAutomationStore {
         if (!isVerified(row)) throw refusal('not_verified', 'An admin has to confirm this automation first');
         const version = await versionOf(tx, row.id, row.version);
         const missing = missingPlace(version.document, await placesOf(tx, this.store, row.spaceId));
-        if (missing)
-            throw refusal(
-                'place_missing',
-                {
-                    device_missing: 'The device is gone or not open to automations',
-                    folder_missing: 'The folder is gone from the Space',
-                    role_missing: 'A role is gone',
-                }[missing]
-            );
+        if (missing) throw refusal('place_missing', PLACE_TEXT[missing]);
         return version;
     }
 
@@ -471,10 +467,19 @@ export class BackendAutomationStore {
             throw new BackendError('forbidden', 'Only an admin can delete an automation that was confirmed');
         const at = this.now();
         await tx.execute('UPDATE automations SET "deletedAt"=$2, enabled=0 WHERE id=$1', [id, at]);
-        await this.syncSchedules(tx, id);
+        await this.syncTriggers(tx, id);
         await endWaitingRuns(tx, id, 'The automation was deleted', at);
         await grow(tx, spaceId, 'automations');
         return { automationId: id };
+    }
+
+    /** What a new document can name. A Space gets its statuses with the first look at its tasks, and this may be that one. */
+    private async placesToName(tx: BackendTransaction, spaceId: string): Promise<SpacePlaces> {
+        const space = await queryOne<{ id: string; name: string }>(tx, 'SELECT id, name FROM spaces WHERE id=$1', [
+            spaceId,
+        ]);
+        if (space) await ensureSpace(tx, space);
+        return placesOf(tx, this.store, spaceId);
     }
 
     private async keep(
@@ -509,18 +514,27 @@ export class BackendAutomationStore {
         await tx.execute('UPDATE automations SET "verifiedVersion"=$2 WHERE id=$1', [id, version]);
     }
 
-    /** Makes the next times those of the confirmed version, or none. A schedule that did not change keeps its time. */
-    private async syncSchedules(tx: BackendTransaction, id: string): Promise<void> {
+    /**
+     * Makes the next times and the task triggers those of the confirmed version, or none. A schedule that did not change keeps its time. A task trigger only looks at what
+     * changes from now on, so nothing starts here.
+     */
+    private async syncTriggers(tx: BackendTransaction, id: string): Promise<void> {
         const row = (await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [id]))!;
         const old = await queryAll<{ schedule: string; nextAt: number }>(
             tx,
             'SELECT schedule, "nextAt" FROM automation_schedules WHERE "automationId"=$1 ORDER BY position',
             [id]
         );
-        await tx.execute('DELETE FROM automation_schedules WHERE "automationId"=$1', [id]);
+        for (const table of ['automation_schedules', 'automation_task_triggers'])
+            await tx.execute(`DELETE FROM ${table} WHERE "automationId"=$1`, [id]);
         if (!row.enabled || row.deletedAt !== null || !isVerified(row)) return;
         const { document } = await versionOf(tx, id, row.version);
         for (const [position, trigger] of document.triggers.entries()) {
+            if (trigger.type === 'task')
+                await tx.execute(
+                    'INSERT INTO automation_task_triggers ("automationId", position, "spaceId", conditions) VALUES ($1,$2,$3,$4)',
+                    [id, position, row.spaceId, JSON.stringify(trigger.when)]
+                );
             if (!isSchedule(trigger)) continue;
             const schedule = canonicalJson(trigger);
             const nextAt = old.find(each => each.schedule === schedule)?.nextAt ?? firstTime(trigger, this.now());

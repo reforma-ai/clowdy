@@ -36,7 +36,7 @@ You may write an automation. You may never confirm one: each change you save wai
 
 When somebody saved in the meantime, the save is refused and names their version. Read it again and make your change in it. Never raise `--base` alone: that would undo their work.
 
-Say it when a save turns off something that worked: a schedule stops from your save until the confirmation.
+Say it when a save turns off something that worked: schedules and task triggers stop from your save until the confirmation.
 
 ## The document
 
@@ -82,9 +82,9 @@ The agent of a step closes it with `clowdy automation done "<result>"`, or ends 
 
 ## Runs
 
-`clowdy automation run <name>` starts a confirmed automation. To try one that is not saved, `clowdy automation run --file <path>` starts it on this device. That does the real work, so ask the user first.
+`clowdy automation run <name>` starts a confirmed automation, and `--task <key>` says which task it works on. One that only tasks start needs it. To try one that is not saved, `clowdy automation run --file <path>` starts it on this device. That does the real work, so ask the user first.
 
-- `clowdy automation runs --name <name>` lists runs, `clowdy automation run-get <run>` shows each step, and `clowdy automation log <run> <step>` the output.
+- `clowdy automation runs --name <name>` lists runs, with `--task <key>` those about one task, `clowdy automation run-get <run>` shows each step, and `clowdy automation log <run> <step>` the output.
 - `clowdy automation retry <run>` goes on from the failed step, with the document the run began with. After you fixed the document, use `clowdy automation again <run>`: a new run with the newest confirmed version.
 - `clowdy automation cancel <run>` stops it. Nothing it did is undone.
 
@@ -93,7 +93,7 @@ A run that waits for an answer waits for a person. Say what it asks and where. D
 ## The rest
 
 - `clowdy automation history <name>` lists the versions, and with `--from` and `--to` what changed between two. `clowdy automation save <name> --base <version> --from <old>` puts an earlier one back, and that waits for a confirmation too.
-- `clowdy automation on <name>` and `clowdy automation off <name>` switch the schedule. Turning on works only for a confirmed one.
+- `clowdy automation on <name>` and `clowdy automation off <name>` switch its schedules and task triggers. Turning on works only for a confirmed one.
 - `clowdy automation delete <name>` works only for one that was never confirmed. Others are deleted by an admin in the app.
 - `clowdy automation devices` says which devices are ready, what is missing and who can fix it.
 

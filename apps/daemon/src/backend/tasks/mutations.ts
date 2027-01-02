@@ -223,7 +223,9 @@ export async function createTask(
         };
         await applyTaskInput(ctx, tx, space, row, input, now);
         await recordTaskEvents(tx, [{ taskId: row.id, actor, kind: 'created', createdAt: now }]);
-        return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        await ctx.watcher?.changed(tx, { spaceId, after, actor });
+        return after;
     });
 }
 
@@ -251,6 +253,7 @@ export async function updateTask(
         await applyTaskInput(ctx, tx, space, row, input, now);
         const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
         await recordTaskEdits(tx, actor, before, after, now);
+        await ctx.watcher?.changed(tx, { spaceId, before, after, actor });
         return after;
     });
 }
@@ -318,6 +321,7 @@ export async function removeTaskRow(
             await tx.execute(`DELETE FROM ${table} WHERE "taskId"=$1`, [row.id]);
         await clearTaskRetentionRestores(tx, [row.id]);
         await tx.execute('DELETE FROM tasks WHERE id=$1', [row.id]);
+        await ctx.watcher?.removed(tx, row);
         return { taskId: row.id };
     });
     for (const attachmentId of attachmentIds) {

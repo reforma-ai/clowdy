@@ -51,7 +51,14 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
 import type { BackendStore } from './store';
-import type { BackendExecution, HydrateTasksOptions, TaskContext, TaskReadOptions, TaskRow } from './tasks/context';
+import type {
+    BackendExecution,
+    HydrateTasksOptions,
+    TaskContext,
+    TaskReadOptions,
+    TaskRow,
+    TaskWatcher,
+} from './tasks/context';
 
 export {
     assertChatOwner,
@@ -72,8 +79,8 @@ export {
 export class BackendTasks {
     private readonly ctx: TaskContext;
 
-    constructor(store: BackendStore, machines: BackendMachines = new BackendMachines(store)) {
-        this.ctx = { store, machines };
+    constructor(store: BackendStore, machines: BackendMachines = new BackendMachines(store), watcher?: TaskWatcher) {
+        this.ctx = { store, machines, ...(watcher && { watcher }) };
     }
 
     // --- Board, spaces & read views ---

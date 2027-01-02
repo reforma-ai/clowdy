@@ -209,9 +209,9 @@ async function fullSpace(f: Fixture, name: string) {
         ]);
         await tx.execute(
             `INSERT INTO automation_runs
-             (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal",
+             (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal",depth,
               "sentAt","takenAt","deviceSeq","createdAt",revision,"finishedAt")
-             VALUES ($1,$2,$3,1,'Nightly',1,$4,$5,'schedule',1,1,1,1,1,1,1,$6)`,
+             VALUES ($1,$2,$3,1,'Nightly',1,$4,$5,'schedule',1,1,1,1,1,1,1,1,$6)`,
             [
                 `run-${name}`,
                 space.id,
@@ -222,6 +222,16 @@ async function fullSpace(f: Fixture, name: string) {
                 name === 'Gone' ? null : Date.now(),
             ]
         );
+        await tx.execute('INSERT INTO automation_task_triggers VALUES ($1,1,$2,$3)', [
+            `automation-${name}`,
+            space.id,
+            '{}',
+        ]);
+        await tx.execute('INSERT INTO automation_chats VALUES ($1,$2,$3)', [
+            machine.machine.id,
+            `chat-${name}`,
+            `run-${name}`,
+        ]);
         await tx.execute('INSERT INTO automation_spaces VALUES ($1,1,1)', [space.id]);
         await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
             machine.machine.id,
@@ -278,6 +288,8 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             expect(after.get('automations')).toHaveLength(1);
             expect(after.get('automation_versions')).toHaveLength(1);
             expect(after.get('automation_schedules')).toHaveLength(1);
+            expect(after.get('automation_task_triggers')).toHaveLength(1);
+            expect(after.get('automation_chats')).toHaveLength(1);
             expect(after.get('task_attachment_deletions')).toEqual([]);
             expect(readdirSync(files)).toEqual([kept.attachment.id]);
             if (dialect === 'sqlite')

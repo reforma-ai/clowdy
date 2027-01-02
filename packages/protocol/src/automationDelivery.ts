@@ -45,6 +45,9 @@ export const MAX_AUTOMATION_RUNS_ASKED = 600;
 /** An answer with every text at its longest and each character escaped. */
 export const MAX_AUTOMATION_ANSWER_BODY_BYTES = 3 * 1024 * 1024;
 
+/** The chats of a run a report names. */
+export const MAX_AUTOMATION_CHATS = 500;
+
 const runId$ = z.string().regex(AUTOMATION_RUN_ID_PATTERN);
 const stepId$ = z.string().regex(AUTOMATION_STEP_ID_PATTERN);
 const id$ = z.string().min(1).max(200);
@@ -79,9 +82,19 @@ export const automationRunStartSchema = z.strictObject({
     /** What is "the same" for `chat: same` and `overlap: cancel`. */
     subject: id$,
     trigger: z.strictObject({
-        type: z.enum(['manual', 'schedule']),
+        type: z.enum(['manual', 'schedule', 'task']),
         firedAt: time$,
         actor: name$.optional(),
+        /** The task the run is about, and the conditions that fired. People of the Space wrote these words, so an agent gets them as data. */
+        task: z.strictObject({ key: name$, title: text$ }).optional(),
+        when: z
+            .strictObject({
+                status: z.array(name$).optional(),
+                labels: z.array(name$).optional(),
+                priority: z.array(name$).optional(),
+                assignees: z.array(name$).optional(),
+            })
+            .optional(),
     }),
     /** The start is good for this long after it arrived. Later it never runs, whatever it waited for. */
     validMs: z.number().int().min(1).max(AUTOMATION_START_WINDOW_MS),
@@ -139,6 +152,8 @@ export const automationRunReportSchema = z.object({
     state: z.enum(AUTOMATION_RUN_STATES),
     projectId: id$,
     steps: z.array(step$).max(MAX_AUTOMATION_STEPS),
+    /** The newest chats of the run with their threads, so Cloud knows whose change it is when an agent in one of them changes a task. */
+    chatIds: z.array(id$).max(MAX_AUTOMATION_CHATS).optional(),
     wait: z
         .object({
             since: time$,

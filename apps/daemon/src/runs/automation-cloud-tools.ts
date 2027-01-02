@@ -4,6 +4,7 @@ import {
     type AutomationDetail,
     type AutomationDocument,
     type AutomationListItem,
+    type AutomationProblem,
     type AutomationRunDetail,
     type AutomationRunFilter,
     type AutomationRunListItem,
@@ -70,7 +71,8 @@ const PROBLEMS = {
     device_missing: 'The device is gone or not open to automations',
     folder_missing: 'The folder is gone from the Space',
     role_missing: 'A role is gone',
-};
+    condition_missing: 'A condition of a task trigger names nothing that is still there',
+} satisfies Record<AutomationProblem, string>;
 
 const describe = (item: AutomationListItem) => ({
     id: item.id,
@@ -96,6 +98,7 @@ const describeRun = (run: AutomationRunListItem) => ({
     automation: run.automation.name,
     state: run.state,
     trigger: run.trigger.type,
+    ...(run.task && { task: run.task.key, taskTitle: run.task.title }),
     device: run.device.name,
     deviceOnline: run.device.online,
     steps: `${run.stepsDone}/${run.stepsTotal}`,
@@ -158,14 +161,16 @@ export const cloudRuns = {
         {
             state,
             name,
+            task,
             limit = 20,
             cursor,
-        }: { state?: AutomationRunState; name?: string; limit?: number; cursor?: string }
+        }: { state?: AutomationRunState; name?: string; task?: string; limit?: number; cursor?: string }
     ) {
         const client = cloud.client();
         const automation = name === undefined ? undefined : (await find(client, name)).id;
         const page = await client.runs({
             automation,
+            task,
             filter: state && (FILTER_OF[state] ?? 'active'),
             limit,
             cursor,
@@ -216,9 +221,9 @@ export const cloudRuns = {
         return describeRun(await told(cloud.client().act(id, what)));
     },
 
-    async start(cloud: CloudAutomations, ref: string) {
+    async start(cloud: CloudAutomations, ref: string, task?: string) {
         const client = cloud.client();
-        return describeRun(await told(client.start((await find(client, ref)).id)));
+        return describeRun(await told(client.start((await find(client, ref)).id, task)));
     },
 };
 
@@ -267,7 +272,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_save',
-            'Saves a changed automation as a new version, from YAML or from an earlier version. Its schedule stops until an admin confirms the change in the app. Only for the agent of an admin on their own device.',
+            'Saves a changed automation as a new version, from YAML or from an earlier version. Its schedules and task triggers stop until an admin confirms the change in the app. Only for the agent of an admin on their own device.',
             z.strictObject({
                 automation: automationRef,
                 base: version.describe('The version you read and changed. A newer one in Cloud is a conflict'),
@@ -321,7 +326,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_on',
-            'Turns the schedule of a verified automation on. Only for the agent of an admin on their own device.',
+            'Turns a verified automation on, so its schedules and task triggers work. Only for the agent of an admin on their own device.',
             z.strictObject({ automation: automationRef }),
             ({ automation }) => {
                 assertMayRun();
@@ -331,7 +336,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_off',
-            'Turns the schedule of an automation off. Runs that work go on. Only for the agent of an admin on their own device.',
+            'Turns an automation off, so only people and agents start it. Runs that work go on. Only for the agent of an admin on their own device.',
             z.strictObject({ automation: automationRef }),
             ({ automation }) => enable(automation, false),
             { cli: { positional: ['automation'] } }
@@ -350,7 +355,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_again',
-            'Starts a new run of the automation of an earlier run, with its newest verified version.',
+            'Starts a new run of the automation of an earlier run, about the same task and with its newest verified version.',
             z.strictObject({
                 run: z
                     .string()

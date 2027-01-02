@@ -3,6 +3,7 @@ import type {
     AutomationRunId,
     AutomationRunState,
     AutomationStepState,
+    AutomationTaskConditions,
     AutomationTrigger,
     AutomationValidationIssue,
 } from './automations';
@@ -21,6 +22,10 @@ export const MAX_PARALLEL_AUTOMATION_RUNS = 3;
  * was late before the first try, because Cloud was away, still gets five minutes.
  */
 export const AUTOMATION_START_WINDOW_MS = 60 * 60_000;
+/** Runs of one automation started by tasks that can stand in line. The next one is kept as a failed run with `line_full`. */
+export const MAX_TASK_RUNS_IN_LINE = 500;
+/** Runs in a chain, each started by a change that the one before made. The next one is kept as a failed run with `chain_limit`. */
+export const MAX_AUTOMATION_CHAIN = 5;
 /** How long a finished run is kept, and the history of a deleted automation. */
 export const AUTOMATION_RUN_RETENTION_DAYS = 90;
 /** Finished runs that are kept of one automation within that time. Older ones are removed first. */
@@ -51,14 +56,16 @@ export type AutomationAuthor =
     /** An agent in a chat of this person, on their device. */
     | { kind: 'agent'; userId: string; name: string; chatId?: string };
 
-/** Why an automation that is on does not start now. The first that applies. */
+/** Why an automation that is on does not start now, or not by all of its triggers. The first that applies. */
 export type AutomationProblem =
     /** The current version waits for an admin to confirm it. */
     | 'not_verified'
     /** Something the document names is gone from the Organization or the Space, or automations may not use it any more. */
     | 'device_missing'
     | 'folder_missing'
-    | 'role_missing';
+    | 'role_missing'
+    /** One field of a task trigger names nothing that is still there, so that trigger starts nothing. The others and a start by hand work. */
+    | 'condition_missing';
 
 /** What the names of a document stand for. They are found when a version is saved, and the IDs are kept, so a later rename changes nothing. */
 export interface AutomationPlace {
@@ -160,13 +167,26 @@ export interface AutomationFieldChange {
 
 /** What started a run. */
 export interface AutomationRunTrigger {
-    type: 'manual' | 'schedule';
+    type: 'manual' | 'schedule' | 'task';
     /** The time it was planned for. It can be long before the run was made when Cloud or the device was away. */
     at: number;
-    /** Who pressed Run or Run again. Absent for a schedule. */
+    /** Who pressed Run or Run again, or changed the task. Absent for a schedule and for a change by an agent of the Automations account. */
     by?: AutomationAuthor;
+    /** For `task`: the conditions that began to fit, in the names of that moment. */
+    when?: AutomationTaskConditions;
+    /** The run whose agent made the change or the start, when Cloud knows which one. It may be gone by now. */
+    causedBy?: AutomationRunId;
     /** The run this one repeats with the newest verified version. */
     againOf?: AutomationRunId;
+}
+
+/** The task a run is about. */
+export interface AutomationRunTask {
+    id: string;
+    key: string;
+    title: string;
+    /** It was deleted. The key and the title are the last known ones. */
+    deleted?: true;
 }
 
 /** Why Cloud could not start a run, or ended it. The agents' and the scripts' own errors have no reason and are in `error`. */
@@ -184,7 +204,17 @@ export type AutomationRunFailure =
     /** The automation was deleted or stopped being verified while the run waited in line or for the device. */
     | 'automation_changed'
     /** The device no longer knows the run. */
-    | 'run_lost';
+    | 'run_lost'
+    /** A newer run about the same task took its place. The run is `cancelled`. */
+    | 'replaced'
+    /** The task was deleted before the run began. The run is `cancelled`. */
+    | 'task_missing'
+    /** `MAX_TASK_RUNS_IN_LINE` were in line when the task began to fit. Run again starts it. */
+    | 'line_full'
+    /** The task was changed by the last run of a chain of `MAX_AUTOMATION_CHAIN`. */
+    | 'chain_limit'
+    /** The device, the folder or a role was gone when the task began to fit. */
+    | 'place_missing';
 
 /** Something to know about the copy of a run, beside its state. */
 export type AutomationRunNote =
@@ -302,6 +332,7 @@ export interface AutomationRunListItem {
      */
     state: AutomationRunState;
     trigger: AutomationRunTrigger;
+    task?: AutomationRunTask;
     wait?: AutomationRunWait;
     device: { machineId: string; name: string; online: boolean };
     stepsTotal: number;
@@ -370,8 +401,8 @@ export interface AutomationRunsList {
 /* ---------------------------- Waiting for you ----------------------------- */
 
 /**
- * A row in "Waiting for you": a run that calls this person, in any Space they have access to. The one who is called is whoever started the run, by hand or through an
- * agent. A schedule calls nobody. Everybody else sees the run in its Space and in `waitingRuns`.
+ * A row in "Waiting for you": a run that calls this person, in any Space they have access to. The people of the task are called, otherwise whoever started the run, by hand or
+ * through an agent. A schedule calls nobody. Everybody else sees the run in its Space and in `waitingRuns`.
  */
 export interface AutomationWaitingItem {
     /** `question`: it has a card to answer. `stopped`: it waits without a question. `failed`: the run failed. */
@@ -381,7 +412,7 @@ export interface AutomationWaitingItem {
     since: number;
     /** The newest run of the row. Everything to show and to open is in it. */
     run: AutomationRunListItem;
-    /** How many failures in a row of one schedule this row stands for. Absent for one. */
+    /** How many failures of one schedule, or about one task, this row stands for. Absent for one. */
     failures?: number;
 }
 
@@ -456,7 +487,11 @@ export type AutomationRefusalReason =
     | 'answered'
     /** 409. The run ended, was cancelled, or asks something else by now. */
     | 'question_closed'
-    /** 409. The Space has `MAX_SPACE_AUTOMATIONS`, or 50 runs of the automation are in line. */
+    /** 409. The automation starts only from tasks, so a start by hand has to name one. */
+    | 'task_needed'
+    /** 409. The task of the run to repeat was deleted. */
+    | 'task_missing'
+    /** 409. The Space has `MAX_SPACE_AUTOMATIONS`, or 50 runs by hand of the automation are in line. */
     | 'too_many';
 
 export interface AutomationRefusal {
@@ -549,15 +584,16 @@ export interface AutomationStoreRoutes {
     'DELETE /v1/spaces/:space/automations/:automation': { response: { automationId: string } };
     /**
      * Space. Starts the newest version, which has to be verified. It works for an automation that is off. A run in line takes the newest verified version of the moment
-     * it starts, and ends with `automation_changed` when the newest one is not verified then.
+     * it starts, and ends with `automation_changed` when the newest one is not verified then. `task` is the ID or the key of the task it is about, and one that only tasks
+     * start needs it.
      */
     'POST /v1/spaces/:space/automations/:automation/runs': {
-        body: BackendIdempotentWrite;
+        body: { task?: string } & BackendIdempotentWrite;
         response: AutomationRunListItem;
     };
-    /** Space. Runs of deleted automations too. `limit` is 1 to 100, 50 by default. */
+    /** Space. Runs of deleted automations too. `task` is an ID or a key, and for a deleted task its ID. `limit` is 1 to 100, 50 by default. */
     'GET /v1/spaces/:space/automation-runs': {
-        query: { automation?: string; filter?: AutomationRunFilter; cursor?: string; limit?: number };
+        query: { automation?: string; task?: string; filter?: AutomationRunFilter; cursor?: string; limit?: number };
         response: AutomationRunsList;
     };
     /** Space. */
@@ -573,7 +609,7 @@ export interface AutomationStoreRoutes {
         body: BackendIdempotentWrite;
         response: AutomationRunListItem;
     };
-    /** Space. A new run with the data of the old trigger and the newest verified version. */
+    /** Space. A new run about the same task with the newest verified version. */
     'POST /v1/spaces/:space/automation-runs/:run/again': {
         body: BackendIdempotentWrite;
         response: AutomationRunListItem;

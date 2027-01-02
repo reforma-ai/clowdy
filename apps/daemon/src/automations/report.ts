@@ -1,6 +1,7 @@
 import {
     isTerminalAutomationRunState,
     MAX_AUTOMATION_ANSWERS_SHOWN,
+    MAX_AUTOMATION_CHATS,
     MAX_AUTOMATION_COPY_TEXT,
     MAX_AUTOMATION_QUESTIONS,
 } from '@clowdy/protocol';
@@ -33,6 +34,7 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
     const steps = run.steps.map(step => stepCopy(db, stored, step));
     const usage = totalUsage(run.steps, steps);
     const pullRequests = pullRequestsOf(db, run.steps);
+    const chatIds = [...chatIdsOfSteps(db, run.steps)].slice(-MAX_AUTOMATION_CHATS);
     const answered = listAutomationAnswers(db, run.id, MAX_AUTOMATION_ANSWERS_SHOWN);
     // Other lanes may work while one waits for a person.
     const isWaiting =
@@ -44,6 +46,7 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
         state: run.state,
         projectId: run.projectId,
         steps,
+        ...(chatIds.length > 0 && { chatIds }),
         ...(isWaiting && { wait: waitOf(db, stored, now) }),
         ...(answered.length > 0 && { answered: answered }),
         ...(run.result !== undefined && { result: short(run.result) }),

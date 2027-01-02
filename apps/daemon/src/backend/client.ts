@@ -1121,12 +1121,13 @@ export class BackendAutomationClient {
         return this.ask('DELETE', `automations/${encodeURIComponent(id)}`);
     }
 
-    start(id: string): Promise<AutomationRunListItem> {
-        return this.ask('POST', `automations/${encodeURIComponent(id)}/runs`, {});
+    start(id: string, task?: string): Promise<AutomationRunListItem> {
+        return this.ask('POST', `automations/${encodeURIComponent(id)}/runs`, { ...(task && { task }) });
     }
 
     runs(query: {
         automation?: string;
+        task?: string;
         filter?: AutomationRunFilter;
         cursor?: string;
         limit?: number;

@@ -425,6 +425,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         const answer = await dispatch(req, token, activeMachines, new URL(request.url).origin);
                         if (req.method !== 'GET') {
                             void services.tunnel.sweep();
+                            services.automationRunner.wake();
                             services.hub.syncPush(
                                 answer.ok &&
                                     (req.method === 'PUT' || req.method === 'DELETE') &&

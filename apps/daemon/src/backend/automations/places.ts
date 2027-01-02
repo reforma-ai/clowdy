@@ -5,7 +5,9 @@ import { automationMachineIds } from '../automationDevices/readiness';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
+import { listSpaceLabels, listSpaceStatuses } from '../tasks/context';
 import { readSpaceFolders } from '../tasks/folders';
+import { personKey } from './taskPeople';
 
 import type {
     AutomationDocument,
@@ -29,6 +31,11 @@ export interface SpacePlaces {
     devices: (Named & { open: boolean })[];
     folders: Named[];
     roles: Named[];
+    /** What the conditions of a task trigger name. */
+    statuses: Named[];
+    labels: Named[];
+    /** By `personKey`. */
+    assignees: Named[];
 }
 
 /** What things were called when a version was saved, by ID: shown for those that are gone. */
@@ -49,6 +56,12 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
         devices,
         folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name }) => ({ id, name })),
         roles: await rolesOf(tx, space.teamId, spaceId),
+        statuses: await listSpaceStatuses(tx, spaceId),
+        labels: await listSpaceLabels(tx, spaceId),
+        assignees: (await store.access.usersOf(tx, { id: spaceId, teamId: space.teamId })).map(({ id, name }) => ({
+            id: personKey(id),
+            name,
+        })),
     };
 }
 
@@ -72,6 +85,8 @@ async function rolesOf(tx: BackendTransaction, teamId: string, spaceId: string):
     return delegationProfiles(settings.success ? settings.data : {}).map(({ id, label }) => ({ id, name: label }));
 }
 
+const PLURAL: Record<string, string> = { status: 'statuses', person: 'people' };
+
 /** Reads names and IDs. An ID wins, so a document that was given out with one reads the same. */
 export function resolversOf(places: SpacePlaces, names: KnownNames = {}): AutomationResolvers {
     const find = <T extends Named>(
@@ -86,7 +101,7 @@ export function resolversOf(places: SpacePlaces, names: KnownNames = {}): Automa
             return {
                 status: 'ambiguous',
                 choices: found.map(({ id }) => id),
-                message: `Several ${kind}s are called "${text}". Name one by its ID: ${found.map(({ id }) => id).join(', ')}`,
+                message: `Several ${PLURAL[kind] ?? `${kind}s`} are called "${text}". Name one by its ID: ${found.map(({ id }) => id).join(', ')}`,
             };
         if (!found[0]) return { status: 'missing', message: `There is no ${kind} "${names[text] ?? text}"` };
         return { status: 'ok', id: found[0].id, label: found[0].name, found: found[0] };
@@ -106,17 +121,40 @@ export function resolversOf(places: SpacePlaces, names: KnownNames = {}): Automa
             const { found: _, ...resolution } = find('role', places.roles, text);
             return resolution;
         },
+        status: text => {
+            const { found: _, ...resolution } = find('status', places.statuses, text);
+            return resolution;
+        },
+        label: text => {
+            const { found: _, ...resolution } = find('label', places.labels, text);
+            return resolution;
+        },
+        assignee: text => {
+            const key = personKey(text.trim());
+            const isId = places.assignees.some(({ id }) => id === key);
+            const { found: _, ...resolution } = find('person', places.assignees, isId ? key : text);
+            return resolution;
+        },
     };
 }
 
-/** A copy of the document with the names of devices, folders and roles replaced. */
+type NameKind = 'device' | 'folder' | 'role' | 'status' | 'label' | 'assignee';
+
+/** A copy of the document with the names of everything it names replaced. */
 export function renamed(
     document: AutomationDocument,
-    rename: (kind: 'device' | 'folder' | 'role', text: string) => string
+    rename: (kind: NameKind, text: string) => string
 ): AutomationDocument {
     const copy = JSON.parse(JSON.stringify(document)) as AutomationDocument;
     if (copy.where?.device !== undefined) copy.where.device = rename('device', copy.where.device);
     if (copy.where?.folder !== undefined) copy.where.folder = rename('folder', copy.where.folder);
+    for (const trigger of copy.triggers) {
+        if (trigger.type !== 'task') continue;
+        const { when } = trigger;
+        if (when.status) when.status = when.status.map(each => rename('status', each));
+        if (when.labels) when.labels = when.labels.map(each => rename('label', each));
+        if (when.assignees) when.assignees = when.assignees.map(each => rename('assignee', each));
+    }
     for (const { step } of flattenAutomationSteps(copy.flow))
         if (isAgentStep(step) && step.role !== undefined) step.role = rename('role', step.role);
     return copy;
@@ -124,7 +162,14 @@ export function renamed(
 
 /** The document as people read it: today's names, the last known one of what is gone, and the ID where two things have one name. */
 export function shown(document: AutomationDocument, places: SpacePlaces, names: KnownNames): AutomationDocument {
-    const all = { device: places.devices, folder: places.folders, role: places.roles };
+    const all: Record<NameKind, Named[]> = {
+        device: places.devices,
+        folder: places.folders,
+        role: places.roles,
+        status: places.statuses,
+        label: places.labels,
+        assignee: places.assignees,
+    };
     return renamed(document, (kind, id) => {
         const today = all[kind].find(each => each.id === id);
         if (!today) return names[id] ?? id;
@@ -145,11 +190,24 @@ export const roleIdsOf = (document: AutomationDocument): Record<string, string> 
         )
     );
 
-/** What the stored document names and is not there any more. */
-export function missingPlace(
-    document: AutomationDocument,
-    places: SpacePlaces
-): Exclude<AutomationProblem, 'not_verified'> | undefined {
+export const PLACE_TEXT = {
+    device_missing: 'The device is gone or not open to automations',
+    folder_missing: 'The folder is gone from the Space',
+    role_missing: 'A role is gone',
+} satisfies Partial<Record<AutomationProblem, string>>;
+
+/** Whether a task trigger of the stored document can never fit, since everything that one of its fields names is gone. */
+export const hasDeadCondition = ({ triggers }: AutomationDocument, places: SpacePlaces): boolean =>
+    triggers.some(trigger => {
+        if (trigger.type !== 'task') return false;
+        const { status, labels, assignees } = trigger.when;
+        const isGone = (values: string[] | undefined, all: Named[]) =>
+            values !== undefined && values.length > 0 && !values.some(value => all.some(({ id }) => id === value));
+        return isGone(status, places.statuses) || isGone(labels, places.labels) || isGone(assignees, places.assignees);
+    });
+
+/** What the stored document needs to run and is not there any more. */
+export function missingPlace(document: AutomationDocument, places: SpacePlaces): keyof typeof PLACE_TEXT | undefined {
     const { device, folder } = document.where ?? {};
     if (!places.devices.some(({ id, open }) => id === device && open)) return 'device_missing';
     if (folder !== undefined && !places.folders.some(({ id }) => id === folder)) return 'folder_missing';

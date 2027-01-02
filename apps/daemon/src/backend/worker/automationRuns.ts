@@ -14,6 +14,7 @@ import {
     type AutomationRunsStop,
     type AutomationRunsStopped,
     type AutomationRunTaken,
+    type AutomationTriggerData,
     automationRunAnswerSchema,
     automationRunRetrySchema,
     automationRunStartSchema,
@@ -101,7 +102,7 @@ export function automationRuns({ store, automations, runs: agents }: Services): 
                 projectId,
                 ...(input.folderId && { folderId: input.folderId }),
                 document: checked.document,
-                trigger: input.trigger,
+                trigger: triggerDataOf(input.trigger),
                 subject: input.subject,
                 roleIds: input.roleIds,
                 ...(actAs && { actAs }),
@@ -291,6 +292,12 @@ export function automationRuns({ store, automations, runs: agents }: Services): 
     return (operation, body, membership, actor, signal) =>
         actingFor(actor.owner, () => handle(operation, body, membership, actor, signal), actorChatOwner(actor));
 }
+
+/** The words of people about the task are data for the agent, and never a part of what it is told to do. */
+const triggerDataOf = ({ task, when, ...trigger }: AutomationRunStart['trigger']): AutomationTriggerData => ({
+    ...trigger,
+    ...((task || when) && { data: { ...(task && { task }), ...(when && { conditions: when }) } }),
+});
 
 /** The device's own words may name its folders, so only the kind of a refusal goes to Cloud. */
 function refusalOf(error: unknown): AutomationRunTaken {

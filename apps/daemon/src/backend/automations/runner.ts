@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
     AUTOMATION_REASON_TEXT,
     AUTOMATION_START_WINDOW_MS,
@@ -8,6 +8,7 @@ import {
     type AutomationDocument,
     type AutomationRunListItem,
     type AutomationRunTaken,
+    type AutomationTaskConditions,
     flattenAutomationSteps,
     isTerminalAutomationRunState,
     MAX_AUTOMATION_PROGRESS_WAIT_MS,
@@ -64,6 +65,12 @@ const SHORT_WATCH_MS = 2_000;
 const LONGEST_PAUSE_MS = 60_000;
 /** Between two steps of the cleanup, for the writes of others. */
 const CLEAN_UP_PAUSE_MS = 20;
+
+/** What is "the same" on the device: the automation, and with a task that one too. The ID of a task can be longer than a subject may be. */
+const subjectOf = ({ automationId, taskId }: Pick<RunRow, 'automationId' | 'taskId'>) =>
+    taskId === null
+        ? automationId
+        : `${automationId}:${createHash('sha256').update(taskId).digest('base64url').slice(0, 22)}`;
 
 interface Services {
     store: BackendStore;
@@ -480,7 +487,9 @@ export class BackendAutomationRunner {
             const places = await placesOf(tx, store, spaceId);
             // Says it again in the words the tunnel will ask for, so a start never leaves for an access that is not there.
             await automationActor(tx, store, machineId, spaceId);
-            return { validMs, document: shown(document, places, names) };
+            const task =
+                current.taskId === null ? undefined : await this.services.runs.taskOf(tx, current, current.taskId);
+            return { validMs, document: shown(document, places, names), task };
         });
         if (sent === 'changed') return;
         if (!sent) return this.postpone(id, { text: 'The device needed too long to prepare the Space' });
@@ -492,11 +501,13 @@ export class BackendAutomationRunner {
                 ...(prepared.folder && { folderId: prepared.folder }),
                 document: sent.document,
                 roleIds: roleIdsOf(document),
-                subject: run.automationId,
+                subject: subjectOf(run),
                 trigger: {
                     type: run.triggerType,
                     firedAt: run.plannedAt,
                     ...(run.startedBy && { actor: (JSON.parse(run.startedBy) as AutomationAuthor).name }),
+                    ...(sent.task && { task: { key: sent.task.key, title: sent.task.title } }),
+                    ...(run.triggerWhen && { when: JSON.parse(run.triggerWhen) as AutomationTaskConditions }),
                 },
                 validMs: sent.validMs,
             });
