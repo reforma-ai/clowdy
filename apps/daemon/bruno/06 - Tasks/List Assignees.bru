@@ -5,9 +5,13 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/v1/spaces/:space/assignees
+  url: {{baseUrl}}/v1/spaces/:space/assignees?include=roles
   body: none
   auth: inherit
+}
+
+params:query {
+  include: roles
 }
 
 params:path {
@@ -15,5 +19,5 @@ params:path {
 }
 
 docs {
-Lists who tasks of the Space can be assigned to: people with Space access (`kind: user`) and the AI roles of its Organization that are allowed on tasks (`kind: role`).
+Lists who tasks of the Space can be assigned to: people with Space access (`kind: user`) and, with `include=roles`, the AI roles of its Organization that are allowed on tasks (`kind: role`).
 }

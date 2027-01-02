@@ -119,7 +119,9 @@ export function mockBackends(connections: BackendConnection[], routes: Record<st
         sendSignIn: (pending: BackendSignInPending | null) => signInListeners.forEach(listener => listener(pending)),
         signOut: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id, status: 'signedOut' })),
         request: vi.fn(async (request: BackendRequest): Promise<BackendResponse> => {
-            const answer = routes[`${request.method} ${request.path}`];
+            const route = `${request.method} ${request.path}`;
+            // Who can be assigned is one route, with the roles or without.
+            const answer = routes[route] ?? routes[route.replace('?include=roles', '')];
 
             if (!answer) return { ok: false, status: 404, error: 'not_found' };
 

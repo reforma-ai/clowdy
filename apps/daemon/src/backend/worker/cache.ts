@@ -1,4 +1,4 @@
-import { assigneeKey, assigneesOf, changedAssignees } from '@clowdy/protocol';
+import { ASSIGNEES_WITH_ROLES, assigneeKey, assigneesOf, changedAssignees } from '@clowdy/protocol';
 
 import { CommandError } from '../../errors';
 
@@ -291,6 +291,7 @@ export function optimisticWrite(
             claim: null,
             locations: [],
             ...task,
+            ...(task && { assignees: [...assigneesOf(task)] }),
             ...Object.fromEntries(
                 ['title', 'description', 'priority', 'estimate', 'references']
                     .filter(key => key in body)
@@ -299,14 +300,25 @@ export function optimisticWrite(
             updatedAt: now,
         };
         changed.revision++;
-        const { assignees, addAssignees, removeAssignees } = body as BackendTaskInput;
-        if (assignees || addAssignees || removeAssignees) {
+        const { assignees, addAssignees, removeAssignees, assigneeUserId } = body as BackendTaskInput;
+        if (assignees || addAssignees || removeAssignees || assigneeUserId !== undefined) {
+            // Only for a server older than the list, which holds this one person.
+            const only =
+                assigneeUserId === undefined
+                    ? undefined
+                    : assigneeUserId
+                      ? [{ kind: 'user' as const, id: assigneeUserId }]
+                      : [];
+            const whole = assignees ?? only;
             const now = assigneesOf(changed);
             const names = new Map(
-                [...(get<TaskAssignee[]>('/assignees') ?? []), ...now].map(item => [assigneeKey(item), item.name])
+                [...(get<TaskAssignee[]>(ASSIGNEES_WITH_ROLES) ?? []), ...now].map(item => [
+                    assigneeKey({ ...item, kind: item.kind ?? 'user' }),
+                    item.name,
+                ])
             );
-            changed.assignees = changedAssignees(assignees ? [] : now, {
-                add: (assignees ?? addAssignees ?? []).map(({ kind, id }) => ({
+            changed.assignees = changedAssignees(whole ? [] : now, {
+                add: (whole ?? addAssignees ?? []).map(({ kind, id }) => ({
                     kind,
                     id,
                     name: names.get(assigneeKey({ kind, id })) ?? id,

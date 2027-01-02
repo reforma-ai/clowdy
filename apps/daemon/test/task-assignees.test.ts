@@ -63,13 +63,18 @@ describe.each(DIALECTS)('assignees of a task on %s', dialect => {
     test('offers the people of the Space and the roles that are switched on, never Default', async () => {
         const c = await cloud();
         const offered = async () =>
-            c.ok(await c.ask<TaskAssignee[]>(c.tokens.bob, 'GET', 'assignees')).map(({ kind, name }) => [kind, name]);
+            c
+                .ok(await c.ask<TaskAssignee[]>(c.tokens.bob, 'GET', 'assignees?include=roles'))
+                .map(({ kind, name }) => [kind, name]);
         expect((await offered()).filter(([kind]) => kind === 'role')).toEqual([]);
         await c.roles(writer(), writer({ id: 'quiet', label: 'Quiet', assignable: undefined }));
         const list = await offered();
         expect(list.filter(([kind]) => kind === 'role')).toEqual([['role', 'Writer']]);
         expect(list.filter(([kind]) => kind === 'user').map(([, name]) => name)).toContain('Bob Member');
         expect(list.map(([, name]) => name)).not.toContain('Carol Outsider');
+        // An app or agent older than roles on tasks does not ask for them, and would take one for a person.
+        const older = c.ok(await c.ask<TaskAssignee[]>(c.tokens.bob, 'GET', 'assignees'));
+        expect(older.map(({ kind, name }) => [kind, name])).toEqual(list.filter(([kind]) => kind === 'user'));
     });
 
     test('keeps people and roles in one ordered list, each once, on the board, in the task and in its history', async () => {
@@ -235,11 +240,89 @@ describe.each(DIALECTS)('assignees of a task on %s', dialect => {
             'Bob Member',
         ]);
 
+        expect((await tool('task_list', {})).tasks[0].assignees).toEqual([
+            { kind: 'role', name: 'Writer' },
+            'Bob Member',
+        ]);
+
         await c.roles();
         const listed = async (assignees: string[]) => (await tool('task_list', { assignees })).tasks.length;
         expect(await listed(['Dan Admin', 'Writer'])).toBe(1);
         expect(await listed(['Dan Admin'])).toBe(0);
         expect(await said({ removeAssignees: ['Writer'] })).toEqual(['Bob Member']);
         expect(await said({ unassign: true })).toEqual([]);
+    });
+});
+
+describe('agents on a server that knows one person for a task', () => {
+    const ada = { id: 'ada', name: 'Ada' };
+    const bob = { id: 'bob', name: 'Bob' };
+
+    function older(assigneeUserId: string | null = null) {
+        const sent: Record<string, unknown>[] = [];
+        let task = {
+            id: 't1',
+            key: 'WEB-1',
+            title: 'Docs',
+            statusId: 'todo',
+            dependsOn: [],
+            labelIds: [],
+            references: [],
+            locations: [],
+            archivedAt: null,
+            assigneeUserId,
+        };
+        const client = {
+            request: async (method: string, path: string, body?: Record<string, unknown>) => {
+                if (path.startsWith('/assignees')) return [ada, bob];
+                if (path === '/tasks' && method === 'GET')
+                    return { space: { id: 's' }, revision: 1, statuses: [], labels: [], tasks: [task] };
+                if (method === 'GET') return { task, comments: [], children: [], dependents: [] };
+                if (path.endsWith('/local-chats')) return { taskId: 't1' };
+                // Such a server drops the fields it does not know, or refuses them: either way nobody is assigned by them.
+                const named = Object.fromEntries(
+                    Object.entries(body!).filter(([key, value]) => /ssignee/.test(key) && value !== undefined)
+                );
+                sent.push(named);
+                task = { ...task, ...named };
+                return task;
+            },
+        } as unknown as BackendTaskClient;
+        const tools = backendTaskTools(client, { id: 'run_1', chatId: 'cht_1', projectId: 'prj' } as Run);
+        const tool = async (name: string, input: object) =>
+            (await tools.find(item => item.name === name)!.execute(input, new AbortController().signal)) as any;
+        return { sent, tool, update: (input: object) => tool('task_update', { taskId: 'WEB-1', ...input }) };
+    }
+
+    test('a single person goes in the field it has', async () => {
+        const c = older();
+        expect((await c.tool('task_create', { title: 'Docs', assignees: ['Ada'] })).task.assignees).toMatchObject([
+            ada,
+        ]);
+        await c.update({ assignees: ['Bob'] });
+        await c.update({ addAssignees: ['ada'], removeAssignees: ['bob'] });
+        await c.update({ removeAssignees: ['ada'] });
+        await c.update({ addAssignees: ['bob'] });
+        await c.update({ unassign: true });
+        await c.update({ title: 'Renamed' });
+        expect(c.sent).toEqual([
+            { assigneeUserId: 'ada' },
+            { assigneeUserId: 'bob' },
+            { assigneeUserId: 'ada' },
+            { assigneeUserId: null },
+            { assigneeUserId: 'bob' },
+            { assigneeUserId: null },
+            {},
+        ]);
+    });
+
+    test('several people or a role are refused with the reason, and nobody is replaced', async () => {
+        const c = older('ada');
+        for (const input of [{ assignees: ['Ada', 'Bob'] }, { addAssignees: ['Bob'] }, { addAssignees: ['Writer'] }])
+            await expect(c.update(input)).rejects.toThrow('has to be updated');
+        await expect(c.tool('task_create', { title: 'Two', assignees: ['Ada', 'Bob'] })).rejects.toThrow(
+            'has to be updated'
+        );
+        expect(c.sent).toEqual([]);
     });
 });
