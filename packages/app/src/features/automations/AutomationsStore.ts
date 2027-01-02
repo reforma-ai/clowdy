@@ -12,6 +12,7 @@ import type {
     AutomationRunFilter,
     AutomationRunListItem,
     AutomationsRevision,
+    BackendTaskLabel,
 } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 import type { Backends } from '../backends/backendsStore';
@@ -291,6 +292,15 @@ export class AutomationsStore {
             )
             .finally(() => (this.#choices = undefined));
         await this.#choices;
+    }
+
+    /** Makes a label on the board of the Space, and answers when the conditions can name it. */
+    async createLabel(name: string): Promise<BackendTaskLabel> {
+        const label = await this.once(`label:${name}`, key => this.api.createLabel(name, key));
+        // A read that is on its way may have been asked for before the label was there.
+        await this.#choices;
+        await this.readTaskChoices();
+        return label;
     }
 
     /* ----------------------------- Kept current ----------------------------- */

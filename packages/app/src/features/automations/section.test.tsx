@@ -391,6 +391,106 @@ describe('a new automation that is being saved', () => {
     });
 });
 
+describe('a ready automation that asks for what only the person knows', () => {
+    const asked = () =>
+        [
+            m.automation_issue_label(),
+            m.automation_issue_device(),
+            m.automation_issue_folder(),
+            m.automation_issue_test_command(),
+        ].filter(name => buttons(name).some(element => element.closest('[role=status]')));
+    const ask = (name: string) => press(buttons(name).find(element => element.closest('[role=status]'))!);
+    const option = (name: string) =>
+        [...document.querySelectorAll<HTMLElement>('[role=option]')].find(element => element.textContent === name)!;
+
+    it('should open filled in and name what is missing, and keep nothing in Cloud without it', async () => {
+        await open('full', { page: 'new', template: 'bug' });
+        const before = (await store.api.list()).length;
+        const first = asked();
+
+        await press(button(m.automation_create()));
+
+        expect(first).toEqual([
+            m.automation_issue_label(),
+            m.automation_issue_device(),
+            m.automation_issue_test_command(),
+        ]);
+        expect(asked()).toEqual(first);
+        expect((await store.api.list()).length).toBe(before);
+    });
+
+    it('should not be saved with every other field filled in and the label taken off again', async () => {
+        await open('full', { page: 'new', template: 'bug' });
+        await ask(m.automation_issue_label());
+        await settle(300);
+        await press(button(m.automation_condition_add({ name: m.desktop_workspace_labels() })));
+        await press(option('Design'));
+        expect(asked()).not.toContain(m.automation_issue_label());
+        await press(option('Design'));
+
+        expect(asked()).toContain(m.automation_issue_label());
+    });
+
+    it('should lead to each field, make a label that is not there, and be saved with all of it', async () => {
+        await open('full', { page: 'new', template: 'bug' });
+        const [draft] = [...store.drafts.values()];
+
+        await ask(m.automation_issue_label());
+        await settle(300);
+        const focused = document.activeElement?.getAttribute('aria-label');
+        await press(button(m.automation_condition_add({ name: m.desktop_workspace_labels() })));
+        const search = document.querySelector<HTMLInputElement>('[data-picker-popover] input')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'bug');
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(option(m.desktop_create_label_named({ name: 'bug' })));
+        await settle(50);
+        await act(async () =>
+            search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        );
+        await settle(50);
+
+        await ask(m.automation_issue_test_command());
+        await settle(300);
+        expect(document.activeElement).toBe(field(m.automation_field_command()));
+        await type(field(m.automation_field_command()), 'bun run test');
+        await act(async () =>
+            draft!.change({ ...draft!.document, where: { ...draft!.document.where, device: 'Studio Mac' } })
+        );
+        const left = asked();
+        await press(button(m.automation_create()));
+        await settle(50);
+
+        expect({ focused, left }).toEqual({
+            focused: m.automation_condition_add({ name: m.desktop_workspace_labels() }),
+            left: [],
+        });
+        if (place === 'elsewhere' || place.page !== 'automation') throw new Error('It was not saved');
+        const saved = (await store.api.read(place.automationId)).document;
+        expect(saved.triggers).toEqual([{ type: 'task', when: { status: ['Todo'], labels: ['bug'] } }]);
+        expect(saved.where).toEqual({ folder: 'website', chat: 'same', device: 'Studio Mac' });
+    });
+
+    it('should say that Cloud is away, and open when it is back', async () => {
+        await open('full', { page: 'list' });
+        const { folders } = store.api;
+        store.api.folders = async () => {
+            throw Object.assign(new Error('Away'), { status: 0 });
+        };
+        await act(async () => reactRoot.render(<Section key="new" start={{ page: 'new', template: 'bug' }} />));
+        await settle(50);
+        const said = container.textContent;
+        store.api.folders = folders;
+
+        await press(button(m.desktop_retry()));
+        await settle(50);
+
+        expect(said).toContain(m.automation_cloud_away());
+        expect(asked()).toContain(m.automation_issue_device());
+    });
+});
+
 describe('the focus and the room in the graph', () => {
     it('should go to the card when its part is closed, and to the card before a removed one', async () => {
         await open('full', { page: 'automation', automationId: FEATURE });

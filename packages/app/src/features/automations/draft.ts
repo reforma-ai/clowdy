@@ -7,6 +7,7 @@ import { dependentsOf, itemAt, stepIdOf } from './flowEdit';
 import type { AutomationDetail, AutomationDocument, AutomationValidationIssue } from '@clowdy/protocol';
 import type { AutomationsStore } from './AutomationsStore';
 import type { Added } from './flowEdit';
+import type { TemplateAsks } from './templates';
 
 /** Names of devices, folders and roles are checked by Cloud, this long after the last change. */
 const CHECK_DELAY_MS = 600;
@@ -45,7 +46,9 @@ export class AutomationDraft {
     constructor(
         private readonly store: AutomationsStore,
         document: AutomationDocument,
-        base?: AutomationDetail
+        base?: AutomationDetail,
+        /** What a ready automation leaves to the person. */
+        readonly asks?: TemplateAsks
     ) {
         this.document = document;
         this.#initial = document;
@@ -53,6 +56,7 @@ export class AutomationDraft {
         makeAutoObservable<AutomationDraft, 'store'>(this, {
             store: false,
             isOnScreen: false,
+            asks: false,
             document: observableRef,
             base: observableRef,
             checked: observableRef,
@@ -77,7 +81,11 @@ export class AutomationDraft {
 
     /** Everything that is wrong with the document, as the validator and the last check of Cloud say. */
     get allProblems(): AutomationValidationIssue[] {
-        const own = validateAutomationDocument(this.document, { requireDevice: true }).errors;
+        const own = [
+            ...this.#unlabelled,
+            ...validateAutomationDocument(this.document, { requireDevice: true, requireFolder: this.asks?.folder })
+                .errors,
+        ];
         const known = new Set(own.map(({ path }) => path));
         const fromCloud =
             this.checked?.document === this.document
@@ -86,6 +94,21 @@ export class AutomationDraft {
                   ? []
                   : (this.base?.problems ?? []);
         return [...own, ...fromCloud.filter(({ path }) => !known.has(path))];
+    }
+
+    /** Starts from a task that do not say which tasks are for a ready automation. */
+    get #unlabelled(): AutomationValidationIssue[] {
+        if (!this.asks?.label) return [];
+        return this.document.triggers.flatMap((trigger, index) =>
+            trigger.type === 'task' && !trigger.when.labels?.length
+                ? [{ path: `triggers[${index}].when.labels`, code: 'required', message: 'Choose a label' }]
+                : []
+        );
+    }
+
+    /** What only the person can fill in, and has not yet. */
+    get toFillIn(): AutomationValidationIssue[] {
+        return this.asks ? this.allProblems.filter(({ code }) => UNFINISHED.has(code)) : [];
     }
 
     /** What is shown now: fields that are still empty wait until Save. */

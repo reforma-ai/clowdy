@@ -21,7 +21,10 @@ import type {
     AutomationsRevision,
     AutomationValidationIssue,
     AutomationVersionDetail,
+    BackendFolder,
+    BackendResolvedSettings,
     BackendTaskBoard,
+    BackendTaskLabel,
     TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendMethod } from '../../bridge/backends';
@@ -126,6 +129,13 @@ export class AutomationsApi {
 
     /** The tasks of the Space with its statuses and labels. */
     board = (): Promise<BackendTaskBoard> => this.#space('GET', 'tasks');
+
+    createLabel = (name: string, idempotencyKey: string): Promise<BackendTaskLabel> =>
+        this.#space('POST', 'labels', { name, idempotencyKey });
+
+    folders = (): Promise<BackendFolder[]> => this.#space('GET', 'folders');
+
+    settings = (): Promise<BackendResolvedSettings> => this.#space('GET', 'settings/resolved');
 
     /** Who a task can be assigned to, people and roles. A server from before AI roles lists people and does not say so. */
     assignees = async (): Promise<TaskAssignee[]> =>

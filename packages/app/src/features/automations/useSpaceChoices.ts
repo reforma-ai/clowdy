@@ -3,11 +3,24 @@ import { useEffect, useState } from 'react';
 
 import type { BackendFolder, BackendOrganizationMachineView, BackendResolvedSettings } from '@clowdy/protocol';
 import type { AutomationsStore } from './AutomationsStore';
+import type { TemplatePlaces } from './templates';
 
 export interface SpaceChoices {
     machines: readonly BackendOrganizationMachineView[] | undefined;
     folders: readonly BackendFolder[] | undefined;
     roles: readonly { id: string; label: string; description: string }[];
+}
+
+/** A server that is older than the roles of an Organization names none. */
+const rolesIn = ({ values, roles }: BackendResolvedSettings): readonly DelegationRoleProfile[] =>
+    roles?.roles ?? delegationProfiles(values.delegation ?? {});
+
+/** What a ready automation is made from. Fails when Cloud does not say all of it. */
+export async function readTemplatePlaces(store: AutomationsStore): Promise<TemplatePlaces> {
+    const [folders, settings] = await Promise.all([store.api.folders(), store.api.settings(), store.readTaskChoices()]);
+    const { value: choices, failure } = store.taskChoices;
+    if (!choices) throw Object.assign(new Error(failure?.message), { status: failure?.kind === 'no_access' ? 403 : 0 });
+    return { choices, folders, roles: rolesIn(settings) };
 }
 
 /** What a document can name: the devices of the Organization, the folders of the Space and the roles of its threads. */
@@ -31,10 +44,7 @@ export function useSpaceChoices({ backends, connectionId, spaceId, teamId }: Aut
                 setMachines
             );
         read<BackendFolder[]>(`${space}/folders`, setFolders);
-        read<BackendResolvedSettings>(`${space}/settings/resolved`, ({ values, roles }) =>
-            // A server that is older than the roles of an Organization names none.
-            setRoles(roles?.roles ?? delegationProfiles(values.delegation ?? {}))
-        );
+        read<BackendResolvedSettings>(`${space}/settings/resolved`, settings => setRoles(rolesIn(settings)));
         return () => {
             isOpen = false;
         };
