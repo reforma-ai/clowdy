@@ -40,6 +40,7 @@ import {
 } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
 import { AUTOMATION_TUNNEL_ROUTE, handleAutomationDevices } from './http/routes/automationDevices';
+import { handleAutomationGit, handleAutomationPullRequests } from './http/routes/automationGitHub';
 import { automationRoutes, handleAutomationRetry } from './http/routes/automations';
 import {
     handleWorkerGitHubDeleteOrigin,
@@ -408,6 +409,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             activeMachines,
                             decodeSegment(workerGitHubMergeReadinessMatch[1]!)
                         );
+                    }
+                    const automationGitHubMatch = /^\/v1\/spaces\/([^/]+)\/github\/(git|pull-requests)$/.exec(
+                        url.pathname
+                    );
+                    if (automationGitHubMatch && request.method === 'POST') {
+                        const handle =
+                            automationGitHubMatch[2] === 'git' ? handleAutomationGit : handleAutomationPullRequests;
+                        return await handle(services, request, server, token, decodeSegment(automationGitHubMatch[1]!));
                     }
                     if (url.pathname === '/v1/workspace-worker/connect') {
                         if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');

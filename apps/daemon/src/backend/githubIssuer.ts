@@ -2,12 +2,27 @@ import { createPrivateKey, sign } from 'node:crypto';
 
 import { GITHUB_API_ORIGIN } from '../github/api';
 import { BackendError } from './errors';
+import { isOperationPermissions } from './githubPermissions';
+import { GitHubRefused } from './githubRefusal';
 
 import type { BackendTransaction } from './database';
-import type { TeamGitHubIssuer } from './github';
+import type { GitHubCheck, GitHubChecked, TeamGitHubIssuer } from './github';
 import type { BackendStore } from './store';
 
 type Issuance = Parameters<TeamGitHubIssuer['withToken']>[0];
+
+/** What a refused request of the App's own says. GitHub's words are only looked at, never passed on. */
+async function refusalOf(response: Response): Promise<BackendError> {
+    const { status } = response;
+    if (status === 401) return new GitHubRefused('not_configured');
+    if (status === 429 || status >= 500) return new GitHubRefused('unavailable');
+    if (status === 404) return new GitHubRefused('not_installed');
+    const text = await response.text().catch(() => '');
+    if (status === 422) return new GitHubRefused(/permission/i.test(text) ? 'missing_permission' : 'not_covered');
+    if (/rate limit/i.test(text)) return new GitHubRefused('unavailable');
+    return /suspended/i.test(text) ? new GitHubRefused('not_installed') : new BackendError('forbidden');
+}
+
 /** Backend-only signer; never construct this in a worker or with user-supplied key material. */
 export class GitHubInstallationIssuer implements TeamGitHubIssuer {
     readonly #key;
@@ -50,46 +65,44 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
                 'content-type': 'application/json',
             },
             body: body === undefined ? undefined : JSON.stringify(body),
+        }).catch(() => {
+            throw new GitHubRefused('unavailable');
         });
-        if (!response.ok) throw new BackendError('forbidden');
+        if (!response.ok) throw await refusalOf(response);
         if (response.status === 204) return undefined;
         const text = await response.text();
         if (text.length > 2 * 1024 * 1024) throw new BackendError('forbidden');
         return JSON.parse(text);
     }
+    /** What keeps the installation from working in the repository, asked with the App's own signature: no token is made for it. */
+    async check({ repository, installationId, permissions }: GitHubCheck): Promise<GitHubChecked> {
+        try {
+            const path = `/repos/${repository.split('/').map(encodeURIComponent).join('/')}/installation`;
+            const found = await this.call('GET', path, this.jwt());
+            if (found?.id !== installationId) return { problem: 'not_covered' };
+            if (found.suspended_at) return { problem: 'not_installed' };
+            const has = (key: string, level: string) =>
+                found.permissions?.[key] === level || (level === 'read' && found.permissions?.[key] === 'write');
+            if (Object.entries(permissions).some(([key, level]) => !has(key, level)))
+                return { problem: 'missing_permission' };
+            const slug = typeof found.app_slug === 'string' && /^[a-z\d-]{1,100}$/i.test(found.app_slug);
+            return { ...(slug && { login: `${found.app_slug}[bot]` }) };
+        } catch (error) {
+            if (!(error instanceof GitHubRefused)) return { problem: 'unavailable' };
+            // The App is there, and not for this repository.
+            return { problem: error.reason === 'not_installed' ? 'not_covered' : error.reason };
+        }
+    }
     async withToken<T>(input: Issuance, use: (token: string) => Promise<T>): Promise<T> {
         let token: string | undefined;
         try {
             await this.store.db.read(tx => this.bound(tx, input));
-            const permissions = input.permissions;
-            const allowedKeys = new Set(['contents', 'pull_requests', 'checks', 'actions']);
-            const isContentsOnly =
-                (permissions.contents === 'read' || permissions.contents === 'write') &&
-                permissions.pull_requests === undefined &&
-                permissions.checks === undefined &&
-                permissions.actions === undefined;
-            const isPullRequestsWriteOnly =
-                permissions.pull_requests === 'write' &&
-                permissions.contents === undefined &&
-                permissions.checks === undefined &&
-                permissions.actions === undefined;
-            const isMergeReadinessReadOnly =
-                permissions.contents === 'read' &&
-                permissions.pull_requests === 'read' &&
-                permissions.checks === 'read' &&
-                permissions.actions === 'read';
-            if (
-                Object.keys(permissions).some(key => !allowedKeys.has(key)) ||
-                !(isContentsOnly || isPullRequestsWriteOnly || isMergeReadinessReadOnly)
-            )
-                throw new BackendError('invalid');
+            const { permissions } = input;
+            if (!isOperationPermissions(permissions)) throw new BackendError('invalid');
             const installation = await this.call('GET', `/app/installations/${input.installationId}`, this.jwt());
-            if (
-                installation.id !== input.installationId ||
-                installation.app_id !== Number(this.appId) ||
-                installation.suspended_at
-            )
+            if (installation.id !== input.installationId || installation.app_id !== Number(this.appId))
                 throw new BackendError('forbidden');
+            if (installation.suspended_at) throw new GitHubRefused('not_installed');
             await this.store.db.read(tx => this.bound(tx, input));
             const issued = await this.call(
                 'POST',
@@ -128,7 +141,8 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
             await this.store.db.read(tx => this.bound(tx, input));
             if (expiry <= this.now()) throw new BackendError('forbidden');
             return await use(token);
-        } catch {
+        } catch (error) {
+            if (error instanceof GitHubRefused) throw error;
             throw new BackendError('forbidden', 'Team GitHub operation failed');
         } finally {
             if (token) {

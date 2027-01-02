@@ -28,7 +28,7 @@ const executeGitHubSchema = z.strictObject({
     pullRequest: pullRequestSchema.optional(),
 });
 
-const githubRepositorySchema = z
+export const githubRepositorySchema = z
     .string()
     .regex(/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i)
     .refine(value => {
@@ -146,10 +146,7 @@ export async function executeSpaceGitHub(
                 return { actor, machineRow };
             });
             if (
-                context.operation === 'create_pull_request' ||
-                context.operation === 'delete_branch' ||
-                context.operation === 'merge_pull_request' ||
-                context.operation === 'read_merge_readiness' ||
+                (context.operation !== 'clone' && context.operation !== 'fetch' && context.operation !== 'push') ||
                 hub.sockets.get(lease.machineId) !== socket
             )
                 throw new BackendError('forbidden');

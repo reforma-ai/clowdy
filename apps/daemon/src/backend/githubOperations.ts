@@ -16,7 +16,7 @@ import type { BackendGitHub, TeamGitHubIssuer } from './github';
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
 /** Adapter for one trusted built-in operation only; no account access or native credential fallback. */
-function tokensFor(repository: string, token: string): GitHubTokens {
+export function tokensFor(repository: string, token: string): GitHubTokens {
     return {
         async withRepositoryToken(owner, name, use) {
             if (`${owner}/${name}`.toLowerCase() !== repository.toLowerCase()) throw new BackendError('forbidden');
