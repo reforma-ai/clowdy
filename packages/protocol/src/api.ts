@@ -189,6 +189,7 @@ export interface RunPromptSuggestion {
  * POST /v1/git-identity -> GitIdentitySetup (body `GitIdentity`: saves the author in git's own configuration of this account; 400 for a name or an email git cannot take)
  * GET  /v1/ssh-key?type= -> SshKeySetup (the public SSH key git signs in with on this machine; described in `sshKey.ts`)
  * POST /v1/ssh-key -> SshKeySetup (body `SshKeyRequest`: creates one when there is none, and never replaces a key; 409 when its file is taken, 503 without `ssh-keygen`)
+ * POST /v1/ssh-key/rotate -> SshKeySetup (body `SshKeyRotation`: replaces the confirmed key on the same path, 409 when the displayed key changed)
  * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
  * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
  *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
@@ -363,6 +364,7 @@ export const ROUTES = {
     sshKey: '/v1/ssh-key',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
+    sshKeyRotate: '/v1/ssh-key/rotate',
     githubSignIn: '/v1/github/sign-in',
     githubSignInCancel: '/v1/github/sign-in/cancel',
 

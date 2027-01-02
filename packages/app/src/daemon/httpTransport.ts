@@ -146,6 +146,7 @@ import type {
     SkillCatalog,
     SleepMode,
     SshKeyRequest,
+    SshKeyRotation,
     SshKeySetup,
     SshKeyType,
     StreamItem,
@@ -555,6 +556,7 @@ export class HttpTransport implements Transport {
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
             },
         };
         if (workspaceOperations)
@@ -974,6 +976,7 @@ export class HttpTransport implements Transport {
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
+                sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                     operation => workspaceOperations?.includes(operation)
                 ),
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
@@ -1278,7 +1281,8 @@ export class HttpTransport implements Transport {
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
-        return this.#read(type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey);
+        const path = type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey;
+        return this.#rpc('GET', path);
     }
 
     createSshKey(type?: SshKeyType): Promise<SshKeySetup> {
@@ -1287,6 +1291,10 @@ export class HttpTransport implements Transport {
 
     getGitLabAccount(host: string): Promise<GitLabAccountResult> {
         return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
+    rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
+        return this.#write(ROUTES.sshKeyRotate, request);
+    }
+
     }
 
     publishGit(

@@ -298,6 +298,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     saveGitIdentity: t => t.saveGitIdentity({ name: 'Dana', email: 'dana@example.com' }),
     getSshKey: t => t.getSshKey('rsa'),
     createSshKey: t => t.createSshKey('rsa'),
+    rotateSshKey: t => t.rotateSshKey({ path: '~/.ssh/id_ed25519', publicKey: 'ssh-ed25519 AAAA' }),
     getGitLabAccount: t => t.getGitLabAccount('gitlab.com'),
     publishGit: t => t.publishGit('prj_1', PLACE, { name: 'app', private: true }),
     fetchGit: t => t.fetchGit('prj_1', PLACE),

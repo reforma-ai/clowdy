@@ -5,6 +5,8 @@ export interface TransportCapabilities {
     spaceCloneTarget?: boolean;
     spaceFolderReset?: boolean;
     deviceTools?: boolean;
+    /** A relay advertises key rotation. A direct device advertises it on the displayed key. */
+    sshKeyRotation?: boolean;
     deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;

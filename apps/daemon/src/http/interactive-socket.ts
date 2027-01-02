@@ -133,6 +133,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('POST', '/v1/git-identity'),
     read('/v1/ssh-key'),
     write('POST', '/v1/ssh-key'),
+    write('POST', '/v1/ssh-key/rotate'),
     read(`/v1/projects/${ID}/(?:docs|files|annotation-draft-state|annotation-drafts)`),
     write('PUT', `/v1/projects/${ID}/annotation-draft-state`),
     write('DELETE', `/v1/projects/${ID}/annotation-drafts`),

@@ -47,7 +47,7 @@ import {
     remoteBrowserTurnSchema,
 } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
-import { SSH_KEY_TYPES } from './sshKey';
+import { SSH_KEY_TYPES, sshKeyRotationSchema } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
 import { DEVICE_TOOL_IDS } from './tools';
@@ -1573,6 +1573,14 @@ const OPERATION_SPECS = [
             projectId: z.string().refine(id).optional(),
             folderId: z.string().refine(id).optional(),
         }),
+    }),
+    defineOp({
+        operation: 'ssh-key-rotate',
+        method: 'POST',
+        path: '/v1/ssh-key/rotate',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: sshKeyRotationSchema,
     }),
     defineOp({
         operation: 'mcp-probe',

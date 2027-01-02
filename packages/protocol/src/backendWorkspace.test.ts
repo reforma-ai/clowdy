@@ -193,6 +193,7 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/git-identity', 'http'],
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
+            ['POST', '/v1/ssh-key/rotate', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
             ['POST', '/v1/mcp/provider-config', 'http'],
             ['GET', '/v1/server-update', 'http'],

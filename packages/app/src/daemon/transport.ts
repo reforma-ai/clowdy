@@ -100,6 +100,7 @@ import type {
     ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
+    SshKeyRotation,
     SshKeySetup,
     SshKeyType,
     StreamItem,
@@ -461,6 +462,8 @@ export interface Transport {
     createSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
     /**
      * Who `glab` is signed in as on a GitLab host and the groups they can create projects in (`GET git/gitlab/account?host=`), for the dialog that publishes a repository. `no_gh` (no `glab`)
+    /** Replaces the same key the user confirmed on this device (`POST /v1/ssh-key/rotate`). */
+    rotateSshKey: (request: SshKeyRotation) => Promise<SshKeySetup>;
      * and `not_signed_in` are answers, not failures. Rejects with a `TransportError` when `glab` cannot be asked.
      */
     getGitLabAccount: (host: string) => Promise<GitLabAccountResult>;
