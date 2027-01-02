@@ -9,6 +9,10 @@ import {
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
 import { BackendAutomationDevices } from './automationDevices';
+import { BackendAutomationStore } from './automations/automations';
+import { DeviceRuns } from './automations/deviceRuns';
+import { type AutomationRunnerTimes, BackendAutomationRunner } from './automations/runner';
+import { BackendAutomationRuns } from './automations/runs';
 import { BackendClientTrust } from './clientTrust';
 import { digest } from './crypto';
 import { BackendError } from './errors';
@@ -34,6 +38,7 @@ import {
 } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
 import { AUTOMATION_TUNNEL_ROUTE, handleAutomationDevices } from './http/routes/automationDevices';
+import { automationRoutes, handleAutomationRetry } from './http/routes/automations';
 import {
     handleWorkerGitHubDeleteOrigin,
     handleWorkerGitHubMerge,
@@ -91,6 +96,8 @@ export interface BackendServeOptions {
     web?: BackendWeb;
     /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
+    /** The clock and the pace of automations, for tests. */
+    automations?: { now?: () => number; times?: Partial<AutomationRunnerTimes> };
     /** What takes pushes to phones, by platform (`push/config.ts`). A platform without one is off. */
     push?: PushProviders;
 }
@@ -112,6 +119,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         web,
         publicAuth,
         push: pushProviders,
+        automations,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if (trustProxy && !LOOPBACK.has(hostname)) throw new Error('Trusted proxy mode requires a loopback listener');
@@ -153,8 +161,25 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
     };
 
+    const automationStore = new BackendAutomationStore(store, automations?.now);
+    const deviceRuns = new DeviceRuns(tunnel);
+    const automationRuns = new BackendAutomationRuns(
+        store,
+        automationStore,
+        machineId => deviceRuns.isOnline(machineId),
+        automations?.now
+    );
+    const automationRunner = new BackendAutomationRunner(
+        { store, tunnel, withEnsureLock, automations: automationStore, runs: automationRuns, device: deviceRuns },
+        automations?.times,
+        automations?.now
+    );
+
     const services: BackendRouteServices = {
         store,
+        automationStore,
+        automationRuns,
+        automationRunner,
         automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
         auth,
         limiter: browserAuth.limiter,
@@ -185,6 +210,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ...usersAndAuthRoutes(services),
         ...machineRoutes(services),
         ...taskRoutes(services),
+        ...automationRoutes(services),
     ];
 
     const {
@@ -286,6 +312,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         );
                         if (request.method !== 'GET') {
                             tunnel.sweep();
+                            automationRunner.wake();
                             hub.syncPush();
                         }
                         return response;
@@ -398,6 +425,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         activeMachines
                     );
                     if (automated) return automated;
+                    const retried = await handleAutomationRetry(services, request, server, url, token, activeMachines);
+                    if (retried) return retried;
                     if (daemonTunnelMatch) {
                         return await handleDaemonTunnelRequest(
                             services,
@@ -468,6 +497,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
                     if (request.method !== 'GET') {
                         tunnel.sweep();
+                        automationRunner.wake();
                         hub.syncPush(
                             answer.ok &&
                                 (request.method === 'PUT' || request.method === 'DELETE') &&
@@ -488,14 +518,17 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const server = listen(hostname, port, tls, allowedHosts, machines);
     const stop = server.stop.bind(server);
     retention.start(withTaskFileEffects, sweepAttachmentDeletions);
+    automationRunner.start();
     return Object.assign(server, {
         workers: hub,
         automationDevices: services.automationDevices,
+        automationRunner,
         stop: async (closeActiveConnections?: boolean) => {
+            const automationsEnded = automationRunner.stop();
             tunnel.stop();
             hub.stop();
             stopInteractive();
-            await Promise.all([stop(closeActiveConnections), retention.stop()]);
+            await Promise.all([stop(closeActiveConnections), retention.stop(), automationsEnded]);
         },
     });
 }

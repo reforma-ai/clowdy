@@ -1,0 +1,218 @@
+import {
+    AUTOMATION_RUN_RETRY_OPERATION,
+    AUTOMATION_RUN_START_OPERATION,
+    AUTOMATION_RUNS_PROGRESS_OPERATION,
+    AUTOMATION_RUNS_STOP_OPERATION,
+    type AutomationRunReport,
+    type AutomationRunRetry,
+    type AutomationRunStart,
+    type AutomationRunsProgress,
+    type AutomationRunsReported,
+    type AutomationRunsStop,
+    type AutomationRunsStopped,
+    type AutomationRunTaken,
+    automationRunRetrySchema,
+    automationRunStartSchema,
+    automationRunsProgressSchema,
+    automationRunsStopSchema,
+    MAX_AUTOMATION_PROGRESS_BYTES,
+    validateAutomationDocument,
+} from '@clowdy/protocol';
+
+import { type ActorContext, actingFor, actorChatOwner, canAccessProject } from '../../actor';
+import {
+    type CloudAutomationRun,
+    cloudAutomationRun,
+    insertCloudAutomationRun,
+    markCloudAutomationRunStopped,
+} from '../../db/automationCloudRuns';
+import { CommandError, errorMessage } from '../../errors';
+
+import type { Services } from '../../commands';
+import type { WorkerMembership } from './store';
+
+/** Answers `undefined` for an operation that is not about runs, and `null` for a body it does not know. */
+export type AutomationRunsHandler = (
+    operation: string,
+    body: unknown,
+    membership: WorkerMembership,
+    actor: ActorContext,
+    signal: AbortSignal
+) => Promise<object | null | undefined>;
+
+const refused = (
+    reason: Extract<AutomationRunTaken, { taken: false }>['reason'],
+    later = false
+): AutomationRunTaken => ({
+    taken: false,
+    later,
+    reason,
+});
+
+/**
+ * The device's side of a run that Cloud starts. Every start is written down with the backend and the Space it came from, and everything asked later is answered only for
+ * those, so Cloud never sees or stops a run of the device's own. Nothing waits here for Cloud: a start is done now or not at all.
+ */
+export function automationRuns({ store, automations }: Services): AutomationRunsHandler {
+    /** The run when this backend started it for the Space of the connection. */
+    const own = (runId: string, membership: WorkerMembership, actor: ActorContext): CloudAutomationRun | undefined => {
+        const known = cloudAutomationRun(store.db, runId);
+        return known?.backendId === membership.backendId && known.spaceId === actor.automation?.spaceId
+            ? known
+            : undefined;
+    };
+
+    const start = async (
+        input: AutomationRunStart,
+        membership: WorkerMembership,
+        actor: ActorContext,
+        signal: AbortSignal
+    ): Promise<AutomationRunTaken> => {
+        const until = performance.now() + input.validMs;
+        const spaceId = actor.automation?.spaceId;
+        const { runId, projectId } = input;
+        const known = cloudAutomationRun(store.db, runId);
+        if (!spaceId || (known && !own(runId, membership, actor) && known.stoppedAt === undefined))
+            return refused('invalid');
+        if (known?.stoppedAt !== undefined) return refused('stopped');
+        const existing = automations.report(runId);
+        if (existing) return known ? { taken: true, report: existing } : refused('invalid');
+        if (!canAccessProject(actor, projectId)) return refused('not_found', true);
+        // Checked again: a device and Cloud of different versions may not read a document the same way.
+        const checked = validateAutomationDocument(input.document);
+        if (!checked.ok || !checked.document) return refused('invalid');
+        // Nobody waits for the answer any more, or the hour is over. From here to the run itself nothing is waited for.
+        if (signal.aborted || performance.now() >= until) return refused('expired');
+        try {
+            if (!known)
+                insertCloudAutomationRun(store.db, { runId, backendId: membership.backendId, spaceId }, Date.now());
+            const actAs = actorChatOwner(actor);
+            await automations.start({
+                runId,
+                projectId,
+                ...(input.folderId && { folderId: input.folderId }),
+                document: checked.document,
+                trigger: input.trigger,
+                subject: input.subject,
+                roleIds: input.roleIds,
+                ...(actAs && { actAs }),
+            });
+        } catch (error) {
+            console.warn(`[clowdy] automation run ${runId} was not started: ${errorMessage(error)}`);
+            return refusalOf(error);
+        }
+        const report = automations.report(runId);
+        return report ? { taken: true, report } : refused('failed', true);
+    };
+
+    const retry = async (
+        { runId }: AutomationRunRetry,
+        membership: WorkerMembership,
+        actor: ActorContext
+    ): Promise<AutomationRunTaken> => {
+        const known = own(runId, membership, actor);
+        if (!known || !automations.report(runId)) return refused('not_found');
+        if (known.stoppedAt !== undefined) return refused('stopped');
+        try {
+            await automations.retry(runId);
+        } catch (error) {
+            return refusalOf(error);
+        }
+        return { taken: true, report: automations.report(runId)! };
+    };
+
+    const progress = async (
+        { runs, waitMs }: AutomationRunsProgress,
+        membership: WorkerMembership,
+        actor: ActorContext,
+        signal: AbortSignal
+    ): Promise<AutomationRunsReported> => {
+        const asked = new Map(runs.map(({ runId, after }) => [runId, after]));
+        const collect = (): AutomationRunsReported => {
+            const reports: AutomationRunReport[] = [];
+            const unknown: string[] = [];
+            let bytes = 0;
+            for (const [runId, after] of asked) {
+                const run = own(runId, membership, actor) && automations.getRun(runId);
+                if (!run) unknown.push(runId);
+                else if (run.seq > after && bytes < MAX_AUTOMATION_PROGRESS_BYTES) {
+                    const report = automations.report(runId)!;
+                    bytes += Buffer.byteLength(JSON.stringify(report));
+                    reports.push(report);
+                }
+            }
+            return { reports, unknown };
+        };
+        let wake = () => {};
+        // Before the first look, so nothing that happens in between is missed.
+        const unsubscribe = automations.subscribe(({ runId }) => {
+            if (asked.has(runId)) wake();
+        });
+        try {
+            const first = collect();
+            if (first.reports.length > 0 || first.unknown.length > 0 || waitMs === 0 || signal.aborted) return first;
+            await new Promise<void>(resolve => {
+                const timer = setTimeout(resolve, waitMs);
+                wake = () => {
+                    clearTimeout(timer);
+                    resolve();
+                };
+                signal.addEventListener('abort', () => wake(), { once: true });
+            });
+            return collect();
+        } finally {
+            unsubscribe();
+        }
+    };
+
+    const stop = ({ runs }: AutomationRunsStop, membership: WorkerMembership): AutomationRunsStopped => {
+        for (const { runId, reason } of runs) {
+            const known = cloudAutomationRun(store.db, runId);
+            // A run of another backend, or of the device itself, is none of this one's. It is told the same, so it does not learn that there is one.
+            if (known ? known.backendId !== membership.backendId : automations.getRun(runId)) continue;
+            if (!automations.getRun(runId)) {
+                markCloudAutomationRunStopped(store.db, { runId, backendId: membership.backendId }, Date.now());
+                continue;
+            }
+            // The engine writes the intention down before it waits for anything, and goes on with it after a restart.
+            void automations.cancel(runId, reason).catch(error => {
+                console.warn(`[clowdy] automation run ${runId} was not stopped: ${errorMessage(error)}`);
+            });
+        }
+        return { stopped: runs.map(({ runId }) => runId) };
+    };
+
+    const handle: AutomationRunsHandler = async (operation, body, membership, actor, signal) => {
+        switch (operation) {
+            case AUTOMATION_RUN_START_OPERATION: {
+                const input = automationRunStartSchema.safeParse(body);
+                return input.success ? start(input.data, membership, actor, signal) : null;
+            }
+            case AUTOMATION_RUN_RETRY_OPERATION: {
+                const input = automationRunRetrySchema.safeParse(body);
+                return input.success ? retry(input.data, membership, actor) : null;
+            }
+            case AUTOMATION_RUNS_PROGRESS_OPERATION: {
+                const input = automationRunsProgressSchema.safeParse(body);
+                return input.success ? progress(input.data, membership, actor, signal) : null;
+            }
+            case AUTOMATION_RUNS_STOP_OPERATION: {
+                const input = automationRunsStopSchema.safeParse(body);
+                return input.success ? stop(input.data, membership) : null;
+            }
+            default:
+                return undefined;
+        }
+    };
+    // The work of a run is the account's, or the owner's in a Personal organization, as that of any other request.
+    return (operation, body, membership, actor, signal) =>
+        actingFor(actor.owner, () => handle(operation, body, membership, actor, signal), actorChatOwner(actor));
+}
+
+/** The device's own words may name its folders, so only the kind of a refusal goes to Cloud. */
+function refusalOf(error: unknown): AutomationRunTaken {
+    if (!(error instanceof CommandError)) return refused('failed', true);
+    if (error.code === 'invalid') return refused('invalid');
+    if (error.code === 'not_found') return refused('not_found');
+    return refused('busy', true);
+}

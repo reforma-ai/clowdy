@@ -117,7 +117,7 @@ const isRead = (method: string) => method === 'GET' || method === 'HEAD';
 /** The fixed words of the API's routes. Any other part of a path may be an account's own text, so it is not written down. */
 const ROUTE_WORDS = new Set(
     `
-        v1 accept ai-members approve archive assignees attach attachments audit authorizations chats claims
+        v1 accept again automation-devices automation-runs automations cancel changes check enabled retry runs verify versions ai-members approve archive assignees attach attachments audit authorizations chats claims
         client-trust code comments confirm connect controller-pairings credentials daemon decline delete-origin
         directory ensure execute folders github icon identity import installations invitations labels local-chats
         locations machine-chats machines members memberships memory merge merge-readiness mine organizations pairings physical-code

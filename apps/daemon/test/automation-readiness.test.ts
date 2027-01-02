@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { AUTOMATION_REASON_TEXT, automationDeviceReportSchema } from '@clowdy/protocol';
 
 import { automationDeviceTools } from '../src/runs/automation-device-tools';
-import { automationDevice, linkFolder, repository } from './automation-devices-fixture';
+import { automationDevice, linkFolder, play, repository } from './automation-devices-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 import { cleanTempDirs, git, tempDir, toolDeps, waitFor } from './helpers';
 
-import type { AgentSignIn, AutomationDevice } from '@clowdy/protocol';
+import type { AutomationDevice } from '@clowdy/protocol';
 import type { AutomationDeviceFixture } from './automation-devices-fixture';
 
 afterEach(closeFixtures);
@@ -16,24 +16,6 @@ afterAll(cleanTempDirs);
 
 const SIGNED_IN = { status: 'signed-in', account: { method: 'subscription', label: 'ada@example.com' } };
 const PRIVATE = /ada@example\.com|\/tmp\/|\/root|ghp_/;
-
-/** Plays the agents of the device and its GitHub account, which a test daemon does not have. */
-function play(
-    d: AutomationDeviceFixture,
-    agents: Record<string, { status?: string; signIn?: unknown }>,
-    account: unknown = { state: 'ready', host: 'github.com', login: 'acme-bot', organizations: [] }
-) {
-    const { services } = d.h.daemon;
-    const infos = Object.entries(agents).map(([id, { status = 'ready' }]) => ({ id, name: `Agent ${id}`, status }));
-    Object.assign(services.agents, { list: async () => infos });
-    Object.assign(services.providers, {
-        signedIn: async () => true,
-        decorate: (list: { id: string }[]) =>
-            list.map(info => ({ ...info, signIn: agents[info.id]?.signIn as AgentSignIn })),
-    });
-    Object.assign(services.githubApp, { connected: async () => false });
-    Object.assign(services.gitPublish, { account: async () => account });
-}
 
 const check = (device: AutomationDevice, id: string) => device.readiness.checks.find(entry => entry.id === id);
 const ask = (d: AutomationDeviceFixture, spaceId: string | null = d.space.id, agents?: string[]) =>

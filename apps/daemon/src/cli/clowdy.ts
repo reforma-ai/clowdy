@@ -165,10 +165,32 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         '<automation YAML>',
         'EOF',
     ],
-    automation_run: ['clowdy automation run --file flow.yaml     # validates and starts a local run on this device'],
+    automation_list: ['clowdy automation list                     # the automations saved for this Space'],
+    automation_get: [
+        'clowdy automation get "Nightly check"      # the YAML with its version, and what waits for an admin',
+        'clowdy automation get "Nightly check" --version 3   # an earlier version',
+    ],
+    automation_new: ['clowdy automation new --file flow.yaml     # saves it, and an admin confirms it in the app'],
+    automation_save: [
+        'clowdy automation save "Nightly check" --base 4 --file flow.yaml   # a new version over the one you read',
+        'clowdy automation save "Nightly check" --base 4 --from 2           # puts an earlier version back',
+    ],
+    automation_history: [
+        'clowdy automation history "Nightly check"  # who saved and confirmed each version',
+        'clowdy automation history "Nightly check" --from 2 --to 4   # what changed between two versions',
+    ],
+    automation_on: ['clowdy automation on "Nightly check"       # starts its schedule, once it is verified'],
+    automation_off: ['clowdy automation off "Nightly check"      # stops its schedule, and runs that work go on'],
+    automation_delete: ['clowdy automation delete "Nightly check"   # only one that no admin has confirmed'],
+    automation_again: ['clowdy automation again <run>              # a new run of the same automation'],
+    automation_run: [
+        'clowdy automation run "Nightly check"      # starts a saved automation on its device',
+        'clowdy automation run --file flow.yaml     # validates and starts a local run on this device',
+    ],
     automation_runs: [
         'clowdy automation runs                     # lists recent automation runs in this Space',
         'clowdy automation runs --state running     # filter by run state',
+        'clowdy automation runs --local             # those started from a file on this device',
     ],
     automation_run_get: [
         'clowdy automation run-get <run>            # full state of one automation run and all of its steps',
@@ -176,9 +198,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     automation_log: [
         'clowdy automation log <run> <step>         # script output log or agent transcript summary for one step',
     ],
-    automation_cancel: [
-        'clowdy automation cancel <run>             # cancels an active automation run and waits until stopped',
-    ],
+    automation_cancel: ['clowdy automation cancel <run>             # cancels an active automation run'],
     automation_retry: [
         'clowdy automation retry <run>              # retries a failed automation run from its failed step',
     ],

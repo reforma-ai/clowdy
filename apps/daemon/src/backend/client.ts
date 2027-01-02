@@ -13,7 +13,17 @@ import {
 import { type WorkerMembership, WorkerStore, type WorkerWrite } from './worker/store';
 
 import type {
+    AutomationChange,
+    AutomationDetail,
     AutomationDevice,
+    AutomationDocument,
+    AutomationListItem,
+    AutomationRunDetail,
+    AutomationRunFilter,
+    AutomationRunListItem,
+    AutomationRunsList,
+    AutomationVersionDetail,
+    AutomationVersionInfo,
     BackendMcpServer,
     BackendRuntimeMcpServer,
     BackendTask,
@@ -251,7 +261,7 @@ export async function backendFetch<T>(
     if (!response.ok) {
         const body =
             result && typeof result === 'object'
-                ? (result as { error?: unknown; message?: unknown; messageDescriptor?: unknown })
+                ? (result as { error?: unknown; message?: unknown; messageDescriptor?: unknown; reason?: unknown })
                 : {};
         const nested =
             body.error && typeof body.error === 'object'
@@ -283,7 +293,8 @@ export async function backendFetch<T>(
             typeof message === 'string'
                 ? message
                 : `The collaboration backend refused the request (${code ?? response.status})`,
-            nested?.details,
+            // A refusal with a reason has the rest of what it says beside it.
+            nested?.details ?? (typeof body.reason === 'string' ? body : undefined),
             descriptor.success ? descriptor.data : undefined
         );
     }
@@ -1048,6 +1059,88 @@ export class BackendAutomationClient {
         private readonly link: BackendTaskLink,
         private readonly execution: BackendExecution = {}
     ) {}
+
+    /** A request to `AutomationStoreRoutes`, the path being the part after the Space. Cloud decides what the agent of this chat may do. */
+    private ask<T>(method: BackendMethod, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+        return backendFetch<T>(
+            this.link,
+            `/v1/spaces/${encodeURIComponent(this.link.spaceId)}/${path}`,
+            this.execution,
+            {
+                method,
+                contentType: 'application/json',
+                payload: body === undefined ? undefined : JSON.stringify(body),
+                unreachable: 'The automations of this Space are not reachable',
+                ...(timeoutMs !== undefined && { timeoutMs }),
+            }
+        );
+    }
+
+    async list(): Promise<AutomationListItem[]> {
+        return (await this.ask<{ automations: AutomationListItem[] }>('GET', 'automations')).automations;
+    }
+
+    get(id: string): Promise<AutomationDetail> {
+        return this.ask('GET', `automations/${encodeURIComponent(id)}`);
+    }
+
+    version(id: string, version: number): Promise<AutomationVersionDetail> {
+        return this.ask('GET', `automations/${encodeURIComponent(id)}/versions/${version}`);
+    }
+
+    versions(id: string, before?: number): Promise<{ versions: AutomationVersionInfo[]; nextBefore: number | null }> {
+        const query = before === undefined ? '' : `?before=${before}`;
+        return this.ask('GET', `automations/${encodeURIComponent(id)}/versions${query}`);
+    }
+
+    async changes(id: string, from: number, to: number): Promise<AutomationChange[]> {
+        const path = `automations/${encodeURIComponent(id)}/changes?from=${from}&to=${to}`;
+        return (await this.ask<{ changes: AutomationChange[] }>('GET', path)).changes;
+    }
+
+    create(document: AutomationDocument): Promise<AutomationDetail> {
+        return this.ask('POST', 'automations', { document });
+    }
+
+    save(
+        id: string,
+        save: ({ document: AutomationDocument } | { fromVersion: number }) & { baseVersion: number }
+    ): Promise<AutomationDetail> {
+        return this.ask('PUT', `automations/${encodeURIComponent(id)}`, save);
+    }
+
+    enable(id: string, enabled: boolean): Promise<AutomationDetail> {
+        return this.ask('PUT', `automations/${encodeURIComponent(id)}/enabled`, { enabled });
+    }
+
+    remove(id: string): Promise<{ automationId: string }> {
+        return this.ask('DELETE', `automations/${encodeURIComponent(id)}`);
+    }
+
+    start(id: string): Promise<AutomationRunListItem> {
+        return this.ask('POST', `automations/${encodeURIComponent(id)}/runs`, {});
+    }
+
+    runs(query: {
+        automation?: string;
+        filter?: AutomationRunFilter;
+        cursor?: string;
+        limit?: number;
+    }): Promise<AutomationRunsList> {
+        const given = Object.entries(query).flatMap(([name, value]) =>
+            value === undefined ? [] : [[name, String(value)]]
+        );
+        return this.ask('GET', `automation-runs?${new URLSearchParams(given)}`);
+    }
+
+    run(id: string): Promise<AutomationRunDetail> {
+        return this.ask('GET', `automation-runs/${encodeURIComponent(id)}`);
+    }
+
+    /** A retry waits for the device. */
+    act(id: string, what: 'cancel' | 'retry' | 'again'): Promise<AutomationRunListItem> {
+        return this.ask('POST', `automation-runs/${encodeURIComponent(id)}/${what}`, {}, 60_000);
+    }
 
     devices({ machineId, agents }: { machineId?: string; agents?: string[] }): Promise<{
         devices: AutomationDevice[];

@@ -1,6 +1,6 @@
 # Automations: what the app reads and changes
 
-The contract of part 3 (`CLO-1351`, `CLO-282`) for the screens and the commands. The types, the routes and who may call them are in `packages/protocol/src/automationStore.ts`, and this page says how to use them. The routes do not answer yet.
+The contract of part 3 (`CLO-1351`, `CLO-282`) for the screens and the commands. The types, the routes and who may call them are in `packages/protocol/src/automationStore.ts`, and this page says how to use them.
 
 ## Lists and one automation
 
@@ -44,7 +44,15 @@ As with tasks, the app asks `GET .../automations/revision` every 3 seconds while
 
 ## Choices made here
 
-- Runs that wait for a person count among the 3 at once. A schedule adds no run while another scheduled one of the same automation still waits in line, so a question nobody answers does not build a long line.
+- Runs that wait for a person count among the 3 at once. A schedule adds no run while an earlier scheduled one of the same automation waits in line or for its device. So neither a question nobody answers nor a device that is away for long builds a line, and a device that returns gets one run.
+- Schedules of one automation that come at the same moment make one run.
+- The hour to start counts from the planned time. For a run that stood in line it counts from its turn, and every run gets at least five minutes, for the time after Cloud was away.
+- At most 50 runs of an automation stand in line. The next start by hand is refused with `too_many`.
+- Only a clear no of the readiness check holds a start back. Push and pull request access matter only when `work.result` needs them.
+- A save without changes by an admin in person confirms the newest version, like any other save of theirs.
+- A folder that leaves the Space ends the run that works in it with `access_lost`.
+- Retry is refused with `run_state` while 3 runs of the automation work, and with `device_not_ready` when the device does not take the run.
+- A document has to fit into the 256 KB of a request.
 - Run by hand works for an automation that is off, so it can be tried first.
 - Retry and Run again need the automation verified and not deleted, like every start.
 - Retry works for a failed run only, as in the engine, and needs the device online.

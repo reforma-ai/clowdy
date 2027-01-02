@@ -8,8 +8,10 @@ import {
     lstatSync,
     mkdirSync,
     openSync,
+    readdirSync,
     readSync,
     realpathSync,
+    rmSync,
     writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +25,7 @@ import {
 } from '../db/automationRuns';
 import { setChatAutomation } from '../db/chats';
 import { type Below, processesBelow, signalBelow } from '../engine/process';
-import { invalid } from '../errors';
+import { errorMessage, invalid } from '../errors';
 import { isBelow } from '../fs/paths';
 import { inheritedEnv } from '../process/env';
 import { killTree, processGroupAlive } from '../process/kill';
@@ -187,6 +189,20 @@ function openSafeWriteFd(realRoot: string, realRunDir: string, fileName: string)
         throw error;
     }
     return { fd, path: filePath };
+}
+
+/** Removes the logs of these runs. Only folders that are there are touched, so most of the IDs cost nothing. */
+export function removeScriptLogs(dataDir: string, runIds: ReadonlySet<string>): void {
+    const root = logsRootDir(dataDir);
+    if (!existsSync(root) || lstatSync(root).isSymbolicLink()) return;
+    for (const name of readdirSync(root)) {
+        if (!isValidAutomationRunId(name) || !runIds.has(name)) continue;
+        try {
+            rmSync(join(root, name), { recursive: true, force: true });
+        } catch (error) {
+            console.warn(`[clowdy] automation logs of ${name} were not removed: ${errorMessage(error)}`);
+        }
+    }
 }
 
 export function scriptLogPath(dataDir: string, runId: string, stepId: string): string {

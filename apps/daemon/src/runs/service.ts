@@ -75,6 +75,7 @@ import type {
     RunStatus,
     RunUsage,
     StreamItem,
+    UsageTotals,
     WorkPlan,
 } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
@@ -156,6 +157,9 @@ const countdownOf = (ms: number): AutoAnswerCountdown => {
 /** The part of a question item that shows the files of its answer: nothing for an answer of words alone. */
 const attached = (files: readonly AttachmentRecord[]) =>
     files.length > 0 ? { attachments: files.map(toAttachment) } : {};
+
+/** What one report of an agent added to the totals. A number it did not give is absent, which is not the same as zero. */
+export type CountedUsage = Partial<Pick<UsageTotals, 'inputTokens' | 'cacheReadTokens' | 'outputTokens' | 'costUsd'>>;
 
 /** Everything about a run's life that is not the engine conversation: creation, the status machine, slots, waiting, cancelling. */
 export class RunService {
@@ -1894,6 +1898,9 @@ export class RunService {
         setRunWork(this.store.db, runId, { process: engineProcess });
     }
 
+    /** Told of everything that is counted, in the same transaction and with the numbers of the Usage page. Automations add them up by step. */
+    onUsage: (run: Run, usage: CountedUsage) => void = () => {};
+
     addUsage(runId: string, usage: Omit<EngineUsage, 'type'>): void {
         const inputTokens = measured(usage.inputTokens);
         const outputTokens = measured(usage.outputTokens);
@@ -1921,6 +1928,7 @@ export class RunService {
                 outputTokens,
                 costUsd,
             });
+            this.onUsage(run, { inputTokens, cacheReadTokens, outputTokens, costUsd });
             const previous = run.usage;
             const total: RunUsage = {
                 inputTokens: (previous?.inputTokens ?? 0) + (inputTokens ?? 0),

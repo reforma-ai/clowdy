@@ -18,6 +18,7 @@ import { AttachmentsService } from './attachments/service';
 import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { automationReadiness } from './backend/worker/automationReadiness';
+import { automationRuns } from './backend/worker/automationRuns';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { machineOwner } from './backend/worker/machineOwner';
@@ -988,7 +989,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     },
                     routedControllers?.bind,
                     sshAgents?.bind,
-                    automationReadiness(services, workerStore)
+                    automationReadiness(services, workerStore),
+                    automationRuns(services)
                 ),
                 spaceEnsure: (membership, payload) =>
                     actingFor(payload.owner === true, () => spaceEnsurer.ensure(membership, payload)),

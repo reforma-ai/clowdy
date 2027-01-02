@@ -244,6 +244,24 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 
 `GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator.
 
+### Automations, schedules and runs (v54)
+
+`packages/protocol/src/automationStore.ts` is the contract with the app and the commands, and `.clowdy/work/automations/api.md` says how to use it. `automations/` holds Cloud's half:
+
+- `caller.ts` decides who asks, in the transaction that does the work. An administrator in their own session changes and confirms. An agent changes only as the owner of the device it runs on, when that person is an administrator, and its change is saved as not verified. An agent of anybody else, or of the Automations account, changes nothing.
+- `automations.ts` keeps each automation with all its versions. The document is JSON with the IDs of its device, folder and roles, and it is shown with today's names. A save names the version it was made over, and another newest version is a conflict.
+- `schedule.ts` has the times. `automation_schedules.nextAt` is the next time of each schedule, and exists only while the automation is on, verified and not deleted.
+- `runs.ts` makes and changes runs. Moving a schedule on and making its run is one transaction, so a crash neither loses nor doubles a run. At most three runs of an automation are out of the line.
+- `runner.ts` is the one loop. It sleeps until the nearest time anything has to happen and is woken by every change, by a device that connects and by a run that ends. All it knows is in the database, so Cloud can stop at any point. **Only one process may work on a database**: two would start each due run twice on the wire, which the device answers once, and would follow every run twice.
+
+**Cloud asks, and the device answers** (`packages/protocol/src/automationDelivery.ts`, the device's side is `worker/automationRuns.ts`). There is no message that a device sends by itself, so a report can only come from the device the run was sent to.
+
+- **Start.** Cloud writes `sentAt` before the start leaves. When the answer is lost it asks for the progress of that run first, and the same run ID never starts twice. The access and the readiness of the device are asked again at each try, for an hour from the planned time. The device keeps no queue: it starts now or refuses.
+- **Progress** is one held question for each device and Space, with the last number Cloud has of each run. The engine numbers every change of a run, and only a higher number counts. Cloud keeps the short copy, and the logs and chats stay on the device.
+- **Stop.** `automation_stops` has every run a device must stop until it says that it wrote this down. The table names no Space, so a stop survives the loss of access and a deleted Space. It travels over a connection that can do nothing else. A stop for a run the device has not seen is kept there, and a start that comes later is refused.
+
+Finished runs and the history of deleted automations stay for 90 days, and the logs of scripts stay on the device for 30. The copies of runs do not count in the text quota of an account, and the versions of documents do.
+
 ## Public account lifecycle (v15–16)
 
 The account policy is explicit: token-only native access, closed invitation-based browser accounts (hosted default), or public registration. Public registration is opt-in and bound to the configured external HTTPS origin. Registration verifies mailbox ownership before choosing a password; recovery revokes browser and Desktop sessions. Verified public users may create their own Organizations and join other Organizations only through invitations. Existing username and CLI accounts are preserved. Google and GitHub sign-in stores provider identities separately from verified email; linking requires an authenticated account and explicit consent. Provider sign-in does not approve Desktop authorization. See the [server configuration](../../server/README.md#public-account-registration).

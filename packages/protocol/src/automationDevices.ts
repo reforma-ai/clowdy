@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+import {
+    AUTOMATION_RUN_RETRY_OPERATION,
+    AUTOMATION_RUN_START_OPERATION,
+    AUTOMATION_RUNS_PROGRESS_OPERATION,
+    AUTOMATION_RUNS_STOP_OPERATION,
+} from './automationDelivery';
+
 import type { MessageAuthor } from './domain';
 
 /**
@@ -30,6 +37,17 @@ export const AUTOMATION_ACCESS_REVISION = 12;
 
 export const AUTOMATION_READINESS_OPERATION = 'automation-readiness';
 
+/** What Cloud does with the runs of a device. No person and no other connection may ask for these. */
+export const AUTOMATION_CLOUD_RUN_OPERATIONS: readonly string[] = [
+    AUTOMATION_RUN_START_OPERATION,
+    AUTOMATION_RUN_RETRY_OPERATION,
+    AUTOMATION_RUNS_PROGRESS_OPERATION,
+    AUTOMATION_RUNS_STOP_OPERATION,
+];
+/** Everything a device does for Cloud alone. */
+export const isAutomationCloudOperation = (operation: string): boolean =>
+    operation === AUTOMATION_READINESS_OPERATION || AUTOMATION_CLOUD_RUN_OPERATIONS.includes(operation);
+
 /** Everything else is refused, at both ends of the tunnel. */
 const OPERATIONS: Record<AutomationCaller, ReadonlySet<string>> = {
     member: new Set([
@@ -50,9 +68,10 @@ const OPERATIONS: Record<AutomationCaller, ReadonlySet<string>> = {
         'chat-ci-list',
         'git-changes',
         'git-file',
+        'automation-run-log',
         'workspace-command',
     ]),
-    cloud: new Set(['workspace-command', AUTOMATION_READINESS_OPERATION]),
+    cloud: new Set(['workspace-command', AUTOMATION_READINESS_OPERATION, ...AUTOMATION_CLOUD_RUN_OPERATIONS]),
 };
 
 const SEND = ['chatId', 'text', 'attachmentIds', 'mode'];
