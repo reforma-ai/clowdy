@@ -99,7 +99,7 @@ test('a progress-only ending does not replace the reply in the turn report', asy
 
     await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to finish');
     expect(lastTurnText(h.store.db, runId)).toBe(reply);
-    expect(getRun(h.store.db, runId)?.result).toBeUndefined();
+    expect(getRun(h.store.db, runId)?.result).toBe(reply);
     expect(listItems(h.store.db, runId, 0).at(-1)?.canFork).toBeUndefined();
 });
 
