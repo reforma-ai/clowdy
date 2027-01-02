@@ -162,6 +162,7 @@ export class WorkerStore {
                 scope TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(backendId, scope, actor, path));
             CREATE TABLE IF NOT EXISTS settings_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
                 scope TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(backendId, scope, actor, path));
+            CREATE TABLE IF NOT EXISTS role_moves (backendId TEXT PRIMARY KEY, machineId TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS worker_id_aliases (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
                 oldId TEXT NOT NULL, newId TEXT NOT NULL, PRIMARY KEY(backendId, oldId));
             CREATE TABLE IF NOT EXISTS worker_outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, idempotencyKey TEXT NOT NULL,
@@ -363,6 +364,17 @@ export class WorkerStore {
         return existsSync(join(dataDir, FILE));
     }
 
+    /** The machine this device was when it moved its roles to the account. A device that another person pairs is another machine, and the record outlives the pairing. */
+    rolesMovedAs(backendId: string): string | undefined {
+        const row = this.db.query('SELECT machineId FROM role_moves WHERE backendId=?').get(backendId);
+        return (row as { machineId: string } | null)?.machineId;
+    }
+
+    setRolesMovedAs(backendId: string, machineId: string | undefined): void {
+        if (machineId === undefined) this.db.run('DELETE FROM role_moves WHERE backendId=?', [backendId]);
+        else this.db.run('INSERT OR REPLACE INTO role_moves VALUES (?,?)', [backendId, machineId]);
+    }
+
     get machineKey(): string {
         return (this.db.query('SELECT machineKey FROM machine').get() as { machineKey: string }).machineKey;
     }
@@ -391,6 +403,9 @@ export class WorkerStore {
                     this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
                     for (const table of ['task_board_cache', 'memory_cache'])
                         this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
+                    // The same device with a new credential keeps the roles and rules it received: without them it would work with fewer limits until Cloud answers.
+                    if (existing.machineId !== membership.machineId)
+                        this.db.run('DELETE FROM settings_cache WHERE backendId=?', [membership.backendId]);
                     // Keep pending outbox mutations when re-authenticating or re-pairing against the same server URL.
                     if (existing.url !== membership.url) {
                         for (const table of ['worker_outbox', 'worker_id_aliases'])
@@ -403,9 +418,6 @@ export class WorkerStore {
             ca=excluded.ca, machineName=COALESCE(excluded.machineName, memberships.machineName)`,
                     [
                         membership.backendId,
-                    // The same device with a new credential keeps the roles and rules it received: without them it would work with fewer limits until Cloud answers.
-                    if (existing.machineId !== membership.machineId)
-                        this.db.run('DELETE FROM settings_cache WHERE backendId=?', [membership.backendId]);
                         membership.url,
                         membership.machineId,
                         membership.token,

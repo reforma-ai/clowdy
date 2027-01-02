@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { builtinRoles } from '@clowdy/protocol';
 
 import { closeWorkerStore, workerStoreFor } from '../src/backend/client';
+import { BackendMachines } from '../src/backend/machines';
+import { rolesOfOrganization } from '../src/backend/organizationRoles';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { DeviceRoles } from '../src/backend/worker/roles';
@@ -287,4 +289,29 @@ test('a role asked by name waits for the first list of its Organization instead 
     expect(threads.resolveSelection(lead, project, {}).delegationRole.id).toBe('default');
     await refreshSpaceSettings(d.h.config.dataDir, projectId);
     expect(threads.resolveSelection(lead, project, { role: 'writer' }).profile?.deny).toEqual({ categories: ['git'] });
+});
+
+test('a device whose roles were moved for one person does not move them for the next owner', async () => {
+    const d = await setup();
+    writeDelegation(d.h.store.db, { profiles: [writer] });
+    await d.pair();
+    await waitFor(async () => (await d.list(d.personal)).revision === 1, 'the roles to arrive');
+    await d.connect();
+    const worker = workerStoreFor(d.h.config.dataDir);
+    const machines = new BackendMachines(d.store);
+    const { bob, organization } = await d.store.db.write(async tx => {
+        const { principal } = d.client;
+        await machines.revoke(tx, principal, worker.membership(d.store.backendId)!.machineId);
+        const admin = { backendId: d.store.backendId, kind: 'admin' as const };
+        const made = await d.store.createUser(tx, admin, 'Bob');
+        return { bob: made, organization: await d.store.ensurePersonalOrganization(tx, made.user.id) };
+    });
+    worker.removeMembership(d.store.backendId);
+    const { code } = await d.store.db.write(tx =>
+        machines.createPairing(tx, bob.credential.principal as typeof d.client.principal)
+    );
+    await d.pair(code);
+    await d.connect();
+    const theirs = await d.store.db.read(tx => rolesOfOrganization(tx, organization));
+    expect(theirs).toMatchObject({ revision: 0, roles: builtinRoles() });
 });

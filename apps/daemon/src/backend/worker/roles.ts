@@ -10,7 +10,8 @@ import type { WorkerMembership, WorkerStore } from './store';
 
 /**
  * Moves the roles of this device to the Personal organization of its owner on each backend it is paired with, and reads the lists of its Spaces. The backend remembers
- * which device it took roles from, so nothing is written down here and a request that a restart cut off is sent again. The device keeps its own list.
+ * which device it took roles from, so a request that a restart cut off is sent again. Here is written down for whom they were moved: the next owner of the computer does
+ * not get what the one before wrote. The device keeps its own list.
  */
 export class DeviceRoles {
     /** The machines whose roles were taken since this daemon started. */
@@ -34,7 +35,12 @@ export class DeviceRoles {
     }
 
     async #move(membership: WorkerMembership): Promise<void> {
-        if (this.#moved.has(membership.machineId)) return;
+        const { backendId, machineId } = membership;
+        if (this.#moved.has(machineId)) return;
+        const before = this.worker.rolesMovedAs(backendId);
+        if (before !== undefined && before !== machineId) return;
+        // Before the request: its answer can be lost after the roles arrived.
+        this.worker.setRolesMovedAs(backendId, machineId);
         try {
             await backendFetch(
                 membership,
@@ -47,9 +53,11 @@ export class DeviceRoles {
                     unreachable: 'The collaboration backend did not answer',
                 }
             );
-            this.#moved.add(membership.machineId);
+            this.#moved.add(machineId);
         } catch (error) {
             const code = error instanceof CommandError ? error.code : 'internal';
+            if (code !== 'unavailable' && before === undefined && !this.worker.isClosed)
+                this.worker.setRolesMovedAs(backendId, undefined);
             // Offline, or a backend from before the request or without a Personal organization.
             if (code === 'unavailable' || code === 'not_found') return;
             // The code alone: the message could quote what a role says.
