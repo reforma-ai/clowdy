@@ -1,59 +1,28 @@
 @reference '@clowdy/styles/rulesets';
 
-/* A card to read (DESIGN.md, Head and rows): 12px on every side, one line under the head, the icons and the texts each on one left line. */
 .card {
+    /* The disclosure's icon sits inside its margin, button padding, and 1px button border. */
+    --setup-content-inset: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-12);
     min-width: 0;
-    padding: var(--spacing-12);
+    padding-block: var(--spacing-xxs);
+    overflow: hidden;
     border: 1px solid var(--color-secondary-muted-border);
-    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-surface-float);
 }
 
-.collapsible {
-    gap: 0;
-    padding: 0;
-}
-
 .head {
+    @ruleset typography-text-xs;
+
     display: flex;
     align-items: center;
-    gap: var(--spacing-8);
-    min-width: 0;
-    padding-bottom: var(--spacing-12);
-    border-bottom: 1px solid var(--color-surface-border);
-}
-
-.headTrigger {
-    width: 100%;
-    padding: var(--spacing-12);
-    border: none;
-    border-radius: calc((var(--radius-xl) - 1px) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-    user-select: none;
-    transition: background-color var(--transition-duration-fast) ease;
-}
-
-.headTrigger[aria-expanded='true'] {
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-    corner-shape: superellipse(var(--squircle-value)) superellipse(var(--squircle-value)) square square;
-}
-
-.headTrigger:hover {
-    background-color: var(--color-secondary-muted-light);
-}
-
-.headTrigger:focus-visible {
-    @ruleset focus-ring;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+    padding-inline: var(--setup-content-inset);
 }
 
 .headIcon {
@@ -61,67 +30,44 @@
     color: var(--color-secondary-muted-text);
 }
 
-/* The branch gives way first; a title that would leave it no room wraps. */
-.title {
-    flex-shrink: 1;
-    min-width: 0;
-    max-width: 65%;
-    font-weight: 500;
-}
-
-.headMeta {
+.heading {
     display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--spacing-8);
-    margin-left: auto;
+    align-items: baseline;
+    gap: var(--spacing-sm);
+    min-width: 0;
 }
 
+.title,
 .branch {
-    @ruleset typography-text-code-sm;
-
-    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
-    color: var(--color-secondary-muted-text);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.headMeta .time {
-    line-height: var(--leading-md);
+.title {
+    flex-shrink: 0;
+    max-width: 100%;
+    font-weight: 500;
 }
 
-.chevron {
+.branch {
+    @ruleset typography-text-code-xs;
+
     color: var(--color-secondary-muted-text);
-}
-
-.headTrigger:hover .chevron,
-.headTrigger:focus-visible .chevron {
-    color: var(--color-secondary-content);
 }
 
 .panel {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-12);
-    min-width: 0;
-    margin-inline: var(--spacing-12);
-    padding-block: var(--spacing-12);
-    border-top: 1px solid var(--color-surface-border);
-}
-
-.body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-8);
-    min-width: 0;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-xxs) var(--setup-content-inset) var(--spacing-xs);
 }
 
 .steps {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-8);
+    gap: var(--spacing-xxs);
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -131,21 +77,21 @@
 .step {
     display: flex;
     align-items: flex-start;
-    gap: var(--spacing-8);
+    gap: var(--spacing-sm);
     min-width: 0;
-    line-height: var(--spacing-20);
+    padding-block: calc((var(--spacing-30) - var(--leading-sm)) / 2);
 }
 
 .stepIcon {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
-    height: var(--spacing-20);
+    height: var(--leading-sm);
     color: var(--color-secondary-muted-text);
 }
 
 .step[data-state='done'] .stepIcon {
-    color: var(--color-success-text);
+    color: var(--color-success);
 }
 
 .step[data-state='error'] .stepIcon {
@@ -168,15 +114,15 @@
 .command {
     @ruleset typography-text-code-sm;
 
-    max-height: calc(4 * var(--spacing-20));
+    max-height: calc(4 * var(--leading-sm));
     overflow-y: auto;
-    line-height: var(--spacing-20);
+    line-height: var(--leading-sm);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 
-.reason {
-    line-height: var(--spacing-20);
+.reason,
+.loose {
     overflow-wrap: anywhere;
 }
 
@@ -187,12 +133,11 @@
 
 /* Under the texts of the rows: the icon's width and the gap after it. */
 .loose {
-    padding-left: calc(var(--spacing-14) + var(--spacing-8));
+    padding-inline-start: calc(var(--spacing-14) + var(--spacing-sm));
 }
 
 .time {
     flex-shrink: 0;
-    line-height: var(--spacing-20);
     white-space: nowrap;
 }
 
@@ -203,21 +148,14 @@
     gap: var(--spacing-8);
 }
 
-/* As tall as the buttons beside it to press, and no taller than its words in the layout. */
 .logToggle {
-    @ruleset typography-text-sm;
+    @ruleset typography-text-xs;
 
     flex-shrink: 0;
     gap: var(--spacing-4);
     min-height: var(--spacing-30);
-    margin-block: calc((var(--spacing-18) - var(--spacing-30)) / 2);
-    margin-left: auto;
+    margin-inline-start: auto;
     color: var(--color-secondary-muted-text);
-}
-
-/* Wrapped controls keep the same visible gap and edge inset as the other actions. */
-.foot:has(> :not(.logToggle)) .logToggle {
-    margin-block: 0;
 }
 
 .log {
