@@ -103,6 +103,10 @@ const MAX_RUNS_IN_LINE = 50;
 /** A run that could not be tried before, because Cloud was away or others were in front, gets at least this long. Devices need a moment to come back after Cloud does. */
 const SHORTEST_WINDOW_MS = 5 * 60_000;
 
+/** Both take the time before which things are old as `$1`. */
+const GONE_AUTOMATIONS = `SELECT a.id FROM automations a WHERE a."deletedAt"<$1 AND NOT EXISTS (SELECT 1 FROM automation_runs r WHERE r."automationId"=a.id)`;
+const UNHEARD_STOPS = '("requestedAt"<$1 OR "machineId" IN (SELECT id FROM machines WHERE "revokedAt" IS NOT NULL))';
+
 /** Rows one step of the cleanup removes, so none of them holds up the writes of others. */
 const CLEAN_UP_STEP = 200;
 
@@ -566,19 +570,41 @@ export class BackendAutomationRuns {
 
     /* ------------------------------- Schedules ------------------------------ */
 
-    /** After the clock of Cloud went back: nothing is planned, tried or given up later than it can be from now. */
+    /** What is planned, tried or given up later than it can be from now, after the clock of Cloud went back. */
+    private async lateTimes(tx: BackendTransaction) {
+        const now = this.now();
+        const schedules = (
+            await queryAll<{ automationId: string; position: number; schedule: string; nextAt: number }>(
+                tx,
+                'SELECT "automationId", position, schedule, "nextAt" FROM automation_schedules WHERE "nextAt">$1',
+                [now]
+            )
+        )
+            .map(each => ({
+                ...each,
+                at: bounded(JSON.parse(each.schedule) as AutomationScheduleTrigger, each.nextAt, now),
+            }))
+            .filter(({ at, nextAt }) => at !== nextAt);
+        const runs = await queryAll<RunRow>(
+            tx,
+            `SELECT * FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' AND ("startUntil">$1 OR "nextTryAt">$1)`,
+            [now + AUTOMATION_START_WINDOW_MS]
+        );
+        const push = await queryOne(tx, 'SELECT 1 FROM automation_calls WHERE "pushAt">$1 LIMIT 1', [
+            now + AUTOMATION_PUSH_DELAY_MS,
+        ]);
+        return { schedules, runs, hasPushes: push !== null };
+    }
+
+    async hasLateTimes(tx: BackendTransaction): Promise<boolean> {
+        const { schedules, runs, hasPushes } = await this.lateTimes(tx);
+        return schedules.length > 0 || runs.length > 0 || hasPushes;
+    }
+
     async boundTimes(tx: BackendTransaction): Promise<void> {
         const now = this.now();
-        for (const { automationId, position, schedule, nextAt } of await queryAll<{
-            automationId: string;
-            position: number;
-            schedule: string;
-            nextAt: number;
-        }>(tx, 'SELECT "automationId", position, schedule, "nextAt" FROM automation_schedules WHERE "nextAt">$1', [
-            now,
-        ])) {
-            const at = bounded(JSON.parse(schedule) as AutomationScheduleTrigger, nextAt, now);
-            if (at === nextAt) continue;
+        const { schedules, runs } = await this.lateTimes(tx);
+        for (const { automationId, position, at } of schedules) {
             await tx.execute('UPDATE automation_schedules SET "nextAt"=$3 WHERE "automationId"=$1 AND position=$2', [
                 automationId,
                 position,
@@ -592,11 +618,7 @@ export class BackendAutomationRuns {
             await grow(tx, automation!.spaceId, 'automations');
         }
         const last = now + AUTOMATION_START_WINDOW_MS;
-        for (const run of await queryAll<RunRow>(
-            tx,
-            `SELECT * FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' AND ("startUntil">$1 OR "nextTryAt">$1)`,
-            [last]
-        ))
+        for (const run of runs)
             await changeRun(tx, run, { startUntil: Math.min(run.startUntil ?? last, last), nextTryAt: now }, now);
         await tx.execute('UPDATE automation_calls SET "pushAt"=$1 WHERE "pushAt">$2', [
             now,
@@ -710,29 +732,35 @@ export class BackendAutomationRuns {
 
     /* -------------------------------- Cleanup ------------------------------- */
 
-    /** Removes some finished runs that are past their time or too many, the oldest first. Answers whether there may be more. */
-    async removeOldRuns(tx: BackendTransaction): Promise<boolean> {
+    /** Some finished runs that are past their time or too many, the oldest first. */
+    private async oldRuns(tx: BackendTransaction): Promise<{ id: string; spaceId: string }[]> {
         const old = await queryAll<{ id: string; spaceId: string }>(
             tx,
             `SELECT id, "spaceId" FROM automation_runs WHERE "finishedAt"<$1 ORDER BY "finishedAt" LIMIT ${CLEAN_UP_STEP}`,
             [this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY]
         );
-        if (old.length === 0) {
-            const full = await queryOne<{ automationId: string; n: number }>(
-                tx,
-                `SELECT "automationId", COUNT(*) AS n FROM automation_runs WHERE "finishedAt" IS NOT NULL
-                 GROUP BY "automationId" HAVING COUNT(*)>${MAX_FINISHED_AUTOMATION_RUNS} LIMIT 1`
-            );
-            if (!full) return false;
-            old.push(
-                ...(await queryAll<{ id: string; spaceId: string }>(
-                    tx,
-                    `SELECT id, "spaceId" FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NOT NULL
-                     ORDER BY position LIMIT ${Math.min(CLEAN_UP_STEP, full.n - MAX_FINISHED_AUTOMATION_RUNS)}`,
-                    [full.automationId]
-                ))
-            );
-        }
+        if (old.length > 0) return old;
+        const full = await queryOne<{ automationId: string; n: number }>(
+            tx,
+            `SELECT "automationId", COUNT(*) AS n FROM automation_runs WHERE "finishedAt" IS NOT NULL
+             GROUP BY "automationId" HAVING COUNT(*)>${MAX_FINISHED_AUTOMATION_RUNS} LIMIT 1`
+        );
+        if (!full) return [];
+        return queryAll<{ id: string; spaceId: string }>(
+            tx,
+            `SELECT id, "spaceId" FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NOT NULL
+             ORDER BY position LIMIT ${Math.min(CLEAN_UP_STEP, full.n - MAX_FINISHED_AUTOMATION_RUNS)}`,
+            [full.automationId]
+        );
+    }
+
+    async hasOldRuns(tx: BackendTransaction): Promise<boolean> {
+        return (await this.oldRuns(tx)).length > 0;
+    }
+
+    async removeOldRuns(tx: BackendTransaction): Promise<void> {
+        const old = await this.oldRuns(tx);
+        if (old.length === 0) return;
         for (const table of ['automation_answers', 'automation_calls'])
             await tx.execute(
                 `DELETE FROM ${table} WHERE "runId" IN (${old.map((_, index) => `$${index + 1}`).join(',')})`,
@@ -743,18 +771,21 @@ export class BackendAutomationRuns {
             old.map(({ id }) => id)
         );
         for (const spaceId of new Set(old.map(each => each.spaceId))) await grow(tx, spaceId, 'runs');
-        return true;
+    }
+
+    async hasTheRest(tx: BackendTransaction): Promise<boolean> {
+        const before = [this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY];
+        return (
+            (await queryOne(tx, `${GONE_AUTOMATIONS} LIMIT 1`, before)) !== null ||
+            (await queryOne(tx, `SELECT 1 FROM automation_stops WHERE ${UNHEARD_STOPS} LIMIT 1`, before)) !== null
+        );
     }
 
     /** Removes deleted automations without any run left, and stops that nobody will ever hear. */
     async removeTheRest(tx: BackendTransaction): Promise<void> {
-        const before = this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY;
-        const gone = `SELECT a.id FROM automations a WHERE a."deletedAt"<$1 AND NOT EXISTS (SELECT 1 FROM automation_runs r WHERE r."automationId"=a.id)`;
-        await tx.execute(`DELETE FROM automation_versions WHERE "automationId" IN (${gone})`, [before]);
-        await tx.execute(`DELETE FROM automations WHERE id IN (${gone})`, [before]);
-        await tx.execute(
-            'DELETE FROM automation_stops WHERE "requestedAt"<$1 OR "machineId" IN (SELECT id FROM machines WHERE "revokedAt" IS NOT NULL)',
-            [before]
-        );
+        const before = [this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY];
+        await tx.execute(`DELETE FROM automation_versions WHERE "automationId" IN (${GONE_AUTOMATIONS})`, before);
+        await tx.execute(`DELETE FROM automations WHERE id IN (${GONE_AUTOMATIONS})`, before);
+        await tx.execute(`DELETE FROM automation_stops WHERE ${UNHEARD_STOPS}`, before);
     }
 }
