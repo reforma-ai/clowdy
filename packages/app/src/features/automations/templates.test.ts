@@ -7,7 +7,7 @@ import {
 } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { AUTOMATION_TEMPLATES, type TemplatePlaces } from './templates';
+import { AUTOMATION_TEMPLATES, type TemplatePlaces, templatesFor } from './templates';
 
 const status = (id: string, name: string, category: 'backlog' | 'todo' | 'done') => ({ id, name, category });
 const STATUSES = [status('s1', 'Later', 'backlog'), status('s2', 'Ready', 'todo'), status('s3', 'Done', 'done')];
@@ -27,15 +27,28 @@ const places = (more: Partial<TemplatePlaces> & { statuses?: typeof STATUSES } =
         },
         folders: [{ name: 'website' }],
         roles: [{ id: 'default', label: 'Default' }, REVIEW],
+        connections: [{ service: 'github', name: 'acme' }],
         ...rest,
     };
 };
 
-const fixABug = (more?: Parameters<typeof places>[0]) => {
-    const template = AUTOMATION_TEMPLATES.find(({ id }) => id === 'bug')!;
+const madeFrom = (wanted: string, more?: Parameters<typeof places>[0]) => {
+    const template = AUTOMATION_TEMPLATES.find(({ id }) => id === wanted)!;
     if (!('documentFor' in template)) throw new Error('It does not ask for the Space');
     return template.documentFor(places(more));
 };
+const fixABug = (more?: Parameters<typeof places>[0]) => madeFrom('bug', more);
+/** The example of that name in the automations skill. */
+const example = (name: string) => {
+    const skill = readFileSync(
+        new URL('../../../../system-skills/skills/automations/references/examples.md', import.meta.url),
+        'utf8'
+    );
+    const yaml = new RegExp(`\`\`\`yaml\\n(name: ${name}\\n[\\s\\S]*?)\`\`\``).exec(skill)![1]!;
+    return validateAutomationYaml(yaml).document!;
+};
+const toldIn = (flow: ReturnType<typeof fixABug>['flow']) =>
+    flattenAutomationSteps(flow).flatMap(({ id, step }) => (isAgentStep(step) ? [[id, step.do.trim()]] : []));
 const rolesOf = (roles: TemplatePlaces['roles']) =>
     Object.fromEntries(
         flattenAutomationSteps(fixABug({ roles }).flow).flatMap(({ id, step }) =>
@@ -69,15 +82,7 @@ describe('the ready automation that fixes a bug', () => {
     });
 
     it('should tell its agents the same as the example of the automations skill', () => {
-        const skill = readFileSync(
-            new URL('../../../../system-skills/skills/automations/references/examples.md', import.meta.url),
-            'utf8'
-        );
-        const yaml = /```yaml\n(name: Fix a bug\n[\s\S]*?)```/.exec(skill)![1]!;
-        const told = (flow: ReturnType<typeof fixABug>['flow']) =>
-            flattenAutomationSteps(flow).flatMap(({ id, step }) => (isAgentStep(step) ? [[id, step.do.trim()]] : []));
-
-        expect(told(fixABug().flow)).toEqual(told(validateAutomationYaml(yaml).document!.flow));
+        expect(toldIn(fixABug().flow)).toEqual(toldIn(example('Fix a bug').flow));
     });
 
     it('should leave the folder to the person when there are several', () => {
@@ -101,5 +106,33 @@ describe('the ready automation that fixes a bug', () => {
             'security-review': security,
             finish: undefined,
         });
+    });
+});
+
+describe('the ready automation that reviews a pull request', () => {
+    it('should be offered only where GitHub is connected', () => {
+        const ids = (services: string[]) => templatesFor(services.map(service => ({ service }))).map(({ id }) => id);
+
+        expect(ids([])).toEqual(['bug', 'upkeep', 'empty']);
+        expect(ids(['courier'])).toEqual(['bug', 'upkeep', 'empty']);
+        expect(ids(['courier', 'github'])).toEqual(['bug', 'review', 'upkeep', 'empty']);
+    });
+
+    it('should lack only the device, and hear of new pull requests and of tags', () => {
+        const document = madeFrom('review');
+
+        const { errors } = validateAutomationDocument(document, { requireDevice: true, requireFolder: true });
+
+        expect(errors.map(({ path }) => path)).toEqual(['where.device']);
+        expect(document).toMatchObject({
+            triggers: [
+                { type: 'event', connection: 'acme', on: 'opened' },
+                { type: 'event', connection: 'acme', on: 'tagged' },
+            ],
+            where: { folder: 'website', chat: 'same' },
+            work: { result: 'nothing' },
+            flow: [{ agent: 'review', role: 'Review' }],
+        });
+        expect(toldIn(document.flow)).toEqual(toldIn(example('Review a PR').flow));
     });
 });

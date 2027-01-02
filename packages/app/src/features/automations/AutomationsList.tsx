@@ -20,7 +20,7 @@ import { useAutomations } from './context';
 import { hasEvents, useServices } from './eventServices';
 import { FailedState, PageNote, SectionHead, StateIcon } from './parts';
 import { SectionTabs } from './SectionTabs';
-import { AUTOMATION_TEMPLATES } from './templates';
+import { templatesFor } from './templates';
 import { isStopped, problemText, RUN_STATES, triggersText } from './text';
 
 import type { AutomationListItem } from '@clowdy/protocol';
@@ -220,6 +220,7 @@ export const AutomationSwitch = observer(function AutomationSwitch({ automation 
 /** The ready automations a person can start from. */
 export const NewAutomationButton = observer(function NewAutomationButton() {
     const { store, go, describeInChat } = useAutomations();
+    const services = useServices(store, true);
     const isFull = store.automations.length >= MAX_SPACE_AUTOMATIONS;
     return (
         <MenuTrigger>
@@ -238,7 +239,7 @@ export const NewAutomationButton = observer(function NewAutomationButton() {
                     aria-label={m.automation_new()}
                     onAction={id => (id === 'chat' ? describeInChat() : go({ page: 'new', template: String(id) }))}
                 >
-                    {AUTOMATION_TEMPLATES.map(({ id, name, description }) => (
+                    {templatesFor(services?.connections ?? []).map(({ id, name, description }) => (
                         <MenuItem key={id} id={id} stacked text={name()} description={description()}>
                             {name()}
                         </MenuItem>
