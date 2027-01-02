@@ -202,13 +202,13 @@ export function WorkflowRuns({
                                 {!isWide && groups.length > 1 ? (
                                     <GroupSelect groups={groups} group={group} onChoose={choose} />
                                 ) : (
-                                    <Text variant="md" weight="medium" truncate className={styles.barTitle}>
+                                    <Text variant="sm" weight="medium" truncate className={styles.barTitle}>
                                         {group.name}
                                     </Text>
                                 )}
                                 {group.graph && (
                                     <Button
-                                        size="md"
+                                        size="sm"
                                         variant="filling"
                                         color="secondary"
                                         iconOnly
@@ -220,7 +220,7 @@ export function WorkflowRuns({
                                     </Button>
                                 )}
                                 {group.url && (
-                                    <CiLinkButton url={group.url} title={group.name} isPullRequest={false} size="md" />
+                                    <CiLinkButton url={group.url} title={group.name} isPullRequest={false} size="sm" />
                                 )}
                             </div>
                         )}
@@ -277,7 +277,7 @@ function GroupSelect({
     return (
         <Select
             aria-label={m.desktop_ci_workflow()}
-            size="md"
+            size="sm"
             className={styles.select}
             triggerClassName={styles.selectTrigger}
             popoverClassName={styles.selectMenu}
@@ -293,7 +293,7 @@ function GroupSelect({
                     textValue={`${each.name}, ${STATE_WORDS[each.state]()}`}
                     icon={<CiStateIcon state={each.state} decorative />}
                 >
-                    <Text slot="label" variant="md" truncate className={styles.selectName}>
+                    <Text slot="label" variant="sm" truncate className={styles.selectName}>
                         {each.name}
                     </Text>
                 </ListBoxItem>
