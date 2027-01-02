@@ -19,6 +19,7 @@ import type {
     AutomationTriggerData,
     AutomationUsage,
     Chat,
+    MessageSource,
 } from '@clowdy/protocol';
 import type { RunProcess } from './runs';
 
@@ -41,9 +42,8 @@ export interface AutomationScriptFailureOutcome {
 export interface AutomationActiveStepState {
     stepId: string;
     kind: 'agent' | 'script';
-    phase: 'starting' | 'running' | 'awaiting_notice' | 'waiting_user' | 'retrying' | 'telling_agent';
+    phase: 'starting' | 'running' | 'waiting_user' | 'retrying' | 'telling_agent';
     chatId?: string;
-    parentChatId?: string;
     targetAgentId?: string;
     /** Stream seq on `chatId` before this step's message was sent (or queued message ID). */
     afterSeq?: number;
@@ -61,6 +61,8 @@ export interface AutomationActiveStepState {
     scriptHandedOff?: boolean;
     /** Per-step waiting reason (used to derive run-level waiting fields without one lane clobbering another). */
     waitingReason?: string;
+    /** The chat that asks the person, when it is a thread the step's agent opened. */
+    waitingChatId?: string;
     /** Epoch ms when this step began to wait for a person, good while it does. */
     waitingSince?: number;
     /** Epoch ms when this step first entered `waiting_background` (so background commands expire after `script_minutes`). */
@@ -93,12 +95,10 @@ export interface AutomationRuntimeState {
     abandonedOnForceCancel?: boolean;
     /** What an agent gave as the reason when it stopped the run as failed: words for people, unlike an error of the device. */
     statedFailure?: string;
-    /** Thread step IDs whose failure was actually delivered to their parent chat (not skipped on retry unless present here). */
-    reportedFailedThreads?: string[];
+    /** Thread steps that failed for good. The flow went on past them, so neither a restart nor a retry runs them again. */
+    failedThreads?: string[];
     /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
     ownedWorkflowRunIds?: string[];
-    /** Epoch ms when active work was flushed during clean daemon shutdown (so restart excludes shutdown downtime from active steps). */
-    pausedAt?: number;
 }
 
 export interface StoredAutomationRun {
@@ -513,49 +513,6 @@ export function listAutomationRunEventsSince(
 }
 
 /** Timestamp (`at`) of the most recent persisted progress event for `runId`, if any. */
-export function lastAutomationRunEventAt(db: Database, runId: AutomationRunId): number | undefined {
-    const row = db.query('SELECT MAX(at) AS at FROM automation_run_events WHERE run_id = ?').get(runId) as {
-        at: number | null;
-    } | null;
-    return row?.at ?? undefined;
-}
-
-/**
- * Latest recorded activity timestamp for an automation run across its own events and the chats/runs/stream items
- * belonging to it, so crash recovery preserves work done before a kill while still excluding downtime.
- */
-export function lastAutomationActivityAt(
-    db: Database,
-    runId: AutomationRunId,
-    chatIds: ReadonlySet<string>
-): number | undefined {
-    let latest = lastAutomationRunEventAt(db, runId);
-    if (chatIds.size === 0) return latest;
-    const ids = [...chatIds];
-    const placeholders = ids.map(() => '?').join(', ');
-    const itemRow = db
-        .query(
-            `SELECT MAX(si.at) AS at
-             FROM stream_items si
-             JOIN runs r ON r.id = si.run_id
-             WHERE r.chat_id IN (${placeholders})`
-        )
-        .get(...ids) as { at: number | null } | null;
-    if (itemRow?.at != null && (latest === undefined || itemRow.at > latest)) latest = itemRow.at;
-    const runRow = db
-        .query(
-            `SELECT MAX(
-                CASE WHEN status = 'interrupted' THEN COALESCE(started_at, created_at)
-                ELSE COALESCE(finished_at, started_at, created_at) END
-             ) AS at
-             FROM runs
-             WHERE chat_id IN (${placeholders})`
-        )
-        .get(...ids) as { at: number | null } | null;
-    if (runRow?.at != null && (latest === undefined || runRow.at > latest)) latest = runRow.at;
-    return latest;
-}
-
 export interface AutomationRunQuery {
     projectId?: string;
     subject?: string;
@@ -806,6 +763,24 @@ export function activeAutomationRunForChat(db: Database, chat: Chat): Automation
         }
     }
     return undefined;
+}
+
+/** Whether the turn of a chat answers what its parent's agent asked it, and not what brought the chat its work. */
+export const isAskedByParent = (chat: Chat, from: MessageSource | undefined): boolean =>
+    from?.kind === 'thread' && from.chatId === chat.parentChatId;
+
+/**
+ * Whether the turn a chat has now, or had last, works on a step of a flow: the engine waits for it and passes its result on, so nobody else has to hear of it. A chat keeps
+ * its step after the step is over, so what counts is that the step is open.
+ */
+export function isFlowTurn(db: Database, chat: Chat): boolean {
+    const stored = chat.automationRunId ? getStoredAutomationRun(db, chat.automationRunId) : undefined;
+    const isOpen = Object.values(stored?.runtimeState.activeSteps ?? {}).some(
+        step => step.chatId === chat.id && step.phase !== 'starting'
+    );
+    if (!isOpen) return false;
+    const last = chat.orchestratorRunId ? lastUserItem(db, chat.orchestratorRunId) : undefined;
+    return !isAskedByParent(chat, last?.body.kind === 'user' ? last.body.from : undefined);
 }
 
 /**

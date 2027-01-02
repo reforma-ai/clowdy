@@ -17,12 +17,7 @@ import {
 import { join } from 'node:path';
 import { DEFAULT_AUTOMATION_SCRIPT_MINUTES, isValidAutomationRunId, isValidAutomationStepId } from '@clowdy/protocol';
 
-import {
-    appendAutomationRunEvent,
-    getStoredAutomationRun,
-    updateAutomationRun,
-    updateAutomationStep,
-} from '../db/automationRuns';
+import { getStoredAutomationRun, updateAutomationRun, updateAutomationStep } from '../db/automationRuns';
 import { setChatAutomation } from '../db/chats';
 import { type Below, processesBelow, signalBelow } from '../engine/process';
 import { errorMessage, invalid } from '../errors';
@@ -34,9 +29,8 @@ import { describeProcess, isAlive, isSameProcess, signalProcess } from '../runs/
 import {
     deliverAutomationMessageInTx,
     drainPendingReportsForChat,
-    resumeInterruptedChatIfNeeded,
     unarchiveChatChain,
-    waitForRootOrContinueStep,
+    waitForStep,
 } from './agent-steps';
 import { runStepDisplayName, scriptFailurePrompt } from './prompts';
 
@@ -675,22 +669,14 @@ async function handleScriptFailure(
 
     const tellAgentId = resolveScriptTellTarget(runtime, step, lane, runId);
     if (!tellAgentId) {
-        runtime.deps.store.tx(() => {
-            const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === step.script);
-            if (!current || !row) return;
-            const at = runtime.now();
+        runtime.changeStep(live, step.script, ({ stored, row, at }) => {
             row.state = 'failed';
             row.exitCode = outcome.exitCode ?? undefined;
             if (outcome.logPath) row.logPath = outcome.logPath;
             row.outputTail = outcome.outputTail;
             row.error = outcome.failureMessage;
             row.finishedAt = at;
-            updateAutomationStep(runtime.deps.store.db, runId, row);
-            delete current.runtimeState.activeSteps[step.script];
-            updateAutomationRun(runtime.deps.store.db, current);
-            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
-            runtime.publishEvent(current, event);
+            delete stored.runtimeState.activeSteps[step.script];
         });
         throw new Error(outcome.failureMessage);
     }
@@ -739,16 +725,13 @@ async function handleScriptFailure(
             outputTail: outcome.outputTail,
             logPath: outcome.logPath,
         });
-        runtime.deps.store.tx(() => {
-            const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
-            const row = current.run.steps.find(candidate => candidate.stepId === step.script)!;
-            const at = runtime.now();
+        runtime.changeStep(live, step.script, ({ stored, row, at }) => {
             unarchiveChatChain(runtime.deps.store, targetRef.chatId, at);
             setChatAutomation(runtime.deps.store.db, targetRef.chatId, runId, step.script);
             const delivery = deliverAutomationMessageInTx(
                 runtime.deps,
                 runtime.now,
-                current.run,
+                stored.run,
                 step.script,
                 targetRef.chatId,
                 prompt
@@ -760,8 +743,7 @@ async function handleScriptFailure(
             row.outputTail = outcome.outputTail;
             row.reminders = 0;
             row.attempts = 1;
-            updateAutomationStep(runtime.deps.store.db, runId, row);
-            current.runtimeState.activeSteps[step.script] = {
+            stored.runtimeState.activeSteps[step.script] = {
                 stepId: step.script,
                 kind: 'script',
                 phase: 'telling_agent',
@@ -774,12 +756,9 @@ async function handleScriptFailure(
                 ...(delivery.afterSeq !== undefined && { afterSeq: delivery.afterSeq }),
                 ...(delivery.queuedMessageId && { queuedMessageId: delivery.queuedMessageId }),
             };
-            updateAutomationRun(runtime.deps.store.db, current);
-            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
-            runtime.publishEvent(current, event);
         });
 
-        await waitForRootOrContinueStep(runtime, live, step.script, targetRef.chatId, signal);
+        await waitForStep(runtime, live, step.script, targetRef.chatId, signal);
     });
 }
 
@@ -809,9 +788,8 @@ export async function executeScriptStep(
         (existingActive.scriptHandedOff || existingActive.phase === 'telling_agent') &&
         existingActive.chatId
     ) {
-        resumeInterruptedChatIfNeeded(runtime, runId, step.script, existingActive.chatId, existingActive);
         await runtime.withChatLock(live, existingActive.chatId, signal, () =>
-            waitForRootOrContinueStep(runtime, live, step.script, existingActive.chatId!, signal)
+            waitForStep(runtime, live, step.script, existingActive.chatId!, signal)
         );
         return;
     }
@@ -881,18 +859,14 @@ export async function executeScriptStep(
         }
     }
 
-    runtime.deps.store.tx(() => {
-        const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
-        const row = current.run.steps.find(candidate => candidate.stepId === step.script)!;
-        const at = runtime.now();
+    runtime.changeStep(live, step.script, ({ stored: current, row, at }) => {
         row.state = 'running';
         row.folderPath = lane.folderPath;
         if (lane.workspaceId) row.workspaceId = lane.workspaceId;
-        row.attempts = Math.max(1, row.attempts + 1);
+        row.attempts += 1;
         row.startedAt = at;
         delete row.error;
         delete row.finishedAt;
-        updateAutomationStep(runtime.deps.store.db, runId, row);
         current.runtimeState.activeSteps[step.script] = {
             stepId: step.script,
             kind: 'script',
@@ -900,9 +874,6 @@ export async function executeScriptStep(
             folderPath: lane.folderPath,
             ...(lane.workspaceId && { workspaceId: lane.workspaceId }),
         };
-        updateAutomationRun(runtime.deps.store.db, current);
-        const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
-        runtime.publishEvent(current, event);
     });
 
     const timeoutMinutes =
@@ -973,22 +944,14 @@ export async function executeScriptStep(
     }
 
     if (!scriptResult.timedOut && scriptResult.exitCode === 0) {
-        runtime.deps.store.tx(() => {
-            const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === step.script);
-            if (!current || !row) return;
-            const at = runtime.now();
+        runtime.changeStep(live, step.script, ({ stored: current, row, at }) => {
             row.state = 'succeeded';
             row.exitCode = 0;
             row.logPath = scriptResult.logPath;
             row.outputTail = scriptResult.outputTail;
             row.result = scriptResult.outputTail || 'Exit code 0';
             row.finishedAt = at;
-            updateAutomationStep(runtime.deps.store.db, runId, row);
             delete current.runtimeState.activeSteps[step.script];
-            updateAutomationRun(runtime.deps.store.db, current);
-            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
-            runtime.publishEvent(current, event);
         });
         return;
     }

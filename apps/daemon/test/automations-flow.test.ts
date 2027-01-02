@@ -1,0 +1,359 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { getStoredAutomationRun } from '../src/db/automationRuns';
+import { getChat, listChildChats } from '../src/db/chats';
+import { listItems, listOpenQuestions } from '../src/db/items';
+import { getRunWork } from '../src/db/runs';
+import { EngineFailure } from '../src/errors';
+import {
+    cleanTempDirs,
+    latch,
+    restartHarness,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
+
+import type { AutomationDocument, AutomationFlowItem } from '@clowdy/protocol';
+import type { AutomationServiceOptions } from '../src/automations/service';
+import type { Harness, Script, Turn } from './helpers';
+
+afterAll(cleanTempDirs);
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+    await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+const FAST: AutomationServiceOptions = { retryDelayMs: 10, reminderSettleMs: 10 };
+const RUN = 'atr_flow';
+
+async function harness(script: Script, options: AutomationServiceOptions = {}, before?: Harness) {
+    const parts = { engines: scriptEngines(new ScriptEngine(script)), automations: { ...FAST, ...options } };
+    const h = before ? await restartHarness(before, parts) : await startHarness({}, parts);
+    harnesses.push(h);
+    return h;
+}
+
+async function start(h: Harness, flow: AutomationFlowItem[], more: Partial<AutomationDocument> = {}) {
+    await h.daemon.services.automations.start({
+        runId: RUN,
+        projectId: h.openRepo().id,
+        document: { name: 'Flow', triggers: [{ type: 'manual' }], where: { checkout: 'existing' }, flow, ...more },
+        trigger: { type: 'manual', firedAt: 1 },
+    });
+}
+
+const runOf = (h: Harness) => h.daemon.services.automations.getRun(RUN)!;
+const stepOf = (h: Harness, id: string) => runOf(h).steps.find(({ stepId }) => stepId === id)!;
+const ends = (h: Harness, state: string) => waitFor(() => runOf(h).state === state, `the run to be ${state}`);
+
+/** What reached the agent of a chat, by who sent it. */
+function messagesTo(h: Harness, chatId: string, kind: string): string[] {
+    const runId = getChat(h.store.db, chatId)?.orchestratorRunId;
+    return (runId ? listItems(h.store.db, runId, 0) : []).flatMap(({ body }) =>
+        body.kind === 'user' && body.from?.kind === kind ? [JSON.stringify(body)] : []
+    );
+}
+
+const say = async function* (text: string) {
+    yield { type: 'text' as const, delta: text, done: true };
+    yield { type: 'done' as const, result: text };
+};
+
+function answerFirst(h: Harness, chatId: string, answer: string): void {
+    const runId = getChat(h.store.db, chatId)!.orchestratorRunId!;
+    const body = listOpenQuestions(h.store.db, runId)[0]!.body as { questionId: string };
+    h.ok('run.answer', { runId, questionId: body.questionId, answer });
+}
+
+const ASK = { questions: [{ id: 'q', prompt: 'Which?', options: [{ id: 'y', label: 'Yes' }] }] };
+
+describe('threads of a flow', () => {
+    test('give their reports whole to the chat that continues, and a cut one says where the rest is', async () => {
+        const reports: Record<string, string> = {
+            short: `${'s'.repeat(700)} END-SHORT`,
+            middle: `${'m'.repeat(6000)} END-MIDDLE`,
+            huge: `${'h'.repeat(30_000)} END-HUGE`,
+        };
+        let close = '';
+        const h = await harness(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const name = Object.keys(reports).find(id => turn.options.prompt.includes(`step "${id}"`));
+            if (name) return yield* say(reports[name]!);
+            if (turn.options.prompt.includes('step "close"')) close = turn.options.prompt;
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        await start(h, [
+            { agent: 'lead', do: 'Lead' },
+            { parallel: Object.keys(reports).map(agent => ({ agent, thread_of: 'lead', do: 'Look' })) },
+            { agent: 'close', continue: 'lead', do: 'Close' },
+        ]);
+        await ends(h, 'succeeded');
+        expect(close).toContain('END-SHORT');
+        expect(close).toContain('END-MIDDLE');
+        expect(close).not.toContain('END-HUGE');
+        expect(close).toContain(`clowdy thread output ${stepOf(h, 'huge').chatId}`);
+        expect(close).not.toContain(`clowdy thread output ${stepOf(h, 'middle').chatId}`);
+        expect(close.length).toBeGreaterThan(19_000);
+        expect(close.length).toBeLessThan(22_000);
+    });
+
+    test('report to an agent that asks them again, during the run and after it', async () => {
+        let reviewer = '';
+        let hasAsked = false;
+        const h = await harness(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const { prompt } = turn.options;
+            if (prompt.includes('Look again')) {
+                // Longer than it takes to remind an agent that forgot its step.
+                await Bun.sleep(200);
+                return yield* say('The second look is fine');
+            }
+            if (prompt.includes('step "review"')) return yield* say('The first look is bad');
+            if ((prompt.includes('step "close"') && !hasAsked) || prompt.includes('Once more')) {
+                hasAsked = true;
+                yield* turn.call('thread_tell', { thread: reviewer, message: 'Look again' });
+                return yield* say('I asked again');
+            }
+            if (!prompt.includes('step "close"') || hasAsked) yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h.daemon.services.automations.subscribe(({ run }) => {
+            reviewer = run.steps.find(({ stepId }) => stepId === 'review')?.chatId ?? reviewer;
+        });
+        await start(h, [
+            { agent: 'lead', do: 'Lead' },
+            { agent: 'review', thread_of: 'lead', do: 'Look' },
+            { agent: 'close', continue: 'lead', do: 'Close' },
+        ]);
+        await ends(h, 'succeeded');
+        const lead = stepOf(h, 'lead').chatId!;
+        const notices = () => messagesTo(h, lead, 'threadNotice');
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0]).toContain('The second look is fine');
+        expect(stepOf(h, 'close').reminders).toBe(0);
+        expect(stepOf(h, 'review').result).toBe('The first look is bad');
+
+        h.ok('chat.send', { chatId: lead, text: 'Once more' });
+        await waitFor(() => notices().length === 2, 'the lead to hear of it after the run');
+    });
+
+    test('keep their report when the parent asks them something before their step is over', async () => {
+        const isWorking = latch();
+        const isAsked = latch();
+        let reviewer = '';
+        const h = await harness(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const { prompt } = turn.options;
+            if (prompt.includes('How far')) return yield* say('THE ANSWER');
+            if (prompt.includes('step "review"')) {
+                isWorking.release();
+                await isAsked.wait(turn.options.signal);
+                return yield* say('THE REPORT');
+            }
+            if (prompt.includes('step "talk"')) {
+                await isWorking.wait(turn.options.signal);
+                yield* turn.call('thread_tell', { thread: reviewer, message: 'How far?', mode: 'queue' });
+                isAsked.release();
+                return yield* say('I asked');
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h.daemon.services.automations.subscribe(({ run }) => {
+            reviewer = run.steps.find(({ stepId }) => stepId === 'review')?.chatId ?? reviewer;
+        });
+        await start(h, [
+            { agent: 'lead', do: 'Lead' },
+            {
+                parallel: [
+                    { agent: 'review', thread_of: 'lead', do: 'Look' },
+                    { agent: 'talk', continue: 'lead', do: 'Talk' },
+                ],
+            },
+        ]);
+        await ends(h, 'succeeded');
+        expect(stepOf(h, 'review').result).toBe('THE REPORT\n\nTHE ANSWER');
+        const notices = messagesTo(h, stepOf(h, 'lead').chatId!, 'threadNotice');
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toContain('THE ANSWER');
+    });
+
+    test('that failed for good are not run again by a restart or by Retry', async () => {
+        const gate = join(tempDir('flow-gate'), 'go');
+        let attempts = 0;
+        const script: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('"review"')) {
+                attempts += 1;
+                throw new EngineFailure('broken');
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        };
+        const before = await harness(script);
+        await start(before, [
+            { agent: 'lead', do: 'Lead' },
+            {
+                parallel: [
+                    { agent: 'review', thread_of: 'lead', do: 'Look' },
+                    { script: 'gate', run: `while [ ! -f "${gate}" ]; do sleep 0.02; done`, if_fails: 'stop' },
+                ],
+            },
+            { agent: 'close', continue: 'lead', do: 'Close' },
+        ]);
+        await waitFor(() => stepOf(before, 'review').state === 'failed', 'the thread to fail for good');
+        expect(attempts).toBe(3);
+        await before.stop();
+
+        const after = await harness(script, {}, before);
+        await ends(after, 'failed');
+        writeFileSync(gate, '');
+        await after.daemon.services.automations.retry(RUN);
+        await ends(after, 'succeeded');
+        expect(attempts).toBe(3);
+        expect(messagesTo(after, stepOf(after, 'lead').chatId!, 'automation').at(-1)).toContain(
+            'review (failed): broken'
+        );
+    });
+});
+
+describe('the work clock of a run', () => {
+    test('stands while only a person is waited for, and goes when another lane works again', async () => {
+        const dir = tempDir('flow-clock');
+        const [first, second] = [join(dir, 'first'), join(dir, 'second')];
+        const wait = (file: string) => `while [ ! -f "${file}" ]; do sleep 0.02; done`;
+        const h = await harness(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('"review"')) throw new EngineFailure('broken');
+            if (turn.options.prompt.includes('step "ask"')) yield* turn.call('ask_user', ASK);
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        await start(h, [
+            { agent: 'lead', do: 'Lead' },
+            {
+                parallel: [
+                    { agent: 'ask', do: 'Ask' },
+                    [
+                        { script: 'one', run: wait(first) },
+                        { script: 'two', run: wait(second) },
+                        { agent: 'review', thread_of: 'lead', do: 'Look' },
+                    ],
+                ],
+            },
+        ]);
+        await waitFor(() => stepOf(h, 'ask').state === 'waiting_user', 'the question');
+        writeFileSync(first, '');
+        await waitFor(() => stepOf(h, 'two').state === 'running', 'the next step of the other lane');
+        expect(runOf(h)).toMatchObject({ state: 'running', workStartedAt: expect.any(Number) });
+        writeFileSync(second, '');
+        await waitFor(() => stepOf(h, 'review').state === 'failed', 'the thread to fail for good');
+        expect(runOf(h).state).toBe('waiting_user');
+        expect(runOf(h).workStartedAt).toBeUndefined();
+        answerFirst(h, stepOf(h, 'ask').chatId!, 'Yes');
+        await waitFor(() => runOf(h).finishedAt !== undefined, 'the end');
+    });
+
+    test.each(['lead', 'review'])('stands while a thread that the agent of "%s" opened asks a person', async asker => {
+        const h = await harness(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const { prompt } = turn.options;
+            if (prompt.includes('Helper asks')) {
+                // A thread has no `ask_user`, but its agent can still wait for a person, as with a permission it lacks.
+                const helper = listChildChats(h.store.db, stepOf(h, asker).chatId!)[0]!.orchestratorRunId!;
+                const question = { title: 'May I?', options: [{ id: 'y', label: 'Yes' }] };
+                await h.daemon.services.runs.ask(helper, question, turn.options.signal);
+                return yield* say('The person said yes');
+            }
+            if (prompt.includes(`step "${asker}"`)) {
+                yield* turn.call('thread_spawn', { title: 'Helper', prompt: 'Helper asks' });
+                return yield* say('I wait for my helper');
+            }
+            if (stepOf(h, 'review')?.state === 'running') return yield* say('The whole report');
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        await start(h, [
+            { agent: 'lead', do: 'Lead' },
+            { agent: 'review', thread_of: 'lead', do: 'Look' },
+        ]);
+        await ends(h, 'waiting_user');
+        const waiting = runOf(h);
+        expect(waiting.workStartedAt).toBeUndefined();
+        expect(waiting.waitingStepId).toBe(asker);
+        expect(waiting.waitingChatId).not.toBe(stepOf(h, asker).chatId);
+        expect(getChat(h.store.db, waiting.waitingChatId!)?.title).toBe('Helper');
+        answerFirst(h, waiting.waitingChatId!, 'Yes');
+        await ends(h, 'succeeded');
+        if (asker === 'review') expect(stepOf(h, 'review').result).toBe('The whole report');
+    });
+
+    test('counts what a script did before the daemon was killed, and no time without the daemon', async () => {
+        let now = 1_700_000_000_000;
+        const began = join(tempDir('flow-kill'), 'began');
+        const script: Script = async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield { type: 'done' };
+        };
+        const before = await harness(script, { now: () => now, clockSaveMs: 10 });
+        await start(before, [{ script: 'build', run: `touch "${began}"; sleep 60`, if_fails: 'stop' }]);
+        await waitFor(() => existsSync(began), 'the script');
+        now += 10 * 60_000;
+        // A kill leaves what is in the database at this moment.
+        await waitFor(() => runOf(before).workMs === 10 * 60_000, 'the clock to be saved');
+        expect(getStoredAutomationRun(before.store.db, RUN)!.run.workStartedAt).toBe(now);
+        await before.stop();
+
+        now += 7 * 3_600_000;
+        const after = await harness(script, { now: () => now }, before);
+        await ends(after, 'failed');
+        const build = stepOf(after, 'build');
+        expect(build.error).toContain('interrupted by a restart');
+        expect(runOf(after).workMs).toBe(10 * 60_000);
+        expect(build.finishedAt! - build.startedAt!).toBe(10 * 60_000);
+    });
+});
+
+test('the cost of a session is remembered over a restart for that session only', async () => {
+    const seen: [string | undefined, number | undefined][] = [];
+    const script = (sessionId: string, usd?: number): Script =>
+        async function* (turn: Turn) {
+            seen.push([turn.options.resumeSessionId, turn.options.costBefore]);
+            if (usd !== undefined) turn.options.onSessionCost?.(sessionId, usd);
+            yield { type: 'session', sessionId };
+            yield { type: 'usage', inputTokens: 1, outputTokens: 1, costUsd: 100 };
+            yield* say('ok');
+        };
+    let h = await harness(script('one', 5));
+    const { chat } = h.ok('chat.create', { projectId: h.openRepo().id });
+    const turn = async (text: string) => {
+        const count = seen.length;
+        h.ok('chat.send', { chatId: chat.id, text });
+        await waitFor(() => seen.length > count, 'the turn');
+        const runId = getChat(h.store.db, chat.id)!.orchestratorRunId!;
+        await waitFor(() => h.daemon.services.runs.require(runId).status === 'succeeded', 'the end of the turn');
+        return getRunWork(h.store.db, runId).sessionCost;
+    };
+    expect(await turn('First')).toEqual({ sessionId: 'one', usd: 5 });
+
+    // The agent goes on in another session and tells no cost of it.
+    await h.stop();
+    h = await harness(script('two'), {}, h);
+    await turn('Second');
+    await h.stop();
+    h = await harness(script('two', 7), {}, h);
+    await turn('Third');
+    expect(seen).toEqual([
+        [undefined, undefined],
+        ['one', 5],
+        ['two', undefined],
+    ]);
+});

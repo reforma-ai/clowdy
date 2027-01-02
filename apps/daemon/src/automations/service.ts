@@ -26,6 +26,7 @@ import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
 import { insertAutomationAnswer, type StoredAutomationAnswer } from '../db/automationAnswers';
 import {
+    type AutomationActiveStepState,
     type AutomationPendingStop,
     type AutomationRunQuery,
     appendAutomationRunEvent,
@@ -34,7 +35,6 @@ import {
     getStoredAutomationRun,
     insertAutomationRun,
     isChatAbandonedByForceCancel,
-    lastAutomationActivityAt,
     latestSubjectRootChat,
     latestSubjectRunWithChat,
     listActiveAutomationRuns,
@@ -53,7 +53,7 @@ import { queueOf } from '../domain/queue';
 import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
-import { executeAgentStep, flowStepChatIds, isChatWorking, willRetryCrashedThread } from './agent-steps';
+import { chatsOfOtherSteps, executeAgentStep, isChatWorking } from './agent-steps';
 import { runStepDisplayName, stepDisplayName } from './prompts';
 import { automationRunReport, chatIdsOfSteps } from './report';
 import {
@@ -177,6 +177,8 @@ export interface AutomationServiceOptions {
     stoppingPollMs?: number;
     /** How long a run must already be in `stopping` before an explicit second `cancel` may force-cancel it (default 60 000 ms). */
     forceCancelAfterMs?: number;
+    /** How often the work time of a run is saved, and so the most that a kill of the daemon loses of it (default 15 000 ms). */
+    clockSaveMs?: number;
     /** Optional OS process liveness overrides for deterministic tests. */
     processLiveness?: ScriptProcessLiveness;
 }
@@ -204,6 +206,14 @@ export interface LiveAutomationRun {
     done: Promise<void>;
 }
 
+/** Changes a step, its place among the open steps and the run around it. It gives back `false` when there is nothing to change. */
+export type StepChange = (context: {
+    stored: StoredAutomationRun;
+    row: AutomationStepRun;
+    active?: AutomationActiveStepState;
+    at: number;
+}) => false | undefined | void;
+
 /** Explicit runtime surface passed to `agent-steps.ts` and `scripts.ts` without exposing `AutomationService` internals. */
 export interface StepRuntime {
     readonly deps: AutomationServiceDeps;
@@ -218,14 +228,14 @@ export interface StepRuntime {
     waitForWake(live: LiveAutomationRun, signal: AbortSignal, maxWaitMs?: number): Promise<void>;
     withChatLock<T>(live: LiveAutomationRun, chatId: string, signal: AbortSignal, work: () => Promise<T>): Promise<T>;
     completeStepRow(live: LiveAutomationRun, stepId: string, result: string): void;
-    failStepRow(live: LiveAutomationRun, stepId: string, error: string): void;
+    /** `goesOn`: the flow goes on past the failure, so no restart and no retry runs the step again. */
+    failStepRow(live: LiveAutomationRun, stepId: string, error: string, options?: { goesOn?: boolean }): void;
     markStepRetrying(live: LiveAutomationRun, stepId: string, error: string): void;
-    enterWaitingUser(live: LiveAutomationRun, stepId: string, chatId: string, reason: string): void;
+    /** `askedIn` is the chat with the question, when it is not the one of the step. */
+    enterWaitingUser(live: LiveAutomationRun, stepId: string, chatId: string, reason: string, askedIn?: string): void;
     leaveWaitingUser(live: LiveAutomationRun, stepId: string): void;
     setStepWaitingReason(live: LiveAutomationRun, stepId: string, reason: string | undefined): void;
-    recomputeRunStateInTx(stored: StoredAutomationRun, at: number): void;
-    armWorkTimer(live: LiveAutomationRun): void;
-    publishEvent(stored: StoredAutomationRun, event: AutomationProgressEvent): void;
+    changeStep(live: LiveAutomationRun, stepId: string, change: StepChange): void;
     shutdownError(): Error;
     cancelledError(message?: string): Error;
     stopRequestedError(reason: string, failed: boolean, chatId?: string, stepId?: string): Error;
@@ -265,6 +275,7 @@ const DEFAULT_REMINDER_SETTLE_MS = 50;
 const DEFAULT_STOP_GRACE_MS = 2000;
 const DEFAULT_STOPPING_POLL_MS = 500;
 const DEFAULT_FORCE_CANCEL_AFTER_MS = 60_000;
+const DEFAULT_CLOCK_SAVE_MS = 15_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** How long the logs of scripts stay on the device after their run ended. The chats of agents have their own rules. */
 const LOG_RETENTION_DAYS = 30;
@@ -300,6 +311,13 @@ function decodeCursor(cursor: string | undefined): { createdAt: number; id: stri
     return undefined;
 }
 
+/** Adds the work since the clock was last looked at. */
+function countWork(run: AutomationRun, at: number): void {
+    if (run.workStartedAt === undefined) return;
+    run.workMs += Math.max(0, at - run.workStartedAt);
+    run.workStartedAt = at;
+}
+
 function slugBranchPart(raw: string, maxLen: number): string {
     const cleaned = raw
         .toLowerCase()
@@ -322,6 +340,7 @@ export class AutomationService implements AutomationRunController {
     private readonly stopGraceMs: number;
     private readonly stoppingPollMs: number;
     private readonly forceCancelAfterMs: number;
+    private readonly clockSaveMs: number;
     private readonly processLiveness?: ScriptProcessLiveness;
     private readonly stepRuntime: StepRuntime;
 
@@ -329,8 +348,8 @@ export class AutomationService implements AutomationRunController {
     private readonly active = new Map<AutomationRunId, LiveAutomationRun>();
     private readonly unsubscribeStore: () => void;
     private readonly previousNoticeFlushed: (parentChatId: string) => void;
-    private readonly previousSuppressFailure: (chatId: string) => boolean;
     private logTimer?: ReturnType<typeof setInterval>;
+    private clockTimer?: ReturnType<typeof setInterval>;
     private readonly previousUsage: RunService['onUsage'];
     private stopped = false;
 
@@ -346,6 +365,7 @@ export class AutomationService implements AutomationRunController {
         this.stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
         this.stoppingPollMs = options.stoppingPollMs ?? DEFAULT_STOPPING_POLL_MS;
         this.forceCancelAfterMs = options.forceCancelAfterMs ?? DEFAULT_FORCE_CANCEL_AFTER_MS;
+        this.clockSaveMs = options.clockSaveMs ?? DEFAULT_CLOCK_SAVE_MS;
         this.processLiveness = options.processLiveness;
 
         this.stepRuntime = {
@@ -361,14 +381,13 @@ export class AutomationService implements AutomationRunController {
             waitForWake: (live, signal, maxWaitMs) => this.waitForWake(live, signal, maxWaitMs),
             withChatLock: (live, chatId, signal, work) => this.withChatLock(live, chatId, signal, work),
             completeStepRow: (live, stepId, result) => this.completeStepRow(live, stepId, result),
-            failStepRow: (live, stepId, error) => this.failStepRow(live, stepId, error),
+            failStepRow: (live, stepId, error, options) => this.failStepRow(live, stepId, error, options),
             markStepRetrying: (live, stepId, error) => this.markStepRetrying(live, stepId, error),
-            enterWaitingUser: (live, stepId, chatId, reason) => this.enterWaitingUser(live, stepId, chatId, reason),
+            enterWaitingUser: (live, stepId, chatId, reason, askedIn) =>
+                this.enterWaitingUser(live, stepId, chatId, reason, askedIn),
             leaveWaitingUser: (live, stepId) => this.leaveWaitingUser(live, stepId),
             setStepWaitingReason: (live, stepId, reason) => this.setStepWaitingReason(live, stepId, reason),
-            recomputeRunStateInTx: (stored, at) => this.recomputeRunStateInTx(stored, at),
-            armWorkTimer: live => this.armWorkTimer(live),
-            publishEvent: (stored, event) => this.publishEvent(stored, event),
+            changeStep: (live, stepId, change) => this.changeStep(live, stepId, change),
             shutdownError: () => new ShutdownError(),
             cancelledError: message => new CancelledError(message),
             stopRequestedError: (reason, failed, chatId, stepId) =>
@@ -400,12 +419,6 @@ export class AutomationService implements AutomationRunController {
         deps.notices.onFlushed = parentChatId => {
             this.previousNoticeFlushed(parentChatId);
             this.wakeAll();
-        };
-
-        this.previousSuppressFailure = deps.notices.shouldSuppressFailureNotice;
-        deps.notices.shouldSuppressFailureNotice = chatId => {
-            if (this.previousSuppressFailure(chatId)) return true;
-            return willRetryCrashedThread(this.deps, chatId);
         };
     }
 
@@ -756,22 +769,10 @@ export class AutomationService implements AutomationRunController {
             }
 
             const at = this.now();
-            const threadStepIds = new Set<string>();
-            const collectThreadSteps = (items: readonly AutomationFlowItem[]): void => {
-                for (const item of items) {
-                    if (isAgentStep(item)) {
-                        if (item.thread_of !== undefined) threadStepIds.add(item.agent);
-                    } else if (isParallelBlock(item)) {
-                        for (const lane of item.parallel) collectThreadSteps(laneItems(lane));
-                    }
-                }
-            };
-            collectThreadSteps(stored.run.snapshot.flow);
-
-            // A failed thread counts as dealt with only when its failure was actually delivered to its parent.
-            const reportedFailed = new Set(stored.runtimeState.reportedFailedThreads ?? []);
+            // The flow went on past a thread that failed for good, and its failure is told to the next step of its parent.
+            const failedThreads = new Set(stored.runtimeState.failedThreads ?? []);
             const isHandledFailedThread = (step: AutomationStepRun): boolean =>
-                step.state === 'failed' && threadStepIds.has(step.stepId) && reportedFailed.has(step.stepId);
+                step.state === 'failed' && failedThreads.has(step.stepId);
             const failedIdx = stored.run.steps.findIndex(
                 step => step.state === 'failed' && !isHandledFailedThread(step)
             );
@@ -888,7 +889,7 @@ export class AutomationService implements AutomationRunController {
             }
 
             const work = isChatWorking(this.deps, chatId, {
-                ignoreSubtreeRoots: flowStepChatIds(stored, chatId),
+                ignoreSubtreeRoots: chatsOfOtherSteps(this.deps, stored, chatId),
             });
             const stepLabel = runStepDisplayName(stored.run, open.stepId);
             if (work.workingThreads.length > 0) {
@@ -1017,6 +1018,7 @@ export class AutomationService implements AutomationRunController {
                         step.state = 'running';
                         activeStep.phase = activeStep.scriptHandedOff ? 'telling_agent' : 'running';
                         delete activeStep.waitingReason;
+                        delete activeStep.waitingChatId;
                     }
                     resumedStep = step;
                     stepTouched = true;
@@ -1072,6 +1074,8 @@ export class AutomationService implements AutomationRunController {
         this.removeOldLogs();
         this.logTimer = setInterval(() => this.removeOldLogs(), DAY_MS);
         this.logTimer.unref?.();
+        this.clockTimer = setInterval(() => this.saveClocks(), this.clockSaveMs);
+        this.clockTimer.unref?.();
         const activeRuns = listActiveAutomationRuns(this.deps.store.db);
         const hasStopIntention = (stored: StoredAutomationRun): boolean =>
             stored.run.cancelRequestedAt !== undefined ||
@@ -1094,59 +1098,40 @@ export class AutomationService implements AutomationRunController {
                 const chatIds = this.allChatIdsOfRun(stored);
                 this.purgePendingNoticesAndWorkflows(stored.run.id, chatIds, reason);
             } else {
-                if (stored.run.state === 'running' || stored.run.state === 'retrying') {
-                    const at = this.now();
-                    const allChats = this.allChatIdsOfRun(stored);
-                    const lastActivity = lastAutomationActivityAt(this.deps.store.db, stored.run.id, allChats);
-                    let downtimeMs = 0;
-                    if (stored.run.workStartedAt !== undefined) {
-                        const baseAt = Math.max(stored.run.workStartedAt, stored.run.startedAt ?? stored.run.createdAt);
-                        const lastAt = Math.max(baseAt, Math.min(lastActivity ?? baseAt, at));
-                        stored.run.workMs += Math.max(0, lastAt - baseAt);
-                        downtimeMs = Math.max(0, at - lastAt);
-                    } else if (stored.runtimeState.pausedAt !== undefined) {
-                        downtimeMs = Math.max(0, at - stored.runtimeState.pausedAt);
-                    } else if (lastActivity !== undefined && lastActivity < at) {
-                        downtimeMs = Math.max(0, at - lastActivity);
-                    }
-                    delete stored.runtimeState.pausedAt;
-                    if (downtimeMs > 0) {
-                        for (const activeStep of Object.values(stored.runtimeState.activeSteps)) {
-                            const stepRow = stored.run.steps.find(candidate => candidate.stepId === activeStep.stepId);
-                            if (stepRow?.startedAt !== undefined && stepRow.finishedAt === undefined) {
-                                stepRow.startedAt = Math.min(at, stepRow.startedAt + downtimeMs);
-                                updateAutomationStep(this.deps.store.db, stored.run.id, stepRow);
-                            }
-                        }
-                    }
-                    stored.run.workStartedAt = at;
-                    updateAutomationRun(this.deps.store.db, stored);
-                }
-                for (const activeStep of Object.values(stored.runtimeState.activeSteps)) {
-                    if (activeStep.kind === 'agent' && activeStep.parentChatId && activeStep.chatId) {
-                        const chat = getChat(this.deps.store.db, activeStep.chatId);
-                        const run = chat?.orchestratorRunId
-                            ? getRun(this.deps.store.db, chat.orchestratorRunId)
-                            : undefined;
-                        if (run?.status === 'interrupted' && activeStep.phase !== 'awaiting_notice') {
-                            this.deps.notices.consume(activeStep.parentChatId, activeStep.chatId);
-                        }
-                    }
-                }
+                this.skipDowntime(stored);
             }
             this.launchRun(stored.run.id);
         }
         return ordered.length;
     }
 
+    /**
+     * The time without the daemon is no work. Nothing tells when it was killed but the clock itself, which was last saved then (`saveClocks`): whatever else the run has written
+     * may come from this start of the daemon.
+     */
+    private skipDowntime(stored: StoredAutomationRun): void {
+        const { run } = stored;
+        if (run.workStartedAt === undefined) return;
+        const at = this.now();
+        const downtimeMs = Math.max(0, at - run.workStartedAt);
+        for (const { stepId } of Object.values(stored.runtimeState.activeSteps)) {
+            const step = run.steps.find(candidate => candidate.stepId === stepId);
+            if (step?.startedAt === undefined || step.finishedAt !== undefined) continue;
+            step.startedAt = Math.min(at, step.startedAt + downtimeMs);
+            updateAutomationStep(this.deps.store.db, run.id, step);
+        }
+        run.workStartedAt = at;
+        updateAutomationRun(this.deps.store.db, stored);
+    }
+
     /** Stops live timers and running scripts cleanly on daemon shutdown without failing runs so restart recovers them. */
     async shutdown(): Promise<void> {
         this.stopped = true;
         clearInterval(this.logTimer);
+        clearInterval(this.clockTimer);
         this.unsubscribeStore();
         this.deps.runs.onUsage = this.previousUsage;
         this.deps.notices.onFlushed = this.previousNoticeFlushed;
-        this.deps.notices.shouldSuppressFailureNotice = this.previousSuppressFailure;
 
         const running = [...this.active.values()];
         for (const live of running) {
@@ -1233,7 +1218,7 @@ export class AutomationService implements AutomationRunController {
             }
         } catch (error) {
             if (error instanceof ShutdownError || this.isShuttingDown(live)) {
-                this.flushActiveWorkMs(runId);
+                this.saveClock(runId);
                 return;
             }
             if (this.isForceCancelled(live)) {
@@ -1282,7 +1267,7 @@ export class AutomationService implements AutomationRunController {
                 await this.finishStoppingRun(live, { kind: 'error', reason });
             } catch (stopError) {
                 if (stopError instanceof ShutdownError || this.isShuttingDown(live)) {
-                    this.flushActiveWorkMs(runId);
+                    this.saveClock(runId);
                     return;
                 }
                 throw stopError;
@@ -1545,128 +1530,100 @@ export class AutomationService implements AutomationRunController {
 
     /* ----------------------------- State Helpers ----------------------------- */
 
-    private markStepRetrying(live: LiveAutomationRun, stepId: string, error: string): void {
+    /** The one way a step changes: the run is what its steps make of it, and its clock runs while one of them works. */
+    private changeStep(live: LiveAutomationRun, stepId: string, change: StepChange): void {
         const { runId } = live;
         this.deps.store.tx(() => {
-            const current = getStoredAutomationRun(this.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-            const active = current?.runtimeState.activeSteps[stepId];
-            if (!current || !row || !active) return;
+            const stored = getStoredAutomationRun(this.deps.store.db, runId);
+            const row = stored?.run.steps.find(candidate => candidate.stepId === stepId);
+            if (!stored || !row) return;
             const at = this.now();
-            row.state = 'retrying';
-            row.error = error;
+            const wasWaiting = stored.run.state === 'waiting_user';
+            if (change({ stored, row, active: stored.runtimeState.activeSteps[stepId], at }) === false) return;
             updateAutomationStep(this.deps.store.db, runId, row);
-            active.phase = 'retrying';
-            this.recomputeRunStateInTx(current, at);
-            updateAutomationRun(this.deps.store.db, current);
-            const event = appendAutomationRunEvent(this.deps.store.db, runId, 'step.updated', current.run, at, row);
-            this.publishEvent(current, event);
+            this.recomputeRunStateInTx(stored, at);
+            updateAutomationRun(this.deps.store.db, stored);
+            const type: AutomationProgressEventType =
+                stored.run.state === 'waiting_user' && (!wasWaiting || row.state === 'waiting_user')
+                    ? 'run.waiting'
+                    : 'step.updated';
+            const event = appendAutomationRunEvent(this.deps.store.db, runId, type, stored.run, at, row);
+            this.publishEvent(stored, event);
+            this.deps.store.afterCommit(() => this.armWorkTimer(live));
         });
     }
 
-    private enterWaitingUser(live: LiveAutomationRun, stepId: string, chatId: string, reason: string): void {
-        const { runId } = live;
-        let changed = false;
-        this.deps.store.tx(() => {
-            const current = getStoredAutomationRun(this.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-            if (!current || !row) return;
-            let active = current.runtimeState.activeSteps[stepId];
-            if (!active) {
-                active = {
-                    stepId,
-                    kind: row.kind,
-                    chatId,
-                    phase: 'starting',
-                };
-                current.runtimeState.activeSteps[stepId] = active;
-            }
-            if (row.state === 'waiting_user' && active.waitingReason === reason && active.chatId === chatId) {
-                return;
-            }
-            const at = this.now();
-            if (row.state !== 'waiting_user' || active.chatId !== chatId) active.waitingSince = at;
+    private markStepRetrying(live: LiveAutomationRun, stepId: string, error: string): void {
+        this.changeStep(live, stepId, ({ row, active }) => {
+            if (!active) return false;
+            row.state = 'retrying';
+            row.error = error;
+            active.phase = 'retrying';
+        });
+    }
+
+    private enterWaitingUser(
+        live: LiveAutomationRun,
+        stepId: string,
+        chatId: string,
+        reason: string,
+        askedIn: string = chatId
+    ): void {
+        this.changeStep(live, stepId, ({ stored, row, at }) => {
+            const active = (stored.runtimeState.activeSteps[stepId] ??= {
+                stepId,
+                kind: row.kind,
+                chatId,
+                phase: 'starting',
+            });
+            const wasAskedIn = row.state === 'waiting_user' ? (active.waitingChatId ?? active.chatId) : undefined;
+            if (wasAskedIn === askedIn && active.waitingReason === reason) return false;
+            if (wasAskedIn !== askedIn) active.waitingSince = at;
             row.state = 'waiting_user';
-            updateAutomationStep(this.deps.store.db, runId, row);
-            if (active.phase !== 'starting') {
-                active.phase = 'waiting_user';
-            }
+            if (active.phase !== 'starting') active.phase = 'waiting_user';
             active.chatId = chatId;
             active.waitingReason = reason;
-            this.recomputeRunStateInTx(current, at);
-            updateAutomationRun(this.deps.store.db, current);
-            const eventType: AutomationProgressEventType =
-                current.run.state === 'waiting_user' ? 'run.waiting' : 'step.updated';
-            const event = appendAutomationRunEvent(this.deps.store.db, runId, eventType, current.run, at, row);
-            this.publishEvent(current, event);
-            changed = true;
+            active.waitingChatId = askedIn === chatId ? undefined : askedIn;
         });
-        if (changed) this.armWorkTimer(live);
     }
 
     private leaveWaitingUser(live: LiveAutomationRun, stepId: string): void {
-        const { runId } = live;
-        let changed = false;
-        this.deps.store.tx(() => {
-            const current = getStoredAutomationRun(this.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-            const active = current?.runtimeState.activeSteps[stepId];
-            if (!current || !row || !active || row.state !== 'waiting_user') return;
-            const at = this.now();
+        this.changeStep(live, stepId, ({ stored, row, active }) => {
+            if (!active || row.state !== 'waiting_user') return false;
             if (active.phase === 'starting') {
                 row.state = row.startedAt !== undefined ? 'running' : 'pending';
-                delete current.runtimeState.activeSteps[stepId];
-            } else {
-                row.state = 'running';
-                active.phase = active.scriptHandedOff ? 'telling_agent' : 'running';
-                delete active.waitingReason;
+                delete stored.runtimeState.activeSteps[stepId];
+                return;
             }
-            updateAutomationStep(this.deps.store.db, runId, row);
-            this.recomputeRunStateInTx(current, at);
-            updateAutomationRun(this.deps.store.db, current);
-            const event = appendAutomationRunEvent(this.deps.store.db, runId, 'step.updated', current.run, at, row);
-            this.publishEvent(current, event);
-            changed = true;
+            row.state = 'running';
+            active.phase = active.scriptHandedOff ? 'telling_agent' : 'running';
+            delete active.waitingReason;
+            delete active.waitingChatId;
         });
-        if (changed) this.armWorkTimer(live);
     }
 
     private completeStepRow(live: LiveAutomationRun, stepId: string, result: string): void {
-        const { runId } = live;
-        this.deps.store.tx(() => {
-            const current = getStoredAutomationRun(this.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-            if (!current || !row) return;
-            const at = this.now();
+        this.changeStep(live, stepId, ({ stored, row, at }) => {
             row.state = 'succeeded';
             row.result = result;
             delete row.error;
             row.finishedAt = at;
-            updateAutomationStep(this.deps.store.db, runId, row);
-            delete current.runtimeState.activeSteps[stepId];
-            this.recomputeRunStateInTx(current, at);
-            updateAutomationRun(this.deps.store.db, current);
-            const event = appendAutomationRunEvent(this.deps.store.db, runId, 'step.updated', current.run, at, row);
-            this.publishEvent(current, event);
+            delete stored.runtimeState.activeSteps[stepId];
         });
-        this.armWorkTimer(live);
     }
 
-    private failStepRow(live: LiveAutomationRun, stepId: string, error: string): void {
-        const { runId } = live;
-        this.deps.store.tx(() => {
-            const current = getStoredAutomationRun(this.deps.store.db, runId);
-            const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-            if (!current || !row) return;
-            const at = this.now();
+    private failStepRow(
+        live: LiveAutomationRun,
+        stepId: string,
+        error: string,
+        { goesOn = false }: { goesOn?: boolean } = {}
+    ): void {
+        this.changeStep(live, stepId, ({ stored, row, at }) => {
             row.state = 'failed';
             row.error = error;
             row.finishedAt = at;
-            updateAutomationStep(this.deps.store.db, runId, row);
-            delete current.runtimeState.activeSteps[stepId];
-            updateAutomationRun(this.deps.store.db, current);
-            const event = appendAutomationRunEvent(this.deps.store.db, runId, 'step.updated', current.run, at, row);
-            this.publishEvent(current, event);
+            delete stored.runtimeState.activeSteps[stepId];
+            if (goesOn) stored.runtimeState.failedThreads = [...(stored.runtimeState.failedThreads ?? []), stepId];
         });
     }
 
@@ -1690,7 +1647,7 @@ export class AutomationService implements AutomationRunController {
         if (firstWaiting) {
             const active = stored.runtimeState.activeSteps[firstWaiting.stepId]!;
             stored.run.waitingStepId = firstWaiting.stepId;
-            stored.run.waitingChatId = active.chatId ?? firstWaiting.chatId;
+            stored.run.waitingChatId = active.waitingChatId ?? active.chatId ?? firstWaiting.chatId;
             stored.run.waitingReason = active.waitingReason ?? 'Waiting for your answer';
         } else {
             delete stored.run.waitingStepId;
@@ -1706,10 +1663,8 @@ export class AutomationService implements AutomationRunController {
         }
 
         if (nextState === 'waiting_user') {
-            if (stored.run.workStartedAt !== undefined) {
-                stored.run.workMs += Math.max(0, at - stored.run.workStartedAt);
-                delete stored.run.workStartedAt;
-            }
+            countWork(stored.run, at);
+            delete stored.run.workStartedAt;
         } else {
             stored.run.workStartedAt = stored.run.workStartedAt ?? at;
         }
@@ -1718,10 +1673,8 @@ export class AutomationService implements AutomationRunController {
 
     private enterStoppingStateInTx(stored: StoredAutomationRun, at: number): void {
         if (isTerminalAutomationRunState(stored.run.state)) return;
-        if (stored.run.workStartedAt !== undefined) {
-            stored.run.workMs += Math.max(0, at - stored.run.workStartedAt);
-            delete stored.run.workStartedAt;
-        }
+        countWork(stored.run, at);
+        delete stored.run.workStartedAt;
         const changed = stored.run.state !== 'stopping';
         stored.run.state = 'stopping';
         stored.runtimeState.stoppingStartedAt = stored.runtimeState.stoppingStartedAt ?? at;
@@ -1811,15 +1764,17 @@ export class AutomationService implements AutomationRunController {
         });
     }
 
-    private flushActiveWorkMs(runId: AutomationRunId): void {
+    private saveClocks(): void {
+        for (const runId of this.active.keys()) this.saveClock(runId);
+    }
+
+    /** Counts the work so far. A kill of the daemon loses only what came after. */
+    private saveClock(runId: AutomationRunId): void {
         try {
             this.deps.store.tx(() => {
                 const current = getStoredAutomationRun(this.deps.store.db, runId);
-                if (!current || current.run.workStartedAt === undefined) return;
-                const at = this.now();
-                current.run.workMs += Math.max(0, at - current.run.workStartedAt);
-                delete current.run.workStartedAt;
-                current.runtimeState.pausedAt = at;
+                if (current?.run.workStartedAt === undefined) return;
+                countWork(current.run, this.now());
                 updateAutomationRun(this.deps.store.db, current);
             });
         } catch {
@@ -1838,10 +1793,8 @@ export class AutomationService implements AutomationRunController {
             if (!current || isTerminalAutomationRunState(current.run.state)) return;
 
             const at = this.now();
-            if (current.run.workStartedAt !== undefined) {
-                current.run.workMs += Math.max(0, at - current.run.workStartedAt);
-                delete current.run.workStartedAt;
-            }
+            countWork(current.run, at);
+            delete current.run.workStartedAt;
 
             const pendingStop = current.runtimeState.pendingStop;
             const hasAlreadyFailedStep = current.run.steps.some(step => step.state === 'failed');
@@ -2112,7 +2065,6 @@ export class AutomationService implements AutomationRunController {
         this.deps.store.tx(() => {
             const stored = getStoredAutomationRun(db, runId);
             const ownedWorkflows = new Set(stored?.runtimeState.ownedWorkflowRunIds ?? []);
-            const droppedThreadIds = new Set<string>();
 
             this.dropQueuedMessagesOfRunInTx(runId, ids);
 
@@ -2120,14 +2072,6 @@ export class AutomationService implements AutomationRunController {
                 if (ownedWorkflows.size > 0) {
                     this.deps.workflows?.cancelForChat(chatId, reason, ownedWorkflows);
                 }
-                const pendingRows = db
-                    .query(
-                        `SELECT thread_id FROM thread_notices
-                         WHERE parent_chat_id = ?
-                           AND thread_id IN (SELECT id FROM chats WHERE automation_run_id = ?)`
-                    )
-                    .all(chatId, runId) as { thread_id: string }[];
-                for (const row of pendingRows) droppedThreadIds.add(row.thread_id);
                 db.query(
                     `DELETE FROM thread_notices
                      WHERE parent_chat_id = ?
@@ -2146,24 +2090,7 @@ export class AutomationService implements AutomationRunController {
                     }
                 }
                 for (const threadId of dropThreads) {
-                    droppedThreadIds.add(threadId);
                     this.deps.queue.dropNotice(chatId, threadId);
-                }
-            }
-
-            // A failed thread whose waiting report was dropped before the parent read it must not count as reported on retry.
-            if (droppedThreadIds.size > 0 && stored?.runtimeState.reportedFailedThreads?.length) {
-                const droppedStepIds = new Set(
-                    stored.run.steps
-                        .filter(step => step.chatId !== undefined && droppedThreadIds.has(step.chatId))
-                        .map(step => step.stepId)
-                );
-                if (droppedStepIds.size > 0) {
-                    const remaining = stored.runtimeState.reportedFailedThreads.filter(id => !droppedStepIds.has(id));
-                    if (remaining.length !== stored.runtimeState.reportedFailedThreads.length) {
-                        stored.runtimeState.reportedFailedThreads = remaining;
-                        updateAutomationRun(db, stored);
-                    }
                 }
             }
         });

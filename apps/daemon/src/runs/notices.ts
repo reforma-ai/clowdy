@@ -1,10 +1,11 @@
+import { isFlowTurn } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { getRun } from '../db/runs';
 import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
 
-import type { Run, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
+import type { Chat, Run, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
 import type { Config } from '../config';
 import type { MessageDeps } from './messages';
 
@@ -97,8 +98,6 @@ interface Pending {
 export class ThreadNotices {
     /** Called after a parent chat's notice batch is flushed to its stream or queue. */
     onFlushed: (parentChatId: string) => void = () => undefined;
-    /** Returns true when a thread's failure notice should be suppressed (e.g. automation engine will retry it). */
-    shouldSuppressFailureNotice: (chatId: string) => boolean = () => false;
     private pending = new Map<string, Pending>();
     private stopped = false;
 
@@ -163,14 +162,17 @@ export class ThreadNotices {
 
     /* --------------------------------- Sources -------------------------------- */
 
+    /** A worker of a workflow and a turn that works on a step of an automation report to what started them, which also tries again after a failure. */
+    private hasEngine(thread: Chat): boolean {
+        return thread.workflowRunId !== undefined || isFlowTurn(this.deps.store.db, thread);
+    }
+
     /** A turn of a chat's orchestrator ended with something to tell (the driver says when it has); only a thread's tells its parent, and a workflow worker's does not. */
     private turnEnded(run: Run, text: string | undefined): void {
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
         const background = run.status === 'waiting_background' ? (run.background ?? []).map(item => item.title) : [];
 
-        // Workflow workers and threads declared directly by an automation flow pass their results through the engine
-        // without waking the parent chat with a separate notice turn; threads an agent opened on its own keep notices.
-        if (!thread?.parentChatId || thread.workflowRunId !== undefined || thread.automationStepId !== undefined) {
+        if (!thread?.parentChatId || this.hasEngine(thread)) {
             return;
         }
 
@@ -194,12 +196,7 @@ export class ThreadNotices {
 
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
 
-        // A workflow worker or flow-declared automation thread reports through its engine, not a separate parent notice.
-        if (!thread?.parentChatId || thread.workflowRunId !== undefined || thread.automationStepId !== undefined) {
-            return;
-        }
-
-        if (run.status === 'failed' && this.shouldSuppressFailureNotice(thread.id)) {
+        if (!thread?.parentChatId || this.hasEngine(thread)) {
             return;
         }
 
