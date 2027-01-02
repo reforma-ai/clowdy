@@ -38,7 +38,7 @@ From help articles and the five product pictures in them. The product was not op
 
 Not found: how a return to an earlier step or its limit is set, and how several reviewers look on the flowchart. `releaseBranchMaxRounds` (5) limits rounds of bot feedback on release branches.
 
-Ideas for our form, not decided: steps as a vertical chain with a panel for the chosen step, a preview of steps when choosing a ready automation, requirements in words on an approval, and editing an automation by chat with a list of changes before they apply. Not worth copying: a free canvas, branches, the wizard, and review rules split over four files.
+Settled since in decisions 38 to 42, which take the graph and branches and drop requirements on an approval. Ideas noted at the time of the study: steps as a vertical chain with a panel for the chosen step, a preview of steps when choosing a ready automation, requirements in words on an approval, and editing an automation by chat with a list of changes before they apply. Not worth copying: a free canvas, branches, the wizard, and review rules split over four files.
 
 ## What users report
 

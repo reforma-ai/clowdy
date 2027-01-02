@@ -10,8 +10,12 @@ import { Plus } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef } from 'react';
 
+import { externalBrowserUrl } from '../../bridge/browser';
+import { isLocalAddress } from '../../bridge/linkDestinations';
 import { StatusDot } from '../../shared';
 import { useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
+import { openHostedBrowserLink } from '../browser/hostedBrowserLinks';
 import { terminalQuoteReference } from '../chats/codeQuote';
 import { quoteReferenceIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
@@ -34,8 +38,10 @@ import type { TerminalSession } from './TerminalsStore';
  * are there when the tab comes back. `onEmptied` is told when the daemon takes the shell away and it was the folder's last.
  */
 export function TerminalShell({ session, onEmptied }: { session: TerminalSession; onEmptied?: () => void }) {
+    const root = useOptionalRootStore();
     const ui = useProjectUi();
     const store = useTerminalsStore();
+    const binding = useWorkspaceBinding();
     const hasComposer = useHasComposer();
     const onGone = useCallback(() => {
         store.forget(session);
@@ -43,6 +49,28 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
         if (store.sessionsOf(session.info.projectId, session.info.folderId, session.info.workspaceId).length === 0)
             onEmptied?.();
     }, [store, session, onEmptied]);
+
+    const openLinkInPanel = (uri: string): boolean => {
+        const url = externalBrowserUrl(uri);
+        const capabilities = binding?.transport.capabilities;
+        const canBrowseDevice =
+            capabilities?.deviceBrowserTabs ||
+            capabilities?.hostedBrowserStream ||
+            (capabilities?.localFilesystem === false && binding?.transport.hostedBrowser !== undefined);
+        if (
+            !url ||
+            !isLocalAddress(url) ||
+            !binding ||
+            binding.status !== 'connected' ||
+            !canBrowseDevice ||
+            !root?.ui.hasPanelTab('browser')
+        )
+            return false;
+
+        openHostedBrowserLink(binding, url);
+        ui.openSidePanelTab('browser');
+        return true;
+    };
 
     useEffect(() => {
         const view = session.view;
@@ -80,7 +108,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
 
     return (
         <>
-            <TerminalHost session={session} onGone={onGone} />
+            <TerminalHost session={session} onGone={onGone} openLinkInPanel={openLinkInPanel} />
             <Show when={session.status === 'reconnecting'}>
                 <div className={styles.banner}>
                     <Text variant="sm" color="secondary">
@@ -235,13 +263,18 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: 
     });
 
     useEffect(() => {
+        // A shell found on first load is selected just like a shell opened here.
+        if (active) store.select(active);
+    }, [store, active]);
+
+    useEffect(() => {
         if (!isShown) return;
         // A tab that went before the shells were read has nothing to start for.
         let current = true;
 
         // Swiping on to the next tool leaves no shell behind.
         void (compact ? new Promise(resolve => setTimeout(resolve, SWIPE_PAUSE_MS)) : Promise.resolve())
-            .then(() => (current ? store.load(projectId) : undefined))
+            .then(() => (current ? store.load(projectId, true) : undefined))
             .then(() => (current ? store.ensureOne(projectId, folderId, workspaceId) : undefined))
             .then(session => {
                 if (!current || session) return;

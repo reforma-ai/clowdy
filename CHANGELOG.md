@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2027-01-02
+
+- Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running (awaiting integration).
+
 ## 2027-01-01
 
 - Built-in system skills now include structured research, design-tree grill rounds, staged planning, code review, and handoff directly inside `clowdy:orchestrate` (storing active work in `.clowdy/work/` and durable docs and domain maps in `.clowdy/docs/`), plus toggleable `clowdy:testing` (test quality, boundary mocking, and TDD) and `clowdy:document` (Diátaxis documentation and living domain maps) skills in Settings → Skills. The external Briefback installer card and endpoints have been removed while keeping passive `.briefback/` folder visibility alongside other specification formats (awaiting integration).
