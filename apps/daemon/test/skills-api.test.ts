@@ -57,6 +57,7 @@ describe('GET /v1/skills', () => {
                 'document',
                 'memory',
                 'orchestrate',
+                'publish-website',
                 'servers',
                 'testing',
                 'thread',

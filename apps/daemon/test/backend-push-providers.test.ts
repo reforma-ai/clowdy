@@ -309,12 +309,18 @@ describe('APNs', () => {
         });
         expect(Number(headers['apns-expiration']) - Date.now() / 1000).toBeGreaterThan(3500);
         expect(body).toEqual({
-            aps: { alert: { title: TITLE, body: 'Finished', subtitle: 'Clowdy' }, sound: 'default' },
+            aps: {
+                alert: { title: TITLE, body: 'Finished', subtitle: 'Clowdy' },
+                'mutable-content': 1,
+                sound: 'default',
+            },
+            kind: 'completion',
+            space: 'Clowdy',
             projectId: 'prj_1',
             chatId: 'cht_1',
             machineId: 'machine_1',
         });
-        expect(sent[1]!.body.aps).toEqual({ alert: { title: TITLE, body: 'Finished' } });
+        expect(sent[1]!.body.aps).toEqual({ alert: { title: TITLE, body: 'Finished' }, 'mutable-content': 1 });
         const collapse = sent.map(each => String(each.headers['apns-collapse-id']));
         expect(collapse.every(id => id.length <= 64)).toBe(true);
         expect(collapse[0]).not.toBe(collapse[1]);

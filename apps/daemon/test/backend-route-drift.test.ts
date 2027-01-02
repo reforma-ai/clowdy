@@ -66,6 +66,7 @@ const TUNNEL_ONLY_OPERATIONS = new Set<string>([
     'automation-run-start',
     'automation-run-retry',
     'automation-run-answer',
+    'automation-run-message',
     'automation-runs-progress',
     'automation-runs-stop',
 ]);

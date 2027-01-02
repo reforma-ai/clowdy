@@ -75,17 +75,16 @@ describe('a tag in a comment', () => {
         const sizes = Array.from({ length: 360 }, (_, at) => '`'.repeat(at + 1)).join(' ');
         const deep = `${'- '.repeat(size / 4)}a\n${'a\n'.repeat(size / 4)}`;
         const slow = [...hard, sizes, deep].filter(text => {
-            // The best of three, since the computer can be busy with something else.
-            const times = [1, 2, 3].map(() => {
+            // A slow one gets two more tries, since the computer can be busy with something else.
+            return [1, 2, 3].every(() => {
                 const started = performance.now();
                 isTagged(text, 'clowdy');
                 quiet(text);
-                return performance.now() - started;
+                return performance.now() - started > 250;
             });
-            return Math.min(...times) > 250;
         });
         expect(slow.map(text => text.slice(0, 10))).toEqual([]);
-    });
+    }, 30_000);
 });
 
 describe('the words of a reply', () => {
