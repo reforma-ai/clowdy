@@ -16,6 +16,7 @@ import { LinkIcon } from '../tasks/LinkIcon';
 import styles from './CiRunDetails.module.css';
 import { currentStep, durationOf, isTiming } from './ciRun';
 
+import type { ButtonSize } from '@clowdy/components/Button';
 import type { CiJob, CiState, CiStep } from '@clowdy/protocol';
 
 /** A time that no longer counts is drawn again only now and then. */
@@ -249,12 +250,22 @@ export function CiFailure({
 }
 
 /** Opens CI on its site. */
-export function CiLinkButton({ url, title, isPullRequest }: { url: string; title: string; isPullRequest: boolean }) {
+export function CiLinkButton({
+    url,
+    title,
+    isPullRequest,
+    size = 'xs',
+}: {
+    url: string;
+    title: string;
+    isPullRequest: boolean;
+    size?: ButtonSize;
+}) {
     const label = m.desktop_ci_open({ title });
 
     return (
         <Button
-            size="xs"
+            size={size}
             variant="filling"
             color="secondary"
             iconOnly
