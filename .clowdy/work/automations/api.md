@@ -45,13 +45,13 @@ They stay on the device and need it online. They go through `/v1/machines/:machi
 
 - The first answer wins. `409` with `answered` carries `answer`: say who was first, and read the run again. `409` with `question_closed` means the run ended or asks something else.
 - The card in the chat works as before, and the two never both count. When both were given, the one the device had first stays, and the other is `not_taken` in `answers` of the run.
-- `answers` of a run says who answered what. Without `by` somebody answered on the device itself.
+- `answers` of a run says who answered what. Without `by` somebody answered on the device itself, or the device named a person without access to the Space.
 - Several lanes can ask at once. The run then shows the first question, and the next one after the device has the answer.
 - `wait.for: 'person'` without a `question` has no card. Show the chat, Retry where it applies and Cancel. Writing in the chat needs the device. A card with more than 20 questions comes this way too, and is answered in the chat.
 - A question stays open when the device restarts, with the same `questionId`.
 - `wait` can also be there while `state` is `running`, when other lanes work.
 
-**Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. A device that goes away or comes back changes this revision too.
+**Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. It counts every run that waits and at most the newest 100 failures. A device that goes away or comes back changes this revision too.
 
 - Only whoever started a run is called, and a schedule calls nobody. Everybody with access to the Space sees `waitingRuns` on the Automations button.
 - A failed run leaves the list when it is retried, when a later run of the same automation succeeds or when the person takes it off with `POST /v1/automations/waiting/:run/dismiss`. That is for this person only. Only a row of the kind `failed` can be taken off.

@@ -50,6 +50,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'automation_calls_open',
+        tbl_name: 'automation_calls',
+        sql: 'CREATE INDEX automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL',
+    },
+    {
+        type: 'index',
         name: 'automation_calls_push',
         tbl_name: 'automation_calls',
         sql: 'CREATE INDEX automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL',
@@ -58,13 +64,7 @@ export const SQLITE_SCHEMA = [
         type: 'index',
         name: 'automation_calls_shown',
         tbl_name: 'automation_calls',
-        sql: 'CREATE INDEX automation_calls_shown ON automation_calls ("userId") WHERE shown=1',
-    },
-    {
-        type: 'index',
-        name: 'automation_calls_user',
-        tbl_name: 'automation_calls',
-        sql: 'CREATE INDEX automation_calls_user ON automation_calls ("userId")',
+        sql: 'CREATE INDEX automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL',
     },
     {
         type: 'index',
@@ -382,7 +382,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_calls',
         tbl_name: 'automation_calls',
-        sql: 'CREATE TABLE automation_calls (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "userId" TEXT NOT NULL REFERENCES users(id),\n        "pushAt" INTEGER,\n        "pushedKey" TEXT,\n        shown INTEGER NOT NULL,\n        "dismissedKey" TEXT,\n        PRIMARY KEY("runId", "userId")\n    )',
+        sql: 'CREATE TABLE automation_calls (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "userId" TEXT NOT NULL REFERENCES users(id),\n        since INTEGER,\n        failed INTEGER NOT NULL,\n        failures INTEGER NOT NULL,\n        "pushAt" INTEGER,\n        "pushedKey" TEXT,\n        "shownAt" INTEGER,\n        "dismissedKey" TEXT,\n        PRIMARY KEY("runId", "userId")\n    )',
     },
     {
         type: 'table',
@@ -1108,6 +1108,21 @@ export const TABLES: {
                 pk: 2,
             },
             {
+                name: 'since',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'failed',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'failures',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
                 name: 'pushAt',
                 type: 'INTEGER',
                 pk: 0,
@@ -1118,7 +1133,7 @@ export const TABLES: {
                 pk: 0,
             },
             {
-                name: 'shown',
+                name: 'shownAt',
                 type: 'INTEGER',
                 pk: 0,
             },

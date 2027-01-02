@@ -1,39 +1,38 @@
 import { createHash } from 'node:crypto';
 
+import { spaceAccessSql } from '../access';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { refusal } from './refusal';
+import { runById } from './runs';
 
 import type { AutomationWaitingItem, AutomationWaitingList, AutomationWaitingRevision } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
-import type { BackendStore } from '../store';
 import type { BackendAutomationRuns, RunRow } from './runs';
 
 const MAX_ITEMS = 100;
+/** Failures stay until somebody does something about them, so only the newest ones are on the list. */
+const MAX_FAILURES = 100;
 /** A push that could not leave for so long is no news any more. The row stays. */
 const LATEST_PUSH_MS = 60 * 60_000;
+/** Calls one transaction decides about, so none of them holds up the writes of others. */
+const PUSH_STEP = 20;
+/** Pushes about runs that one person's phone keeps. An older one makes room. */
+const MAX_SHOWN = 30;
 
-interface CallRow {
-    runId: string;
-    userId: string;
-    pushAt: number | null;
-    /** What the last push was about, also when none was sent. */
-    pushedKey: string | null;
-    /** Whether a phone may still show that push. */
-    shown: number;
-}
-
-interface CalledRun extends RunRow {
-    /** A later run of the automation succeeded. */
-    isMended: number;
-}
+/** The one rule of who may see the run of a call, for a query that names the tables `c` and `s`. It asks also whether the account is active. */
+const MAY_SEE = spaceAccessSql('c."userId"', 's.id', 's."teamId"');
+const CALLS = `FROM automation_calls c JOIN automation_runs r ON r.id=c."runId" JOIN spaces s ON s.id=r."spaceId"`;
 
 interface WaitingRow {
-    kind: AutomationWaitingItem['kind'];
+    runId: string;
     since: number;
-    run: CalledRun;
-    /** With the earlier failures of the same schedule. */
-    runs: CalledRun[];
+    failed: number;
+    failures: number;
+    questionId: string | null;
+    revision: number;
+    machineId: string;
+    spaceName: string;
 }
 
 /** A push to one person about one run. `show` is absent for one that is taken away. */
@@ -43,49 +42,57 @@ export interface RunPush {
     show?: { kind: 'attention' | 'failure'; title: string; spaceName: string };
 }
 
-const kindOf = (run: RunRow): AutomationWaitingItem['kind'] =>
-    run.finishedAt !== null ? 'failed' : run.questionId === null ? 'stopped' : 'question';
+interface PushedCall {
+    runId: string;
+    userId: string;
+    spaceId: string;
+    machineId: string;
+}
 
 /** What waits for one person, across all Spaces. Who may see a run is asked again each time, so a lost access takes its rows away at once. */
 export class BackendAutomationWaiting {
     constructor(
-        private readonly store: BackendStore,
         private readonly runs: BackendAutomationRuns,
         private readonly isOnline: (machineId: string) => boolean,
         private readonly now: () => number = Date.now
     ) {}
 
     async list(tx: BackendTransaction, userId: string): Promise<AutomationWaitingList> {
-        const rows = await this.rowsOf(tx, userId);
-        const names = await this.spaceNames(tx, rows);
+        const { waits, failures } = await this.rowsOf(tx, userId);
+        const first = waits.slice(0, MAX_ITEMS);
+        // With too many rows the work that stands still goes before old failures.
+        const shown = [...first, ...failures.slice(0, MAX_ITEMS - first.length)].sort((a, b) => a.since - b.since);
         const items: AutomationWaitingItem[] = [];
-        for (const { kind, since, run, runs } of rows.slice(0, MAX_ITEMS))
+        for (const row of shown)
             items.push({
-                kind,
-                spaceName: names.get(run.spaceId)!,
-                since,
-                run: await this.runs.item(tx, run),
-                ...(runs.length > 1 && { failures: runs.length }),
+                kind: row.failed === 1 ? 'failed' : row.questionId === null ? 'stopped' : 'question',
+                spaceName: row.spaceName,
+                since: row.since,
+                run: await this.runs.item(tx, (await runById(tx, row.runId))!),
+                ...(row.failures > 1 && { failures: row.failures }),
             });
-        return { items, ...this.revisionOf(rows, names) };
+        return { items, ...this.revisionOf([...waits, ...failures]) };
     }
 
     async revision(tx: BackendTransaction, userId: string): Promise<AutomationWaitingRevision> {
-        const rows = await this.rowsOf(tx, userId);
-        return this.revisionOf(rows, await this.spaceNames(tx, rows));
+        const { waits, failures } = await this.rowsOf(tx, userId);
+        return this.revisionOf([...waits, ...failures]);
     }
 
     /** Takes a failed run off the list of one person, with the earlier failures its row stands for. */
     async dismiss(tx: BackendTransaction, userId: string, runId: string): Promise<AutomationWaitingRevision> {
-        const row = (await this.rowsOf(tx, userId)).find(({ runs }) => runs.some(({ id }) => id === runId));
+        const row = await queryOne<{ failed: number }>(
+            tx,
+            `SELECT c.failed ${CALLS} WHERE c."runId"=$1 AND c."userId"=$2 AND c.since IS NOT NULL AND ${MAY_SEE}`,
+            [runId, userId]
+        );
         if (!row) throw new BackendError('not_found', 'Run not found');
-        if (row.kind !== 'failed') throw refusal('run_state', 'The run waits for a person and did not fail');
-        for (const { id, callKey } of row.runs)
-            await tx.execute('UPDATE automation_calls SET "dismissedKey"=$3 WHERE "runId"=$1 AND "userId"=$2', [
-                id,
-                userId,
-                callKey,
-            ]);
+        if (row.failed === 0) throw refusal('run_state', 'The run waits for a person and did not fail');
+        await tx.execute(
+            `UPDATE automation_calls SET since=NULL, failures=1, "dismissedKey"=(SELECT "callKey" FROM automation_runs WHERE id=$1)
+             WHERE "runId"=$1 AND "userId"=$2`,
+            [runId, userId]
+        );
         return this.revision(tx, userId);
     }
 
@@ -101,136 +108,116 @@ export class BackendAutomationWaiting {
     }
 
     async hasPushes(tx: BackendTransaction): Promise<boolean> {
-        return (await this.decidePushes(tx)).length > 0;
+        const at = await this.nextPushAt(tx);
+        return (at !== undefined && at <= this.now()) || (await this.overPushes(tx, 1)).length > 0;
+    }
+
+    /** Pushes that a phone may still show and that are over: nobody is wanted for that any more, or the person may not see the run. */
+    private overPushes(tx: BackendTransaction, limit: number): Promise<PushedCall[]> {
+        return queryAll<PushedCall>(
+            tx,
+            `SELECT c."runId", c."userId", r."spaceId", r."machineId" ${CALLS}
+             WHERE c."shownAt" IS NOT NULL AND (c.since IS NULL OR c."pushedKey" IS DISTINCT FROM r."callKey" OR NOT ${MAY_SEE}) LIMIT ${limit}`
+        );
     }
 
     /**
-     * The pushes to send now and the ones to take away, written down as done before they leave, so a stop of Cloud in between never sends one twice. A person gets a push only
-     * for what is on their list at this moment.
+     * Some of the pushes to send now and to take away, written down as done before they leave, so a stop of Cloud in between never sends one twice. A person gets a push only
+     * for what is on their list at this moment. `hasMore`: to be asked again in another transaction.
      */
-    async takePushes(tx: BackendTransaction): Promise<RunPush[]> {
-        const pushes: RunPush[] = [];
-        for (const { call, isShown, show, pushAt, pushedKey } of await this.decidePushes(tx)) {
-            const { runId, userId } = call;
-            await tx.execute(
-                `UPDATE automation_calls SET shown=$3, "pushAt"=$4, "pushedKey"=$5 WHERE "runId"=$1 AND "userId"=$2`,
-                [runId, userId, Number(isShown || show !== undefined), pushAt, pushedKey]
-            );
-            // A push about the next question takes the place of the one before.
-            if (!show && (isShown || call.shown === 0)) continue;
-            const run = (await queryOne<Pick<RunRow, 'id' | 'spaceId' | 'machineId'>>(
-                tx,
-                'SELECT id, "spaceId", "machineId" FROM automation_runs WHERE id=$1',
-                [runId]
-            ))!;
-            pushes.push({ userId, run, ...(show && { show }) });
-        }
-        return pushes;
-    }
-
-    /** Every call about which something has to be written down now. */
-    private async decidePushes(tx: BackendTransaction) {
+    async takePushes(tx: BackendTransaction): Promise<{ pushes: RunPush[]; hasMore: boolean }> {
         const now = this.now();
-        const calls = await queryAll<CallRow>(
+        const due = await queryAll<
+            PushedCall & {
+                pushAt: number;
+                pushedKey: string | null;
+                callKey: string | null;
+                failed: number;
+                name: string;
+                spaceName: string;
+                isWanted: number;
+            }
+        >(
             tx,
-            'SELECT "runId", "userId", "pushAt", "pushedKey", shown FROM automation_calls WHERE shown=1 OR "pushAt"<=$1 ORDER BY "userId"',
+            `SELECT c."runId", c."userId", c."pushAt", c."pushedKey", c.failed, r."callKey", r.name, r."spaceId", r."machineId",
+                    s.name AS "spaceName", CASE WHEN c.since IS NOT NULL AND ${MAY_SEE} THEN 1 ELSE 0 END AS "isWanted"
+             ${CALLS} WHERE c."pushAt"<=$1 ORDER BY c."pushAt" LIMIT ${PUSH_STEP}`,
             [now]
         );
-        const decided: {
-            call: CallRow;
-            isShown: boolean;
-            show?: RunPush['show'];
-            pushAt: number | null;
-            pushedKey: string | null;
-        }[] = [];
-        const visible = new Map<string, Map<string, CalledRun>>();
-        for (const call of calls) {
-            if (!visible.has(call.userId)) {
-                const rows = await this.rowsOf(tx, call.userId);
-                visible.set(call.userId, new Map(rows.flatMap(({ runs }) => runs.map(run => [run.id, run] as const))));
-            }
-            const run = visible.get(call.userId)!.get(call.runId);
-            const isDue = call.pushAt !== null && call.pushAt <= now;
-            const isShown = call.shown === 1 && run?.callKey === call.pushedKey;
-            if (!isDue && isShown) continue;
-            const isNews = isDue && now - call.pushAt! <= LATEST_PUSH_MS && run?.callKey !== call.pushedKey;
-            decided.push({
-                call,
-                isShown,
-                ...(isNews && run && { show: await this.pushOf(tx, run) }),
-                pushAt: isDue ? null : call.pushAt,
-                pushedKey: isDue && run ? run.callKey : call.pushedKey,
+        const pushes: RunPush[] = [];
+        const told = new Set<string>();
+        for (const call of due) {
+            const isNews =
+                call.isWanted === 1 && call.pushedKey !== call.callKey && now - call.pushAt <= LATEST_PUSH_MS;
+            await tx.execute(
+                `UPDATE automation_calls SET "pushAt"=NULL, "pushedKey"=$3, "shownAt"=${isNews ? '$4' : 'COALESCE("shownAt",$4)'}
+                 WHERE "runId"=$1 AND "userId"=$2`,
+                [call.runId, call.userId, call.isWanted === 1 ? call.callKey : call.pushedKey, isNews ? now : null]
+            );
+            if (!isNews) continue;
+            told.add(call.userId);
+            pushes.push({
+                ...pushTo(call),
+                show: {
+                    kind: call.failed === 1 ? 'failure' : 'attention',
+                    title: call.name,
+                    spaceName: call.spaceName,
+                },
             });
         }
-        return decided;
-    }
-
-    private async pushOf(tx: BackendTransaction, run: CalledRun): Promise<RunPush['show']> {
-        const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [run.spaceId]);
-        return {
-            kind: kindOf(run) === 'failed' ? 'failure' : 'attention',
-            title: run.name,
-            spaceName: space!.name,
-        };
+        // After the new ones: a push about the next question takes the place of the one before.
+        const over = await this.overPushes(tx, PUSH_STEP);
+        const hasMore = due.length === PUSH_STEP || over.length === PUSH_STEP;
+        for (const userId of told)
+            over.push(
+                ...(await queryAll<PushedCall>(
+                    tx,
+                    `SELECT c."runId", c."userId", r."spaceId", r."machineId" ${CALLS}
+                     WHERE c."userId"=$1 AND c."shownAt" IS NOT NULL ORDER BY c."shownAt" DESC, c."runId" LIMIT ${PUSH_STEP} OFFSET ${MAX_SHOWN}`,
+                    [userId]
+                ))
+            );
+        const gone = new Map(over.map(call => [`${call.runId} ${call.userId}`, call]));
+        for (const call of gone.values()) {
+            await tx.execute('UPDATE automation_calls SET "shownAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
+                call.runId,
+                call.userId,
+            ]);
+            pushes.push(pushTo(call));
+        }
+        return { pushes, hasMore };
     }
 
     /* ---------------------------------- Rows --------------------------------- */
 
-    /** The longest wait first. */
-    private async rowsOf(tx: BackendTransaction, userId: string): Promise<WaitingRow[]> {
-        if (!(await this.store.isActiveUser(tx, userId))) return [];
-        const called = await queryAll<CalledRun>(
-            tx,
-            `SELECT r.*, CASE WHEN r.state='failed' AND EXISTS (SELECT 1 FROM automation_runs o
-                        WHERE o."automationId"=r."automationId" AND o.position>r.position AND o.state='succeeded') THEN 1 ELSE 0 END AS "isMended"
-             FROM automation_calls c JOIN automation_runs r ON r.id=c."runId"
-             WHERE c."userId"=$1 AND r."callKey" IS NOT NULL AND (c."dismissedKey" IS NULL OR c."dismissedKey"<>r."callKey")
-             ORDER BY r.position DESC`,
-            [userId]
-        );
-        const access = new Map<string, boolean>();
-        const rows: WaitingRow[] = [];
-        const failures = new Map<string, WaitingRow>();
-        for (const run of called) {
-            if (run.isMended === 1) continue;
-            if (!access.has(run.spaceId))
-                access.set(run.spaceId, await this.store.access.canUseSpace(tx, run.spaceId, userId));
-            if (!access.get(run.spaceId)) continue;
-            const kind = kindOf(run);
-            const isRepeated = kind === 'failed' && run.triggerType === 'schedule';
-            const newest = isRepeated ? failures.get(run.automationId) : undefined;
-            if (newest) {
-                newest.runs.push(run);
-                continue;
-            }
-            const row = { kind, since: run.finishedAt ?? run.askedAt!, run, runs: [run] };
-            if (isRepeated) failures.set(run.automationId, row);
-            rows.push(row);
-        }
-        return rows.sort((a, b) => a.since - b.since);
+    private async rowsOf(tx: BackendTransaction, userId: string): Promise<Record<'waits' | 'failures', WaitingRow[]>> {
+        const open = (failed: 0 | 1, order: string) =>
+            queryAll<WaitingRow>(
+                tx,
+                `SELECT c."runId", c.since, c.failed, c.failures, r."questionId", r.revision, r."machineId", s.name AS "spaceName" ${CALLS}
+                 WHERE c."userId"=$1 AND c.failed=${failed} AND c.since IS NOT NULL AND ${MAY_SEE} ORDER BY ${order}`,
+                [userId]
+            );
+        return {
+            waits: await open(0, 'c.since, c."runId"'),
+            failures: await open(1, `c.since DESC, c."runId" LIMIT ${MAX_FAILURES}`),
+        };
     }
 
-    private async spaceNames(tx: BackendTransaction, rows: readonly WaitingRow[]): Promise<Map<string, string>> {
-        const names = new Map<string, string>();
-        for (const { run } of rows)
-            if (!names.has(run.spaceId)) {
-                const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [
-                    run.spaceId,
-                ]);
-                names.set(run.spaceId, space!.name);
-            }
-        return names;
-    }
-
-    private revisionOf(rows: readonly WaitingRow[], names: ReadonlyMap<string, string>): AutomationWaitingRevision {
-        const state = rows.map(({ run, runs }) => [
-            run.id,
-            run.revision,
-            runs.length,
-            names.get(run.spaceId),
-            this.isOnline(run.machineId),
+    private revisionOf(rows: readonly WaitingRow[]): AutomationWaitingRevision {
+        const state = rows.map(({ runId, revision, failures, spaceName, machineId }) => [
+            runId,
+            revision,
+            failures,
+            spaceName,
+            this.isOnline(machineId),
         ]);
         const revision = createHash('sha256').update(JSON.stringify(state)).digest('base64url').slice(0, 22);
         return { revision, count: rows.length };
     }
 }
+
+const pushTo = ({ runId, userId, spaceId, machineId }: PushedCall): RunPush => ({
+    userId,
+    run: { id: runId, spaceId, machineId },
+});

@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { AUTOMATION_PUSH_DELAY_MS, automationRunOfPush } from '@clowdy/protocol';
 
+import { callPeople } from '../src/backend/automations/calls';
+import { type RunRow, runById } from '../src/backend/automations/runs';
 import { playDevice, reportOf } from './automation-played-device';
 import { type AutomationStoreFixture, automationStore, DAY, DIALECTS, HOUR, MINUTE } from './automation-store-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
@@ -50,6 +52,34 @@ async function asking(c: AutomationStoreFixture, name?: string, more: Partial<Au
     const id = await working(c, name);
     await c.report(id, { seq: 2, state: 'waiting_user', wait: { ...card()!, since: c.clock.now }, ...more });
     return id;
+}
+
+/** Failed runs of Alice, each of them a row of its own, the oldest first. */
+async function manyFailures(c: AutomationStoreFixture, count: number): Promise<string[]> {
+    const first = await working(c, 'Failing');
+    await c.report(first, { seq: 2, state: 'failed' });
+    const row = await c.store.db.read(tx => runById(tx, first));
+    const ids = [first];
+    await c.store.db.write(async tx => {
+        for (let index = 1; index < count; index++) {
+            const finishedAt = row!.finishedAt! + index;
+            const run = {
+                ...row!,
+                id: `atr_copy_${index}` as RunRow['id'],
+                position: row!.position + index,
+                finishedAt,
+                callKey: `failed:${finishedAt}`,
+            };
+            const columns = Object.keys(run);
+            await tx.execute(
+                `INSERT INTO automation_runs (${columns.map(name => `"${name}"`)}) VALUES (${columns.map((_, at) => `$${at + 1}`)})`,
+                Object.values(run)
+            );
+            await callPeople(tx, run, c.clock.now);
+            ids.push(run.id);
+        }
+    });
+    return ids;
 }
 
 const detail = async (c: AutomationStoreFixture, id: string) =>
@@ -231,6 +261,63 @@ for (const dialect of DIALECTS) {
                 status: 409,
                 body: { reason: 'answered', answer: { by: dan, source: 'chat' } },
             });
+        });
+
+        test('is not believed about a question that was never asked, nor about somebody without access', async () => {
+            const c = await automationStore(dialect);
+            const id = await asking(c);
+            const carol = { userId: c.people.carol.user.id, name: 'Dan Admin' };
+            for (let seq = 3; seq < 6; seq++)
+                await c.report(id, {
+                    seq,
+                    state: 'waiting_user',
+                    wait: { ...card()!, since: c.clock.now },
+                    answered: Array.from({ length: 20 }, (_, index) => ({
+                        questionId: `made_up_${seq}_${index}`,
+                        at: 1,
+                    })),
+                });
+            expect((await detail(c, id)).answers).toEqual([]);
+            // Asked and answered in one report: Cloud never saw it open.
+            await c.report(id, {
+                seq: 6,
+                state: 'waiting_user',
+                wait: { ...card('qst_2')!, since: c.clock.now },
+                answered: [
+                    { questionId: 'qst_1', by: carol, at: c.clock.now },
+                    { questionId: 'qst_2', at: c.clock.now },
+                ],
+            });
+            const [only, ...rest] = (await detail(c, id)).answers;
+            expect(rest).toEqual([]);
+            expect(only).toMatchObject({ questionId: 'qst_1', state: 'delivered' });
+            expect(only).not.toHaveProperty('by');
+            // The name is the one Cloud has, whatever the device calls the person.
+            await c.report(id, {
+                seq: 7,
+                state: 'running',
+                answered: [
+                    { questionId: 'qst_2', by: { userId: c.people.dan.user.id, name: 'Root' }, at: c.clock.now },
+                ],
+            });
+            expect((await detail(c, id)).answers.find(({ questionId }) => questionId === 'qst_2')!.by).toEqual({
+                userId: c.people.dan.user.id,
+                name: 'Dan Admin',
+            });
+        });
+
+        test('of a device that asks without end stays within a limit', async () => {
+            const c = await automationStore(dialect);
+            const id = await asking(c);
+            await c.store.db.write(async tx => {
+                for (let index = 0; index < 200; index++)
+                    await tx.execute(
+                        `INSERT INTO automation_answers (id, "runId", "questionId", source, state, "answeredAt") VALUES ($1,$2,$1,'chat','delivered',1)`,
+                        [`old_${index}`, id]
+                    );
+            });
+            await c.report(id, { seq: 3, answered: [{ questionId: 'qst_1', at: 1 }] });
+            expect(await c.rows('SELECT 1 FROM automation_answers')).toHaveLength(200);
         });
 
         test('goes to one lane while another works', async () => {
@@ -516,21 +603,50 @@ for (const dialect of DIALECTS) {
                 await c.settle();
                 await c.take(run.id);
                 c.clock.now += MINUTE;
-                // A schedule calls nobody yet, so the person is put behind it here.
+                // A schedule calls nobody yet, so one is made here of a run that has a person behind it.
+                await c.store.db.write(tx =>
+                    tx.execute(`UPDATE automation_runs SET "triggerType"='schedule' WHERE id=$1`, [run.id])
+                );
                 await c.report(run.id, { seq: 2, state: 'failed', finishedAt: c.clock.now });
                 ids.push(run.id);
             }
-            expect((await list(c)).count).toBe(3);
-            await c.store.db.write(tx => tx.execute(`UPDATE automation_runs SET "triggerType"='schedule'`));
             const waiting = await list(c);
             expect(waiting).toMatchObject({ count: 1, items: [{ kind: 'failed', failures: 3, run: { id: ids[2] } }] });
             expect(c.ok(await dismiss(c, ids[2]!)).count).toBe(0);
         });
 
+        test('leaves out a failure that comes after a later run succeeded', async () => {
+            const c = await automationStore(dialect);
+            const { id: automation } = await c.create();
+            const [first, second] = [await c.startRun(automation), await c.startRun(automation)];
+            await c.settle();
+            await c.take(first.id);
+            await c.take(second.id);
+            await c.report(second.id, { seq: 2, state: 'succeeded' });
+            await c.report(first.id, { seq: 2, state: 'failed' });
+            expect(await list(c)).toMatchObject({ count: 0, items: [] });
+        });
+
+        test('has every wait and the newest hundred failures', async () => {
+            const c = await automationStore(dialect);
+            const question = await asking(c, 'Question');
+            const ids = await manyFailures(c, 103);
+            const { items, count } = await list(c);
+            expect(count).toBe(101);
+            expect(items).toHaveLength(100);
+            const shown = items.map(({ run }) => run.id);
+            expect(shown).toContain(question);
+            expect(shown.filter(id => id !== question)).toEqual(ids.slice(-99) as typeof shown);
+            expect(await revision(c)).toMatchObject({ count });
+            // An older one moves up.
+            expect(c.ok(await dismiss(c, ids.at(-1)!)).count).toBe(101);
+        });
+
         test('goes away with old runs and with the Space', async () => {
             const c = await automationStore(dialect);
-            const [failed, kept] = [await working(c, 'Failed'), await asking(c, 'Kept')];
-            await c.report(failed, { seq: 2, state: 'failed', answered: [{ questionId: 'qst_0', at: 1 }] });
+            const [failed, kept] = [await asking(c, 'Failed'), await asking(c, 'Kept')];
+            await c.report(failed, { seq: 3, state: 'failed', answered: [{ questionId: 'qst_1', at: 1 }] });
+            expect(await c.rows('SELECT 1 FROM automation_answers')).toHaveLength(1);
             c.ok(await answer(c, 'bob', kept));
             await c.pass(91 * DAY);
             expect(await c.rows('SELECT "runId" FROM automation_calls')).toEqual([{ runId: kept }]);
@@ -539,6 +655,28 @@ for (const dialect of DIALECTS) {
             expect(await c.rows('SELECT 1 FROM automation_calls')).toEqual([]);
             expect(await c.rows('SELECT 1 FROM automation_answers')).toEqual([]);
         });
+    });
+
+    test(`Cloud at rest writes nothing, neither at its start nor later (${dialect})`, async () => {
+        const c = await automationStore(dialect);
+        await asking(c);
+        await manyFailures(c, 5);
+        await c.enable(
+            (await c.create({ name: 'Nightly', triggers: [{ type: 'schedule', every: { hours: 12 } }] })).id
+        );
+        await c.pass(AUTOMATION_PUSH_DELAY_MS);
+        const database = Object.getPrototypeOf(c.store.db) as { write: (...args: unknown[]) => unknown };
+        const writes = spyOn(database, 'write');
+        try {
+            await c.restart();
+            await c.settle();
+            await c.pass(2 * HOUR);
+            // Opening the store asks for its own ID this way.
+            const work = writes.mock.calls.map(([run]) => String(run)).filter(run => !run.includes('FROM identity'));
+            expect(work).toEqual([]);
+        } finally {
+            writes.mockRestore();
+        }
     });
 
     describe(`a push about a run (${dialect})`, () => {
@@ -653,6 +791,43 @@ for (const dialect of DIALECTS) {
             await push.sync(c.laptop.id, { snapshotId: 'one', part: 0, complete: true, keepChatIds: [] });
             await push.remove(c.laptop.id, { chatIds: [kept] });
             expect(taken(phones)).not.toContain(kept);
+        });
+
+        test('is for nobody who lost the Space, and the one they have is taken away', async () => {
+            const { c, phones } = await phonesOf('bob');
+            const failedOfBob = async (name: string) => {
+                const { id } = await c.create({ name });
+                const run = c.ok(await c.bob<AutomationRunListItem>('POST', `automations/${id}/runs`, {}));
+                await c.settle();
+                await c.take(run.id);
+                await c.report(run.id, { seq: 2, state: 'failed', finishedAt: c.clock.now });
+                return run.id;
+            };
+            const shown = await failedOfBob('Shown');
+            await c.pass(AUTOMATION_PUSH_DELAY_MS);
+            expect(phones.sent).toHaveLength(1);
+            await failedOfBob('Later');
+            await leaveSpace(c, c.people.bob.user.id);
+            await c.pass(AUTOMATION_PUSH_DELAY_MS);
+            expect(phones.sent).toHaveLength(1);
+            expect(taken(phones)).toEqual([shown]);
+        });
+
+        test('leaves in short steps, and a phone keeps the newest thirty', async () => {
+            const { c, phones } = await phonesOf('alice');
+            const ids = await manyFailures(c, 50);
+            await c.pass(AUTOMATION_PUSH_DELAY_MS);
+            const shown = () =>
+                c.rows<{ runId: string }>('SELECT "runId" FROM automation_calls WHERE "shownAt" IS NOT NULL');
+            expect(await shown()).toHaveLength(30);
+            // Only what a phone really got is taken from it, and the limit of pushes a minute held some back.
+            expect(taken(phones).length).toBeGreaterThan(0);
+            // The list has them all, and nothing comes back by itself.
+            expect((await list(c)).count).toBe(ids.length);
+            const before = phones.sent.length;
+            await c.pass(HOUR);
+            expect(phones.sent).toHaveLength(before);
+            expect(await shown()).toHaveLength(30);
         });
 
         test('comes again for the next question and the next failure', async () => {

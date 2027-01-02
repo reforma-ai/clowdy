@@ -241,7 +241,7 @@ export type AutomationAnswerSource = 'app' | 'chat';
 /** The answer to one question of a run. */
 export interface AutomationAnswerCopy {
     questionId: string;
-    /** Absent when somebody answered on the device itself. */
+    /** Absent when somebody answered on the device itself, or when the device named a person without access to the Space. */
     by?: { userId: string; name: string };
     source: AutomationAnswerSource;
     at: number;
@@ -391,7 +391,7 @@ export interface AutomationWaitingList extends AutomationWaitingRevision {
 export interface AutomationWaitingRevision {
     /** Differs when the list does: another row, a changed run, or a Space that was lost. Nothing else can be read from it. */
     revision: string;
-    /** All rows, also those beyond the 100. */
+    /** Every run that waits, also beyond the 100 items, and at most the newest 100 failures. */
     count: number;
 }
 

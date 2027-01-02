@@ -22,7 +22,7 @@ import {
     type StoredVersion,
     versionOf,
 } from './automations';
-import { callKeyOf, callPeople } from './calls';
+import { callKeyOf, callPeople, isMended, mendEarlier } from './calls';
 import { hostOfFolder, pullRequestLink } from './links';
 import { missingPlace, placesOf, shown } from './places';
 import { refusal } from './refusal';
@@ -136,6 +136,7 @@ export async function changeRun(tx: BackendTransaction, { id }: Pick<RunRow, 'id
               );
     run.answerId = answer?.id ?? null;
     run.callKey = callKeyOf(run);
+    if (run.callKey !== null && run.finishedAt !== null && (await isMended(tx, run))) run.callKey = null;
     const entries = Object.entries({
         ...changes,
         answerId: run.answerId,
@@ -147,6 +148,7 @@ export async function changeRun(tx: BackendTransaction, { id }: Pick<RunRow, 'id
         [id, ...entries.map(([, value]) => value as DatabaseBinding)]
     );
     if (run.callKey !== before.callKey) await callPeople(tx, run, now);
+    if (run.state === 'succeeded' && before.state !== 'succeeded') await mendEarlier(tx, run);
 }
 
 export const runById = (tx: BackendTransaction, id: string) =>

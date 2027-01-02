@@ -858,9 +858,13 @@ export class BackendAutomationRunner {
         const { store, waiting, push } = this.services;
         const send = async () => {
             // One after another, so what is shown and what is taken away stay in order.
-            for (const { userId, run, show } of await store.db.write(tx => waiting.takePushes(tx)))
-                if (show) await push.sendRun(userId, run, show);
-                else await push.removeRun(userId, run);
+            for (let hasMore = true; hasMore && !this.stopped; ) {
+                const taken = await store.db.write(tx => waiting.takePushes(tx));
+                for (const { userId, run, show } of taken.pushes)
+                    if (show) await push.sendRun(userId, run, show);
+                    else await push.removeRun(userId, run);
+                hasMore = taken.hasMore;
+            }
         };
         this.keepWorking(
             send().finally(() => {
