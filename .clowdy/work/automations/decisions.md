@@ -55,10 +55,9 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 49 | A run belongs to its automation and is neither a task on the board nor a hidden kind of task | The user finds it cleaner and worried about building comments, references and attachments twice. Not needed: the chats of a run have messages, Outputs, images and PRs already (`chat_outputs`, `chat_pull_requests`). A hidden kind would have to be left out in every query of tasks, in 18 backend files |
 | 50 | The graph is accepted as a concept only | The user finds the sizes of the mockup wrong. The real screens are built from the app's components by `DESIGN.md` and measured, not copied from it |
 | 51 | The device is chosen from the devices of the Organization, in the first version too. It must be clear whether it is set up and what is missing | The user calls this the base that cannot be cut |
+| 52 | The split into parts is accepted and the code starts. Open choices are settled by us and written down here | The user said to do all of it while they are away. The first version comes first, then the later parts that need nothing from the user |
 
-Open:
-
-- The split into parts at the top of `plan.md`.
+Nothing is open.
 
 Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
 

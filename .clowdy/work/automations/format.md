@@ -74,7 +74,7 @@ flow:
 
 Steps in a list run in order. A lane that is a list is a chain: `- [ {agent: ...}, {script: ...} ]`. An agent without `thread_of` and `continue` gets a root chat. `folder: own copy` gives an agent its own worktree.
 
-The names of fields are a draft. Stage 3 fixes them together with the validator.
+The names of fields are a draft. Part 1 fixes them together with the validator.
 
 **Checking.** One validator in Cloud serves the form and the commands. It returns every problem at once with the line and the path, for example `flow[2].parallel[0].thread_of: no agent called "led" before this step`. It also returns warnings that do not block, such as a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is needed.
 
