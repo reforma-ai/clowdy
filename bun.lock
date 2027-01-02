@@ -41,6 +41,7 @@
       "dependencies": {
         "@agentclientprotocol/sdk": "2.7.0",
         "@clowdy/i18n": "workspace:*",
+        "@clowdy/integrations": "workspace:*",
         "@clowdy/lib": "workspace:*",
         "@clowdy/protocol": "workspace:*",
         "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
@@ -318,6 +319,13 @@
         "react-dom": "^19.2.8",
       },
     },
+    "packages/integrations": {
+      "name": "@clowdy/integrations",
+      "version": "0.0.0",
+      "dependencies": {
+        "@clowdy/protocol": "workspace:*",
+      },
+    },
     "packages/lib": {
       "name": "@clowdy/lib",
       "version": "0.0.0",
@@ -535,6 +543,8 @@
     "@clowdy/i18n": ["@clowdy/i18n@workspace:packages/i18n"],
 
     "@clowdy/icons": ["@clowdy/icons@workspace:packages/icons"],
+
+    "@clowdy/integrations": ["@clowdy/integrations@workspace:packages/integrations"],
 
     "@clowdy/lib": ["@clowdy/lib@workspace:packages/lib"],
 

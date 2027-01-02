@@ -32,6 +32,7 @@ export * from './gitIdentity';
 export * from './gitlab';
 export * from './gitSites';
 export * from './hostedBrowser';
+export * from './integrations';
 export * from './interactive';
 export * from './mcp';
 export * from './messages';

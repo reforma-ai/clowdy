@@ -12,6 +12,7 @@ import {
 } from './automations';
 
 import type { AutomationDocument, AutomationResolvers } from './automations';
+import type { IntegrationDescription } from './integrations';
 
 const validDoc = (): AutomationDocument => ({
     name: 'Fix a bug',
@@ -432,6 +433,87 @@ describe('a task trigger', () => {
         const label = () => ({ status: 'ok' as const, id: 'lbl_1', label: 'Bug' });
         expect(codes({ when: { labels: ['bug', 'lbl_1'] } }, { label })).toEqual([
             'triggers[0].when.labels[1] duplicate_value',
+        ]);
+    });
+});
+
+describe('an event trigger', () => {
+    const words = (text: string) => ({ en: text, es: text, ru: text });
+    const service: IntegrationDescription = {
+        id: 'tickets',
+        name: 'Tickets',
+        fields: [],
+        triggers: [
+            {
+                id: 'opened',
+                label: words('Opened'),
+                conditions: [
+                    { id: 'kind', label: words('Kind'), values: [{ id: 'bug', label: words('Bug') }] },
+                    { id: 'queue', label: words('Queue'), values: 'text' },
+                    { id: 'room', label: words('Room'), values: 'find', required: true },
+                ],
+            },
+        ],
+    };
+    const room = { id: 'R1', name: 'Support' };
+    const checked = (trigger: Record<string, unknown>, isKnown = true) => {
+        const { errors, warnings } = validateAutomationDocument(
+            {
+                name: 'Answer',
+                triggers: [{ type: 'event', connection: 'Ours', on: 'opened', when: { room: [room] }, ...trigger }],
+                flow: [{ agent: 'fix', do: 'Fix it' }],
+            },
+            isKnown
+                ? {
+                      resolvers: {
+                          connection: name => (name === 'Ours' ? { status: 'ok', id: 'con_1' } : { status: 'missing' }),
+                      },
+                      integrationOf: () => service,
+                  }
+                : {}
+        );
+        const said = (issues: typeof errors) => issues.map(({ path, code }) => `${path.slice(12)} ${code}`);
+        return { errors: said(errors), warnings: said(warnings) };
+    };
+
+    it('takes what its service describes', () => {
+        const when = { kind: ['bug'], queue: ['a', 'b'], room: [room] };
+        for (const who_can_start of [undefined, 'team', { people: [{ id: '7', name: 'ann' }] }])
+            expect(checked({ when, who_can_start })).toEqual({ errors: [], warnings: [] });
+    });
+
+    it('warns when anyone can start it', () => {
+        expect(checked({ who_can_start: 'anyone' })).toEqual({
+            errors: [],
+            warnings: ['who_can_start anyone_can_start'],
+        });
+    });
+
+    it.each([
+        [{ connection: 'Theirs' }, ['connection unknown_connection']],
+        [{ connection: undefined }, ['connection required']],
+        [{ on: 'closed' }, ['on unknown_event']],
+        [{ when: { room: [room], owner: ['ann'] } }, ['when.owner unknown_field']],
+        [{ when: {} }, ['when.room required']],
+        [{ when: { room: [] } }, ['when.room required']],
+        [{ when: { room: ['Support'] } }, ['when.room[0] invalid_value']],
+        [{ when: { room: [room], kind: ['idea'] } }, ['when.kind[0] invalid_value']],
+        [{ when: { room: [room], queue: [room] } }, ['when.queue[0] invalid_value']],
+        [{ when: { room: [room, { ...room, name: 'Help' }] } }, ['when.room[1] duplicate_value']],
+        [{ when: { room: [room], queue: 'a' } }, ['when.queue invalid_type']],
+        [{ who_can_start: 'everyone' }, ['who_can_start invalid_value']],
+        [{ who_can_start: { people: [] } }, ['who_can_start.people required']],
+        [{ who_can_start: { people: ['ann'] } }, ['who_can_start.people[0] invalid_value']],
+        [{ token: 'x' }, ['token unknown_field']],
+    ])('refuses %j', (trigger, errors) => {
+        expect(checked(trigger).errors).toEqual(errors);
+    });
+
+    it('is checked for its form where the service is not known', () => {
+        expect(checked({ on: 'closed', when: { owner: ['ann', room] } }, false).errors).toEqual([]);
+        expect(checked({ when: { owner: 'ann' }, who_can_start: 1 }, false).errors).toEqual([
+            'when.owner invalid_type',
+            'who_can_start invalid_value',
         ]);
     });
 });
