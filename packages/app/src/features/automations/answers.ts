@@ -92,21 +92,24 @@ export async function answerRun(
 ): Promise<boolean> {
     const { questionId } = answer;
     const text = typedIn(questionId);
+    // The device can have taken an answer whose reply was lost, so it counts as sent until Cloud says no.
+    store.sentAnswers.set(questionId, text);
     try {
         const next = await store.once(`answer:${run.id}:${JSON.stringify(answer)}`, key =>
             store.api.answer(run.id, answer, key)
         );
-        store.sentAnswers.set(questionId, text);
         store.putRun(next);
         return true;
     } catch (error) {
         const { reason, answer: first } = error as Partial<AutomationError>;
+        const { kind } = failureOf(error);
+        if (kind !== 'away') store.sentAnswers.delete(questionId);
         if (reason === 'answered' || reason === 'question_closed')
             keepUnused(store, run.id, { questionId, text, first });
         else
             toast.error({
                 title: m.automation_answer_failed(),
-                message: failureOf(error).kind === 'away' ? m.automation_answer_kept() : refusalText(error),
+                message: kind === 'away' ? m.automation_answer_kept() : refusalText(error),
             });
         store.refreshRuns();
         return false;
@@ -118,7 +121,10 @@ function keepUnused(store: AutomationsStore, runId: string, unused: UnusedAnswer
     dropQuestionDraft(unused.questionId);
 }
 
-/** Looks at a run that was read again: what was typed for a question that is over, or was sent and not taken, is kept. */
+/**
+ * Looks at a run that was read: what was typed for a question that is over, or was sent and not taken, is kept. `before` is the question that the person saw last, as one that
+ * was closed has no answer to find it by.
+ */
 export function keepWhatWasTyped(store: AutomationsStore, run: AutomationRunDetail, before: string | undefined): void {
     for (const { questionId, by, state } of run.answers) {
         const text = store.sentAnswers.get(questionId);
@@ -126,9 +132,18 @@ export function keepWhatWasTyped(store: AutomationsStore, run: AutomationRunDeta
         store.sentAnswers.delete(questionId);
         keepUnused(store, run.id, { questionId, text, first: firstAnswer(run, questionId) });
     }
-    if (!before || askedOf(run)?.questionId === before || store.sentAnswers.has(before)) return;
-    const text = typedIn(before);
-    if (text) keepUnused(store, run.id, { questionId: before, text, first: firstAnswer(run, before) });
+    for (const questionId of new Set([...run.answers.map(answer => answer.questionId), before])) {
+        if (!questionId || askedOf(run)?.questionId === questionId) continue;
+        const first = firstAnswer(run, questionId);
+        const sent = store.sentAnswers.get(questionId);
+        if (sent !== undefined && (!first || first.by?.userId === store.myUserId)) {
+            if (first) dropQuestionDraft(questionId);
+            continue;
+        }
+        const text = typedIn(questionId) || sent;
+        store.sentAnswers.delete(questionId);
+        if (text) keepUnused(store, run.id, { questionId, text, first });
+    }
 }
 
 /** The answer that counts for a question. */

@@ -47,6 +47,8 @@ import { personMarkdown } from './personMarkdown';
 import { hasPointerMoved, isActivityKey, type PointerPoint } from './pointerActivity';
 import styles from './QuestionPanel.module.css';
 import {
+    draftByPlace,
+    draftForQuestions,
     dropQuestionDraft,
     isQuestionPending,
     questionDraftOf,
@@ -612,7 +614,10 @@ export function QuestionPanel({
     const given = use(OwnAnswerContext);
     const contextOwn = given?.questionId === question.questionId ? given : undefined;
     const questions = useMemo(() => normalizeQuestions(question), [question]);
-    const draft = questionDraftOf(question.questionId);
+    const [draft] = useState(() => {
+        const saved = questionDraftOf(question.questionId);
+        return saved && draftForQuestions(saved, questions);
+    });
     const [selectedByQuestion, setSelectedByQuestion] = useState<Record<string, string[] | undefined>>(
         () => draft?.selectedByQuestion ?? {}
     );
@@ -899,11 +904,10 @@ export function QuestionPanel({
             for (const [id, ids] of Object.entries(selectedByQuestion)) {
                 if (ids !== undefined) cleanSelected[id] = ids;
             }
-            saveQuestionDraft(question.questionId, {
-                selectedByQuestion: cleanSelected,
-                customByQuestion,
-                noteByQuestion,
-            });
+            saveQuestionDraft(
+                question.questionId,
+                draftByPlace({ selectedByQuestion: cleanSelected, customByQuestion, noteByQuestion }, questions)
+            );
         }
     }, [question.questionId, questions, selection, baseline, selectedByQuestion, customByQuestion, noteByQuestion]);
 
@@ -1243,21 +1247,24 @@ export function QuestionPanel({
                     </div>
                 </Show>
                 <div className={styles.footerActions}>
-                    <Button
-                        size="sm"
-                        variant="filling"
-                        isDisabled={!onCancel || isPending || cancelBlocked}
-                        tooltip={cancelBlocked ? m.desktop_conversation_wait_until_the_files_are_uploaded() : undefined}
-                        onPress={() => {
-                            if (onCancel)
+                    {onCancel && (
+                        <Button
+                            size="sm"
+                            variant="filling"
+                            isDisabled={isPending || cancelBlocked}
+                            tooltip={
+                                cancelBlocked ? m.desktop_conversation_wait_until_the_files_are_uploaded() : undefined
+                            }
+                            onPress={() => {
                                 void whilePending(async () => {
                                     await onCancel();
                                     dropQuestionDraft(question.questionId);
                                 });
-                        }}
-                    >
-                        {m.common_cancel()}
-                    </Button>
+                            }}
+                        >
+                            {m.common_cancel()}
+                        </Button>
+                    )}
                     <Button
                         type="submit"
                         color="primary"

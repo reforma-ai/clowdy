@@ -157,6 +157,8 @@ export class AutomationsStore {
     readonly unusedAnswers = observable.map<string, UnusedAnswer>({}, { deep: false });
     /** What was typed in an answer that was sent, by question. The device can still have taken another one. */
     readonly sentAnswers = new Map<string, string>();
+    /** The question each run asked when the person looked at it last. What they typed may be for one that is over when they come back. */
+    readonly seenQuestions = new Map<string, string>();
     readonly #runLists = new Map<string, RunsList>();
     /** What a person changed and did not save, by automation, or by the ready automation of a new one. It outlives its page until they say what to do with it. */
     readonly drafts = new Map<string, AutomationDraft>();
@@ -192,6 +194,7 @@ export class AutomationsStore {
             readTeamId: false,
             drafts: false,
             sentAnswers: false,
+            seenQuestions: false,
             unsaved: false,
             holds: false,
             draftOf: false,
