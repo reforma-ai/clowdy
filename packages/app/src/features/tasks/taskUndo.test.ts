@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
+import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
@@ -8,9 +10,10 @@ import { createUndoStack, type UndoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
 import { sendWithUndo } from './taskUndo';
 
-import type { CommandResult } from '@clowdy/protocol';
+import type { CommandResult, TaskAssignee } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { KeyValueStorage } from '../../stores/storage';
+import type { BackendTaskSource } from '../backends/taskSource';
 
 const toasts = vi.hoisted(() => {
     let count = 0;
@@ -401,6 +404,57 @@ describe('what is recorded', () => {
         expect(stack.canUndo(FIXTURE_PROJECT_ID)).toBe(false);
         expect(toasts.show).not.toHaveBeenCalled();
         expect(task('t-24').title).not.toBe('x'.repeat(10));
+    });
+});
+
+describe('assignees that can no longer be added', () => {
+    const me = { kind: 'user' as const, id: 'me', name: 'Max' };
+    const dana = { kind: 'user' as const, id: 'dana', name: 'Dana' };
+    const writer = { kind: 'role' as const, id: 'writer', name: 'Writer' };
+
+    /** A Space of a server, which refuses the whole list for one who is gone. */
+    function cloud(...now: TaskAssignee[]) {
+        const shown = task('t-24');
+        runInAction(() => project().tasks.set(shown.id, { ...shown, assignees: now }));
+        project().source = {
+            assignees: [me],
+            connection: { user: me },
+            dispose: () => undefined,
+            command: async (input: CommandInput) => {
+                sent.push(input);
+                if (input.type !== 'task.update') throw new Error('Not expected');
+                const { assignees } = input;
+                const held = task('t-24').assignees ?? [];
+                if (assignees?.some(item => item.id !== me.id && !held.some(({ id }) => id === item.id)))
+                    return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } };
+                const next = { ...task('t-24'), ...(assignees && { assignees }) };
+                runInAction(() => project().tasks.set(next.id, next));
+                return { ok: true, requestId: 'r', data: {} };
+            },
+        } as unknown as BackendTaskSource;
+    }
+
+    it('puts back the others and names who was left out', async () => {
+        cloud(me, dana, writer);
+        await edit(update('t-24', { assignees: [] }));
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
+        expect(task('t-24').assignees).toEqual([me]);
+        expect(toasts.error.mock.calls).toEqual([
+            [{ message: m.desktop_task_undo_assignees_left_out({ names: 'Dana, Writer' }) }],
+        ]);
+        expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it('keeps one who is still on the task, and sends nothing when nobody can be put back', async () => {
+        cloud(me, dana, writer);
+        await edit(update('t-24', { assignees: [me, dana] }));
+        const before = sent.length;
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
+        expect(sent).toHaveLength(before);
+        expect(task('t-24').assignees).toEqual([me, dana]);
+        expect(toasts.error).toHaveBeenCalledWith({
+            message: m.desktop_task_undo_assignees_left_out({ names: 'Writer' }),
+        });
     });
 });
 

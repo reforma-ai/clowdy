@@ -3854,6 +3854,7 @@
     "desktop_task_undo_moved_to": "{subject}: cambio a {name}",
     "desktop_task_undo_moved": "{subject}: cambio de estado",
     "desktop_task_undo_undone": "Se deshizo: {label}",
+    "desktop_task_undo_assignees_left_out": "Ya no disponible, no se ha restaurado: {names}",
     "desktop_task_undo_stale": "{subject} cambió después. No se puede deshacer la acción.",
     "desktop_task_undo_stale_partial_one": "Se mantuvo {subject} porque cambió después",
     "desktop_task_undo_stale_partial_many": "Se mantuvieron {subject} porque cambiaron después",
