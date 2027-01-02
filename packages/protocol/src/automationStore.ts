@@ -16,7 +16,10 @@ import type { UsageTotals } from './usage';
 
 /** Runs of one automation that are on a device at once, those that wait for a person included. Later ones wait in line in Cloud. */
 export const MAX_PARALLEL_AUTOMATION_RUNS = 3;
-/** How long a start is tried while its device cannot take it, from the time it was planned for. */
+/**
+ * How long a start is tried while its device cannot take it, from the time it was planned for. For a run that stood in line the time begins with its turn, and a run that
+ * was late before the first try, because Cloud was away, still gets five minutes.
+ */
 export const AUTOMATION_START_WINDOW_MS = 60 * 60_000;
 /** How long a finished run is kept, and the history of a deleted automation. */
 export const AUTOMATION_RUN_RETENTION_DAYS = 90;
@@ -161,9 +164,9 @@ export type AutomationRunFailure =
     | 'device_not_ready'
     /** The device refused the start. */
     | 'start_refused'
-    /** Automations may no longer use the device, the folder or the Space. The run is stopped on the device. */
+    /** Automations may no longer use the device or the Space, or the folder left the Space. The run is stopped on the device, now or when it is back. */
     | 'access_lost'
-    /** The automation was deleted or stopped being verified while the run waited in line. */
+    /** The automation was deleted or stopped being verified while the run waited in line or for the device. */
     | 'automation_changed'
     /** The device no longer knows the run. */
     | 'run_lost';
@@ -310,12 +313,12 @@ export type AutomationRefusalReason =
     | 'not_verified'
     /** 409. The device, folder or role is gone: see `AutomationProblem`. */
     | 'place_missing'
-    /** 409. Retry needs the device now. */
+    /** 409. Retry needs the device now. `device_not_ready`: the device did not take the run again. */
     | 'device_offline'
     | 'device_not_ready'
-    /** 409. The run is in a state that does not allow this: cancel needs an active run, retry a failed one. */
+    /** 409. The run is in a state that does not allow this: cancel needs an active run, retry a failed one while fewer than three runs of the automation work. */
     | 'run_state'
-    /** 409. The Space has `MAX_SPACE_AUTOMATIONS`. */
+    /** 409. The Space has `MAX_SPACE_AUTOMATIONS`, or 50 runs of the automation are in line. */
     | 'too_many';
 
 export interface AutomationRefusal {
@@ -381,7 +384,8 @@ export interface AutomationStoreRoutes {
     };
     /**
      * Admin. Saves a new version over `baseVersion`, the newest one the caller has seen. By an admin in person it is verified at once, which is how Put
-     * back works too (`fromVersion: verifiedVersion`). By an agent the automation becomes not verified. A save that changes nothing makes no version.
+     * back works too (`fromVersion: verifiedVersion`). By an agent the automation becomes not verified. A save that changes nothing makes no version, and by an
+     * admin in person it confirms the newest one.
      */
     'PUT /v1/spaces/:space/automations/:automation': {
         body: AutomationSave & { baseVersion: number } & BackendIdempotentWrite;
