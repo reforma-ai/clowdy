@@ -1,6 +1,6 @@
 # The GitHub module
 
-Design of `CLO-1357`, written before its code. It builds on [integrations.md](integrations.md), [github-access.md](github-access.md) and decisions 10, 11, 13, 17, 21 and 70 to 84. GitHub's public documents were read on 2027-01-02. What they do not say is marked **to check**, since nothing here has met a real GitHub.
+Design of `CLO-1357`, written before its code. It builds on [integrations.md](integrations.md), [github-access.md](github-access.md) and decisions 10, 11, 13, 17, 21 and 70 to 84. GitHub's public documents were read on 2027-01-02. What they do not say is marked **to check**. No code here has met a real GitHub yet, and what was read from it is in The real App.
 
 ## In short
 
@@ -69,16 +69,18 @@ Without an installation the page links to GitHub's own install page. The App's S
 | Metadata | read | Always there. Who may push (`GET /repos/{o}/{r}/collaborators/{login}/permission`) |
 | Contents, Pull requests | read and write | There already. Git, and replies |
 | Checks, Actions | read | There already. Checks also gives the event below |
-| **Issues** | read | New. The documents name it for `issue_comment`, and ordinary comments of a pull request are such. **To check**: whether Pull requests alone is enough, then it goes |
+| Issues | read | There already, with write. The documents name it for `issue_comment`, and ordinary comments of a pull request are such |
 | **Members** (organization) | read | New. The documents name it for the membership of the person who connects. Nothing else uses it. With it only owners can install the App, which fits |
 
 Events: `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `check_suite`. Not needed: `push`, `check_run`, `workflow_run`, `status`. Those of the installation come by themselves and are ignored.
 
-App settings: the webhook address and its secret, the callback `/connect/github/callback`, the Setup URL `/connect/github`, a client secret. Every account that has the App already must accept the two new permissions. Until an owner does, Git works as today, and comments and the proof do not.
+App settings: the webhook address and its secret, the callback `/connect/github/callback`, the Setup URL `/connect/github`, a client secret. Every account that has the App already must accept **Members**. Until an owner does, Git works as today and the proof does not.
+
+**The real App** (read by the parent chat on 2027-01-02): it is `clowdy-app` (6104719), installed on all repositories of `reforma-ai`, so the tag is `@clowdy-app`. It has Contents, Pull requests, Issues, Actions and Workflows with write and Checks with read, and no events are switched on. The permission of a collaborator reads as `none` with the type `Bot` for a bot, as `read` for a stranger on a public repository and as `admin` for an owner, which is how the module takes them. `refs/pull/<n>/head` can be read and equals `head.sha` of the API.
 
 ### 5. The tag
 
-- `@<slug>` as a whole word, in any case, for example `@clowdy please review`. The slug comes from the App's settings, and the form and the trigger show it ready to copy.
+- `@<slug>` as a whole word, in any case, for example `@clowdy-app please review`. The slug comes from the App's settings, and the form and the trigger show it ready to copy.
 - It counts in a new comment, a submitted review and a comment on a line. The path and the line go with the text. An edited comment and the description of a pull request do not count.
 - Fenced and inline code, quoted lines (`>`) and HTML comments are taken out before looking. The agent still gets the whole text.
 - Comments of the App never count. Other bots count as people who are not on the team.
@@ -138,7 +140,7 @@ Automation > Starts > Add
     The connection is a field only when two could fit
 
   Agent tagged
-    Write @clowdy in a comment of a pull request  [copy]
+    Write @clowdy-app in a comment of a pull request  [copy]
     Who can start  [The team       v]
 
 Folder > Edit > GitHub access for automations
@@ -217,8 +219,8 @@ Each is committed alone and leaves everything before it working. All run against
 
 ## Only a real GitHub can tell
 
-1. Whether `issue_comment` comes without Issues, and the membership without Members
-2. What the permission of a bot or a deleted account reads as, and whether an App may ask for it with Metadata alone
+1. Whether the membership can be read without Members
+2. What the permission of a deleted account reads as, and whether an App may ask for it with Metadata alone
 3. In what order the events of one review with several comments come
 4. How the page looks to an owner behind SAML: GitHub leaves out organizations without an active session
 5. Whether `check_suite` names the pull request in time, and how many a commit gets with several CI services
