@@ -471,10 +471,12 @@ test('a thread that failed for good leaves the step of another lane and the thre
     await waitFor(() => stepOf(h, 'more').state === 'failed', 'the failure');
     const digger = listChildChats(h.store.db, part).find(({ title }) => title === 'Digger')!;
     expect(getRun(h.store.db, digger.orchestratorRunId!)!.status).toBe('running');
-    isGone.release();
     isOver.release();
     await ends(h, 'succeeded');
     expect(stepOf(h, 'other').result).toBe('Other is done');
+    // The run does not wait for what the person asked for either.
+    expect(getRun(h.store.db, digger.orchestratorRunId!)!.status).toBe('running');
+    isGone.release();
 });
 
 test('a failure counts as told when the told step stands before it in the document', async () => {
@@ -511,4 +513,34 @@ test('a clean stop of the daemon ends a script that ignores SIGTERM', async () =
     const began = Date.now();
     await h.stop();
     expect(Date.now() - began).toBeLessThan(5_000);
+});
+
+test('a run keeps why it failed when the daemon ends while it stops', async () => {
+    const [isAborted, isGone] = [latch(), latch()];
+    const script: Script = async function* (turn: Turn) {
+        yield session(turn);
+        turn.options.signal.addEventListener('abort', () => isAborted.release(), { once: true });
+        await isGone.wait(new AbortController().signal);
+        yield { type: 'done' };
+    };
+    const before = await harness(script);
+    const gate = join(tempDir('restart-stopping'), 'go');
+    await start(before, [
+        {
+            parallel: [
+                { agent: 'work', do: 'Work' },
+                { script: 'check', run: `${waitsFor(gate)}; exit 3`, if_fails: 'stop' },
+            ],
+        },
+    ]);
+    await waitFor(() => stepOf(before, 'work').state === 'running', 'the agent');
+    writeFileSync(gate, '');
+    await isAborted.wait(new AbortController().signal);
+    expect(runOf(before).state).toBe('stopping');
+    const stopped = before.stop();
+    isGone.release();
+    await stopped;
+    const after = await harness(script, {}, before);
+    await ends(after, 'failed');
+    expect(runOf(after).error).toBe('Script "check" exited with code 3');
 });

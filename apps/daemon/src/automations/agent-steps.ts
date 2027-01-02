@@ -25,7 +25,7 @@ import {
     updateAutomationRun,
 } from '../db/automationRuns';
 import { getChat, listChildChats, setChatAutomation } from '../db/chats';
-import { lastUserItem, lastUserSeq, listOpenQuestions } from '../db/items';
+import { lastUserItem, lastUserItemOfChat, lastUserSeq, listOpenQuestions } from '../db/items';
 import { getRun, setRunWork } from '../db/runs';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { listWorkspacesOfProject } from '../db/workspaces';
@@ -461,10 +461,10 @@ export interface ChatWorkingReport {
     firstLiveRunId?: string;
 }
 
-/** The chats that work on an open step of the run now, apart from `chatId`: another lane waits for them, so `chatId` does not. */
+/** The chats below which `chatId` waits for nothing: another lane works on an open step there, or nobody of the flow waits for them at all. */
 export function chatsOfOtherSteps(
     deps: AutomationServiceDeps,
-    { runtimeState }: StoredAutomationRun,
+    { run, runtimeState }: StoredAutomationRun,
     chatId: string
 ): Set<string> {
     const ids = new Set<string>();
@@ -472,7 +472,39 @@ export function chatsOfOtherSteps(
         const chat = other && other !== chatId ? getChat(deps.store.db, other) : undefined;
         if (chat && isFlowTurn(deps.store.db, chat)) ids.add(chat.id);
     }
+    // What a thread that failed for good left at work is not work of the flow any more.
+    for (const { stepId, chatId: failed } of run.steps)
+        if (failed && runtimeState.failedThreads?.includes(stepId))
+            for (const id of threadsBelow(deps.store.db, { run, runtimeState }, failed).others) ids.add(id);
     return ids;
+}
+
+/**
+ * The threads of a run below a chat. `others` are those another open step works in, those a person asked for and those of no run: each stands for all below it, and none of
+ * these is in `own`.
+ */
+export function threadsBelow(
+    db: Database,
+    { run, runtimeState }: Pick<StoredAutomationRun, 'run' | 'runtimeState'>,
+    chatId: string
+): { own: string[]; others: string[] } {
+    const open = new Set(Object.values(runtimeState.activeSteps).map(step => step.chatId));
+    const own: string[] = [];
+    const others: string[] = [];
+    const walk = (parentId: string) => {
+        for (const thread of listChildChats(db, parentId)) {
+            const asked = lastUserItemOfChat(db, parentId, thread.createdAt)?.body;
+            const isPersonal = asked?.kind === 'user' && asked.from === undefined;
+            if (thread.automationRunId !== run.id || open.has(thread.id) || isPersonal) {
+                others.push(thread.id);
+                continue;
+            }
+            own.push(thread.id);
+            walk(thread.id);
+        }
+    };
+    walk(chatId);
+    return { own, others };
 }
 
 const isActiveTurnStatus = (status: string): boolean =>
