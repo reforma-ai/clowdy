@@ -4,11 +4,13 @@ import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
     AUTOMATION_RUN_ANSWER_OPERATION,
+    AUTOMATION_RUN_MESSAGE_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
     automationRunAnswerSchema,
+    automationRunMessageSchema,
     automationRunRetrySchema,
     automationRunStartSchema,
     automationRunsProgressSchema,
@@ -1077,6 +1079,12 @@ const OPERATION_SPECS = [
         path: '/v1/automations/cloud-runs/answer',
         maxBodyBytes: MAX_AUTOMATION_ANSWER_BODY_BYTES,
         bodySchema: automationRunAnswerSchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUN_MESSAGE_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/message',
+        bodySchema: automationRunMessageSchema,
     }),
     defineOp({
         operation: AUTOMATION_RUNS_PROGRESS_OPERATION,

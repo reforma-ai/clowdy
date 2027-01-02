@@ -917,7 +917,8 @@ export class BackendAutomationRuns {
                 deviceSeq: report.seq,
                 report: JSON.stringify(report),
                 reportedAt: now,
-                note: null,
+                // What the report says of itself is new, and a message that was lost stays lost.
+                note: run.note === 'message_lost' ? run.note : null,
                 // Asked to make room for a newer one, it may still have ended by itself.
                 failure: ended && report.state !== 'cancelled' && !isCancelled ? null : run.failure,
                 startedAt: within(report.startedAt ?? run.startedAt ?? run.takenAt),

@@ -40,6 +40,8 @@ export interface IntegrationTrigger {
     conditions: IntegrationCondition[];
     /** It hears only of the repository of the automation's folder. */
     repository?: true;
+    /** Words for an agent. They go to the chat that made the subject or is at work on it, and start something only when there is none. */
+    message?: true;
     /** What people write in the service to cause it, such as the name of the agent, to show and to copy. */
     write?: string;
 }

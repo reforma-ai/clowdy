@@ -22,7 +22,14 @@ import {
     resolveFileMention,
     scanQuotedFenceLine,
 } from '../../stream/personMarkdown';
-import { automationLine, autopilotLine, ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
+import {
+    automationLine,
+    autopilotLine,
+    ciLine,
+    eventLine,
+    workflowLine,
+    worstOutcome,
+} from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import {
     ADJACENT_REFERENCE_RUN,
@@ -213,6 +220,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
     if (item.from?.kind === 'automation') return automationLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
+    if (item.from?.kind === 'event') return eventLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
 
     if (item.author && !lookups.isMe?.(item.author.userId)) return `${item.author.name}: ${words}`;
@@ -593,7 +601,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
     }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
-    if (from.kind === 'automation') return <Robot2 />;
+    if (from.kind === 'automation' || from.kind === 'event') return <Robot2 />;
     if (from.kind === 'ci') {
         const isPlainMerge = from.merged && from.state === 'missing';
 

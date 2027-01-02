@@ -254,12 +254,15 @@ export type AutomationRunNote =
     /** The device told something about the run that Cloud cannot read, such as a newer version of the device does. What is shown may be older. */
     | 'report_unreadable'
     /** The run was closed in Cloud while its device had not stopped it. It may still be running there, and it is stopped when the device is back. */
-    | 'may_still_run';
+    | 'may_still_run'
+    /** Somebody wrote about what the run made, or its checks failed, and the device did not take the message within the hour. */
+    | 'message_lost';
 
 /** The notes in words, for an agent that reads them in a shell. */
 export const AUTOMATION_RUN_NOTE_TEXT: Record<AutomationRunNote, string> = {
     report_unreadable: 'Cloud could not read the last news of the device about this run',
     may_still_run: 'The run was closed in Cloud, and it may still be running on the device',
+    message_lost: 'A message from outside was not passed on to the agent',
 };
 
 /** What a run waits for. */

@@ -2,6 +2,8 @@ import {
     AUTOMATION_RUN_ID_PATTERN,
     type AutomationRunAnswer,
     type AutomationRunAnswered,
+    type AutomationRunMessage,
+    type AutomationRunMessaged,
     type AutomationRunReport,
     type AutomationRunRetry,
     type AutomationRunStart,
@@ -9,6 +11,7 @@ import {
     type AutomationRunsStop,
     type AutomationRunTaken,
     automationRunAnsweredSchema,
+    automationRunMessagedSchema,
     automationRunReportSchema,
     automationRunsStoppedSchema,
     automationRunTakenSchema,
@@ -82,6 +85,11 @@ export class DeviceRuns {
         return { taken: false, later, reason: later ? 'busy' : 'closed' };
     }
 
+    async message(machineId: string, spaceId: string, message: AutomationRunMessage): Promise<AutomationRunMessaged> {
+        const said = await this.ask({ spaceId }, machineId, 'message', message, MAX_AUTOMATION_ANSWER_BYTES.messaged);
+        return readable(automationRunMessagedSchema, said);
+    }
+
     /** Each report is read by itself: one that makes no sense says nothing about the others. */
     async progress(
         machineId: string,
@@ -139,7 +147,7 @@ export class DeviceRuns {
     private async ask(
         connection: AutomationConnection,
         machineId: string,
-        what: 'start' | 'retry' | 'answer' | 'progress' | 'stop',
+        what: 'start' | 'retry' | 'answer' | 'message' | 'progress' | 'stop',
         body: unknown,
         maxBytes: number,
         signal?: AbortSignal

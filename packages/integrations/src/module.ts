@@ -34,6 +34,9 @@ export interface IntegrationModule {
     /** Reads a verified event. Here the conditions get their values and the event its subject. */
     read(request: IntegrationRequest, connection: ConnectedIntegration): IntegrationReading;
 
+    /** Events that start nothing and only go to the chat that made the subject (`IntegrationEvent.on`), such as checks that failed. They are not in the description. */
+    reports?: readonly string[];
+
     /** Whether the repository at this address belongs to the account of a connection (`IntegrationAccount.name`). Asked only for a trigger that follows the folder. */
     hasRepository?(address: string, account: string): boolean;
 
@@ -171,7 +174,7 @@ export interface IntegrationEvent {
     id: string;
     /** When it happened, from a part that the signature covers. */
     at: number;
-    /** The `id` of a trigger of the description. */
+    /** The `id` of a trigger of the description, or one of the `reports`. */
     on: string;
     subject: IntegrationSubject;
     /** The address of the repository it happened in, for a trigger that follows the folder of the automation. */
@@ -184,6 +187,8 @@ export interface IntegrationEvent {
     by?: IntegrationActor;
     /** What the person wrote. It is data for an agent and nothing else. */
     text?: string;
+    /** The commit that a report is about. One that is not the newest any more is no news. */
+    commit?: string;
 }
 
 export interface IntegrationActor extends IntegrationFound {

@@ -337,6 +337,7 @@ const OWN_REASONS: ReadonlySet<AutomationRunFailure> = new Set([
 
 const NOTES: Record<AutomationRunNote, (input: { device: string }) => string> = {
     may_still_run: m.automation_note_may_still_run,
+    message_lost: m.automation_note_message_lost,
     report_unreadable: m.automation_note_report_unreadable,
 };
 

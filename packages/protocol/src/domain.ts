@@ -1090,7 +1090,7 @@ export type AutopilotReason =
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
  * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
  * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run); `ci` is what a chat is told when CI it follows ends
- * (`ChatCiRun`). With `merged` it tells that a pull request was merged: `state` is how the runs of the merge ended, or `missing` when there is no end of any.
+ * (`ChatCiRun`); `event` is what somebody (`by`) wrote in a connected service about what the chat made. With `merged` it tells that a pull request was merged: `state` is how the runs of the merge ended, or `missing` when there is no end of any.
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
@@ -1099,7 +1099,8 @@ export type MessageSource =
     | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
     | { kind: 'automation'; runId: string; automationName: string; stepId: string }
-    | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
+    | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true }
+    | { kind: 'event'; by?: string; title: string; url: string };
 
 /**
  * The person who wrote a message in a chat several people write in, which has another owner than them: an automation chat of a Space. Absent where the

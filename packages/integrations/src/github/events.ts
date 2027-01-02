@@ -53,6 +53,13 @@ interface Payload {
     issue: { number: number; title: string; pull_request?: { html_url: string } };
     comment: Comment & { path?: string; line?: number | null };
     review: { body: string | null; user: User | null; submitted_at: string };
+    /** Of a pull request of a fork it names none. */
+    check_suite: {
+        head_sha: string;
+        conclusion: string | null;
+        updated_at: string;
+        pull_requests: { number: number }[];
+    };
 }
 
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/i;
@@ -76,10 +83,11 @@ export const gitHubShared = ({ webhookSecret }: Pick<GitHubApp, 'webhookSecret'>
 });
 
 const MAX_PATH = 300;
+export const CHECKS_FAILED = 'checks_failed';
 
 const IGNORE: IntegrationReading = { kind: 'ignore' };
 
-/** Reads what starts something: a pull request that could begin to fit, and words that tag the agent. */
+/** Reads what starts something, and what a chat hears of: a pull request that could begin to fit, words that tag the agent, and checks that failed. */
 export function readGitHubEvent(request: IntegrationRequest, app: Pick<GitHubApp, 'id' | 'slug'>): IntegrationReading {
     const payload = payloadOf(request);
     const id = request.headers.get('x-github-delivery') ?? '';
@@ -96,6 +104,8 @@ export function readGitHubEvent(request: IntegrationRequest, app: Pick<GitHubApp
                 return payload.action === 'submitted'
                     ? said(payload, { ...payload.review, created_at: payload.review.submitted_at }, app)
                     : undefined;
+            case 'check_suite':
+                return payload.action === 'completed' ? checksFailed(payload) : undefined;
             case 'pull_request_review_comment': {
                 if (payload.action !== 'created') return undefined;
                 const { comment } = payload;
@@ -164,6 +174,20 @@ function opened(payload: Payload, app: Pick<GitHubApp, 'slug'>): Read | undefine
             by: { ...author, isAuthor: true as const, ...(action === 'opened' && { opened: true as const }) },
         }),
         ...(pull.body && { text: pull.body }),
+    };
+}
+
+/** One suite is of one commit, which is nearly always in one pull request. The first one hears of it. */
+function checksFailed(payload: Payload): Read | undefined {
+    const { head_sha: commit, conclusion, updated_at, pull_requests } = payload.check_suite;
+    const number = pull_requests[0]?.number;
+    if (number === undefined || (conclusion !== 'failure' && conclusion !== 'timed_out')) return undefined;
+    return {
+        ...about(payload, { number, title: `#${number}`, url: `${payload.repository.html_url}/pull/${number}` }),
+        at: Date.parse(updated_at),
+        on: CHECKS_FAILED,
+        facts: {},
+        commit,
     };
 }
 

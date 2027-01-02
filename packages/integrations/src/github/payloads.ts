@@ -182,6 +182,43 @@ export const lineCommentEvent = (
     },
 });
 
+export const checksEvent = (
+    conclusion: string,
+    {
+        number = 12,
+        commit = 'a'.repeat(40),
+        at = AT,
+        action = 'completed',
+        isFork = false,
+    }: { number?: number; commit?: string; at?: string; action?: string; isFork?: boolean } = {}
+) => ({
+    event: 'check_suite',
+    payload: {
+        ...frame(action),
+        check_suite: {
+            id: 6000,
+            head_branch: 'fix',
+            head_sha: commit,
+            status: 'completed',
+            conclusion,
+            app: { id: 15368, slug: 'github-actions' },
+            created_at: at,
+            updated_at: at,
+            pull_requests: isFork
+                ? []
+                : [
+                      {
+                          id: 1000 + number,
+                          number,
+                          url: `https://api.github.com/repos/acme/app/pulls/${number}`,
+                          head: { ref: 'fix', sha: commit, repo: { id: 22, name: 'app' } },
+                          base: { ref: 'main', sha: 'b'.repeat(40), repo: { id: 22, name: 'app' } },
+                      },
+                  ],
+        },
+    },
+});
+
 /** What the App gets without asking for it. It has no repository, and the first one not even an installation. */
 export const pingEvent = {
     event: 'ping',

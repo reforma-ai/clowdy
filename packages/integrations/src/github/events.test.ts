@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { gitHubShared, readGitHubEvent } from './events';
 import {
     APP_BOT,
+    checksEvent,
     commentEvent,
     EVE,
     installationEvent,
@@ -123,6 +124,30 @@ describe('a tag', () => {
         expect(read(commentEvent('@clowdy-test', { by: APP_BOT }))?.by?.isOwn).toBe(true);
         expect(read(commentEvent('@clowdy-test', { app: { id: 7, slug: 'clowdy-test' } }))?.by?.isOwn).toBe(true);
         expect(read(commentEvent('@clowdy-test', { app: { id: 8, slug: 'other' } }))?.by?.isOwn).toBeUndefined();
+    });
+});
+
+describe('checks', () => {
+    it('are news when they failed, and say of which commit', () => {
+        for (const conclusion of ['failure', 'timed_out'])
+            expect(read(checksEvent(conclusion))).toEqual({
+                id: 'd-1',
+                at: AT,
+                on: 'checks_failed',
+                repository: 'https://github.com/acme/app',
+                subject: {
+                    id: '22#12',
+                    title: '#12',
+                    url: 'https://github.com/acme/app/pull/12',
+                    place: { owner: 'acme', name: 'app', repositoryId: '22', number: '12' },
+                },
+                facts: {},
+                commit: 'a'.repeat(40),
+            });
+        for (const conclusion of ['success', 'cancelled', 'neutral', 'action_required'])
+            expect(read(checksEvent(conclusion))).toBeUndefined();
+        expect(read(checksEvent('failure', { action: 'requested' }))).toBeUndefined();
+        expect(read(checksEvent('failure', { isFork: true }))).toBeUndefined();
     });
 });
 

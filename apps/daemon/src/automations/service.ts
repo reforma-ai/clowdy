@@ -25,6 +25,7 @@ import {
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
 import { insertAutomationAnswer, type StoredAutomationAnswer } from '../db/automationAnswers';
+import { recountAutomationMessages } from '../db/automationMessages';
 import {
     type AutomationActiveStepState,
     type AutomationPendingStop,
@@ -1017,9 +1018,16 @@ export class AutomationService implements AutomationRunController {
 
     /**
      * Called from `sendMessage` when a real person writes in a chat (`!input.from`) or answers a question card.
-     * Resets the reminder streak and wakes a run that was waiting for a person with "stopped without a result".
      */
     personWrote(chatId: string): void {
+        this.deps.store.tx(() => {
+            recountAutomationMessages(this.deps.store.db, chatId);
+            this.goOn(chatId);
+        });
+    }
+
+    /** Resets the reminder streak and wakes a run that was waiting for a person with "stopped without a result". */
+    goOn(chatId: string): void {
         this.deps.store.tx(() => {
             const chat = getChat(this.deps.store.db, chatId);
             if (!chat?.automationRunId) return;

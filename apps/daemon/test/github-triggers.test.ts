@@ -140,6 +140,26 @@ describe.each(DIALECTS)('starts from GitHub on %s', dialect => {
         expect(await d.runs(`?automation=${review.id}`)).toMatchObject([{ failure: 'starter_unknown' }]);
     });
 
+    test('a pull request of the team is its own, also when an outsider’s run linked it later', async () => {
+        const d = await fixture(dialect);
+        await d.automate({ ...ON_TAG, ...ANYONE }, { name: 'Answer' });
+        const ready = await d.automate({}, { name: 'Ready' });
+        d.github.pulls.set(12, { openedAt: d.clock.now - 10 * MINUTE });
+        await d.send(commentEvent(`${TAG} go`, { by: EVE, number: 11 }));
+        const [outside] = await d.started();
+        await d.take(outside!.id);
+        await d.report(outside!.id, {
+            state: 'succeeded',
+            pullRequests: [{ number: 12, url: PULL, state: 'open' }],
+        } as never);
+        await d.pass(2 * MINUTE);
+        await d.send(pullRequestEvent('ready_for_review'));
+        const [run] = await d.runs(`?automation=${ready.id}`);
+        expect(run).toMatchObject({ trigger: { event: { by: 'ann' } } });
+        expect(run!.failure).toBeUndefined();
+        expect(run!.trigger.outsider).toBeUndefined();
+    });
+
     test('one that was made ready while it was closed starts once, when it is reopened', async () => {
         const d = await fixture(dialect);
         await d.automate();

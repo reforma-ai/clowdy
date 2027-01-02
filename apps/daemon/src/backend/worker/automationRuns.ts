@@ -1,11 +1,14 @@
 import {
     AUTOMATION_RUN_ANSWER_OPERATION,
+    AUTOMATION_RUN_MESSAGE_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
     type AutomationRunAnswer,
     type AutomationRunAnswered,
+    type AutomationRunMessage,
+    type AutomationRunMessaged,
     type AutomationRunReport,
     type AutomationRunRetry,
     type AutomationRunStart,
@@ -16,6 +19,7 @@ import {
     type AutomationRunTaken,
     type AutomationTriggerData,
     automationRunAnswerSchema,
+    automationRunMessageSchema,
     automationRunRetrySchema,
     automationRunStartSchema,
     automationRunsProgressSchema,
@@ -26,6 +30,7 @@ import {
 } from '@clowdy/protocol';
 
 import { type ActorContext, actingFor, actorChatOwner, canAccessProject } from '../../actor';
+import { takeMessage } from '../../automations/messages';
 import { chatIdsOfSteps, questionKey } from '../../automations/report';
 import { automationAnswer } from '../../db/automationAnswers';
 import {
@@ -64,7 +69,8 @@ const refused = (
  * The device's side of a run that Cloud starts. Every start is written down with the backend and the Space it came from, and everything asked later is answered only for
  * those, so Cloud never sees or stops a run of the device's own. Nothing waits here for Cloud: a start is done now or not at all.
  */
-export function automationRuns({ store, config, automations, runs: agents }: Services): AutomationRunsHandler {
+export function automationRuns(services: Services): AutomationRunsHandler {
+    const { store, config, automations, runs: agents } = services;
     /** The run when this backend started it for the Space of the connection. */
     const own = (runId: string, membership: WorkerMembership, actor: ActorContext): CloudAutomationRun | undefined => {
         const known = cloudAutomationRun(store.db, runId);
@@ -200,6 +206,20 @@ export function automationRuns({ store, config, automations, runs: agents }: Ser
         return not('closed');
     };
 
+    const message = (
+        input: AutomationRunMessage,
+        membership: WorkerMembership,
+        actor: ActorContext
+    ): AutomationRunMessaged => {
+        if (!own(input.runId, membership, actor)) return { taken: false, reason: 'gone' };
+        try {
+            return takeMessage(services, input);
+        } catch (error) {
+            console.warn(`[clowdy] automation run ${input.runId} did not take a message: ${errorMessage(error)}`);
+            return { taken: false, reason: 'later' };
+        }
+    };
+
     const progress = async (
         { runs, waitMs }: AutomationRunsProgress,
         membership: WorkerMembership,
@@ -282,6 +302,10 @@ export function automationRuns({ store, config, automations, runs: agents }: Ser
             case AUTOMATION_RUN_ANSWER_OPERATION: {
                 const input = automationRunAnswerSchema.safeParse(body);
                 return input.success ? answer(input.data, membership, actor) : null;
+            }
+            case AUTOMATION_RUN_MESSAGE_OPERATION: {
+                const input = automationRunMessageSchema.safeParse(body);
+                return input.success ? message(input.data, membership, actor) : null;
             }
             case AUTOMATION_RUNS_PROGRESS_OPERATION: {
                 const input = automationRunsProgressSchema.safeParse(body);

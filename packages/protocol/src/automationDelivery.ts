@@ -25,6 +25,7 @@ import type { MessageAuthor } from './domain';
 export const AUTOMATION_RUN_START_OPERATION = 'automation-run-start';
 export const AUTOMATION_RUN_RETRY_OPERATION = 'automation-run-retry';
 export const AUTOMATION_RUN_ANSWER_OPERATION = 'automation-run-answer';
+export const AUTOMATION_RUN_MESSAGE_OPERATION = 'automation-run-message';
 export const AUTOMATION_RUNS_PROGRESS_OPERATION = 'automation-runs-progress';
 /** The only one that works after the access of the Organization to the device is gone. */
 export const AUTOMATION_RUNS_STOP_OPERATION = 'automation-runs-stop';
@@ -38,6 +39,7 @@ export const MAX_AUTOMATION_ANSWER_BYTES = {
     taken: 3 * 1024 * 1024,
     progress: MAX_AUTOMATION_PROGRESS_BYTES + 3 * 1024 * 1024,
     stopped: 128 * 1024,
+    messaged: 16 * 1024,
     readiness: 256 * 1024,
     command: 1024 * 1024,
 } as const;
@@ -161,6 +163,27 @@ export const automationRunAnswerSchema = z.strictObject({
 });
 export type AutomationRunAnswer = z.infer<typeof automationRunAnswerSchema>;
 
+/**
+ * Something that a service tells a run after its start: words that somebody wrote about its subject, or that the checks of its pull request failed. It waits in Cloud until the
+ * device has said what became of it, and the same `messageId` is taken once.
+ */
+export const automationRunMessageSchema = z.strictObject({
+    messageId: id$,
+    runId: runId$,
+    kind: z.enum(['tag', 'checks']),
+    /** Only a run that still works takes it. Otherwise also the chat of one that has ended goes on with it. */
+    isForOpenRun: z.literal(true).optional(),
+    by: name$.optional(),
+    /** Who wrote it is not known to be on the team. */
+    outsider: z.literal(true).optional(),
+    title: text$,
+    url: z.string().max(2048),
+    text: text$.optional(),
+    /** The commit whose checks failed. */
+    commit: z.string().max(100).optional(),
+});
+export type AutomationRunMessage = z.infer<typeof automationRunMessageSchema>;
+
 const usage$ = z.object({
     inputTokens: count$,
     cacheReadTokens: count$,
@@ -275,6 +298,13 @@ export const automationRunAnsweredSchema = z.union([
     }),
 ]);
 export type AutomationRunAnswered = z.infer<typeof automationRunAnsweredSchema>;
+
+/** `later`: the run has no chat yet. `gone`: it has none any more, or has ended. `limit`: too many came in a row without a word of a person in the chat. */
+export const automationRunMessagedSchema = z.union([
+    z.object({ taken: z.literal(true) }),
+    z.object({ taken: z.literal(false), reason: z.enum(['later', 'gone', 'limit']) }),
+]);
+export type AutomationRunMessaged = z.infer<typeof automationRunMessagedSchema>;
 
 export const automationRunsProgressSchema = z.strictObject({
     /** `after`: the last number Cloud has of each. */

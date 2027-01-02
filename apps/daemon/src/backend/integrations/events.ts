@@ -6,6 +6,7 @@ import {
     repositoryIdentityOf,
 } from '@clowdy/protocol';
 
+import { pageKey } from '../automations/origin';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { BackendAuthRateLimiter } from '../http/rateLimit';
@@ -19,8 +20,13 @@ import {
     plain,
 } from './connections';
 
-import type { IntegrationEvent, IntegrationReading, IntegrationShared, IntegrationSubject } from '@clowdy/integrations';
-import type { IntegrationDescription } from '@clowdy/protocol';
+import type {
+    IntegrationEvent,
+    IntegrationModule,
+    IntegrationReading,
+    IntegrationShared,
+    IntegrationSubject,
+} from '@clowdy/integrations';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
 
@@ -126,7 +132,7 @@ export class IntegrationEvents {
         const { module, row } = connection;
         const reading = this.read(() => module.read({ headers, body }, connectedOf(connection)));
         if (reading.kind === 'answer') return answerOf(reading);
-        if (reading.kind === 'event') await this.accept(row.id, readable(reading.event, module.description), body);
+        if (reading.kind === 'event') await this.accept(row.id, readable(reading.event, module), body);
         return Response.json({ ok: true });
     }
 
@@ -156,7 +162,7 @@ export class IntegrationEvents {
         const isNew = await this.store.db.write(async tx => {
             await tx.execute('UPDATE integration_connections SET "lastEventAt"=$2 WHERE id=$1', [id, now]);
             // What the account of the connection wrote itself starts nothing (what it made is the work of a run), and neither does what nobody waits for.
-            if ((event.by?.isOwn && !event.by.isAuthor) || !(await isAwaited(tx, id, event.on))) return false;
+            if ((event.by?.isOwn && !event.by.isAuthor) || !(await this.isAwaited(tx, id, event))) return false;
             // The ID of a delivery may not be signed, so one body counts once under any ID.
             const made = await tx.execute(
                 `INSERT INTO integration_events ("connectionId", position, "deliveryId", "bodyHash", "subjectId", event, "receivedAt", "tryAt")
@@ -167,6 +173,21 @@ export class IntegrationEvents {
             return made > 0;
         });
         if (isNew) this.onAccepted();
+    }
+
+    /** Whether an automation listens, or a run may have made what it is about. One that works can say so a moment later. */
+    private async isAwaited(tx: BackendTransaction, id: string, { on, subject }: IntegrationEvent): Promise<boolean> {
+        const triggers = 'SELECT 1 FROM automation_event_triggers WHERE "connectionId"=$1 AND event=$2 LIMIT 1';
+        if (await queryOne(tx, triggers, [id, on])) return true;
+        const row = (await connectionById(tx, id))!;
+        const module = this.integrations.modules.get(row.service);
+        const isForChats =
+            module?.reports?.includes(on) || module?.description.triggers.find(each => each.id === on)?.message;
+        const page = isForChats && subject.url ? pageKey(subject.url) : undefined;
+        if (page === undefined) return false;
+        const maker = `SELECT 1 FROM automation_runs r JOIN spaces s ON s.id=r."spaceId" WHERE s."teamId"=$1 AND r."takenAt" IS NOT NULL
+            AND (r."finishedAt" IS NULL OR r.id IN (SELECT "runId" FROM automation_run_links WHERE url=$2)) LIMIT 1`;
+        return (await queryOne(tx, maker, [row.teamId, page])) !== null;
     }
 
     /* -------------------------------- Cleanup ------------------------------- */
@@ -188,12 +209,6 @@ export class IntegrationEvents {
     }
 }
 
-const isAwaited = async (tx: BackendTransaction, id: string, on: string) =>
-    (await queryOne(tx, 'SELECT 1 FROM automation_event_triggers WHERE "connectionId"=$1 AND event=$2 LIMIT 1', [
-        id,
-        on,
-    ])) !== null;
-
 /** What a module may have sent back is plain text, so a browser runs nothing of it. */
 function answerOf({ body }: Extract<IntegrationReading, { kind: 'answer' }>): Response {
     return new Response(body, {
@@ -206,16 +221,19 @@ function answerOf({ body }: Extract<IntegrationReading, { kind: 'answer' }>): Re
 }
 
 /** Bounds what a module read, since strangers wrote most of it. An event that the service is not described with starts nothing. */
-function readable(event: IntegrationEvent, { triggers }: IntegrationDescription): IntegrationEvent | undefined {
-    const trigger = triggers.find(({ id }) => id === event.on);
-    if (!trigger) return undefined;
+function readable(
+    event: IntegrationEvent,
+    { description, reports }: Pick<IntegrationModule, 'description' | 'reports'>
+): IntegrationEvent | undefined {
+    const trigger = description.triggers.find(({ id }) => id === event.on);
+    if (!trigger && !reports?.includes(event.on)) return undefined;
     const { subject, by } = event;
     const isId = (id: unknown) => isText(id) && id !== '' && id.length <= MAX_ID && !/\p{Cc}/u.test(id);
     if (!isId(event.id) || !isId(subject.id) || !Number.isFinite(event.at) || (by && !isId(by.id)))
         throw new BackendError('invalid', 'The event cannot be read');
     const facts = (from: Record<string, string[]>) =>
         Object.fromEntries(
-            trigger.conditions.map(({ id }) => [
+            (trigger?.conditions ?? []).map(({ id }) => [
                 id,
                 (Object.hasOwn(from, id) ? from[id]! : []).filter(isText).slice(0, MAX_FACTS),
             ])
@@ -244,6 +262,7 @@ function readable(event: IntegrationEvent, { triggers }: IntegrationDescription)
             },
         }),
         ...(text && { text }),
+        ...(isId(event.commit) && { commit: event.commit }),
     };
 }
 

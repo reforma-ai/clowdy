@@ -47,6 +47,8 @@ export class GitHubServiceFake {
     /** What GitHub answers about rights in place of the truth. */
     rightsStatus = 200;
     readonly comments: { number: number; body: string }[] = [];
+    /** Pull requests of acme/app, by number. */
+    readonly pulls = new Map<number, { openedAt: number; commit?: string }>();
     readonly calls: string[] = [];
     /** How long GitHub takes to say what somebody is in an organization. */
     membershipMs = 0;
@@ -185,6 +187,14 @@ export class GitHubServiceFake {
                 user: { id: found.id, login: found.login },
             });
         }
+        const pull = this.pulls.get(Number(/^\/repos\/acme\/app\/pulls\/(\d+)$/.exec(url.pathname)?.[1]));
+        if (pull)
+            return Response.json({
+                state: 'open',
+                created_at: new Date(pull.openedAt).toISOString(),
+                head: { ref: 'fix', sha: pull.commit ?? 'a'.repeat(40), repo: { id: 22 } },
+                base: { ref: 'main', repo: { id: 22, default_branch: 'main' } },
+            });
         const number = /^\/repos\/acme\/app\/issues\/(\d+)\/comments$/.exec(url.pathname)?.[1];
         if (number && method === 'POST') {
             this.comments.push({ number: Number(number), body: body.body });

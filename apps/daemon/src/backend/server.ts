@@ -227,7 +227,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             waiting: automationWaiting,
             device: deviceRuns,
             events: integrationEvents,
-            eventStarts: new AutomationEventStarts(store, connected, automations?.now),
+            eventStarts: new AutomationEventStarts(store, connected, deviceRuns, automations?.now),
             organizationGit,
             push,
         },

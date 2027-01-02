@@ -52,6 +52,10 @@ export function ciLine({ state, title, merged }: Extract<MessageSource, { kind: 
     return (merged ? MERGED_WORDS : CI_WORDS)[state]({ title });
 }
 
+/** One line for what somebody wrote in a connected service: `octocat wrote in “Fix login”`. */
+export const eventLine = ({ by, title }: Extract<MessageSource, { kind: 'event' }>): string =>
+    by === undefined ? title : m.chat_event_message({ name: by, title });
+
 /** One line for what Autopilot told the agent: why it wrote, since the words are for the agent. */
 export function autopilotLine({ reason }: Extract<MessageSource, { kind: 'autopilot' }>): string {
     if (reason?.kind === 'tasks') return m.desktop_autopilot_line_tasks({ tasks: reason.keys.join(', ') });

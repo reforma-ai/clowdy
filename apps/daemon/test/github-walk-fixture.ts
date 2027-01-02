@@ -4,9 +4,12 @@ import { dirname, join } from 'node:path';
 
 import { ANN, commentEvent, pullRequestEvent, TEST_APP } from '../../../packages/integrations/src/github/payloads';
 import { BackendSecretBox } from '../src/backend/secretBox';
-import { cloudAutomations } from './automation-cloud-fixture';
-import { git, tempDir, waitFor } from './helpers';
+import { cloudAutomations, QUICK_RUNS } from './automation-cloud-fixture';
+import { play } from './automation-devices-fixture';
+import { cleanup } from './backend-workspace-fixture';
+import { git, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
 import { organizationDevice } from './organization-github-fixture';
+import { json } from './shared-device-fixture';
 
 import type { AutomationDocument, AutomationEventTrigger, AutomationRunListItem } from '@clowdy/protocol';
 import type { Dialect } from './automation-store-fixture';
@@ -128,6 +131,31 @@ export async function gitHubWalk(agent: Agent, { dialect = 'sqlite' }: { dialect
             `run ${after + 1} to end: ${failures.join()}`,
             60_000
         );
+    /** One more device of the same owner in the Organization, without the repository. `script` is what its agents do. */
+    const secondDevice = async (name: string, script: Script) => {
+        const h = await startHarness(
+            {},
+            {
+                engines: scriptEngines(new ScriptEngine(script)),
+                automations: QUICK_RUNS,
+                githubGitServer: d.organization.git.url,
+            }
+        );
+        cleanup.push(() => h.stop());
+        const { machines, client, url } = d.f;
+        const { code } = await c.store.db.write(tx => machines.createPairing(tx, client.principal));
+        const paired = await h.fetch('/v1/backend-worker/pair', json({ url, code, name }));
+        const { machine } = (await paired.json()) as { machine: { id: string } };
+        await c.store.db.write(async tx => {
+            await machines.update(tx, client.principal, machine.id, { controllerRequired: true }, false);
+            await c.store.resourceAccess.setAccess(tx, client.principal, d.org.id, 'machine', machine.id, {
+                mode: 'all',
+            });
+        });
+        play({ h }, { fake: { signIn: { status: 'signed-in', account: { method: 'subscription' } } } });
+        await waitFor(() => c.device.isOnline(machine.id), `${name} to connect`, 15_000);
+        return { h, machineId: machine.id };
+    };
     const tip = (ref: string) => git(bare, 'rev-parse', ref);
     return {
         ...c,
@@ -142,6 +170,7 @@ export async function gitHubWalk(agent: Agent, { dialect = 'sqlite' }: { dialect
         say,
         automate,
         ended,
+        secondDevice,
         tip,
         now,
         failures,

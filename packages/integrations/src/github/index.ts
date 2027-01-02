@@ -1,6 +1,6 @@
 import { type IntegrationContext, IntegrationError, type IntegrationModule, type IntegrationSubject } from '../module';
 import { apiHeaders, GITHUB_API, type GitHubApp } from './app';
-import { gitHubShared, readGitHubEvent } from './events';
+import { CHECKS_FAILED, gitHubShared, readGitHubEvent } from './events';
 import { gitHubSignIn } from './signIn';
 import { quiet } from './text';
 
@@ -95,6 +95,7 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
                         'Напиши это в комментарии или ревью pull request'
                     ),
                     repository: true,
+                    message: true,
                     write: `@${app.slug}`,
                     conditions: [],
                 },
@@ -114,6 +115,7 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
             return { ...(isLacking ? no(LACKING) : { ok: true as const }), account: found.account };
         },
 
+        reports: [CHECKS_FAILED],
         read: request => readGitHubEvent(request, app),
 
         hasRepository(address, account) {
