@@ -2,7 +2,7 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [document and commands](format.md), mockups of the [graph](mockup-graph.html) and the [lists](mockup.html).
 
-Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 46, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
+Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 47, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
 ## Rules for every stage
 
@@ -24,7 +24,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 | 6. Automations section | `CLO-1353` | 3 | a new `packages/app/src/features/automations/`, `ProjectSidebar.tsx`, navigation |
 | 7. Schedule | `CLO-282` | 5, 6 | the schedule module and its form section |
 | 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, `shell/activity*`, notifications |
-| 17. Commands and editing by chat | `CLO-1368` | 5, 6 | a new `runs/automation-tools.ts`, `cli/`, drafts in `backend/automations/`, `packages/system-skills/skills/automations/` |
+| 17. Commands and editing by chat | `CLO-1368` | 5, 6 | a new `runs/automation-tools.ts`, `cli/`, verification in `backend/automations/`, `packages/system-skills/skills/automations/` |
 
 1. - [ ] Internal service identity that can prepare a Space and start one chat
    - [ ] Separate grant for automation chats and the threads under them, with no terminal, files or other chats
@@ -54,7 +54,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
    - [ ] Answers kept in Cloud while the device is offline
    - [ ] Runs in "Waiting for you" from Cloud, a new list on the phone, who is called
 17. - [ ] Commands for everything the interface does, with the effective user checked and no fallback to the device's owner
-    - [ ] Drafts with a list of changes, Apply in the chat and on the graph, history and restoring
+    - [ ] Not verified after an agent's change, the list of changes, Confirm and Put back in the chat and on the graph, history
     - [ ] The skill, with examples that run through the real validator
     - [ ] Change by chat beside the graph
 

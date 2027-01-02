@@ -10,7 +10,7 @@ The name is **Automation**. "Workflow" stays the name of agent-authored scripts.
 
 ## Entities
 
-- **Automation** belongs to a Space: name, description, on or off, triggers, environment, steps, work settings.
+- **Automation** belongs to a Space: name, description, on or off, verified or not, triggers, environment, steps, work settings.
 - **Run** is one execution. It keeps a snapshot of the automation as it was at the start, the trigger data, the state of each step, results, log references, chats and errors. Editing an automation affects only later runs.
 - **Subject** is what a run is about: a task, a PR or MR, a Slack thread, or the automation itself for a schedule and a manual start. It decides which chat is "the same" (2).
 
@@ -136,7 +136,7 @@ States: queued, preparing, running, waiting for a person, waiting for device, re
 
 ## Access
 
-- Admins of the Organization create, edit, turn on and delete automations and connect services (5). Agents prepare such changes as drafts ([format](format.md#draft-and-apply)). Connecting a GitHub installation requires proof that the admin controls it.
+- Admins of the Organization create, edit, turn on and delete automations and connect services (5). A change made by an agent leaves the automation not verified, and it does not work until an admin confirms it ([format](format.md#not-verified)). Connecting a GitHub installation requires proof that the admin controls it.
 - Everyone with access to the Space sees runs and chats, starts, cancels, retries, answers and writes in the chats.
 - Access to automation chats is separate from access to the device. It includes reading the changes and screenshots of the run, and gives no terminal, other files or other chats. Still, whoever writes in such a chat directs an agent with full rights on that device, and the device's settings say so.
 - Runs act as the Automations account (3). In a Personal organization they act as its only member.
@@ -185,7 +185,7 @@ Three ready automations are offered on the empty screen and when adding a new on
 - **Graph** (40): from top to bottom, with zoom and dragging of the view. Triggers first, then a card for each step, with lanes side by side. A card says whose thread it is. A press opens its settings at the side, on a phone in a drawer.
 - The picture is arranged by itself. Steps are added with a plus on a line, and moved or removed in the card's menu. Cards and lines are not dragged by hand, so a change by an agent never spoils the layout. **Default**
 - **Run**: the same graph with the state of each step, and the chosen chat or log at the side.
-- **Editing by chat** (42): beside the graph, with changes marked and listed before they apply. See [format](format.md).
+- **Editing by chat** (42): beside the graph, with changes marked and listed before a person confirms them. See [format](format.md).
 - Automation chats are ordinary chats and never appear in the main chat list (4).
 
 ## Not in the first version

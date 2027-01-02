@@ -50,10 +50,10 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 44 | Automations live in Cloud as JSON and belong to a Space, not as files in a repository. YAML is only what an agent reads and writes | |
 | 45 | Clowdy gives only blocks: start an agent, run a script, in order, at the same time. The rest is the agents' own judgment and what chats can already do | The user's rule against an overcomplicated system. Replaces the built-in rules of 7, 23, 24, 30, 34, 35, 37, 38 and the conditions of 39. What they asked for lives on as text in the instructions of the ready automations |
 | 46 | Each agent of a flow is a root chat or a thread of an agent before it. A thread reports to its parent when it stops, as now | Replaces 36. Continuing an earlier agent's chat stays from 15 |
+| 47 | A change by an agent makes the automation not verified. It does not work until a person confirms it by hand | Replaces our proposal of a separate draft |
 
-Open, with what we propose:
+Open:
 
-- Who applies a change made by an agent. Proposed: the agent prepares a draft, an admin presses Apply. The question card closed by itself, so this is not the user's answer.
 - The look of the graph in `mockup-graph.html`.
 
 Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
