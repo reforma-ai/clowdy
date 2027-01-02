@@ -975,8 +975,8 @@ export class HttpTransport implements Transport {
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
-                deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                 sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
+                deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
@@ -1289,12 +1289,12 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.sshKey, { ...(type && { type }) } satisfies SshKeyRequest);
     }
 
-    getGitLabAccount(host: string): Promise<GitLabAccountResult> {
-        return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
         return this.#write(ROUTES.sshKeyRotate, request);
     }
 
+    getGitLabAccount(host: string): Promise<GitLabAccountResult> {
+        return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     }
 
     publishGit(

@@ -2150,6 +2150,10 @@ export class FixtureTransport implements Transport {
         return structuredClone(this.#sshKey.create(type));
     }
 
+    async rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
+        return structuredClone(this.#sshKey.rotate(request));
+    }
+
     async getGitLabAccount(host: string): Promise<GitLabAccountResult> {
         return structuredClone(await this.#gitLab.account(host));
     }
@@ -2160,10 +2164,6 @@ export class FixtureTransport implements Transport {
         request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
     ): Promise<GitPublishResult> {
         const status = await this.getGitStatus(projectId, place);
-    async rotateSshKey(request: SshKeyRotation): Promise<SshKeySetup> {
-        return structuredClone(this.#sshKey.rotate(request));
-    }
-
 
         if (!status.isRepository) throw new TransportError('The folder is not the root of a git repository', 400);
 
@@ -5451,12 +5451,19 @@ export class FixtureTransport implements Transport {
 
                 return ok({ chatId: chat.id });
             }
-            case 'chat.send':
+            case 'chat.send': {
+                if (command.mode === 'idle') {
+                    const chat = data.chats.find(chat => chat.id === command.chatId);
+                    const run = data.runs.find(run => run.id === chat?.orchestratorRunId);
+                    if ((run && !isTerminalRunStatus(run.status)) || chat?.queue?.length) {
+                        return fail('conflict', 'Wait for the chat to finish before sending another message');
+                    }
+                }
                 return this.#sendMessage(
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode === 'handoff' ? 'queue' : (command.mode ?? 'queue'),
+                    command.mode === 'steer' ? 'steer' : 'queue',
                     command.reply,
                     command.annotations,
                     command.annotationRevision,
@@ -5464,6 +5471,7 @@ export class FixtureTransport implements Transport {
                     command.queueAfter,
                     command.quotes
                 );
+            }
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
             case 'chat.moveQueued':

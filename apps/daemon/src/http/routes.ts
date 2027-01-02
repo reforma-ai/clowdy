@@ -1873,12 +1873,12 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
-        {
             method: 'POST',
             pattern: /^\/v1\/ssh-key\/rotate$/,
             handle: async request =>
                 json(await services.sshKey.rotate(await readJson(request, sshKeyRotationSchema), request.signal)),
         },
+        {
             method: 'GET',
             pattern: /^\/v1\/github$/,
             handle: async () => json(await services.github.read()),
