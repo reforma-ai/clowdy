@@ -23,6 +23,7 @@
 
 [role='row']:focus-within .foldIcon[data-reveal-on-focus] .restIcon {
     opacity: 0;
+    pointer-events: none;
 }
 
 [role='row']:focus-within .foldIcon[data-reveal-on-focus] .fold {
@@ -31,38 +32,33 @@
 }
 
 /*
- * A finger does not hover, so the icon stays and the chevron stands before it, in the row's inset. The button takes both, from the edge of the row:
- * the glyph alone is too small to press.
+ * A finger does not hover: keep collapsed, unselected rows looking like desktop (icon only, with no sticky hover swap),
+ * and swap the icon for the chevron in place when the row is selected or expanded (or always in lists without selection, like Archive).
  */
 @media (hover: none) {
-    .restIcon,
-    [role='row']:focus-within .foldIcon[data-reveal-on-focus] .restIcon {
-        opacity: 1;
-    }
-
-    .fold {
-        inset: calc(-1 * var(--spacing-8)) calc(-1 * var(--spacing-4)) calc(-1 * var(--spacing-8))
-            calc(-1 * var(--spacing-12));
-        transform: none;
+    .foldIcon .restIcon {
         opacity: 1;
         pointer-events: auto;
     }
 
-    .fold > button {
-        width: 100%;
-        height: 100%;
-        color: var(--color-secondary-muted-text);
+    .foldIcon .fold {
+        opacity: 0;
+        pointer-events: none;
     }
 
-    /* It has the height of the row already, and more would take the presses of the row above. */
-    .fold > button::before {
-        content: none;
+    [role='row'][data-selected] .foldIcon .restIcon,
+    [role='row']:focus-within .foldIcon[data-reveal-on-focus] .restIcon,
+    .foldIcon[data-expanded] .restIcon,
+    .foldIcon[data-touch-always] .restIcon {
+        opacity: 0;
+        pointer-events: none;
     }
 
-    .fold svg {
-        position: absolute;
-        top: 50%;
-        left: var(--spacing-2);
-        translate: 0 -50%;
+    [role='row'][data-selected] .foldIcon .fold,
+    [role='row']:focus-within .foldIcon[data-reveal-on-focus] .fold,
+    .foldIcon[data-expanded] .fold,
+    .foldIcon[data-touch-always] .fold {
+        opacity: 1;
+        pointer-events: auto;
     }
 }

@@ -10,6 +10,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 - **Need your attention** lists the automation runs that wait for you or failed in all your Spaces next to the chats, and phones get that list with its count on every view. A notification about a run opens the run (awaiting integration).
 - Organization administrators see whether a shared device is ready for automations in Settings → Organization → Devices: its agents, Git access and pull request account, what is missing and who can fix it. Agents read the same with `clowdy automation devices`. Everyone with access to a Space can open and answer the chats Cloud will start there as the Automations account (awaiting integration).
 - Automations can be saved in Cloud for a Space and start by themselves on a schedule, on a chosen device of the Organization. Agents write them with `clowdy automation new` and `save`, an administrator confirms each of their changes before it runs, and everyone with access to the Space can start, cancel and follow runs, also while the device is offline (awaiting integration, without screens yet).
+- New chats can automatically pick the agent with the most available quota, using the last model you chose from each agent (awaiting integration).
 - Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.
 
 ## 2027-01-01

@@ -26,6 +26,7 @@ set -euo pipefail
 
 TMP_DIR=""
 INSTALL_USER=""
+CREATED_INSTALL_USER=0
 
 say() {
     printf '%s\n' "$*"
@@ -289,13 +290,25 @@ has_tty() {
     [ -e "$tty" ] && (exec <"$tty") 2>/dev/null
 }
 
+lookup_group() {
+    local group="$1"
+    if command -v getent >/dev/null 2>&1; then
+        getent group "$group" 2>/dev/null || true
+    else
+        awk -F: -v g="$group" '$1 == g { print; exit }' /etc/group 2>/dev/null || true
+    fi
+}
+
 prompt_yes_no() {
-    local message="$1" default="$2" tty="${CLOWDY_TTY:-/dev/tty}" answer
+    local message="$1" default="$2" cancel_on_eof="${3:-1}" tty="${CLOWDY_TTY:-/dev/tty}" answer
     while true; do
         printf '%s' "$message" >&2
         if ! IFS= read -r answer; then
             printf '\n' >&2
-            fail "Installation cancelled."
+            if [ "$cancel_on_eof" = "1" ]; then
+                fail "Installation cancelled."
+            fi
+            return 1
         fi
         case "$answer" in
             '') [ "$default" = "y" ] && return 0 || return 1 ;;
@@ -427,6 +440,7 @@ ensure_linux_host_dependencies() {
     if linux_roles_include_daemon; then
         command -v git >/dev/null 2>&1 || missing+=(git)
         command -v ssh >/dev/null 2>&1 || missing+=(openssh-client)
+        command -v sudo >/dev/null 2>&1 || missing+=(sudo)
         if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
             missing+=(curl)
         fi
@@ -455,9 +469,53 @@ ensure_admin_path() {
     export PATH
 }
 
+grant_sudo_group() {
+    local user="$1" group=""
+    if [ -n "$(lookup_group sudo)" ]; then
+        group=sudo
+    elif [ -n "$(lookup_group wheel)" ]; then
+        group=wheel
+    else
+        return 1
+    fi
+    if command -v usermod >/dev/null 2>&1; then
+        usermod -aG "$group" "$user" >/dev/null 2>&1 || return 1
+    elif command -v adduser >/dev/null 2>&1; then
+        adduser "$user" "$group" >/dev/null 2>&1 || return 1
+    else
+        return 1
+    fi
+}
+
+maybe_configure_sudo_password() {
+    local user="$1" tty="${CLOWDY_TTY:-/dev/tty}"
+    if ! grant_sudo_group "$user"; then
+        return 0
+    fi
+    if has_tty && command -v passwd >/dev/null 2>&1; then
+        say ""
+        say "To install OS packages or a browser from Clowdy terminals with sudo, '$user' needs a password."
+        if prompt_yes_no "Set a sudo password for '$user' now? [y/N] " n 0; then
+            if [ -w "$tty" ] && [ -c "$tty" ]; then
+                if passwd "$user" <"$tty" >"$tty" 2>&1; then
+                    return 0
+                fi
+            else
+                if passwd "$user" <"$tty"; then
+                    return 0
+                fi
+            fi
+            say "Note: password was not set. To enable sudo later, run: passwd $user"
+            return 0
+        fi
+    fi
+    say "To allow password-protected sudo in Clowdy terminals later, run: passwd $user"
+}
+
 ensure_linux_target_user() {
     local user="$1" shell="" home_base="${CLOWDY_HOME_BASE:-/home}"
     local _name _pass target_uid _gid _gecos target_home _shell owner_uid
+    CREATED_INSTALL_USER=0
     TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
     if [ -z "$TARGET_PASSWD_ENTRY" ]; then
         if [ -e "$home_base/$user" ]; then
@@ -476,6 +534,7 @@ ensure_linux_target_user() {
         else
             fail "Could not create user '$user': neither useradd nor adduser is available."
         fi
+        CREATED_INSTALL_USER=1
         TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
     fi
 
@@ -759,6 +818,9 @@ run_server_installer_as_user() {
         say "Switch to that user before running clowdy-server commands (such as pair or status):"
     fi
     say "  su - $user"
+    if [ "$CREATED_INSTALL_USER" = 1 ] && linux_roles_include_daemon; then
+        maybe_configure_sudo_password "$user"
+    fi
 }
 
 install_linux() {

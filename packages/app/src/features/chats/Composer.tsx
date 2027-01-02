@@ -344,7 +344,7 @@ export interface ComposerProps {
         onOpenBoundChat?: (chatId: ChatId) => void;
         /** Replaces a bound new-chat draft with a fresh draft ID while keeping unsent words, files and settings. */
         onRekeyBoundDraft?: (draftKey: string) => { key: string; journal: DraftJournal } | undefined;
-        defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
+        defaults?: { engine?: string; balanceProviders?: boolean; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
@@ -577,6 +577,7 @@ export function Composer({
         made,
         run,
         preferredEngine: start?.defaults?.engine,
+        balanceProviders: start?.defaults?.balanceProviders,
         initialModel: start?.initialModel,
         onModelPick: start?.onModelPick,
     });

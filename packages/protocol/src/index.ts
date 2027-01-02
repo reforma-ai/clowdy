@@ -39,6 +39,7 @@ export * from './messages';
 export * from './organizationRoles';
 export * from './paths';
 export * from './power';
+export * from './providerQuota';
 export * from './quotes';
 export * from './remoteBrowserControl';
 export * from './runConcurrency';

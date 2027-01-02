@@ -1,3 +1,4 @@
+import { LAST_USED } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { fallbackNewChatWorkspace, NewChatDefaults, startingChoice } from './newChatDefaults';
@@ -56,7 +57,7 @@ describe('NewChatDefaults', () => {
         expect(new NewChatDefaults(storage).autopilotLevel).toBe('off');
     });
 
-    it("keeps the app's choice on this computer, and Last used clears it", () => {
+    it('keeps an explicit agent or Last used and balances by default', () => {
         const storage = memoryStorage();
         const first = new NewChatDefaults(storage);
 
@@ -70,13 +71,13 @@ describe('NewChatDefaults', () => {
             new NewChatDefaults(storage).worktree,
         ]).toEqual(['codex', 'default', 'new']);
 
-        first.setEngine(undefined);
+        first.setEngine(LAST_USED);
         first.setMode(undefined);
 
-        expect([new NewChatDefaults(storage).engine, new NewChatDefaults(storage).mode]).toEqual([
-            undefined,
-            undefined,
-        ]);
+        expect(startingChoice(new NewChatDefaults(storage))).toEqual({});
+
+        first.setEngine(undefined);
+        expect(startingChoice(new NewChatDefaults(storage))).toEqual({ balanceProviders: true });
     });
 
     it('persists autopilotLevel and migrates legacy autopilot mode', () => {

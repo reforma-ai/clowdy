@@ -65,6 +65,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 
 - **Specialized roles:** Configure researchers, developers, reviewers, designers or your own specialist roles, with model pools, instructions and tool access.
 - **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows, with an optional preference for the parent chat’s provider. When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
+- **Automatic agent selection for new chats (preview):** Clowdy compares usage limits for the last model you chose from each agent. Settings also let you start with a fixed agent or your last choice.
 - **Agents that actually talk to each other:** Agents can discover other chats, read relevant conversations and exchange messages when authorized. A temporary shared coordination board helps them share findings, track activity and avoid overlapping changes.
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
 - **Readable shell activity:** See Git operations, code searches, file reads and project checks in chat. Expand a row for the original command and output, including for calls that run several commands together.

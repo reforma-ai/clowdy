@@ -305,13 +305,16 @@ describe('NavHistory recording', () => {
         expect([ui().draft, ui().chatId]).toEqual([false, 'c-1']);
     });
 
-    it('restores the current agent of a draft instead of its old history value', () => {
+    it('restores the current agent of a draft and keeps the way forward', () => {
         ui().openDraft();
         const id = ui().draftId!;
         ui().openChat('c-1');
         ui().newChatDrafts.updateEngine(id, 'codex');
         root.history.back();
-        expect(ui().draftEngine).toBe('codex');
+        expect({ engine: ui().draftEngine, canGoForward: root.history.canGoForward }).toEqual({
+            engine: 'codex',
+            canGoForward: true,
+        });
     });
 
     it('records the new-chat row of each folder as a place of its own, and brings its folder back', () => {
