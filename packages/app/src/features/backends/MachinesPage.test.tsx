@@ -2683,6 +2683,64 @@ describe('Machines page', () => {
         expect(container.querySelector('[aria-label="Build box"]')).not.toBeNull();
     });
 
+    it('opens Sharing in device settings from the local, Cloud, and paired SSH device menus', async () => {
+        const paired = machine({ id: 'machine_ssh', name: 'SSH build box', platform: 'linux' });
+        const sshEnv = { ...BUILD, name: paired.name, remoteMachineIds: { [CLOUD_IN.backendId!]: paired.id } };
+        const started = remoteEnvironments.start(mockBridge({ environments: [sshEnv], statuses: {} }));
+        stopRemote = started.stop;
+        await started.loaded;
+        await draw(
+            [CLOUD_IN],
+            [MINE, OTHER, paired],
+            [{ backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: MINE.id, pinnedCa: false }],
+            {
+                'GET /v1/directory': ok({
+                    account: CLOUD_IN.user,
+                    organizations: [
+                        { id: 'team_a', shortId: 'teamaa', name: 'Team A', role: 'admin', personal: false },
+                    ],
+                    spaces: [],
+                }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+        const rootStore = new RootStore(daemon.transport, { backends: store() });
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+
+            for (const device of [MINE, OTHER, paired]) {
+                const actions = buttonNamed(container, `${device.name} actions`);
+                expect(actions, `${device.name} actions`).toBeDefined();
+                await press(actions);
+                await settle();
+                const share = document.body.querySelector('[role="menuitem"][data-key="organizations"]');
+                expect(share?.textContent, `${device.name} sharing shortcut`).toContain(m.device_sharing_menu_entry());
+                await press(share);
+                await settle();
+                const dialog = named(document.body, '[role="dialog"]', m.desktop_settings_device_section())!;
+                expect(dialog.querySelector('[role="tab"][aria-selected="true"]')?.textContent, device.name).toBe(
+                    m.device_settings_sharing()
+                );
+                const generalTab = [...dialog.querySelectorAll('[role="tab"]')].find(
+                    tab => tab.textContent === m.device_settings_general()
+                );
+                await press(generalTab);
+                const name = named<HTMLInputElement>(dialog, 'input[type="text"]', m.device_settings_name());
+                expect(name?.value).toBe(device.name);
+                await act(async () => Modal.opened.at(-1)!.close(false));
+            }
+        } finally {
+            rootStore.dispose();
+        }
+    });
+
     it('lets a device owner detach an existing share after losing organization administration', async () => {
         const owned = {
             ...OTHER,
@@ -2707,7 +2765,7 @@ describe('Machines page', () => {
         await press(shareAction);
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-        expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
+        expect(buttonNamed(dialog, m.device_sharing_edit_permissions())).toBeUndefined();
         const detach = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(button =>
             button.textContent?.includes(m.resource_access_detach())
         )!;
@@ -2757,8 +2815,11 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="settings"]'));
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+            m.device_settings_general()
+        );
         await press(
-            [...dialog.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === m.org_devices_access())
+            [...dialog.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === m.device_settings_sharing())
         );
         await act(async () =>
             directory.resolve(
@@ -2778,12 +2839,12 @@ describe('Machines page', () => {
         await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
         await settle();
         expect(attached).toBe(true);
-        expect(buttonNamed(dialog, m.org_devices_access())).toBeDefined();
+        expect(buttonNamed(dialog, m.device_sharing_edit_permissions())).toBeDefined();
         expect(row().textContent).toContain(m.device_sharing_shared_with({ organizations: 'Team A' }));
         await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
         await settle();
         expect(attached).toBe(false);
-        expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
+        expect(buttonNamed(dialog, m.device_sharing_edit_permissions())).toBeUndefined();
     });
 
     it('shows the account-scope tooltip when hovering the remote device switch', async () => {
