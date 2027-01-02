@@ -45,10 +45,22 @@ export function actionResultText(tool: string, result: unknown): string | undefi
         case 'workflow_run':
             return JSON.stringify(fields(value, ['runId', 'state']));
         case 'automation_run':
-            return JSON.stringify(fields(value, ['runId', 'state', 'automationName', 'subject', 'warnings']));
+            return JSON.stringify(
+                fields(value, [
+                    'runId',
+                    'state',
+                    'automationName',
+                    'automation',
+                    'device',
+                    'waitsFor',
+                    'subject',
+                    'warnings',
+                ])
+            );
         case 'automation_cancel':
         case 'automation_retry':
-            return JSON.stringify(fields(value, ['runId', 'state']));
+        case 'automation_again':
+            return JSON.stringify(fields(value, ['runId', 'state', 'waitsFor', 'cancelRequested', 'deviceOnline']));
         case 'automation_done':
             return JSON.stringify(fields(value, ['runId', 'stepId', 'result']));
         case 'automation_stop':

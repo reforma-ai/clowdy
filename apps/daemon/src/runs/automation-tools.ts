@@ -18,6 +18,7 @@ import { requireChat } from '../domain/chats';
 import { requireProject } from '../domain/projects';
 import { conflict, invalid, unauthorized } from '../errors';
 import { newId } from '../ids';
+import { automationCloudTools, automationContent, cloudAutomationsOf, cloudRuns } from './automation-cloud-tools';
 import { defineTool } from './tool-kit';
 
 import type { AutomationNameResolution, AutomationResolvers, AutomationRunState, Project, Run } from '@clowdy/protocol';
@@ -102,15 +103,20 @@ function readYamlContent(content: string): string {
  * sandboxed or asking permission mode, or any tool restriction from its delegation role) must not gain
  * higher privileges or regain denied tools.
  */
-export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void {
+export function assertCallerMayRunAutomation(
+    deps: ToolDeps,
+    caller: Run,
+    { cloud = false }: { cloud?: boolean } = {}
+): void {
     const chatId = caller.chatId;
     if (!chatId) {
         throw unauthorized('Automation runs can only be started from a chat');
     }
 
     // 1. A member chat on a shared/lent device cannot start or retry local automation runs with daemon rights.
+    // For an automation in Cloud it is Cloud that decides whether the person of the chat may.
     const owner = getChatOwner(deps.store.db, chatId) ?? getRunOwner(deps.store.db, caller.id);
-    if (owner !== undefined) {
+    if (owner !== undefined && !cloud) {
         throw unauthorized('Member chats on a shared device cannot start or retry automation runs');
     }
 
@@ -157,9 +163,7 @@ function actorForChat(deps: ToolDeps, chatId: string, projectId: string): ActorC
     return actorOfOwner(owner, projectId);
 }
 
-const yamlSourceFields = {
-    content: z.string().min(1).describe('Automation YAML document text (use --file in the CLI to read from a file)'),
-};
+const yamlSourceFields = { content: automationContent };
 
 /**
  * Inside-run step completion tools (`automation_done`, `automation_stop`), exposed only to the chat that owns the open step.
@@ -202,6 +206,11 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
     if (!automations || !chatId) return [];
 
     const callerActor = () => actorForChat(deps, chatId, caller.projectId);
+    const cloud = cloudAutomationsOf(deps, caller);
+    const assertMayRunCloud = () => assertCallerMayRunAutomation(deps, caller, { cloud: true });
+    /** Cloud, for a run that it started or that this device does not have. */
+    const cloudOf = (runId: string) =>
+        cloud && (cloud.startedHere(runId) || !automations.getRun(runId)) ? cloud : undefined;
 
     const validateInput = (content: string, mode: 'check' | 'run') => {
         const chat = requireChat(deps.store, chatId);
@@ -233,10 +242,16 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
 
         defineTool(
             'automation_run',
-            'Validates an automation YAML file and starts a local run on this device. Requires full access permissions and the machine owner; returns runId and initial state.',
+            'Starts a saved and verified automation of this Space by its name, on the device it names. With a YAML file instead of a name it validates the file and starts a local run on this device, for the machine owner. Requires full access permissions; returns runId and initial state.',
             z
                 .object({
-                    ...yamlSourceFields,
+                    automation: z
+                        .string()
+                        .min(1)
+                        .max(200)
+                        .optional()
+                        .describe('The name or ID of a saved automation, instead of a file'),
+                    content: automationContent.optional(),
                     runId: z
                         .string()
                         .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
@@ -251,8 +266,17 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                 })
                 .strict(),
             async input => {
+                if ((input.automation === undefined) === (input.content === undefined))
+                    throw invalid('Give either the name of a saved automation or a YAML file with --file');
+                if (input.automation !== undefined) {
+                    if (!cloud) throw invalid('This project has no Space in Cloud, so it has no saved automations');
+                    if (input.runId !== undefined || input.subject !== undefined)
+                        throw invalid('runId and subject are only for a run from a file');
+                    assertMayRunCloud();
+                    return cloudRuns.start(cloud, input.automation);
+                }
                 assertCallerMayRunAutomation(deps, caller);
-                const checked = validateInput(input.content, 'run');
+                const checked = validateInput(input.content!, 'run');
                 if (!checked.ok || !checked.document) {
                     const summary = checked.errors
                         .map(
@@ -281,12 +305,12 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     warnings: checked.warnings,
                 };
             },
-            { cli: {} }
+            { cli: { positional: ['automation'] } }
         ),
 
         defineTool(
             'automation_runs',
-            'Lists automation runs in this Space, newest first, with state, step progress, waiting reason and timing.',
+            'Lists automation runs in this Space, newest first, with state, step progress, waiting reason and timing. In a Space of Cloud it lists the runs of its saved automations on every device, and with local those started from a file on this device.',
             z.object({
                 state: z.enum(AUTOMATION_RUN_STATES).optional().describe('Filter by run state'),
                 name: z.string().optional().describe('Filter by exact automation name'),
@@ -298,16 +322,25 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .optional()
                     .describe('Maximum runs to return (1 to 100, default 20)'),
                 cursor: z.string().optional().describe('The nextCursor from a previous page'),
+                local: z.boolean().optional().describe('List the runs started on this device from a file'),
             }),
-            input =>
-                automations.listRuns({
+            input => {
+                if (cloud && !input.local)
+                    return cloudRuns.list(cloud, {
+                        state: input.state,
+                        name: given(input.name),
+                        limit: input.limit,
+                        cursor: given(input.cursor),
+                    });
+                return automations.listRuns({
                     projectId: caller.projectId,
                     actor: callerActor(),
                     ...(input.state && { states: [input.state as AutomationRunState] }),
                     ...(given(input.name) && { automationName: given(input.name) }),
                     limit: input.limit,
                     cursor: given(input.cursor),
-                }),
+                });
+            },
             { cli: {} }
         ),
 
@@ -320,7 +353,12 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
                     .describe('The automation run ID'),
             }),
-            input => automations.requireVisibleRun(input.run, callerActor(), caller.projectId).run,
+            input => {
+                const inCloud = cloudOf(input.run);
+                return inCloud
+                    ? cloudRuns.get(inCloud, input.run)
+                    : automations.requireVisibleRun(input.run, callerActor(), caller.projectId).run;
+            },
             { cli: { positional: ['run'] } }
         ),
 
@@ -346,6 +384,11 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             }),
             input => {
                 if (!isValidAutomationStepId(input.step)) throw invalid(`Invalid automation step ID "${input.step}"`);
+                const inCloud = cloudOf(input.run);
+                if (inCloud)
+                    return cloudRuns.log(inCloud, input.run, input.step, () =>
+                        automations.getStepLog(input.run, input.step, { tailLines: input.tail })
+                    );
                 const actor = callerActor();
                 automations.requireVisibleRun(input.run, actor, caller.projectId);
                 return automations.getStepLog(input.run, input.step, { tailLines: input.tail, actor });
@@ -355,7 +398,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
 
         defineTool(
             'automation_cancel',
-            'Cancels an active automation run, stopping its running agents and scripts and waiting until it has stopped.',
+            'Cancels an active automation run, stopping its running agents and scripts. A local run has stopped when this returns. A run of a saved automation stops as soon as its device hears of it, also later when the device is away.',
             z.object({
                 run: z
                     .string()
@@ -364,6 +407,8 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                 reason: z.string().max(500).optional().describe('Optional cancellation reason'),
             }),
             async input => {
+                const inCloud = cloudOf(input.run);
+                if (inCloud) return cloudRuns.act(inCloud, input.run, 'cancel');
                 automations.requireVisibleRun(input.run, callerActor(), caller.projectId);
                 const run = await automations.cancel(input.run, given(input.reason) ?? 'Cancelled');
                 return { runId: run.id, state: run.state };
@@ -373,7 +418,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
 
         defineTool(
             'automation_retry',
-            'Retries a failed automation run from its failed step, reusing its snapshot, worktree, chats and earlier results. Requires full access permissions and the machine owner.',
+            'Retries a failed automation run from its failed step, reusing its snapshot, worktree, chats and earlier results. Requires full access permissions, and for a local run the machine owner.',
             z.object({
                 run: z
                     .string()
@@ -381,6 +426,11 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .describe('The failed automation run ID to retry'),
             }),
             async input => {
+                const inCloud = cloudOf(input.run);
+                if (inCloud) {
+                    assertMayRunCloud();
+                    return cloudRuns.act(inCloud, input.run, 'retry');
+                }
                 assertCallerMayRunAutomation(deps, caller);
                 automations.requireVisibleRun(input.run, callerActor(), caller.projectId);
                 const run = await automations.retry(input.run);
@@ -389,6 +439,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             { cli: { positional: ['run'] } }
         ),
 
+        ...automationCloudTools(deps, caller, assertMayRunCloud),
         ...automationStepTools(deps, caller),
     ];
 }

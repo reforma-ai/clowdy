@@ -48,6 +48,14 @@ export interface CliIo {
     stderr(text: string): void | Promise<void>;
 }
 
+/** The tools whose `content` is an automation: `--file` is the short name of `--content-file`. */
+export const AUTOMATION_FILE_TOOLS = new Set([
+    'automation_check',
+    'automation_new',
+    'automation_run',
+    'automation_save',
+]);
+
 /**
  * Examples of the common flow, by the tool each one uses, in the order of the flow: the overview shows those of the tools the session has, and a
  * command's help its own. `test/cli.test.ts` checks them against the real tools.
@@ -165,10 +173,32 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         '<automation YAML>',
         'EOF',
     ],
-    automation_run: ['clowdy automation run --file flow.yaml     # validates and starts a local run on this device'],
+    automation_list: ['clowdy automation list                     # the automations saved for this Space'],
+    automation_get: [
+        'clowdy automation get "Nightly check"      # the YAML with its version, and what waits for an admin',
+        'clowdy automation get "Nightly check" --version 3   # an earlier version',
+    ],
+    automation_new: ['clowdy automation new --file flow.yaml     # saves it, and an admin confirms it in the app'],
+    automation_save: [
+        'clowdy automation save "Nightly check" --base 4 --file flow.yaml   # a new version over the one you read',
+        'clowdy automation save "Nightly check" --base 4 --from 2           # puts an earlier version back',
+    ],
+    automation_history: [
+        'clowdy automation history "Nightly check"  # who saved and confirmed each version',
+        'clowdy automation history "Nightly check" --from 2 --to 4   # what changed between two versions',
+    ],
+    automation_on: ['clowdy automation on "Nightly check"       # starts its schedule, once it is verified'],
+    automation_off: ['clowdy automation off "Nightly check"      # stops its schedule, and runs that work go on'],
+    automation_delete: ['clowdy automation delete "Nightly check"   # only one that no admin has confirmed'],
+    automation_again: ['clowdy automation again <run>              # a new run of the same automation'],
+    automation_run: [
+        'clowdy automation run "Nightly check"      # starts a saved automation on its device',
+        'clowdy automation run --file flow.yaml     # validates and starts a local run on this device',
+    ],
     automation_runs: [
         'clowdy automation runs                     # lists recent automation runs in this Space',
         'clowdy automation runs --state running     # filter by run state',
+        'clowdy automation runs --local             # those started from a file on this device',
     ],
     automation_run_get: [
         'clowdy automation run-get <run>            # full state of one automation run and all of its steps',
@@ -176,9 +206,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     automation_log: [
         'clowdy automation log <run> <step>         # script output log or agent transcript summary for one step',
     ],
-    automation_cancel: [
-        'clowdy automation cancel <run>             # cancels an active automation run and waits until stopped',
-    ],
+    automation_cancel: ['clowdy automation cancel <run>             # cancels an active automation run'],
     automation_retry: [
         'clowdy automation retry <run>              # retries a failed automation run from its failed step',
     ],
@@ -588,21 +616,20 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let input: Record<string, unknown>;
 
     try {
-        const normalized =
-            tool.name === 'automation_check' || tool.name === 'automation_run'
-                ? (() => {
-                      const out: string[] = [];
-                      let stopped = false;
-                      for (const word of rest) {
-                          if (word === '--') stopped = true;
-                          if (!stopped && word === '--file') out.push('--content-file');
-                          else if (!stopped && word.startsWith('--file='))
-                              out.push(`--content-file=${word.slice('--file='.length)}`);
-                          else out.push(word);
-                      }
-                      return out;
-                  })()
-                : rest;
+        const normalized = AUTOMATION_FILE_TOOLS.has(tool.name)
+            ? (() => {
+                  const out: string[] = [];
+                  let stopped = false;
+                  for (const word of rest) {
+                      if (word === '--') stopped = true;
+                      if (!stopped && word === '--file') out.push('--content-file');
+                      else if (!stopped && word.startsWith('--file='))
+                          out.push(`--content-file=${word.slice('--file='.length)}`);
+                      else out.push(word);
+                  }
+                  return out;
+              })()
+            : rest;
         const parsed = parseCommand(tool, hideLinkCommas(normalized));
 
         if (parsed.help) {

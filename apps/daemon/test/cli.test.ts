@@ -6,7 +6,7 @@ import { defaultAutopilotPolicy, PROTOCOL_VERSION, preferencesFromAutopilotPolic
 
 import { workerStoreFor } from '../src/backend/client';
 import { flagsOf } from '../src/cli/args';
-import { EXAMPLES } from '../src/cli/clowdy';
+import { AUTOMATION_FILE_TOOLS, EXAMPLES } from '../src/cli/clowdy';
 import { parseGitCommitInvocation } from '../src/cli/git-wrapper';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { writeGitAutoSync, writeMemorySettings } from '../src/db/appSettings';
@@ -1907,15 +1907,24 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'automation_again',
             'automation_cancel',
             'automation_check',
+            'automation_delete',
             'automation_devices',
             'automation_done',
+            'automation_get',
+            'automation_history',
+            'automation_list',
             'automation_log',
+            'automation_new',
+            'automation_off',
+            'automation_on',
             'automation_retry',
             'automation_run',
             'automation_run_get',
             'automation_runs',
+            'automation_save',
             'automation_stop',
             'board_list',
             'board_post',
@@ -1991,7 +2000,10 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             for (const line of lines.filter(candidate => candidate.startsWith('clowdy '))) {
                 expect(line.startsWith(`clowdy ${name.replace('_', ' ').replaceAll('_', '-')} `)).toBe(true);
 
-                const flags = [...line.split('#')[0].matchAll(/(?:^|\s)--([a-z][a-z-]*)/g)].map(match => match[1]);
+                // The YAML of an automation has a shorter name in the shell.
+                const flags = [...line.split('#')[0].matchAll(/(?:^|\s)--([a-z][a-z-]*)/g)].map(match =>
+                    AUTOMATION_FILE_TOOLS.has(name) && match[1] === 'file' ? 'content-file' : match[1]
+                );
 
                 expect({
                     line,
