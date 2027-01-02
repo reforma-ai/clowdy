@@ -656,7 +656,7 @@ export class V1Layer implements ProtocolLayer {
                 toolNames: options.tools.map(tool => tool.name),
                 initialWorkPlan: options.initialWorkPlan,
                 getWorkPlan: options.getWorkPlan,
-                costBefore: deps.costs.get(id),
+                costBefore: deps.costs.get(id) ?? (resumed ? options.costBefore : undefined),
                 fork: agent.fork,
                 log: deps.log,
                 compactWindow: await host.compactWindow,

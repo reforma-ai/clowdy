@@ -135,6 +135,8 @@ export interface EngineStartOptions {
     env?: Record<string, string>;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
+    /** Known cumulative USD cost already recorded for `resumeSessionId` (restored after a daemon restart). */
+    costBefore?: number;
     /** Deliver the current system prompt when resuming a session inherited from another chat. */
     refreshSystemPrompt?: boolean;
     /**
