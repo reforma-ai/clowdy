@@ -179,7 +179,7 @@
 
 /* Room for the graph stays under it. What is cut fades, so nobody takes the part for the whole. */
 .barList {
-    max-height: 40dvh;
+    max-height: 25dvh;
 }
 
 .barHead {
