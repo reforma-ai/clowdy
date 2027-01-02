@@ -47,7 +47,7 @@ const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
 
 it.each(['reply', undefined] as const)(
-    'keeps a substantial early reply and folds a short update (%s)',
+    'keeps work on the right side of a substantial reply after a steer (%s)',
     async presentation => {
         const reply = [
             'Merging to main builds Canary and updates the pending Stable release PR. You can keep merging changes to main while that PR collects the changes since the last Stable release.',
@@ -55,35 +55,32 @@ it.each(['reply', undefined] as const)(
         ].join('\n\n');
         const progress = 'The rename is in place and tests are running.';
         const report = 'Renamed Nightly to Canary.';
+        const call = (seq: number) =>
+            item(seq, { kind: 'tool', toolCallId: `call-${seq}`, name: 'Read', input: {}, state: 'done' });
         const messages = [
             item(1, { kind: 'user', text: 'How do I publish Stable?' }),
-            item(2, { kind: 'user', text: 'Also rename Nightly to Canary' }),
-            item(3, { kind: 'assistant', text: reply, done: true, presentation }),
-            item(4, { kind: 'tool', toolCallId: 'edit', name: 'Read', input: {}, state: 'done' }),
-            item(5, { kind: 'assistant', text: progress, done: true, presentation }),
-            item(6, {
-                kind: 'tool',
-                toolCallId: 'test',
-                name: 'Bash',
-                input: { command: 'bun run test' },
-                state: 'done',
-            }),
-            item(7, { kind: 'assistant', text: report, done: true, presentation: 'reply' }),
+            call(2),
+            call(3),
+            item(4, { kind: 'user', text: 'Also rename Nightly to Canary' }),
+            item(5, { kind: 'assistant', text: reply, done: true, presentation }),
+            item(6, { kind: 'assistant', text: progress, done: true, presentation }),
+            ...Array.from({ length: 12 }, (_, index) => call(index + 7)),
+            item(19, { kind: 'assistant', text: report, done: true, presentation: 'reply' }),
         ];
         await act(async () => root.render(<StreamView items={messages} active />));
         expect(container.textContent).toContain(progress);
 
         await act(async () => root.render(<StreamView items={messages} active={false} />));
-        expect(container.querySelector('[data-message-id="i-3"]')).not.toBeNull();
-        expect(container.querySelector('[data-message-id="i-5"]')).toBeNull();
-        expect(container.textContent).toContain(report);
-        expect(container.textContent).not.toContain(progress);
-        expect(worked()).toBeDefined();
+        const isWorked = (element: Element) => element.textContent?.startsWith(m.desktop_conversation_worked());
+        const rows = [...container.querySelectorAll('[data-message-id], button')].flatMap(element => {
+            const message = element.getAttribute('data-message-id');
+            return message ? [message] : isWorked(element) ? ['worked'] : [];
+        });
+        expect(rows).toEqual(['i-1', 'worked', 'i-4', 'i-5', 'worked', 'i-19']);
 
-        await act(async () => worked()?.click());
-        expect(container.querySelector('[data-message-id="i-5"]')).not.toBeNull();
-        expect(container.querySelectorAll('[data-message-id="i-3"]')).toHaveLength(1);
-        expect(container.querySelectorAll('[data-message-id="i-7"]')).toHaveLength(1);
+        const [, laterWork] = [...container.querySelectorAll('button')].filter(isWorked);
+        await act(async () => laterWork.click());
+        expect(container.querySelector('[data-message-id="i-6"]')).not.toBeNull();
     }
 );
 
