@@ -74,6 +74,8 @@ export interface ClowdyNativePlugin {
         extra: { projectId: string; chatId: string; daemonId?: string };
     }): Promise<void>;
     removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;
+    /** Removes conversation notification shortcuts (Android) when signing out so chat titles do not linger in the launcher. */
+    clearStatusNotifications(): Promise<void>;
     takePushSyncNeeded(): Promise<{ needed: boolean }>;
     /** Stores a rasterized Space avatar PNG under each `(machineId, projectId)` cache key for native notifications. */
     cacheSpaceIcon(options: { keys: string[]; pngBase64: string }): Promise<void>;

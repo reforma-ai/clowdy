@@ -1,0 +1,18 @@
+{
+    "extends": "@clowdy/config-typescript/react-app.json",
+    "include": [
+        "plugins/**/*",
+        "scripts/**/*",
+        "src/**/*",
+        "vite.config.ts",
+        "../../packages/config-typescript/types/*.d.ts"
+    ],
+    "exclude": ["node_modules", "dist"],
+    "compilerOptions": {
+        "jsx": "react-jsx",
+        "allowImportingTsExtensions": true,
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "types": ["node", "vite/client"],
+        "target": "ES2022"
+    }
+}

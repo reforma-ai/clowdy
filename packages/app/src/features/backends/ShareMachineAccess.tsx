@@ -1,8 +1,7 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
-import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Switch } from '@clowdy/components/Switch';
@@ -31,25 +30,8 @@ export interface ShareMachineAccessProps {
     machine: BackendMachineView;
     organizations?: readonly BackendBrowserOrganization[];
     onEnableRemoteAccess?: () => Promise<void>;
-    onPendingChange?: (pending: boolean) => void;
+    onPendingChange: (pending: boolean) => void;
 }
-
-export function openShareMachineDialog(props: ShareMachineAccessProps): void {
-    openFormDialog({ width: 480, component: <ShareMachineDialog {...props} /> });
-}
-
-const ShareMachineDialog = observer(function ShareMachineDialog(props: ShareMachineAccessProps) {
-    const { connection, machine } = props;
-    const name = backends.directories.get(connection.id)?.machines.find(item => item.id === machine.id)?.name;
-    return (
-        <DialogLayout
-            title={m.device_sharing_organizations()}
-            description={m.device_sharing_description({ device: name ?? machine.name })}
-        >
-            <ShareMachineAccess {...props} />
-        </DialogLayout>
-    );
-});
 
 export const ShareMachineAccess = observer(function ShareMachineAccess({
     connection,
@@ -61,7 +43,6 @@ export const ShareMachineAccess = observer(function ShareMachineAccess({
     const machine =
         backends.directories.get(connection.id)?.machines.find(item => item.id === initialMachine.id) ?? initialMachine;
     const [pending, setPending] = useState<string>();
-    const { modal } = useModalContext();
     const [directory, setDirectory] = useState<{ organizations: BackendBrowserOrganization[] } | { error: string }>();
     const [directoryAttempts, setDirectoryAttempts] = useState(0);
     useEffect(() => {
@@ -105,8 +86,7 @@ export const ShareMachineAccess = observer(function ShareMachineAccess({
     }
     const changePending = (key?: string) => {
         setPending(key);
-        if (onPendingChange) onPendingChange(key !== undefined);
-        else modal.setDismissable(key === undefined);
+        onPendingChange(key !== undefined);
     };
     const run = async (key: string, action: () => Promise<unknown>) => {
         changePending(key);
@@ -220,7 +200,7 @@ export const ShareMachineAccess = observer(function ShareMachineAccess({
                                                             })
                                                         }
                                                     >
-                                                        {m.org_devices_access()}
+                                                        {m.device_sharing_edit_permissions()}
                                                     </Button>
                                                 )}
                                                 {share && !canManage ? (

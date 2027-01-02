@@ -54,6 +54,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 - The Cursor agent is no longer supported: it is gone from Providers, the model picker, image generation and Git text. A chat that ran on it still opens, but takes no new messages. Opening folders and files in the Cursor editor works as before.
 - Clowdy for Android can receive push notifications while the app is closed. When a chat finishes, fails or needs an answer and stays unread for about 30 seconds, Clowdy Cloud sends its title to your phone, and a tap opens the chat. iPhone and iPad follow once their TestFlight release is set up. Self-hosted servers keep notifications while the app is running.
 - On a wide phone or unfolded foldable, open tools from a rail on the right and see both panes of Changes, Files, Docs and Tasks wherever they fit. A short landscape chat shows the conversation and message box side by side.
+- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. Its mocked backend keeps the agents moving and answers a visitor's messages. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
 
 ## 2026-12-30
 

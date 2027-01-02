@@ -12,13 +12,28 @@ export interface FixtureServerTerminal {
     exitCode?: number;
 }
 
+/** What the shell in memory says, for a script that wants more of it than an echo. */
+export interface FixtureShellScript {
+    prompt: string;
+    /** The lines above the first prompt. */
+    greeting: string;
+    /** What a line prints, with `\r\n` between lines and none at the end. */
+    run: (line: string) => string;
+}
+
+const ECHO: FixtureShellScript = {
+    prompt: PROMPT,
+    greeting: 'Fixture shell: nothing here is run',
+    run: line => `fixture: ${line}: command not found`,
+};
+
 /**
  * A shell in memory: it prints a prompt, echoes what is typed, and answers a line with the line itself. A stand-in for the daemon's PTY so the terminal
  * can be drawn, typed into and screenshotted without one; it knows no real command except `exit`.
  */
 class FixtureShell {
     readonly info: TerminalInfo;
-    #screen = `Fixture shell: nothing here is run\r\n${PROMPT}`;
+    #screen: string;
     #line = '';
     readonly #streams = new Set<TerminalStreamHandlers>();
 
@@ -27,8 +42,10 @@ class FixtureShell {
         request: TerminalCreate,
         cwd: string,
         createdAt: number,
+        private readonly script: FixtureShellScript,
         server?: FixtureServerTerminal
     ) {
+        this.#screen = `${script.greeting}\r\n${script.prompt}`;
         this.info = {
             id,
             projectId: request.projectId,
@@ -47,7 +64,7 @@ class FixtureShell {
 
         // A server's terminal holds the command that was typed and what it did, not a prompt that waits.
         if (server) {
-            this.#screen = `${PROMPT}${server.command}\r\n${
+            this.#screen = `${script.prompt}${server.command}\r\n${
                 server.exitCode === undefined ? '' : `Exited with code ${server.exitCode}\r\n`
             }`;
         }
@@ -109,7 +126,7 @@ class FixtureShell {
                 return;
             }
 
-            this.#print(line === '' ? PROMPT : `fixture: ${line}: command not found\r\n${PROMPT}`);
+            this.#print(line === '' ? this.script.prompt : `${this.script.run(line)}\r\n${this.script.prompt}`);
         } else if (character === '\x7f') {
             if (this.#line.length > 0) {
                 this.#line = this.#line.slice(0, -1);
@@ -126,6 +143,8 @@ class FixtureShell {
 export class FixtureTerminals {
     readonly #shells = new Map<TerminalId, FixtureShell>();
     #counter = 0;
+
+    constructor(private readonly script: FixtureShellScript = ECHO) {}
 
     list(projectId?: ProjectId): TerminalInfo[] {
         return [...this.#shells.values()]
@@ -153,6 +172,7 @@ export class FixtureTerminals {
             request,
             request.path ? `${root}/${request.path}` : root,
             Date.now(),
+            this.script,
             server
         );
 

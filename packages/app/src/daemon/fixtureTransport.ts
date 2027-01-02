@@ -96,7 +96,7 @@ import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
 import { FixtureSudo } from './fixtureSudo';
 import { FixtureTasks } from './fixtureTasks';
-import { FixtureTerminals } from './fixtureTerminals';
+import { type FixtureShellScript, FixtureTerminals } from './fixtureTerminals';
 import {
     type CommandInput,
     type FeedStatus,
@@ -315,6 +315,14 @@ export interface FixtureTransportOptions {
     author?: FixtureGitIdentityScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
+    /** What the terminals print: an echo that runs nothing unless a script says otherwise. */
+    shell?: FixtureShellScript;
+    /** What the agent says to a message: `REPLY` unless a script says otherwise. */
+    reply?: string;
+    /** Takes over the turn that a message starts, and calls `end` when it is over. Answers `false` to leave the turn to `reply`. */
+    onTurn?: (turn: FixtureTurn) => boolean;
+    /** The number the ids of what is made here count from: a page with several devices gives each its own, so no two chats share an id. */
+    firstId?: number;
     /** The sudo questions that wait (`fixtureSudo.ts`): none unless given. `setSudoRequests` changes them later. */
     sudo?: readonly SudoApprovalRequest[];
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
@@ -329,6 +337,16 @@ export interface FixtureTransportOptions {
     newChatDrafts?: readonly SyncedNewChatDraft[];
     /** Seeds initial per-actor sidebar worktree and root chat order by project ID. */
     uiOrders?: Record<ProjectId, ProjectUiOrder>;
+}
+
+/** A turn that has begun: its message is in the stream and nothing is said yet. */
+export interface FixtureTurn {
+    chat: Chat;
+    run: Run;
+    /** None when a turn goes on after its worktree was set up again. */
+    message?: StreamItemBody;
+    /** Ends the turn as the agent's own end does. Does nothing once the turn was stopped or another one began. */
+    end: () => void;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -495,7 +513,7 @@ export class FixtureTransport implements Transport {
     readonly #log: ClowdyEvent[] = [];
     readonly #subscribers = new Set<(event: ClowdyEvent) => void>();
     #cursor = 1000;
-    #idCounter = 100;
+    #idCounter: number;
     #timelineStarted = false;
     readonly #files = new Map<string, StoredFile>();
     readonly #annotationPins = new Map<string, 'active' | 'released'>();
@@ -518,7 +536,7 @@ export class FixtureTransport implements Transport {
     /** The daemon's rules for tasks, their archive and their comments. */
     readonly #tasks: FixtureTasks;
     /** The shells, which run nothing: see `fixtureTerminals.ts`. */
-    readonly #terminals = new FixtureTerminals();
+    readonly #terminals: FixtureTerminals;
     /** The preview servers of the fixture project, whose terminals are among the shells: see `fixtureServers.ts`. */
     readonly #servers: FixtureServers;
     /** What the commits made here took out of each place's uncommitted files. */
@@ -552,6 +570,8 @@ export class FixtureTransport implements Transport {
     readonly #ciDismissTokens = new WeakMap<ChatCiRun, string>();
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
+    readonly #reply: string;
+    readonly #onTurn: FixtureTransportOptions['onTurn'];
     readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
@@ -575,6 +595,10 @@ export class FixtureTransport implements Transport {
         sshKey,
         author,
         servers,
+        shell,
+        reply = REPLY,
+        onTurn,
+        firstId = 100,
         sudo = [],
         chatCompletions = false,
         readStates,
@@ -627,6 +651,10 @@ export class FixtureTransport implements Transport {
         }
         this.#providerSignInScript = gitHub?.signin;
         this.#timeline = timeline;
+        this.#terminals = new FixtureTerminals(shell);
+        this.#reply = reply;
+        this.#onTurn = onTurn;
+        this.#idCounter = firstId;
         this.#chatCompletions = chatCompletions;
         this.#readSyncEnabled = readStates !== undefined;
         this.#draftSyncEnabled = Boolean(draftSync || composerDrafts !== undefined || newChatDrafts !== undefined);
@@ -6676,7 +6704,7 @@ export class FixtureTransport implements Transport {
     }
 
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
-    #startTurn(chat: Chat, run: Run, body: StreamItemBody | undefined, reply = REPLY): void {
+    #startTurn(chat: Chat, run: Run, body: StreamItemBody | undefined, reply = this.#reply): void {
         const turn = (this.#turns.get(run.id) ?? 0) + 1;
 
         this.#turns.set(run.id, turn);
@@ -6691,12 +6719,17 @@ export class FixtureTransport implements Transport {
 
         if (body) this.#appendItem(run, body);
         this.#prepareWorkspace(chat, run);
-        this.#later(400, () => this.#streamReply(run, reply));
-        this.#later(TURN_MS, () => {
+
+        const end = () => {
             if (this.#turns.get(run.id) !== turn || run.status !== 'running') return;
 
             this.#endTurn(chat, run);
-        });
+        };
+
+        if (this.#onTurn?.({ chat, run, message: body, end })) return;
+
+        this.#later(400, () => this.#streamReply(run, reply));
+        this.#later(TURN_MS, end);
     }
 
     /**
@@ -6853,7 +6886,8 @@ export class FixtureTransport implements Transport {
             if (!agent?.canCompact && chat.queue?.length) {
                 this.#settleQueue(chat);
             }
-        } else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
+        } else
+            this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : this.#reply);
     }
 
     /** The agent took a steer: it leaves the queue, and its bubble goes where the agent got it. */

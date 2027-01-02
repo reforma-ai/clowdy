@@ -105,7 +105,12 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
                         ) : hostedTarget && !servesTabs ? (
                             hostedPage(hostedTarget)
                         ) : binding.isLocal ? (
-                            <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                            // A web page cannot hold a browser of its own, so it shows the one of the daemon.
+                            !window.desktop && binding.transport.hostedBrowser ? (
+                                hostedPage()
+                            ) : (
+                                <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                            )
                         ) : (
                             <DeviceBrowserPage
                                 key={JSON.stringify([binding.daemonId, spaceProject?.id, binding.project.id])}

@@ -1,0 +1,38 @@
+{
+    "name": "@clowdy/demo",
+    "private": true,
+    "license": "Apache-2.0",
+    "version": "0.0.0",
+    "description": "Interactive presentation of the Clowdy interface for the website",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "preview": "vite preview",
+        "check": "node scripts/check.ts",
+        "lint": "biome check",
+        "lint:fix": "biome check --write",
+        "typecheck": "tsc --noEmit",
+        "clean": "rm -rf node_modules/{*,.*} .turbo dist 2>/dev/null || true",
+        "test": "bun ../../scripts/vitest.ts run"
+    },
+    "dependencies": {
+        "@clowdy/app": "workspace:*",
+        "@clowdy/components": "workspace:*",
+        "@clowdy/file-manager": "workspace:*",
+        "@clowdy/i18n": "workspace:*",
+        "@clowdy/icons": "workspace:*",
+        "@clowdy/lib": "workspace:*",
+        "@clowdy/protocol": "workspace:*",
+        "@clowdy/styles": "workspace:*",
+        "mobx": "^7.0.3",
+        "mobx-react-lite": "^5.0.3",
+        "react": "^19.2.8",
+        "react-dom": "^19.2.8"
+    },
+    "devDependencies": {
+        "@clowdy/config-typescript": "workspace:*",
+        "@react-aria/optimize-locales-plugin": "^2.1.1",
+        "playwright-core": "1.66.1"
+    }
+}

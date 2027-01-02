@@ -59,6 +59,14 @@ const isCompletedMessage = ({ body }: StreamItem) => body.kind === 'assistant' &
 const isProgress = ({ body }: StreamItem) => body.kind === 'assistant' && body.presentation === 'progress';
 const isReply = ({ body }: StreamItem) => body.kind === 'assistant' && body.presentation === 'reply';
 
+// Use the same cutoff on every screen so a reply stays visible when reopening the chat on another device.
+const MIN_SUBSTANTIAL_REPLY_LENGTH = 320;
+const isSubstantialReply = ({ body }: StreamItem) =>
+    body.kind === 'assistant' &&
+    body.done &&
+    body.presentation !== 'progress' &&
+    body.text.trim().length >= MIN_SUBSTANTIAL_REPLY_LENGTH;
+
 /** The answer of a turn: its last completed message that can be an answer. */
 const isAnswer = (item: StreamItem) => isCompletedMessage(item) && !isProgress(item);
 
@@ -89,10 +97,26 @@ function plain(turn: readonly StreamItem[], answer?: StreamItem): StreamBlock[] 
     return turn.map(item => (item === answer ? { kind: 'item', item, answer: true } : { kind: 'item', item }));
 }
 
+/** Fold one stretch of work between visible replies, keeping its cards available in the transcript. */
+function foldWork(
+    items: StreamItem[],
+    startedAt: number,
+    finishedAt: number,
+    kept: (item: StreamItem) => boolean
+): StreamBlock[] {
+    const work = items.filter(item => !kept(item));
+    if (work.length === 0) return plain(items);
+
+    return [
+        { kind: 'worked', key: `worked-${work[0].id}`, label: workedForLabel(startedAt, finishedAt), items: work },
+        ...plain(items.filter(kept)),
+    ];
+}
+
 /**
- * Once a turn is over, progress comments, tool calls and thoughts fold under one "Worked for" line.
- * The person's message, replies and items that need attention stay visible. Trailing thoughts
- * and progress join the fold. Older messages without presentation keep the last-answer rule.
+ * Once a turn is over, short updates, tool calls and thoughts fold between visible replies.
+ * The person's message, substantial replies, the final answer and items that need attention stay visible.
+ * Trailing thoughts and explicitly marked progress join the fold.
  */
 function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const head = turn[0].body.kind === 'user' && !isThreadNotice(turn[0]) ? 1 : 0;
@@ -110,20 +134,27 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const lastSite = (explicitAnswer ? turn : between).findLast(
         item => item.body.kind === 'tool' && isBrowserCall(item.body.name) && Boolean(browserNavigationUrl(item.body))
     );
-    const kept = (item: StreamItem) => isReply(item) || needsAttention(item) || item === lastSite;
+    const kept = (item: StreamItem) => needsAttention(item) || item === lastSite;
     const trailingWork = (item: StreamItem) =>
         isThought(item) || isProgress(item) || (explicitAnswer && item.body.kind === 'tool' && !kept(item));
-    const work = [...between.filter(item => !kept(item)), ...after.filter(trailingWork)];
+    const trailing = after.filter(trailingWork);
+    const blocks = plain(turn.slice(0, head));
+    let start = 0;
+    let startedAt = turn[0].at;
 
-    if (work.length === 0) return plain(turn, answer);
+    for (const [index, item] of between.entries()) {
+        if (!isSubstantialReply(item)) continue;
+        blocks.push(...foldWork(between.slice(start, index), startedAt, item.at, kept), { kind: 'item', item });
+        start = index + 1;
+        startedAt = item.at;
+    }
 
     const finishedAt = (answer ?? turn.at(-1)!).at;
-    const label = workedForLabel(turn[0].at, explicitAnswer ? Math.max(finishedAt, work.at(-1)!.at) : finishedAt);
+    const workEndedAt = explicitAnswer ? Math.max(finishedAt, trailing.at(-1)?.at ?? finishedAt) : finishedAt;
 
     return [
-        ...plain(turn.slice(0, head)),
-        { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
-        ...plain(between.filter(kept)),
+        ...blocks,
+        ...foldWork([...between.slice(start), ...trailing], startedAt, workEndedAt, kept),
         ...plain(
             after.filter(item => !trailingWork(item)),
             answer
@@ -243,8 +274,11 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
 
         if (turns.length === 0 || item.body.kind === 'session-handoff') turns.push([item]);
         else if (isThreadNotice(item)) {
-            if (turns.at(-1)!.some(isAnswer)) turns.push([item]);
-            else turns.at(-1)!.push(item);
+            const current = turns.at(-1)!;
+            const last = current.findLast(entry => entry.body.kind === 'tool' || isAnswer(entry));
+            // A tool after a message can mean the agent was still working when the notice arrived.
+            if ((last && isAnswer(last)) || current.some(entry => entry.canFork && isAnswer(entry))) turns.push([item]);
+            else current.push(item);
         } else if (item.body.kind === 'user') turns.push([item]);
         else turns.at(-1)!.push(item);
     }

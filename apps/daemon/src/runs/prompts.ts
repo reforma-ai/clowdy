@@ -502,9 +502,6 @@ export function systemPrompt(
             'Follow any project or user workflow skill/guide (e.g. OpenSpec, Spec Kit) within this chat’s settings.',
         !chat?.worker &&
             'Apply skills silently: never announce, name, or mention reading or using any skill in replies or progress updates, even if a skill or harness says to, unless asked or working on skills.',
-        chat &&
-            !chat.worker &&
-            'Chat progress: wrap status-only updates in `:::progress` and `:::` on separate lines (folded after the turn). Leave answers, findings, results, and mixed messages unwrapped.',
         !chat?.parent &&
             !chat?.worker &&
             'Recaps: skip for normal answers, proposals, and task reports. Only add a trailing `:::recap` ... `:::` block (on its own lines, nothing after) when a long reply hides a user action/blocker or single 1–2 sentence takeaway; never put the body or lists inside it.',

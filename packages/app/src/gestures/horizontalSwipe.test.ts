@@ -131,3 +131,42 @@ describe('a swipe with two fingers', () => {
         expect(handlers.start).toHaveBeenCalledTimes(3);
     });
 });
+
+describe('a swipe with one finger', () => {
+    const touch = (type: string, x: number, { cancelable = true, prevent = false } = {}) => {
+        const point = { clientX: x, clientY: 100 };
+        const event = new Event(type, { bubbles: true, cancelable });
+        Object.defineProperty(event, 'touches', { value: [point] });
+        Object.defineProperty(event, 'changedTouches', { value: [point] });
+        if (prevent) event.preventDefault();
+        node.dispatchEvent(event);
+        return event;
+    };
+
+    beforeEach(() => {
+        swipe.dispose();
+        swipe = attachHorizontalSwipe(node, handlers, { fingers: 1 });
+    });
+
+    it('stands aside for the rest of a touch once a move is no longer cancelable or already prevented', () => {
+        touch('touchstart', 100);
+        touch('touchmove', 160, { cancelable: false });
+        touch('touchmove', 220, { cancelable: true });
+        expect(handlers.start).not.toHaveBeenCalled();
+        expect(handlers.move).not.toHaveBeenCalled();
+
+        touch('touchstart', 100);
+        touch('touchmove', 160, { prevent: true });
+        touch('touchmove', 220);
+        expect(handlers.start).not.toHaveBeenCalled();
+        expect(handlers.move).not.toHaveBeenCalled();
+    });
+
+    it('keeps following an already-started swipe if a later touchmove is non-cancelable', () => {
+        touch('touchstart', 100);
+        expect(touch('touchmove', 160).defaultPrevented).toBe(true);
+        expect(touch('touchmove', 200, { cancelable: false }).defaultPrevented).toBe(false);
+        expect(handlers.start).toHaveBeenCalledOnce();
+        expect(handlers.move).toHaveBeenLastCalledWith(100);
+    });
+});

@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'"><title>Preview</title><script>
+delete window.RTCPeerConnection;
+delete window.webkitRTCPeerConnection;
+addEventListener('message', event => {
+    // Outside the app's sandbox this page would have the site's own origin, and a mockup would run as the site.
+    if (self.origin !== 'null') return;
+    if (event.source !== parent || typeof event.data !== 'string') return;
+    document.open();
+    document.write(event.data);
+    document.close();
+});
+</script>

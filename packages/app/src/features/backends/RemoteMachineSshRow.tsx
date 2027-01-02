@@ -35,7 +35,6 @@ import {
     ServerUpdateMenuSection,
     type ServerUpdateRequest,
 } from './ServerAutoUpdateMenu';
-import { openShareMachineDialog, type ShareMachineAccessProps } from './ShareMachineDialog';
 import { leavesOrganizations } from './sharedOrganizations';
 
 import type { BackendMachineView } from '@clowdy/protocol';
@@ -61,7 +60,7 @@ export interface RemoteMachineSshRowProps {
     status: RemoteStatus;
     paired?: PairedSshMachine;
     sharedWithLabel?: string;
-    organizationAccess?: ShareMachineAccessProps;
+    organizationAccess?: DeviceSettingsTarget['access'];
     showShareOrganizations?: boolean;
     trailingActions?: ReactNode;
     accountMenuItem?: ReactNode;
@@ -82,7 +81,7 @@ export function sshDeviceSettings(
     bridge: RemoteBridge,
     environment: RemoteEnvironment,
     paired?: PairedSshMachine,
-    access?: ShareMachineAccessProps
+    access?: DeviceSettingsTarget['access']
 ): DeviceSettingsTarget {
     const canRename = !paired || (paired.isOwner && !paired.needsCode);
     return {
@@ -691,9 +690,9 @@ export function RemoteMachineSshRow({
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update' || key === 'use-on-account') return;
                                     else if (key === 'settings') openDeviceSettingsDialog(root, settings);
-                                    else if (key === 'organizations' && organizationAccess && showShareOrganizations)
-                                        openShareMachineDialog(organizationAccess);
-                                    else if (key === 'edit') {
+                                    else if (key === 'organizations' && organizationAccess && showShareOrganizations) {
+                                        openDeviceSettingsDialog(root, settings, { initialTab: 'sharing' });
+                                    } else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
                                             environment,

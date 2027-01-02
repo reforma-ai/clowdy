@@ -1,5 +1,8 @@
 package app.clowdy.mobile;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -85,6 +88,7 @@ public class StatusNotificationsTest {
         assertEquals(69, id.length());
         assertEquals(id, StatusNotifications.conversationShortcutId("m1", "cht_1"));
         assertNotEquals(id, StatusNotifications.conversationShortcutId("m2", "cht_1"));
+        assertEquals("android.shortcut.conversation", StatusNotifications.CONVERSATION_SHORTCUT_CATEGORY);
         assertNotEquals(id, StatusNotifications.conversationShortcutId("m1", "cht_2"));
     }
 
@@ -92,5 +96,37 @@ public class StatusNotificationsTest {
         assertFalse(StatusNotifications.isChatActivity("ssh-approval"));
         for (String kind : new String[] {"completion", "reply", "attention", "failure"})
             assertTrue(StatusNotifications.isChatActivity(kind));
+    }
+
+    @Test public void usesConversationStyleOnlyForChatActivityOnApi28AndUp() {
+        assertFalse(StatusNotifications.usesConversationStyle("completion", 26));
+        assertFalse(StatusNotifications.usesConversationStyle("completion", 27));
+        assertTrue(StatusNotifications.usesConversationStyle("completion", 28));
+        assertTrue(StatusNotifications.usesConversationStyle("attention", 36));
+        assertFalse(StatusNotifications.usesConversationStyle("ssh-approval", 36));
+    }
+
+    @Test public void selectsShortcutIdsToRemoveAcrossSourcesAndNewerRevisions() {
+        String m1 = StatusNotifications.conversationShortcutId("m1", "cht_1");
+        String m2 = StatusNotifications.conversationShortcutId("m2", "cht_1");
+        String local = StatusNotifications.conversationShortcutId(null, "cht_1");
+
+        // Normal removal with no active notification still clears the target machine shortcut.
+        assertEquals(Collections.singletonList(m1),
+            StatusNotifications.shortcutIdsToRemove("m1", "cht_1", Collections.emptyList(), false));
+
+        // Keeping a newer active notification preserves its shortcut when nothing older was cancelled.
+        assertEquals(Collections.emptyList(),
+            StatusNotifications.shortcutIdsToRemove("m1", "cht_1", Collections.emptyList(), true));
+
+        // Cancelling a legacy null-source notification alongside a machine removal clears both without duplicates.
+        List<String> withNullSource = StatusNotifications.shortcutIdsToRemove(
+            "m1", "cht_1", Arrays.asList(null, "m1"), false);
+        assertEquals(Arrays.asList(local, m1), withNullSource);
+
+        // Removing with null machineId clears both the cancelled machine shortcut and the null-machine fallback.
+        List<String> fromNullMachine = StatusNotifications.shortcutIdsToRemove(
+            null, "cht_1", Collections.singletonList("m2"), false);
+        assertEquals(Arrays.asList(m2, local), fromNullMachine);
     }
 }
