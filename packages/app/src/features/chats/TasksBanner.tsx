@@ -139,11 +139,10 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                     <>
                         <CollapsibleTrigger asChild>
                             <ComposerBannerHeader
-                                className={styles.header}
                                 contentClassName={styles.headerContent}
                                 expanded={state.isExpanded}
                                 summary={
-                                    <Text variant="xs" color="secondary" className={styles.summary}>
+                                    <Text variant="xs" color="secondary" align="end" truncate>
                                         {summary}
                                     </Text>
                                 }
