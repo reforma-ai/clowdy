@@ -1,5 +1,7 @@
 import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } from 'yaml';
 
+import type { AutomationUsage } from './automationStore';
+
 /** Maximum number of agent and script steps in one automation document. */
 export const MAX_AUTOMATION_STEPS = 30;
 /** Minimum number of lanes in a `parallel` block. */
@@ -220,6 +222,8 @@ export interface AutomationStepRun {
     error?: string;
     logPath?: string;
     outputTail?: string;
+    /** Over its chat and the threads below it, while the step worked or after it. Absent when nothing was counted. */
+    usage?: AutomationUsage;
     startedAt?: number;
     finishedAt?: number;
 }

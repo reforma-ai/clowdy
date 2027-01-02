@@ -2,6 +2,16 @@ import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
+import {
+    AUTOMATION_RUN_RETRY_OPERATION,
+    AUTOMATION_RUN_START_OPERATION,
+    AUTOMATION_RUNS_PROGRESS_OPERATION,
+    AUTOMATION_RUNS_STOP_OPERATION,
+    automationRunRetrySchema,
+    automationRunStartSchema,
+    automationRunsProgressSchema,
+    automationRunsStopSchema,
+} from './automationDelivery';
 import { AUTOMATION_READINESS_OPERATION, automationReadinessRequestSchema } from './automationDevices';
 import { AUTOMATION_RUN_ID_PATTERN, MAX_AUTOMATION_YAML_BYTES } from './automations';
 import {
@@ -746,7 +756,8 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: `/v1/automation-runs/${ID_TEXT}/steps/${ID_TEXT}/log`,
         query: { tail: digits(5) },
-        ownerOnly: true,
+        // For the runs of Cloud, on a connection of the Automations account. The daemon refuses an ordinary member.
+        memberSince: 12,
     }),
     defineOp({
         operation: 'project-automations-check',
@@ -1042,6 +1053,33 @@ const OPERATION_SPECS = [
         path: '/v1/automations/readiness',
         deadlineMs: SLOW_DEADLINE_MS,
         bodySchema: automationReadinessRequestSchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUN_START_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/start',
+        deadlineMs: SLOW_DEADLINE_MS,
+        maxBodyBytes: 2 * MAX_AUTOMATION_YAML_BYTES,
+        bodySchema: automationRunStartSchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUN_RETRY_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/retry',
+        bodySchema: automationRunRetrySchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUNS_PROGRESS_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/progress',
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: automationRunsProgressSchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUNS_STOP_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/stop',
+        bodySchema: automationRunsStopSchema,
     }),
 
     // --- Remote Git operations of a place, open to a member: the daemon judges the place and what the device can do ---

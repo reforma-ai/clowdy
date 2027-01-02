@@ -61,8 +61,12 @@ const TUNNEL_ONLY_OPERATIONS = new Set<string>([
     'hosted-browser-stream',
     'remote-browser-control',
     'ssh-agent-relay',
-    // Cloud asks it of the worker, which answers it itself.
+    // Cloud asks these of the worker, which answers them itself.
     'automation-readiness',
+    'automation-run-start',
+    'automation-run-retry',
+    'automation-runs-progress',
+    'automation-runs-stop',
 ]);
 
 /** Routes whose native response is SSE (`text/event-stream`). */
