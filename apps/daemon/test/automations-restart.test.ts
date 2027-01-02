@@ -305,3 +305,49 @@ test('done does not close a step whose words still wait in the queue of the chat
     await ends(h, 'succeeded');
     expect(stepOf(h, 'close').result).toBe('closed');
 });
+
+test('the work clock is saved when a step changes, so a kill leaves the run as long as its steps', async () => {
+    let now = 1_700_000_000_000;
+    const gate = join(tempDir('restart-clock'), 'go');
+    const h = await harness(
+        async function* (turn: Turn) {
+            yield session(turn);
+            await latch().wait(turn.options.signal);
+        },
+        { now: () => now, clockSaveMs: 60_000 }
+    );
+    await start(h, [
+        { script: 'build', run: waitsFor(gate) },
+        { agent: 'work', do: 'Work' },
+    ]);
+    await waitFor(() => stepOf(h, 'build').state === 'running', 'the script');
+    now += 20_000;
+    writeFileSync(gate, '');
+    await waitFor(() => stepOf(h, 'work').state === 'running', 'the agent');
+    expect(getStoredAutomationRun(h.store.db, RUN)!.run.workMs).toBe(20_000);
+});
+
+test('usage is incomplete after a turn that a restart cut off', async () => {
+    let isWorking = false;
+    const before = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        isWorking = true;
+        await latch().wait(turn.options.signal);
+    });
+    await start(before, [{ agent: 'work', do: 'Work' }]);
+    await waitFor(() => isWorking, 'the turn');
+    await before.stop();
+    const after = await harness(
+        async function* (turn: Turn) {
+            yield session(turn);
+            yield { type: 'usage', inputTokens: 10, outputTokens: 1, costUsd: 0.1 };
+            yield* close(turn);
+        },
+        {},
+        before
+    );
+    await ends(after, 'succeeded');
+    const report = after.daemon.services.automations.report(RUN)!;
+    expect(report.steps[0]!).toMatchObject({ attempts: 1, usage: { inputTokens: 10, incomplete: true } });
+    expect(report.usage).toMatchObject({ incomplete: true });
+});

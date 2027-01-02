@@ -2962,6 +2962,8 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             cacheReadTokens: 0,
             outputTokens: 500,
             costUsd: 0.42,
+            // Nobody knows the tokens of the turn that was cut off.
+            incomplete: true,
         });
 
         // 2. Overlap replacement reason and preparing waitingReason never expose raw atr_/cht_/run_ IDs.

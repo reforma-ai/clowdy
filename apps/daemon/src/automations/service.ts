@@ -1113,6 +1113,7 @@ export class AutomationService implements AutomationRunController {
             } else {
                 this.skipDowntime(stored);
             }
+            this.markCutOffUsage(stored);
             this.launchRun(stored.run.id);
         }
         return ordered.length;
@@ -1129,6 +1130,15 @@ export class AutomationService implements AutomationRunController {
         this.skipTimeInTx(stored, Math.max(0, at - run.workStartedAt), at);
         run.workStartedAt = at;
         updateAutomationRun(this.deps.store.db, stored);
+    }
+
+    /** Nobody tells what a turn used that the end of the daemon cut off, so the numbers of its step are not whole. */
+    private markCutOffUsage(stored: StoredAutomationRun): void {
+        const { store } = this.deps;
+        for (const chatId of this.allChatIdsOfRun(stored)) {
+            const turnId = getChat(store.db, chatId)?.orchestratorRunId;
+            if (turnId && getRun(store.db, turnId)?.status === 'interrupted') countStepUsage(store, chatId, {});
+        }
     }
 
     /** Takes time without work out of the open steps, so they are as long as the work in them. */
@@ -1151,15 +1161,16 @@ export class AutomationService implements AutomationRunController {
         return gap > 2 * this.clockSaveMs ? this.clockSaveMs : gap;
     }
 
-    /** Adds the work since the clock was last saved. */
-    private countWorkInTx(stored: StoredAutomationRun, at: number): void {
+    /** Adds the work since the clock was last saved, and tells whether it took a sleep out of the steps. */
+    private countWorkInTx(stored: StoredAutomationRun, at: number): boolean {
         const { run } = stored;
-        if (run.workStartedAt === undefined) return;
+        if (run.workStartedAt === undefined) return false;
         const worked = this.workSinceSaved(run, at);
         const slept = at - run.workStartedAt - worked;
         if (slept > 0) this.skipTimeInTx(stored, slept, at);
         run.workMs += worked;
         run.workStartedAt = at;
+        return slept > 0;
     }
 
     /** Stops live timers and running scripts cleanly on daemon shutdown without failing runs so restart recovers them. */
@@ -1577,7 +1588,12 @@ export class AutomationService implements AutomationRunController {
             if (!stored || !row) return;
             const at = this.now();
             const wasWaiting = stored.run.state === 'waiting_user';
-            if (change({ stored, row, active: stored.runtimeState.activeSteps[stepId], at }) === false) return;
+            // The clock is saved with the step, so a kill leaves the run as long as its steps.
+            const hasSlept = this.countWorkInTx(stored, at);
+            if (change({ stored, row, active: stored.runtimeState.activeSteps[stepId], at }) === false) {
+                if (hasSlept) updateAutomationRun(this.deps.store.db, stored);
+                return;
+            }
             updateAutomationStep(this.deps.store.db, runId, row);
             this.recomputeRunStateInTx(stored, at);
             updateAutomationRun(this.deps.store.db, stored);
