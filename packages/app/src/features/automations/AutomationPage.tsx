@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { confirmDiscardChanges, openConfirmModal } from '@clowdy/components/modals';
 import { PanelLoadingState } from '@clowdy/components/Panel';
@@ -33,6 +34,7 @@ import { TriggerForm } from './TriggerForm';
 import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { templateOf } from './templates';
 import { changeWord, isStopped, issueText, problemText, stepTitle } from './text';
+import { useHeldWhileTyping } from './useHeldWhileTyping';
 import { readTemplatePlaces, useSpaceChoices } from './useSpaceChoices';
 
 import type { AutomationChange, AutomationDocument } from '@clowdy/protocol';
@@ -387,7 +389,7 @@ const Editor = observer(function Editor({
                     />
                 )
             )}
-            {!isStranded && !draft.newer && <ToFillIn draft={draft} />}
+            {!isStranded && !draft.newer && draft.asks && <ToFillIn draft={draft} />}
             {/* Its parts are empty here, and nobody took them out. */}
             {base?.problem === 'unreadable' && !draft.newer && (
                 <PageNote color="warning" title={m.automation_problem_unreadable()} />
@@ -520,31 +522,35 @@ function StrandedEdits({
     );
 }
 
-/** What a ready automation leaves to the person, each with the way to its field. It goes away as they fill it in. */
+/** What a ready automation leaves to the person, each with the way to its field. It goes away as they fill it in, and never while they type. */
 const ToFillIn = observer(function ToFillIn({ draft }: { draft: AutomationDraft }) {
-    const { toFillIn, asks } = draft;
-    if (toFillIn.length === 0) return null;
+    const { asks } = draft;
+    const toFillIn = useHeldWhileTyping(draft.toFillIn);
     const tests = flattenAutomationSteps(draft.document.flow).find(({ id }) => id === asks?.testStep);
     return (
-        <PageNote title={m.automation_to_fill_in()}>
-            <div className={styles.toFillIn}>
-                {toFillIn.map(problem => (
-                    <Button
-                        key={problem.path}
-                        size="sm"
-                        variant="bordered"
-                        onPress={() => {
-                            openProblem(draft, problem.path);
-                            focusField(problem.path);
-                        }}
-                    >
-                        {tests && problem.path === `${tests.path}.run`
-                            ? m.automation_issue_test_command()
-                            : issueText(problem)}
-                    </Button>
-                ))}
-            </div>
-        </PageNote>
+        <Collapsible as="Fragment" open={toFillIn.length > 0}>
+            <CollapsibleMotionContent className={styles.still}>
+                <PageNote title={m.automation_to_fill_in()}>
+                    <div className={styles.toFillIn}>
+                        {toFillIn.map(problem => (
+                            <Button
+                                key={problem.path}
+                                size="sm"
+                                variant="bordered"
+                                onPress={() => {
+                                    openProblem(draft, problem.path);
+                                    focusField(problem.path);
+                                }}
+                            >
+                                {tests && problem.path === `${tests.path}.run`
+                                    ? m.automation_issue_test_command()
+                                    : issueText(problem)}
+                            </Button>
+                        ))}
+                    </div>
+                </PageNote>
+            </CollapsibleMotionContent>
+        </Collapsible>
     );
 });
 

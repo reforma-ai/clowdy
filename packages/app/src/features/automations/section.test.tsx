@@ -458,6 +458,8 @@ describe('a ready automation that asks for what only the person knows', () => {
         await act(async () =>
             draft!.change({ ...draft!.document, where: { ...draft!.document.where, device: 'Studio Mac' } })
         );
+        await act(async () => field(m.automation_field_command()).blur());
+        await settle(500);
         const left = asked();
         await press(button(m.automation_create()));
         await settle(50);
@@ -470,6 +472,46 @@ describe('a ready automation that asks for what only the person knows', () => {
         const saved = (await store.api.read(place.automationId)).document;
         expect(saved.triggers).toEqual([{ type: 'task', when: { status: ['Todo'], labels: ['bug'] } }]);
         expect(saved.where).toEqual({ folder: 'website', chat: 'same', device: 'Studio Mac' });
+    });
+
+    it('should keep the list as it is while a field is typed in, and let go of it when the field is left', async () => {
+        await open('full', { page: 'new', template: 'bug' });
+        const [draft] = [...store.drafts.values()];
+        await act(async () =>
+            draft!.change({
+                ...draft!.document,
+                triggers: [{ type: 'task', when: { status: ['Todo'], labels: ['Design'] } }],
+                where: { ...draft!.document.where, device: 'Studio Mac' },
+            })
+        );
+        await ask(m.automation_issue_test_command());
+        await settle(300);
+        const command = field(m.automation_field_command());
+
+        await type(command, 'b');
+        const typing = asked();
+        // The press that leaves the field ends before anything moves under it.
+        await act(async () => {
+            document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            command.blur();
+        });
+        const pressing = asked();
+        await act(async () => document.body.dispatchEvent(new Event('pointerup', { bubbles: true })));
+        await settle(500);
+        const left = asked();
+        await act(async () => command.focus());
+        await type(command, '');
+        const cleared = asked();
+        await act(async () => command.blur());
+
+        const missing = [m.automation_issue_test_command()];
+        expect({ typing, pressing, left, cleared }).toEqual({
+            typing: missing,
+            pressing: missing,
+            left: [],
+            cleared: [],
+        });
+        expect(asked()).toEqual(missing);
     });
 
     it('should say that Cloud is away, and open when it is back', async () => {
