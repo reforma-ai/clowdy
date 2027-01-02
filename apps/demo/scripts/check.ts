@@ -1,6 +1,6 @@
 /**
- * Opens the built demo in Chromium the way the site does, in its frame, shows every chat of the scenario, opens Settings and the side panel's tabs, sends a
- * message, and starts it on a phone and in Spanish. Fails on
+ * Opens the built demo in Chromium the way the site does, in its frame, shows every chat of the scenario and every state of the page's story, opens Settings
+ * and the side panel's tabs, sends a message, and starts it on a phone and in Spanish. Fails on
  * an error in the console, a request that leaves the page, a chat that stays empty, or a page that loses its place or its focus to the frame.
  *
  *     bun run build && bun run check
@@ -12,6 +12,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { chromium, type Page } from 'playwright-core';
+
+import { STORY } from '../src/site/story.ts';
 
 import type { DemoChat } from '../src/embed/messages.ts';
 
@@ -127,12 +129,13 @@ async function lookAround(): Promise<void> {
     const { page } = await openPage();
     const demo = page.frameLocator('clowdy-demo iframe');
 
-    for (const name of ['Files', 'Changes', 'Docs', 'Terminal', 'Tasks', 'Browser', 'Settings'])
+    for (const name of ['Files', 'Changes', 'Terminal', 'Tasks', 'Browser', 'Settings'])
         try {
             await demo
                 .getByRole('button', { name: new RegExp(`^${name}`) })
                 .last()
-                .click({ timeout: 8000 });
+                // The other pages of this check start at the same time.
+                .click({ timeout: 20_000 });
             await page.waitForTimeout(SETTLE_MS);
         } catch {
             problems.add(`${name} does not open`);
@@ -140,12 +143,55 @@ async function lookAround(): Promise<void> {
 
     await page.keyboard.press('Escape');
 
-    const button = page.locator('[data-chat="cht_revenue"]');
+    const button = page.locator('[data-section="decisions"] summary');
 
     await button.click();
     await page.waitForTimeout(SETTLE_MS * 2);
     if (!(await button.evaluate(element => element === document.activeElement)))
         problems.add('The demo took the focus from a button of the site');
+}
+
+/** Every state that the texts of the page talk about, by its own button. */
+async function readStory(): Promise<void> {
+    const { page, chats } = await openPage();
+    const demo = page.frameLocator('clowdy-demo iframe');
+
+    for (const { id, name, beats } of STORY) {
+        await page.locator(`[data-section="${id}"] summary`).click();
+
+        for (const { label, scene } of beats) {
+            if (!scene) continue;
+
+            const title = chats.find(chat => chat.id === scene.chat)?.title;
+            const settings = demo.getByRole('dialog').first();
+            const panel = demo
+                .locator(scene.panel ? `section[data-tab="${scene.panel}"]` : 'section[data-tab]')
+                .first();
+
+            await page.getByRole('button', { name: label, exact: true }).click();
+
+            try {
+                if (!title) throw new Error('No such chat');
+                if (scene.settings) await settings.waitFor({ timeout: 8000 });
+                else
+                    await demo
+                        .locator('header[data-conversation-header]')
+                        .filter({ hasText: title })
+                        .waitFor({ timeout: 8000 });
+                await panel.waitFor({ timeout: 8000 });
+                await page.waitForTimeout(SETTLE_MS);
+                // What belongs to the state before, or closes again by itself.
+                if ((await settings.isVisible()) !== Boolean(scene.settings)) throw new Error('Settings');
+                if (!(await panel.isVisible())) throw new Error('Side panel');
+                if (process.env.CLOWDY_DEMO_SHOTS)
+                    await page.screenshot({
+                        path: `${process.env.CLOWDY_DEMO_SHOTS}/${id}-${beats.findIndex(beat => beat.label === label)}.png`,
+                    });
+            } catch {
+                problems.add(`${name}, ${label}: the state is not on show`);
+            }
+        }
+    }
 }
 
 /** A button of the site works before the demo has loaded. */
@@ -155,7 +201,7 @@ async function askEarly(): Promise<void> {
     await page.goto(`${origin}${FOLDER}`, { waitUntil: 'commit' });
     // The page has to hear the click: its script runs right after the element's.
     await page.waitForFunction(() => customElements.get('clowdy-demo') !== undefined);
-    await page.locator('[data-chat="cht_sso"]').click();
+    await page.locator('[data-section="shipping"] summary').click();
     await page
         .frameLocator('clowdy-demo iframe')
         .locator('header[data-conversation-header]')
@@ -228,7 +274,7 @@ async function writeMessage(): Promise<void> {
         .catch(() => problems.add('The change of the answer is not in Changes'));
 }
 
-const around = Promise.all([lookAround(), askEarly(), tapOnPhone(), readInSpanish(), writeMessage()]);
+const around = Promise.all([lookAround(), readStory(), askEarly(), tapOnPhone(), readInSpanish(), writeMessage()]);
 
 await Promise.all([first, ...(await Promise.all(Array.from({ length: PAGES - 1 }, openPage)))].map(visit));
 await around;

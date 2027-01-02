@@ -5,44 +5,41 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
     <link rel="icon" href="data:," />
-    <title>Clowdy demo on a page</title>
+    <title>Clowdy: the website’s story on the demo</title>
     <style>
-      :root { color-scheme: light dark; --page: light-dark(#fff, #121211); --text: light-dark(#1c1c1a, #f1efea); --muted: light-dark(#6f6b63, #a19c92); --line: light-dark(#e2ded5, #34322e); }
+      :root { color-scheme: light dark; --page: light-dark(#fff, #121211); --text: light-dark(#1c1c1a, #f1efea); --muted: light-dark(#6f6b63, #a19c92); --line: light-dark(#e2ded5, #34322e); --fill: light-dark(#f3f0ea, #26241f); }
       * { box-sizing: border-box; }
       body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; }
-      main { max-width: 1280px; margin: 0 auto; padding: 72px 24px 96px; }
-      h1 { max-width: 18ch; margin: 0 auto; font-size: clamp(32px, 5vw, 56px); line-height: 1.08; letter-spacing: -0.02em; text-align: center; text-wrap: balance; }
-      p { max-width: 56ch; margin: 20px auto 32px; color: var(--muted); font-size: 18px; text-align: center; text-wrap: pretty; }
-      nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 24px; }
-      button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
-      button:hover, button[aria-pressed='true'] { background: light-dark(#f3f0ea, #26241f); }
+      main { max-width: 1680px; margin: 0 auto; padding: 48px 32px 96px; }
+      h1 { max-width: 24ch; margin: 0 0 32px; font-size: clamp(28px, 3.2vw, 44px); line-height: 1.1; letter-spacing: -0.02em; text-wrap: balance; }
+      .story { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 40px; align-items: start; }
+      .sections { counter-reset: section; }
+      details { border-top: 1px solid var(--line); counter-increment: section; }
+      summary { display: flex; gap: 12px; padding: 12px 0; color: var(--muted); font-size: 14px; line-height: 20px; cursor: pointer; list-style: none; }
+      summary::-webkit-details-marker { display: none; }
+      summary::before { min-width: 12px; content: counter(section); }
+      summary:hover, details[open] summary { color: var(--text); }
+      h2 { margin: 4px 0 12px; font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+      p { margin: 0 0 16px; color: var(--muted); text-wrap: pretty; }
+      details > div { display: flex; flex-direction: column; gap: 4px; padding-bottom: 20px; }
+      button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
+      button:hover:enabled, button[aria-pressed='true'] { background: var(--fill); }
+      button:disabled { color: var(--muted); cursor: default; }
+      small { font-size: 12px; }
       clowdy-demo { border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 30px 80px -30px rgb(0 0 0 / 35%); }
+      @media (min-width: 1101px) { clowdy-demo { position: sticky; top: 24px; } }
+      @media (max-width: 1100px) { main { padding: 32px 16px 64px; } .story { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
     </style>
     <script type="module" src="./embed/clowdy-demo.ts"></script>
   </head>
   <body>
     <main>
-      <h1>All your agents in one window</h1>
-      <p>This is the real app on made-up data. Click around, answer a question or open another Space.</p>
-      <nav aria-label="Show in the demo">
-        <button type="button" data-chat="cht_launch" aria-pressed="true">Agents at work</button>
-        <button type="button" data-chat="cht_pricing">Questions with previews</button>
-        <button type="button" data-chat="cht_revenue">Answers you can use</button>
-        <button type="button" data-chat="cht_sso">Pull requests and CI</button>
-        <button type="button" data-chat="cht_postgres">Work on a server</button>
-        <button type="button" data-chat="cht_checkout">Live mockups</button>
-      </nav>
-      <clowdy-demo></clowdy-demo>
+      <h1>Build with a whole team of AI agents, and stay in control</h1>
+      <div class="story">
+        <div class="sections" data-story></div>
+        <clowdy-demo></clowdy-demo>
+      </div>
     </main>
-    <script type="module">
-      const demo = document.querySelector('clowdy-demo');
-      const buttons = document.querySelectorAll('[data-chat]');
-
-      for (const button of buttons)
-        button.addEventListener('click', () => {
-          demo.show(button.dataset.chat);
-          for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
-        });
-    </script>
+    <script type="module" src="./site/page.ts"></script>
   </body>
 </html>

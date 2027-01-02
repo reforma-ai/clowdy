@@ -40,9 +40,14 @@ const demo = document.querySelector('clowdy-demo');
 
 demo.addEventListener('ready', () => console.log(demo.chats)); // [{ id, title }]
 demo.show('cht_pricing');
+demo.show('cht_views', { panel: 'changes' });
+demo.show('cht_launch', { settings: 'usage' });
 ```
 
-`dist/index.html` is a sample page with such buttons. The demo leaves the page's focus and scroll position alone until the visitor clicks inside.
+`panel` is a tab of the side panel and `settings` a page of Settings. Without them the demo goes back to the chat with its Info.
+
+`dist/index.html` is a sample page with such buttons: the texts of the website, section by section, with the states they talk about (`src/site/story.ts`).
+It is a draft. A button marked **To build** has no state in the demo yet. The demo leaves the page's focus and scroll position alone until the visitor clicks inside.
 
 Two things about the host:
 
@@ -89,7 +94,7 @@ repository, such as opening a pull request, says that it is not in the demo.
 bun run dev      # http://localhost:5277/ and /app.html?chat=cht_sso&theme=dark
 bun run build
 bun run preview  # the build at http://localhost:5278/, also Website demo in the app's Commands and links
-bun run check    # opens the build in Chrome and visits every chat
+bun run check    # opens the build in Chrome, visits every chat and every state of the story
 bun run test
 ```
 
@@ -100,6 +105,7 @@ The build compiles the message catalogs first, which takes minutes. Set `CLOWDY_
 | `src/scenario` | The people, code, chats and tasks. `live.ts` is what moves by itself, and `visitor.ts` answers messages |
 | `src/runtime` | `DemoTransport` (a device: `FixtureTransport` with working trees of its own), the account, and what the frame does differently |
 | `src/embed` | The `<clowdy-demo>` element |
+| `src/site` | The texts of the website with their states, and the sample page that shows them |
 | `plugins` | What keeps the first download small: other languages, rare file icons, Settings, the terminal and the editors are loaded when they are needed |
 
 The page is public. Every company, person, address and line of code in the scenario is invented, and has to stay so. The one exception is Reforma:

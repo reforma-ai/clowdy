@@ -6,7 +6,7 @@
 
 import icon from '../../../../assets/icon-light.svg?raw';
 
-import type { DemoChat, DemoMessage } from './messages';
+import type { DemoChat, DemoMessage, DemoView } from './messages';
 
 /** The app's window at full size. A narrower page gets a smaller window as well as a smaller scale, so its text can still be read. */
 const WINDOW = { width: 1440, smallest: 1024, height: 900, lowest: 720 };
@@ -73,8 +73,8 @@ export class ClowdyDemo extends HTMLElement {
     );
     #isReady = false;
     #waiting: ReturnType<typeof setTimeout> | undefined;
-    /** The chat that was asked for while the frame was loading. */
-    #wanted: string | undefined;
+    /** What was asked for while the frame was loading. */
+    #wanted: ({ chat: string } & DemoView) | undefined;
     /** What `show` can open, once the demo has loaded (`ready`). */
     chats: readonly DemoChat[] = [];
 
@@ -119,11 +119,11 @@ export class ClowdyDemo extends HTMLElement {
         else if (value) this.show(value);
     }
 
-    /** Opens a chat of the scenario, for a button of the page. `chats` has the ids. */
-    show(chat: string): void {
-        if (this.#isReady) this.#send({ type: 'clowdy-demo:show', chat });
+    /** Opens a chat of the scenario, with a tab of the side panel or a page of Settings, for a button of the page. `chats` has the ids. */
+    show(chat: string, view: DemoView = {}): void {
+        if (this.#isReady) this.#send({ type: 'clowdy-demo:show', chat, ...view });
         else {
-            this.#wanted = chat;
+            this.#wanted = { chat, ...view };
             // On a phone nothing else starts it.
             if (this.isConnected && this.#cover.hasAttribute('data-shown')) this.#load();
         }
@@ -142,7 +142,7 @@ export class ClowdyDemo extends HTMLElement {
         clearTimeout(this.#waiting);
         // What changed while the frame was loading.
         this.#send({ type: 'clowdy-demo:theme', theme: this.getAttribute('theme') ?? 'system' });
-        if (this.#wanted !== undefined) this.#send({ type: 'clowdy-demo:show', chat: this.#wanted });
+        if (this.#wanted !== undefined) this.#send({ type: 'clowdy-demo:show', ...this.#wanted });
         this.#wanted = undefined;
         this.dispatchEvent(new Event('ready'));
     };
