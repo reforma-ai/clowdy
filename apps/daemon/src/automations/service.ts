@@ -51,6 +51,7 @@ import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
 import { executeAgentStep, flowStepChatIds, inspectChatRest, willRetryCrashedThread } from './agent-steps';
+import { automationRunReport, chatIdsOfSteps } from './report';
 import {
     executeScriptStep,
     killInterruptedScript,
@@ -68,6 +69,7 @@ import type {
     AutomationProgressEventType,
     AutomationRun,
     AutomationRunId,
+    AutomationRunReport,
     AutomationRunState,
     AutomationRunsPage,
     AutomationStepLog,
@@ -377,6 +379,8 @@ export class AutomationService implements AutomationRunController {
 
         this.unsubscribeStore = deps.store.subscribe(events => {
             if (this.active.size === 0) return;
+            for (const { data } of events)
+                if (data.type === 'chat.pullRequests.changed') this.pullRequestsChanged(data.chatId);
             const relevant = events.some(
                 event =>
                     event.data.type === 'run.upserted' ||
@@ -2160,9 +2164,31 @@ export class AutomationService implements AutomationRunController {
         for (const live of this.active.values()) this.wake(live);
     }
 
+    /** A link to a pull request is part of what is told about a run, so a new one is news of the run. */
+    private pullRequestsChanged(chatId: string): void {
+        const { store } = this.deps;
+        for (const runId of this.active.keys()) {
+            const stored = getStoredAutomationRun(store.db, runId);
+            if (!stored || isTerminalAutomationRunState(stored.run.state)) continue;
+            if (!chatIdsOfSteps(store.db, stored.run.steps).has(chatId)) continue;
+            store.tx(() =>
+                this.publishEvent(
+                    stored,
+                    appendAutomationRunEvent(store.db, runId, 'run.updated', stored.run, this.now())
+                )
+            );
+        }
+    }
+
     private removeOldLogs(): void {
         const ended = automationRunsEndedBefore(this.deps.store.db, this.now() - LOG_RETENTION_DAYS * DAY_MS);
         removeScriptLogs(this.deps.config.dataDir, new Set(ended));
+    }
+
+    /** The short copy of a run for Cloud. */
+    report(runId: AutomationRunId): AutomationRunReport | undefined {
+        const stored = getStoredAutomationRun(this.deps.store.db, runId);
+        return stored && automationRunReport(this.deps.store.db, stored, this.now());
     }
 
     private publishEvent(stored: StoredAutomationRun, event: AutomationProgressEvent): void {

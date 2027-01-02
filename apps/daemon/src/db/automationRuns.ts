@@ -418,6 +418,16 @@ export function setAutomationStepUsage(
     );
 }
 
+/** When the run last began to wait for a person. */
+export function automationRunWaitingSince(db: Database, runId: AutomationRunId): number | undefined {
+    const row = db
+        .query(
+            `SELECT at FROM automation_run_events WHERE run_id = ? AND type = 'run.waiting' ORDER BY seq DESC LIMIT 1`
+        )
+        .get(runId) as { at: number } | null;
+    return row?.at;
+}
+
 /** Ended runs that still have logs to remove: the ones that ended before a time. */
 export function automationRunsEndedBefore(db: Database, before: number): AutomationRunId[] {
     return (
