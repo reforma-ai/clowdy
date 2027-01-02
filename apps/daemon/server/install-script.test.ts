@@ -432,6 +432,8 @@ describe('scripts/install.sh switching to non-root user', () => {
                      mkdir -p '${newHome}'
                      CREATED=1
                  }
+                 usermod() { printf 'usermod:%s\\n' "$*" >>'${logFile}'; }
+                 lookup_group() { if [ "$1" = sudo ]; then echo 'sudo:x:27:'; fi; }
                  loginctl() { printf 'loginctl:%s\\n' "$*" >>'${logFile}'; }
                  runuser() {
                      printf 'pwd=%s\\n' "$PWD" >>'${logFile}'
@@ -466,8 +468,10 @@ describe('scripts/install.sh switching to non-root user', () => {
             expect(log[5]).not.toContain('/run/user/0');
             expect(log[5]).toContain(`${pkgDir}/install.sh --fresh-only`);
 
-            // No sudo group or SSH key copy
-            expect(log.join('\n')).not.toContain('sudo');
+            expect(log[6]).toBe('usermod:-aG sudo clowdy');
+
+            // No passwordless sudo or SSH key copy
+            expect(log.join('\n')).not.toContain('NOPASSWD');
             expect(log.join('\n')).not.toContain('authorized_keys');
 
             // Temp directory made traversable for the new user
@@ -483,6 +487,7 @@ describe('scripts/install.sh switching to non-root user', () => {
                 "run ~/.local/bin/clowdy-server commands directly from here (they run as 'clowdy')"
             );
             expect(result.out).toContain('  su - clowdy');
+            expect(result.out).toContain('passwd clowdy');
         } finally {
             await new Promise<void>(resolveClosed => busServer.close(() => resolveClosed()));
         }
@@ -604,6 +609,7 @@ describe('scripts/install.sh switching to non-root user', () => {
              ensure_admin_path() { :; }
              ensure_linux_host_dependencies() { :; }
              home_owner_uid() { echo 1043; }
+             lookup_group() { :; }
              command() {
                  if [ "$1" = -v ] && { [ "$2" = useradd ] || [ "$2" = runuser ]; }; then
                      return 1
@@ -826,6 +832,71 @@ sys.exit(proc.returncode)
 
         expect(py.exitCode).toBe(0);
         expect(readFileSync(logFile, 'utf8')).toContain('args=--pty -u clowdy -- env -i');
+    });
+
+    test('configures sudo/wheel group for newly created daemon users with optional interactive passwd prompt', () => {
+        const logFile = join(work, 'sudo-setup.log');
+
+        // Wheel fallback when sudo group is absent, Enter skips passwd cleanly.
+        const skipTty = makeTtyInput('\n');
+        const skipped = runBash(
+            `lookup_group() { if [ "$1" = wheel ]; then echo 'wheel:x:10:'; fi; }
+             usermod() { printf 'usermod:%s\\n' "$*" >'${logFile}'; }
+             passwd() { printf 'passwd:%s\\n' "$*" >>'${logFile}'; }
+             maybe_configure_sudo_password clowdy`,
+            { CLOWDY_TTY: skipTty }
+        );
+        expect(skipped.code).toBe(0);
+        expect(skipped.err).toContain("Set a sudo password for 'clowdy' now? [y/N] ");
+        expect(skipped.out).toContain('run: passwd clowdy');
+        expect(readFileSync(logFile, 'utf8')).toBe('usermod:-aG wheel clowdy\n');
+
+        // Answering y invokes passwd; a failing passwd still exits 0 with the reminder.
+        const yesTty = makeTtyInput('y\n');
+        const ranPasswd = runBash(
+            `lookup_group() { if [ "$1" = sudo ]; then echo 'sudo:x:27:'; fi; }
+             usermod() { printf 'usermod:%s\\n' "$*" >'${logFile}'; }
+             passwd() { printf 'passwd:%s\\n' "$*" >>'${logFile}'; return 1; }
+             maybe_configure_sudo_password clowdy`,
+            { CLOWDY_TTY: yesTty }
+        );
+        expect(ranPasswd.code).toBe(0);
+        expect(ranPasswd.out).toContain('Note: password was not set.');
+        expect(readFileSync(logFile, 'utf8')).toBe('usermod:-aG sudo clowdy\npasswd:clowdy\n');
+
+        // EOF on optional password prompt does not fail the install.
+        const eofTty = makeTtyInput('');
+        const eofRes = runBash(
+            `lookup_group() { if [ "$1" = sudo ]; then echo 'sudo:x:27:'; fi; }
+             usermod() { :; }
+             passwd() { return 99; }
+             maybe_configure_sudo_password clowdy`,
+            { CLOWDY_TTY: eofTty }
+        );
+        expect(eofRes.code).toBe(0);
+        expect(eofRes.out).toContain('run: passwd clowdy');
+
+        // Backend-only role does not grant sudo or prompt for passwd.
+        const tmp = join(work, 'tmp-backend-user');
+        const pkgDir = join(tmp, 'unpacked', 'clowdy-server-1.0.0-linux-x64');
+        const backendHome = join(work, 'home-backend');
+        const backendLog = join(work, 'backend-sudo.log');
+        mkdirSync(pkgDir, { recursive: true });
+        writeFileSync(join(pkgDir, 'install.sh'), '#!/bin/sh\necho ok\n', { mode: 0o700 });
+        const backendRes = runBash(
+            `TMP_DIR='${tmp}'
+             CREATED=0
+             ensure_linux_host_dependencies() { :; }
+             home_owner_uid() { echo 1060; }
+             lookup_passwd() { if [ "$CREATED" = 1 ]; then printf 'clowdy:x:1060:1060::%s:/bin/bash\\n' '${backendHome}'; fi; }
+             useradd() { mkdir -p '${backendHome}'; CREATED=1; }
+             usermod() { printf 'usermod:%s\\n' "$*" >>'${backendLog}'; }
+             runuser() { :; }
+             run_server_installer_as_user clowdy '${pkgDir}' --roles backend`,
+            { CLOWDY_SERVER_ROLES: 'backend' }
+        );
+        expect(backendRes.code).toBe(0);
+        expect(existsSync(backendLog)).toBe(false);
     });
 });
 

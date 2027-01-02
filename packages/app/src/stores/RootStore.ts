@@ -109,6 +109,7 @@ import {
     isWorktreeKeyInScope,
     type MarkChatReadPayload,
     type ProjectUi,
+    type ProjectView,
     sameProjectUiOrder,
     sanitizeProjectUiOrderInput,
     type UiOrderPreserveScope,
@@ -4072,14 +4073,15 @@ export class RootStore {
         return binding && { ...binding, ensuredFolders: ensured.folders };
     }
 
-    /** Resolves which daemon project binding is active for the currently displayed chat, run, or draft in `uiProjectId`. */
+    /** Resolves which daemon project binding shows the given place, or the current selection if none was supplied. */
     activePlaceBinding(
-        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined
+        uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined,
+        place?: Pick<ProjectView, 'chatId' | 'runId' | 'checkout' | 'draft' | 'draftDaemonId'>
     ): DaemonProjectBinding | undefined {
         if (!uiProjectId) return undefined;
         const bindings = this.projectBindings(uiProjectId);
         if (bindings.length === 0) return undefined;
-        const ui = this.ui.forProject(uiProjectId);
+        const ui = place ?? this.ui.forProject(uiProjectId);
         const availableBindings = bindings.filter(binding => !this.isRemovedDevice(binding.daemonId));
         if (ui.checkout || ui.draft) {
             const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
@@ -4093,16 +4095,18 @@ export class RootStore {
             const known = this.#runDaemons.of(ui.runId);
             if (known.length > 0) return bindingOf(known);
             const owner = bindings.find(binding => binding.state?.runs.has(ui.runId!));
-            if (owner) return owner;
+            if (owner || place) return owner;
         }
         if (ui.chatId !== null) {
             const known = this.#chatDaemons.of(ui.chatId);
             if (known.length > 0) return bindingOf(known);
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
-            if (owner) return owner;
+            if (owner || place) return owner;
         }
+
+        const { chatOrder } = this.ui.forProject(uiProjectId);
         for (const binding of availableBindings) {
-            if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
+            if (binding.state && visibleChats([...binding.state.chats.values()], chatOrder).length > 0) {
                 return binding;
             }
         }

@@ -43,6 +43,7 @@ interface NavHost {
     selectProject: (projectId: ProjectId) => void;
     /** A project's state once it was selected; the history looks into projects that are not showing. */
     projectState: (projectId: ProjectId) => ProjectState | undefined;
+    activePlaceBinding: (projectId: ProjectId, place: ProjectView) => { state?: ProjectState } | undefined;
 }
 
 /**
@@ -409,7 +410,7 @@ export class NavHistory {
         if (entry.draft)
             return Boolean(entry.draftId && this.host.ui.forProject(entry.projectId).newChatDrafts.get(entry.draftId));
 
-        const state = this.host.projectState(entry.projectId);
+        const state = this.#stateForPlace(entry);
         if (!this.#tasksExist(entry)) return false;
         if (state?.status !== 'ready') return false;
         if (entry.runId !== null) {
@@ -426,6 +427,15 @@ export class NavHistory {
         if (entry.chatId === null) return true;
         const chat = state.chats.get(entry.chatId);
         return chat !== undefined && chat.archivedAt === undefined;
+    }
+
+    /** The chat or run can belong to a different project on the device that hosts it. */
+    #stateForPlace(entry: NavSnapshot): ProjectState | undefined {
+        if (entry.chatId !== null || entry.runId !== null) {
+            const binding = this.host.activePlaceBinding(entry.projectId, entry);
+            if (binding) return binding.state;
+        }
+        return this.host.projectState(entry.projectId);
     }
 
     /** Whether what the entry shows is still there: its project, and the chat or run it had open. */
@@ -446,12 +456,12 @@ export class NavHistory {
 
         if (draft && draftId) return this.host.ui.forProject(projectId).newChatDrafts.get(draftId) !== undefined;
 
-        const state = this.host.projectState(projectId);
+        const state = this.#stateForPlace(entry);
 
         // A project that has not delivered its snapshot yet cannot say what it holds.
         if (state?.status !== 'ready') return true;
 
-        return (chatId === null || state.chats.has(chatId)) && (runId === null || state.runs.has(runId));
+        return runId !== null ? state.runs.has(runId) : chatId === null || state.chats.has(chatId);
     }
 
     #go(direction: -1 | 1): void {
@@ -482,5 +492,8 @@ export class NavHistory {
 
         // The task was over everything and went away: it is not open under the tools for the next time they are.
         if (host.ui.compact && !entry.tasks) ui.taskId = null;
+
+        // A draft can change while another chat is open. Restoring its current values still lands on this entry.
+        if (entry.draft) this.entries[target] = this.#observe() ?? entry;
     }
 }
