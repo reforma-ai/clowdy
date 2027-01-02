@@ -772,8 +772,11 @@ export function fixtureAutomations({
                     return refuse(409, { error: 'conflict', reason: 'run_state', message: 'The run has ended' });
                 if (run.startedAt === undefined)
                     Object.assign(run, { state: 'cancelled', finishedAt: Date.now(), wait: undefined });
-                else Object.assign(run, { state: 'stopping', cancelRequestedAt: Date.now() });
-                run.cancelledBy = MAX;
+                else if (run.cancelRequestedAt === undefined)
+                    Object.assign(run, { state: 'stopping', cancelRequestedAt: Date.now() });
+                else if (Date.now() - run.cancelRequestedAt > MINUTE)
+                    Object.assign(run, { state: 'cancelled', finishedAt: Date.now() });
+                run.cancelledBy ??= MAX;
                 touch(run);
                 return answer(listItem(run));
             }

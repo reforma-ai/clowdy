@@ -104,6 +104,9 @@ export const SettingsForm = observer(function SettingsForm({
                     isDisabled={isReadOnly || folders?.length === 0}
                     onChange={folder => setWhere({ folder })}
                 />
+                <Text variant="sm" color="secondary">
+                    {m.automation_who_reads()}
+                </Text>
                 <ChoiceField
                     draft={draft}
                     path="where.checkout"

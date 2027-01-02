@@ -5430,5 +5430,11 @@
     ],
     "automation_made_by": "Creada por {name}",
     "automation_made_by_agent": "Creada por un agente de {name}",
-    "automation_chat_waiting": "El agente lo leerá cuando termine su turno"
+    "automation_chat_waiting": "El agente lo leerá cuando termine su turno",
+    "automation_close_run": "Cerrar sin esperar",
+    "automation_close_title": "¿Cerrar esta ejecución sin esperar?",
+    "automation_close_message": "{device} aún no la ha detenido. La ejecución se cierra aquí, pero sus agentes y scripts pueden seguir trabajando allí.",
+    "automation_close_keep": "Seguir esperando",
+    "automation_close_later": "Si {device} no la detiene en un minuto, podrás cerrarla aquí",
+    "automation_who_reads": "Quien tenga acceso al Space puede leer sus chats y registros"
 }

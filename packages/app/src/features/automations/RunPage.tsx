@@ -48,6 +48,9 @@ export function firstStep(run: AutomationRunDetail): string | undefined {
     );
 }
 
+/** How long a device has to stop a run before a person can close it without waiting, as in Cloud. */
+const CLOSE_AFTER_MS = 60_000;
+
 /** One run: its graph with what each step does, and the chat or the log of the chosen one. */
 export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const { store, go } = useAutomations();
@@ -55,6 +58,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const { value: run, failure } = store.runDetails.get(id) ?? {};
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
+    const now = useNow(5_000);
     const back = () => go({ page: 'runs' });
 
     if (!run)
@@ -90,6 +94,17 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         setActing(undefined);
         if (action === 'again' && next) go({ page: 'run', runId: next.id });
     };
+    const isStopping = run.cancelRequestedAt !== undefined;
+    const canClose = isStopping && now - run.cancelRequestedAt! > CLOSE_AFTER_MS;
+    const askClose = () =>
+        openConfirmModal({
+            title: m.automation_close_title(),
+            message: m.automation_close_message({ device: run.device.name }),
+            confirmLabel: m.automation_close_run(),
+            cancelLabel: m.automation_close_keep(),
+            destructive: true,
+            onConfirm: () => act('cancel'),
+        });
     const askCancel = () =>
         openConfirmModal({
             title: m.automation_cancel_title(),
@@ -139,11 +154,11 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                             size="sm"
                             variant="bordered"
                             isPending={acting === 'cancel'}
-                            isDisabled={run.cancelRequestedAt !== undefined}
-                            disabledReason={m.automation_run_stopping()}
-                            onPress={askCancel}
+                            isDisabled={isStopping && !canClose}
+                            disabledReason={m.automation_close_later({ device: run.device.name })}
+                            onPress={canClose ? askClose : askCancel}
                         >
-                            {m.automation_cancel_run()}
+                            {canClose ? m.automation_close_run() : m.automation_cancel_run()}
                         </Button>
                     )}
                 </div>
@@ -241,6 +256,9 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
                     {offlineText(run)}
                 </Text>
             )}
+            <Text variant="sm" color="secondary">
+                {m.automation_who_reads()}
+            </Text>
             {run.pullRequests.length > 0 && (
                 <div className={styles.links}>
                     {run.pullRequests.map(({ url, number, repo }) => (

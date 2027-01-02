@@ -5427,5 +5427,11 @@
     ],
     "automation_made_by": "Made by {name}",
     "automation_made_by_agent": "Made by an agent of {name}",
-    "automation_chat_waiting": "The agent reads this when it finishes its turn"
+    "automation_chat_waiting": "The agent reads this when it finishes its turn",
+    "automation_close_run": "Close without waiting",
+    "automation_close_title": "Close this run without waiting?",
+    "automation_close_message": "{device} has not stopped it yet. The run is closed here, but its agents and scripts may still be working there.",
+    "automation_close_keep": "Keep waiting",
+    "automation_close_later": "If {device} doesn't stop it within a minute, you can close it here",
+    "automation_who_reads": "Everyone with access to the Space can read its chats and logs"
 }

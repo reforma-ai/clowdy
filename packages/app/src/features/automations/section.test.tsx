@@ -157,6 +157,31 @@ describe('rights in the section', () => {
     });
 });
 
+describe('a run that is stopping', () => {
+    it('should be closed by a second cancel when its device does not stop it', async () => {
+        await open('full', { page: 'run', runId: 'run_stopping' });
+        expect(button(m.automation_cancel_run())).toBeUndefined();
+
+        await press(button(m.automation_close_run()));
+        expect(document.body.textContent).toContain(m.automation_close_message({ device: 'Build box' }));
+        await press(buttons(m.automation_close_run()).at(-1)!);
+        await settle(100);
+
+        expect(buttons(m.automation_close_run())).toHaveLength(0);
+        expect(button(m.automation_run_again())).toBeDefined();
+    });
+
+    it('should give the device a minute first', async () => {
+        await open('full', { page: 'run', runId: 'run_working' });
+
+        await press(button(m.automation_cancel_run()));
+        await press(buttons(m.automation_cancel_run()).at(-1)!);
+        await settle(100);
+
+        expect(isOff(button(m.automation_cancel_run()))).toBe(true);
+    });
+});
+
 describe('saving', () => {
     it('should keep nothing invalid, and mark the field and the card', async () => {
         await open('full', { page: 'automation', automationId: UPKEEP });

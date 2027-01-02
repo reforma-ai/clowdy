@@ -5615,5 +5615,11 @@
     ],
     "automation_made_by": "Автор: {name}",
     "automation_made_by_agent": "Автор: агент {name}",
-    "automation_chat_waiting": "Агент прочитает это, когда закончит ход"
+    "automation_chat_waiting": "Агент прочитает это, когда закончит ход",
+    "automation_close_run": "Закрыть не дожидаясь",
+    "automation_close_title": "Закрыть этот запуск не дожидаясь?",
+    "automation_close_message": "{device} пока не остановило запуск. Здесь он закроется, но агенты и скрипты могут ещё работать там.",
+    "automation_close_keep": "Подождать",
+    "automation_close_later": "Если {device} не остановит запуск за минуту, его можно будет закрыть здесь",
+    "automation_who_reads": "Чаты и логи видны всем, у кого есть доступ к Space"
 }
