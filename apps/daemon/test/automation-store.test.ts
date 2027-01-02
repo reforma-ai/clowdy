@@ -374,7 +374,13 @@ for (const dialect of DIALECTS) {
         test('the numbers a client compares grow with every change', async () => {
             const c = await automationStore(dialect);
             const read = async () => c.ok(await c.bob('GET', 'automations/revision'));
-            expect(await read()).toEqual({ automations: 0, runs: 0, waitingRuns: 0, notVerified: 0, now: expect.any(Number) });
+            expect(await read()).toEqual({
+                automations: 0,
+                runs: 0,
+                waitingRuns: 0,
+                notVerified: 0,
+                now: expect.any(Number),
+            });
             const { id } = await c.create();
             const made = await read();
             expect(made.automations).toBeGreaterThan(0);

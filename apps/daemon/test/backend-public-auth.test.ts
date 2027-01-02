@@ -236,7 +236,11 @@ test('a verified registration signs in by email and creates only its own Organiz
     expect(mail[0]!.to).toBe('ada@example.com');
     expect(mail[0]!.text).toContain(`${origin}/signup#register=`);
     const token = tokenIn(mail[0], 'register')!;
-    expect(rawDb(store).query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
+    expect(
+        rawDb(store)
+            .query(`SELECT count(*) AS n FROM users WHERE id NOT IN (SELECT "userId" FROM organization_service_users)`)
+            .get()
+    ).toEqual({ n: 1 });
     expect((await signIn('ada@example.com')).status).toBe(401);
 
     expect((await call('/auth/register/inspect', { token })).body).toMatchObject({ email: 'ada@example.com' });
