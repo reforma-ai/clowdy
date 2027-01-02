@@ -299,8 +299,8 @@ describe('ChatPage', () => {
         expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([true, recap, true]);
     });
 
-    it('saves new chat choices and clears them with Last used', async () => {
-        expect([select('Agent').textContent, select('Agent mode').textContent]).toEqual(['Last used', 'Last used']);
+    it('defaults new chats to Automatic and saves explicit choices', async () => {
+        expect([select('Agent').textContent, select('Agent mode').textContent]).toEqual(['Automatic', 'Last used']);
         await press(select('Agent mode'));
         expect([...document.body.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual([
             'Last used',
@@ -320,11 +320,13 @@ describe('ChatPage', () => {
         expect([newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual(['autopilot', 'full']);
         await choose('Agent', 'Last used');
         await choose('Agent mode', 'Last used');
-        expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
+        expect([newChatDefaults.engine, newChatDefaults.balanceProviders, newChatDefaults.mode]).toEqual([
             undefined,
-            undefined,
+            false,
             undefined,
         ]);
+        await choose('Agent', 'Automatic');
+        expect(newChatDefaults.balanceProviders).toBe(true);
     });
 
     it('shows an unavailable saved agent outside the choices', () => {

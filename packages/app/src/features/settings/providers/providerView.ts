@@ -1,4 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
+import { isScopedUsageWindow } from '@clowdy/protocol';
 
 import { i18nDaemon } from '../../../shared/i18nDaemon';
 
@@ -50,13 +51,8 @@ export function usageTone(percent: number): UsageTone {
     return percent >= USAGE_WARNING_PERCENT ? 'warning' : 'normal';
 }
 
-/**
- * Prefer the provider's classification. For older daemons, infer whether a window is one model's limit, not the plan's: Claude's `weekly:fable` (`Fable`) and Codex's `spark:secondary`.
- * The plan's own windows have no `:` in their id (`session`, `weekly`, `plan`), except Codex's, which are named after its main
- * limit, `codex:primary` and `codex:secondary`: an id that starts with the agent's own id.
- */
 function isScopedWindow(agent: AgentInfo, window: AgentUsageWindow): boolean {
-    return window.kind ? window.kind === 'scoped' : window.id.includes(':') && !window.id.startsWith(`${agent.id}:`);
+    return isScopedUsageWindow(agent.id, window);
 }
 
 /**

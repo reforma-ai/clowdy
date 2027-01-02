@@ -1,3 +1,4 @@
+import { LAST_USED } from '@clowdy/protocol';
 import { makeAutoObservable } from 'mobx';
 
 import { followPreferences } from '../../stores/followedPreferences';
@@ -10,6 +11,8 @@ const MODE_KEY = 'clowdy:new-chat-mode';
 const LEVEL_KEY = 'clowdy:new-chat-autopilot-level';
 const WORKTREE_KEY = 'clowdy:new-chat-worktree';
 
+export const AUTOMATIC_AGENT = '~automatic';
+
 export type NewChatWorktree = 'last' | 'current' | 'main' | 'new';
 const WORKTREES: readonly NewChatWorktree[] = ['last', 'current', 'main', 'new'];
 
@@ -17,11 +20,10 @@ const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
 
 /**
- * What a new chat starts with (Settings > Chat > New chats), a preference of the person: an agent and an Autopilot level, each
- * nothing for "Last used", where the last chat left off. The daemon never sees it; the message box applies it to the chats the person starts.
+ * What a new chat starts with (Settings > Chat > New chats). The message box applies these preferences to the chats the person starts.
  */
 export class NewChatDefaults {
-    engine: string | undefined;
+    agent: string | undefined;
     mode: ChatMode | undefined;
     autopilotLevel: AutopilotLevel | undefined;
     worktree: NewChatWorktree = 'last';
@@ -38,7 +40,7 @@ export class NewChatDefaults {
         const mode = readStored(this.#storage, MODE_KEY);
         const level = readStored(this.#storage, LEVEL_KEY);
 
-        this.engine = typeof engine === 'string' && engine !== '' ? engine : undefined;
+        this.agent = typeof engine === 'string' && engine !== '' ? engine : undefined;
         const parsedLevel = LEVELS.find(choice => choice === level);
         const parsedMode =
             mode === null || level === null ? undefined : (MODES.find(choice => choice === mode) ?? 'autopilot');
@@ -49,9 +51,17 @@ export class NewChatDefaults {
         this.worktree = WORKTREES.find(choice => choice === readStored(this.#storage, WORKTREE_KEY)) ?? 'last';
     }
 
-    setEngine(engine: string | undefined): void {
-        this.engine = engine;
-        writeStored(this.#storage, ENGINE_KEY, engine ?? null);
+    get engine(): string | undefined {
+        return this.agent === LAST_USED ? undefined : this.agent;
+    }
+
+    get balanceProviders(): boolean {
+        return this.agent === undefined;
+    }
+
+    setEngine(agent: string | undefined): void {
+        this.agent = agent === AUTOMATIC_AGENT ? undefined : agent;
+        writeStored(this.#storage, ENGINE_KEY, this.agent ?? null);
     }
 
     setMode(mode: ChatMode | undefined): void {
@@ -84,14 +94,21 @@ export function fallbackNewChatWorkspace(
     return preference === 'main' ? null : { mode: 'new' };
 }
 
-/** The app-wide choice; omitted fields let the composer use the last choice on this computer. */
-export function startingChoice(app: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel }): {
+/** The app-wide choice; the composer applies its own fallbacks and a draft's explicit choice. */
+export function startingChoice(app: {
     engine?: string;
+    balanceProviders?: boolean;
+    mode?: ChatMode;
+    autopilotLevel?: AutopilotLevel;
+}): {
+    engine?: string;
+    balanceProviders?: boolean;
     mode?: ChatMode;
     autopilotLevel?: AutopilotLevel;
 } {
     return {
         ...(app.engine !== undefined && { engine: app.engine }),
+        ...(app.balanceProviders && { balanceProviders: true }),
         ...(app.mode !== undefined && { mode: app.mode }),
         ...(app.autopilotLevel !== undefined && { autopilotLevel: app.autopilotLevel }),
     };

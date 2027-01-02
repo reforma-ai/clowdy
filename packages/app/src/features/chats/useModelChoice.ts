@@ -1,3 +1,4 @@
+import { hasModelQuota } from '@clowdy/protocol';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -6,6 +7,7 @@ import { isUsableProvider, providerAgents } from '../settings/providers/provider
 import { perform } from './commands';
 import { existingState, updateExisting } from './existingChatJournal';
 import {
+    balancedEngine,
     legalEffort,
     type ModelChoice,
     modelRow,
@@ -44,6 +46,7 @@ interface ModelChoiceArgs {
     run: Run | undefined;
     /** The new-chat page's preferred provider; the page starts on it while it can be used. */
     preferredEngine?: string;
+    balanceProviders?: boolean;
     initialModel?: ModelChoice;
     onModelPick?: (choice: ModelChoice) => void;
 }
@@ -64,8 +67,8 @@ export interface ModelChoiceState {
 }
 
 /**
- * The model choice behind the composer's picker. On the new-chat page it starts on the preferred provider, else from what the
- * person last picked on this machine (`startingChoice`), looks again as the models arrive until they pick, and holds their pick from then on. In a chat it is the chat's
+ * The model choice behind the composer's picker. A new chat uses the draft's choice, preferred provider, or the automatic default
+ * while usage and models arrive until the person picks. In a chat it is the chat's
  * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel` unless the started chat
  * needs a new provider session. In that case the next message carries the choice.
  */
@@ -74,6 +77,7 @@ export function useModelChoice({
     made,
     run,
     preferredEngine,
+    balanceProviders,
     initialModel,
     onModelPick,
 }: ModelChoiceArgs): ModelChoiceState {
@@ -131,12 +135,33 @@ export function useModelChoice({
 
     const fixed = chat ? (handoff ?? current) : (picked ?? current);
     const starting = !chat && !fixed;
+    const draftEngine =
+        initialModel && usable.some(agent => agent.id === initialModel.engine) ? initialModel.engine : undefined;
+    const preferred = draftEngine ?? preferredEngine;
+    const shouldBalance = starting && balanceProviders && !preferred;
+    const modelsStore = root.modelsFor({ transport });
+    const automaticProviders = shouldBalance ? usable.filter(agent => agent.signIn?.status !== 'signed-out') : [];
+    const scopedProviderKey = automaticProviders
+        .filter(agent => hasModelQuota(agent))
+        .map(agent => agent.id)
+        .join('\n');
+    useEffect(() => {
+        if (scopedProviderKey) {
+            for (const id of scopedProviderKey.split('\n')) void modelsStore.of(id).load();
+        }
+    }, [modelsStore, scopedProviderKey]);
+
+    const balanced = balancedEngine(automaticProviders, remembered, id => {
+        const list = modelsStore.of(id).models;
+        return list?.state === 'ok' ? list.models : [];
+    });
     const engine = starting
-        ? startingEngine(
-              usable.map(agent => agent.id),
+        ? (balanced ??
+          startingEngine(
+              (automaticProviders.length ? automaticProviders : usable).map(agent => agent.id),
               remembered,
-              preferredEngine
-          )
+              preferred
+          ))
         : fixed?.engine;
     const list = useAgentModels(engine);
     const models = list?.models?.state === 'ok' ? list.models.models : [];
@@ -164,7 +189,6 @@ export function useModelChoice({
     if (handoff && !offered.includes(handoff.engine)) offered.push(handoff.engine);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
-    const modelsStore = root.modelsFor({ transport });
     const providers = useMemo<PickerProvider[]>(
         () =>
             (offeredKey === '' ? [] : offeredKey.split('\n')).map(id => ({

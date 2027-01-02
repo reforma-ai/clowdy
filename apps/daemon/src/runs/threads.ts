@@ -7,6 +7,7 @@ import {
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
+    providerQuotaWeight,
     shownRunReason,
     shownRunStatus,
 } from '@clowdy/protocol';
@@ -248,52 +249,6 @@ export interface SpawnInput {
 /** What a thread's own worktree is checked against, read before `spawn`'s transaction (`ThreadService.readStartOf`). */
 export interface ThreadStart {
     repository: RepositoryFacts;
-}
-
-/** Shared quota windows apply to every model; scoped windows only to the model named by the provider. */
-export function delegationWeight(
-    usage: AgentUsage | undefined,
-    model: string,
-    reduce: number,
-    stop: number,
-    now = Date.now()
-): number {
-    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const name = normalize(model);
-    const windows = (usage?.state === 'ok' ? usage.windows : []).filter(window => {
-        if (window.resetsAt !== undefined && window.resetsAt <= now) return false;
-        if (window.kind === 'spend') return false;
-        if (window.kind !== 'scoped') return true;
-        const scopes = [...window.id.split(':'), window.label]
-            .map(scope => normalize(scope).replace(/-models$/, ''))
-            .filter(scope => scope && !['weekly', 'week', 'session', 'primary', 'secondary'].includes(scope));
-        return scopes.some(scope => `-${name}-`.includes(`-${scope}-`));
-    });
-    return Math.min(
-        1,
-        ...windows.map(window => {
-            const used = Math.max(0, window.usedPercent);
-            if (used >= stop) return 0;
-            // Known fixed-length windows also cover older provider snapshots.
-            const period = window.id.split(':')[0];
-            const duration =
-                window.durationMinutes ??
-                (period === 'session' || period === '5-hour'
-                    ? 300
-                    : period === 'daily'
-                      ? 1440
-                      : period === 'weekly'
-                        ? 10080
-                        : undefined);
-            const remaining =
-                duration && duration > 0 && window.resetsAt !== undefined
-                    ? Math.max(0, Math.min(1, (window.resetsAt - now) / (duration * 60_000)))
-                    : 1;
-            // Keep a usage penalty even just before reset, and accelerate it above the reduction threshold.
-            const base = 1 - 0.5 * (used / stop) * (0.25 + 0.75 * remaining);
-            return used <= reduce ? base : base * ((stop - used) / (stop - reduce)) ** 3;
-        })
-    );
 }
 
 /** What a thread or a workflow worker runs on, as `ThreadService.resolveSelection` resolved it. */
@@ -658,12 +613,13 @@ export class ThreadService {
                     model => model.id === choice.model || model.resolvedId === choice.model
                 );
                 if (known?.state === 'ok' && !knownModel) return [];
-                const quotaWeight = delegationWeight(
-                    this.deps.usageOf?.(choice.engine),
-                    knownModel?.resolvedId ?? choice.model,
-                    settings.reduceUsageAt ?? 80,
-                    settings.stopUsageAt ?? 100
-                );
+                const quotaWeight =
+                    providerQuotaWeight(
+                        { id: choice.engine, usage: this.deps.usageOf?.(choice.engine) },
+                        knownModel?.resolvedId ?? choice.model,
+                        settings.reduceUsageAt,
+                        settings.stopUsageAt
+                    ) ?? 1;
                 // Keep the quota curve, but give models from other providers 1% of their usual selection weight.
                 // A near-exhausted parent provider can still lose to another one; a stopped provider never wins.
                 const weight =
