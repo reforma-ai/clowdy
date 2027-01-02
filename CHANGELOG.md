@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
-- Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running (awaiting integration).
+- Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.
 
 ## 2027-01-01
 
