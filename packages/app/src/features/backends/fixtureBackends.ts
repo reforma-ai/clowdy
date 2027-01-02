@@ -1,5 +1,6 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
+import { fixtureScreenshot } from '../../daemon/fixtureScreenshot';
 import { type FixtureAutomationsMode, fixtureAutomations } from './fixtureAutomations';
 
 import type {
@@ -980,6 +981,12 @@ export function fixtureBackends(search = ''): BackendsBridge {
     };
 
     return {
+        readBinary: async ({ path }) => {
+            const imageId = /\/automations\/daemon\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/([^/?]+)$/.exec(path)?.[1];
+            if (!imageId) return { ok: false, status: 404, error: 'not_found' };
+            const blob = await fixtureScreenshot(imageId);
+            return { ok: true, status: 200, mediaType: blob.type, bytes: await blob.arrayBuffer() };
+        },
         // Fixtures start the same each time: nothing outlives the page.
         readCache: async key => saved.get(key) ?? null,
         writeCache: async (key, value) => {

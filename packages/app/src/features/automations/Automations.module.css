@@ -1,6 +1,80 @@
 @reference '@clowdy/styles/rulesets';
 
 /* The whole section stands where the chat and the side panel were. */
+.section {
+    container: automations-section / inline-size;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* The chat that changes an automation, beside its graph. */
+.beside {
+    --automations-chat-start: var(--page-header-inset, var(--spacing-xxl));
+    --automations-chat-end: var(--page-header-end-inset, var(--spacing-md));
+
+    position: relative;
+    display: flex;
+    flex: 0 0 min(27rem, 45%);
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--color-surface-border);
+}
+
+/* The line of the chat's own header leaves room for the button that closes it. */
+.besideChat {
+    --page-header-end-inset: calc(var(--automations-chat-end) + 1.875rem + var(--spacing-xs));
+
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.besideClose,
+.besideBack {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset-block-start: var(--spacing-md);
+}
+
+.besideClose {
+    inset-inline-end: var(--automations-chat-end);
+}
+
+.besideBack {
+    display: none;
+    inset-inline-start: calc(var(--automations-chat-start) - var(--spacing-md));
+}
+
+/* No room for both: the chat is a page with a way back to the graph. */
+@container automations-section (max-width: 799px) {
+    .section[data-with-chat] > .screen {
+        display: none;
+    }
+
+    .beside {
+        flex: 1;
+        border: none;
+    }
+
+    .besideClose {
+        display: none;
+    }
+
+    .besideBack {
+        display: inline-flex;
+    }
+
+    .besideChat {
+        --page-header-inset: calc(var(--automations-chat-start) + 1.875rem);
+        --page-header-end-inset: var(--automations-chat-end);
+    }
+}
+
 .screen {
     --automations-gutter: var(--spacing-xxl);
     /* What stands after the cells of a row: a gap, the switch and the inset of the row. */
@@ -130,8 +204,12 @@
     flex-direction: column;
     gap: var(--spacing-md);
     margin: 0;
-    padding: 0 var(--spacing-lg) var(--spacing-lg) calc(var(--spacing-lg) + var(--spacing-14) + var(--spacing-md));
+    padding: 0;
     list-style: none;
+}
+
+.bar .changes {
+    padding: 0 var(--spacing-lg) var(--spacing-lg) calc(var(--spacing-lg) + var(--spacing-14) + var(--spacing-md));
 }
 
 .change {
@@ -166,6 +244,13 @@
 
 .values ins {
     text-decoration: none;
+}
+
+.emptyActions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--spacing-md);
 }
 
 /* ---------------------------------- Lists ---------------------------------- */
@@ -595,6 +680,10 @@
 }
 
 @container automations (max-width: 719px) {
+    .chatButtonText {
+        display: none;
+    }
+
     .columns {
         display: none;
     }

@@ -22,6 +22,8 @@ import {
     validateAutomationDocument,
 } from '@clowdy/protocol';
 
+import { FIXTURE_SHOT_PREFIX } from '../../daemon/fixtureScreenshot';
+
 import type { BackendRequest, BackendResponse } from '../../bridge/backends';
 
 /**
@@ -128,6 +130,16 @@ const RELEASE_CHANGED: AutomationDocument = {
     ],
 };
 
+/** A new one that an agent wrote and nobody has confirmed. */
+const TRIAGE: AutomationDocument = {
+    name: 'Morning triage',
+    triggers: [{ type: 'schedule', every: { hours: 48 } }, { type: 'manual' }],
+    where,
+    flow: [
+        { script: 'issues', name: 'Read new issues', run: 'gh issue list --json number,title > issues.json' },
+        { agent: 'triage', name: 'Sort them', do: 'Read issues.json and say what has to be done today.' },
+    ],
+};
 const LONG: AutomationDocument = {
     name: 'Weekly check of every external link and every picture in the documentation of the website and the blog',
     triggers: [{ type: 'schedule', every: { hours: 168 } }],
@@ -427,6 +439,7 @@ export function fixtureAutomations({
         const upkeep = seed('auto_upkeep', [UPKEEP], 1);
         const task = seed('auto_task', [TASK, { ...TASK, description: 'From a plan to a reviewed pull request' }], 2);
         const release = seed('auto_release', [RELEASE, RELEASE_CHANGED], 1, { enabled: false });
+        seed('auto_triage', [TRIAGE], 0, { enabled: false }).versions[0]!.savedBy = { ...MAX, kind: 'agent' };
         seed('auto_links', [LONG], 1);
         const big = seed('auto_big', [BIG], 1, { enabled: false });
 
@@ -895,7 +908,13 @@ export function fixtureAutomations({
                 reason: 'name_taken',
                 message: 'Another automation has this name',
             });
-        save(stored, document, MAX, typeof input.fromVersion === 'number' ? input.fromVersion : undefined);
+        save(
+            stored,
+            document,
+            // Only the fixtures read `byAgent`: a screenshot saves as an agent would while the page is open.
+            input.byAgent ? { kind: 'agent', userId: 'user_max', name: 'Max' } : MAX,
+            typeof input.fromVersion === 'number' ? input.fromVersion : undefined
+        );
         return answer(detailOf(stored));
     };
 }
@@ -940,6 +959,18 @@ function conversationOf(
             state: isOver ? 'done' : 'running',
             ...(isOver && { output: 'src/pages/index.tsx\nsrc/pages/blog.tsx' }),
         },
+        ...(isOver
+            ? [
+                  {
+                      kind: 'tool' as const,
+                      toolCallId: 'tool_2',
+                      name: 'Read',
+                      input: { file_path: '/tmp/page.png' },
+                      state: 'done' as const,
+                      images: [{ id: `${FIXTURE_SHOT_PREFIX}-run`, mimeType: 'image/png' as const }],
+                  },
+              ]
+            : []),
         ...(isOver ? [{ kind: 'assistant' as const, text: 'Done. Each part is in its own commit.', done: true }] : []),
     ]);
 }

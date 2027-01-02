@@ -11,7 +11,8 @@ import { confirmAutomation, putBackAutomation } from './actions';
 import { useAutomations } from './context';
 import { changeFields, changeTitle, changeValue, changeWord } from './text';
 
-import type { AutomationChange, AutomationDetail } from '@clowdy/protocol';
+import type { AutomationChange, AutomationDetail, AutomationListItem } from '@clowdy/protocol';
+import type { AutomationsStore } from './AutomationsStore';
 
 /** The latest version waits for an administrator: what changed since the one that was confirmed, and what to do with it. */
 export const NotVerified = observer(function NotVerified({
@@ -26,19 +27,7 @@ export const NotVerified = observer(function NotVerified({
 }) {
     const { store } = useAutomations();
     const [isOpen, setOpen] = useState(false);
-    const [acting, setActing] = useState<'confirm' | 'back'>();
-    const admins = useAdminNames(store.isAdmin ? undefined : store.teamId);
-    const { changes, verifiedVersion, updatedBy } = automation;
-    const isFirst = verifiedVersion === null;
-    const who =
-        updatedBy.kind === 'agent'
-            ? m.automation_changed_by_agent({ name: updatedBy.name })
-            : m.automation_changed_by({ name: updatedBy.name });
-    const act = async (name: 'confirm' | 'back', work: () => Promise<unknown>) => {
-        setActing(name);
-        await work();
-        setActing(undefined);
-    };
+    const { changes, verifiedVersion } = automation;
 
     return (
         <section className={styles.bar} aria-label={m.automation_not_verified()}>
@@ -49,15 +38,11 @@ export const NotVerified = observer(function NotVerified({
                         {m.automation_not_verified_title()}
                     </Text>
                     <Text variant="sm" color="secondary" wrap="anywhere">
-                        {store.isAdmin
-                            ? who
-                            : admins.length > 0
-                              ? m.automation_can_confirm({ names: admins.join(', ') })
-                              : m.automation_admin_can_confirm()}
+                        <WhoConfirms store={store} automation={automation} />
                     </Text>
                 </div>
                 <div className={styles.barActions}>
-                    {changes.length > 0 && !isFirst && (
+                    {changes.length > 0 && verifiedVersion !== null && (
                         <Button
                             size="sm"
                             variant="filling"
@@ -69,31 +54,7 @@ export const NotVerified = observer(function NotVerified({
                             {isOpen ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
                         </Button>
                     )}
-                    {store.isAdmin && !isFirst && (
-                        <Button
-                            size="sm"
-                            variant="bordered"
-                            isPending={acting === 'back'}
-                            isDisabled={hasUnsaved || acting !== undefined}
-                            disabledReason={hasUnsaved ? m.automation_save_or_discard_first() : undefined}
-                            tooltip={m.automation_put_back_hint()}
-                            onPress={() => void act('back', () => putBackAutomation(store, automation))}
-                        >
-                            {m.automation_put_back()}
-                        </Button>
-                    )}
-                    {store.isAdmin && (
-                        <Button
-                            size="sm"
-                            color="primary"
-                            isPending={acting === 'confirm'}
-                            isDisabled={hasUnsaved || acting !== undefined}
-                            disabledReason={hasUnsaved ? m.automation_save_or_discard_first() : undefined}
-                            onPress={() => void act('confirm', () => confirmAutomation(store, automation))}
-                        >
-                            {m.automation_confirm()}
-                        </Button>
-                    )}
+                    <VerifyButtons store={store} automation={automation} hasUnsaved={hasUnsaved} />
                 </div>
             </div>
             <Collapsible open={isOpen} onOpenChange={setOpen}>
@@ -102,6 +63,76 @@ export const NotVerified = observer(function NotVerified({
                 </CollapsibleMotionContent>
             </Collapsible>
         </section>
+    );
+});
+
+/** Who made the version that waits, for those who can confirm it, and who can confirm it for everybody else. */
+export const WhoConfirms = observer(function WhoConfirms({
+    store,
+    automation: { updatedBy, version },
+}: {
+    store: AutomationsStore;
+    automation: AutomationListItem;
+}) {
+    const admins = useAdminNames(store);
+    if (store.isAdmin && version === 1)
+        return updatedBy.kind === 'agent'
+            ? m.automation_made_by_agent({ name: updatedBy.name })
+            : m.automation_made_by({ name: updatedBy.name });
+    if (store.isAdmin)
+        return updatedBy.kind === 'agent'
+            ? m.automation_changed_by_agent({ name: updatedBy.name })
+            : m.automation_changed_by({ name: updatedBy.name });
+    return admins.length > 0
+        ? m.automation_can_confirm({ names: admins.join(', ') })
+        : m.automation_admin_can_confirm();
+});
+
+/** Confirm, and Put back when there is a confirmed version to go back to. Only administrators have them. */
+export const VerifyButtons = observer(function VerifyButtons({
+    store,
+    automation,
+    hasUnsaved = false,
+}: {
+    store: AutomationsStore;
+    automation: AutomationDetail;
+    hasUnsaved?: boolean;
+}) {
+    const [acting, setActing] = useState<'confirm' | 'back'>();
+    if (!store.isAdmin) return null;
+    const act = async (name: 'confirm' | 'back', work: () => Promise<unknown>) => {
+        setActing(name);
+        await work();
+        setActing(undefined);
+    };
+    const rest = {
+        isDisabled: hasUnsaved || acting !== undefined,
+        disabledReason: hasUnsaved ? m.automation_save_or_discard_first() : undefined,
+    };
+    return (
+        <>
+            {automation.verifiedVersion !== null && (
+                <Button
+                    size="sm"
+                    variant="bordered"
+                    isPending={acting === 'back'}
+                    {...rest}
+                    tooltip={m.automation_put_back_hint()}
+                    onPress={() => void act('back', () => putBackAutomation(store, automation))}
+                >
+                    {m.automation_put_back()}
+                </Button>
+            )}
+            <Button
+                size="sm"
+                color="primary"
+                isPending={acting === 'confirm'}
+                {...rest}
+                onPress={() => void act('confirm', () => confirmAutomation(store, automation))}
+            >
+                {m.automation_confirm()}
+            </Button>
+        </>
     );
 });
 
@@ -164,8 +195,8 @@ export function ChangeList({
 }
 
 /** The people who can confirm, for somebody who cannot. */
-function useAdminNames(teamId: string | undefined): string[] {
-    const { store } = useAutomations();
+function useAdminNames(store: AutomationsStore): string[] {
+    const teamId = store.isAdmin ? undefined : store.teamId;
     const [names, setNames] = useState<string[]>([]);
     useEffect(() => {
         if (!teamId) return;

@@ -15,7 +15,8 @@ export type ComposerMentionKind =
     | 'chat'
     | 'attachment'
     | 'annotation'
-    | 'quote';
+    | 'quote'
+    | 'automation';
 
 export type ComposerMentionAttrs = {
     id: string;

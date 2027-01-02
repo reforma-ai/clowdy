@@ -49,11 +49,23 @@ function onceText(once: string): string {
         : formatDateTime(at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
+const HOURS_OF_DAY = 24;
+const HOURS_OF_WEEK = 168;
+
+const everyMinutes = (count: number): string =>
+    count === 1 ? m.automation_trigger_each_minute() : m.automation_trigger_every_minutes({ count });
+
+/** Whole days are said as days, and a week as a week. */
+function everyHours(count: number): string {
+    if (count === HOURS_OF_WEEK) return m.automation_trigger_each_week();
+    if (count === HOURS_OF_DAY) return m.automation_trigger_each_day();
+    if (count % HOURS_OF_DAY === 0) return m.automation_trigger_every_days({ count: count / HOURS_OF_DAY });
+    return count === 1 ? m.automation_trigger_each_hour() : m.automation_trigger_every_hours({ count });
+}
+
 function scheduleText(trigger: AutomationScheduleTrigger): string {
     if ('every' in trigger)
-        return 'hours' in trigger.every
-            ? m.automation_trigger_every_hours({ count: trigger.every.hours })
-            : m.automation_trigger_every_minutes({ count: trigger.every.minutes });
+        return 'hours' in trigger.every ? everyHours(trigger.every.hours) : everyMinutes(trigger.every.minutes);
     if ('once' in trigger)
         return withZone(m.automation_trigger_once_at({ time: onceText(trigger.once) }), trigger.timezone);
     const days = AUTOMATION_DAYS.filter(day => trigger.days.includes(day));

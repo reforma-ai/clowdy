@@ -5397,5 +5397,34 @@
             }
         }
     ],
-    "automation_only_admin_edits": "Only an organization admin can change this"
+    "automation_only_admin_edits": "Only an organization admin can change this",
+    "automation_open_graph": "Open graph",
+    "automation_all_changes": "Show all changes",
+    "automation_card_waits": "It does not work until an admin confirms it",
+    "automation_card_steps": "Steps",
+    "automation_confirmed_by": "Confirmed by {name}",
+    "automation_put_back_by": "Put back by {name}",
+    "automation_change_by_chat": "Change by chat",
+    "automation_describe_in_chat": "Describe it in a chat",
+    "automation_describe_in_chat_description": "An agent makes it from your words",
+    "automation_describe_start": "Make an automation that",
+    "automation_chat_back": "Back to the graph",
+    "automation_chat_close": "Close the chat",
+    "automation_mention": "automation \"{name}\"",
+    "automation_trigger_each_minute": "Every minute",
+    "automation_trigger_each_hour": "Every hour",
+    "automation_trigger_each_day": "Once a day",
+    "automation_trigger_each_week": "Once a week",
+    "automation_trigger_every_days": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Every day",
+                "category=*": "Every {count} days"
+            }
+        }
+    ],
+    "automation_made_by": "Made by {name}",
+    "automation_made_by_agent": "Made by an agent of {name}"
 }

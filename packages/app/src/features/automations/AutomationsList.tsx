@@ -6,7 +6,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { CircleWarning, Plus } from '@clowdy/icons/14';
+import { CircleWarning, Message, Plus } from '@clowdy/icons/14';
 import { MAX_SPACE_AUTOMATIONS } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
@@ -26,7 +26,7 @@ import type { AutomationListItem } from '@clowdy/protocol';
 
 /** Every automation of the Space, with what starts it and how its last run went. */
 export const AutomationsList = observer(function AutomationsList() {
-    const { store, go } = useAutomations();
+    const { store, go, describeInChat } = useAutomations();
     const { automations, listState, listFailure, isAdmin } = store;
 
     return (
@@ -48,7 +48,17 @@ export const AutomationsList = observer(function AutomationsList() {
                 <PanelEmptyState
                     title={m.automation_none()}
                     description={isAdmin ? m.automation_none_description() : m.automation_none_member_description()}
-                    action={isAdmin && <NewAutomationButton />}
+                    action={
+                        isAdmin && (
+                            <div className={styles.emptyActions}>
+                                <Button size="sm" variant="bordered" onPress={describeInChat}>
+                                    <Message />
+                                    {m.automation_describe_in_chat()}
+                                </Button>
+                                <NewAutomationButton />
+                            </div>
+                        )
+                    }
                 />
             ) : (
                 <Scrollable className={styles.scroll} contentClass={styles.column} edgeFade>
@@ -204,7 +214,7 @@ export const AutomationSwitch = observer(function AutomationSwitch({ automation 
 
 /** The ready automations a person can start from. */
 export const NewAutomationButton = observer(function NewAutomationButton() {
-    const { store, go } = useAutomations();
+    const { store, go, describeInChat } = useAutomations();
     const isFull = store.automations.length >= MAX_SPACE_AUTOMATIONS;
     return (
         <MenuTrigger>
@@ -221,13 +231,21 @@ export const NewAutomationButton = observer(function NewAutomationButton() {
                 <Menu
                     width={320}
                     aria-label={m.automation_new()}
-                    onAction={id => go({ page: 'new', template: String(id) })}
+                    onAction={id => (id === 'chat' ? describeInChat() : go({ page: 'new', template: String(id) }))}
                 >
                     {AUTOMATION_TEMPLATES.map(({ id, name, description }) => (
                         <MenuItem key={id} id={id} stacked text={name()} description={description()}>
                             {name()}
                         </MenuItem>
                     ))}
+                    <MenuItem
+                        id="chat"
+                        stacked
+                        text={m.automation_describe_in_chat()}
+                        description={m.automation_describe_in_chat_description()}
+                    >
+                        {m.automation_describe_in_chat()}
+                    </MenuItem>
                 </Menu>
             </Popover>
         </MenuTrigger>

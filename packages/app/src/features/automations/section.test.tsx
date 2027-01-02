@@ -68,7 +68,14 @@ const Section = observer(function Section({ start }: { start: AutomationsPlace }
         <>
             <ToastRegion />
             {current !== 'elsewhere' && (
-                <AutomationsScreen store={store} place={current} onGo={setCurrent} onComeBack={setCurrent} />
+                <AutomationsScreen
+                    store={store}
+                    place={current}
+                    onGo={setCurrent}
+                    onComeBack={setCurrent}
+                    onOpenChat={() => {}}
+                    onDescribe={() => {}}
+                />
             )}
         </>
     );
@@ -186,6 +193,38 @@ describe('saving', () => {
             canSave,
             saved: (await store.api.read(UPKEEP)).document.description,
         }).toEqual({ theirsKept: true, mine: 'Mine', canSave: false, saved: 'Mine' });
+    });
+});
+
+describe('a save of an agent while the page is open', () => {
+    const saveAsAgent = async () => {
+        const { document, version } = await store.api.read(UPKEEP);
+        const input = { document: { ...document, description: 'By an agent' }, baseVersion: version, byAgent: true };
+        await store.backends.request('team', 'PUT', `/v1/spaces/space_site/automations/${UPKEEP}`, input);
+        await act(async () => void (await vi.waitFor(() => expect(container.textContent).toContain(noteOf()), 6000)));
+    };
+    let noteOf: () => string;
+
+    it('should show at once as what waits for a confirmation', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        noteOf = m.automation_not_verified_title;
+
+        await saveAsAgent();
+
+        expect(field(m.automation_field_description()).value).toBe('By an agent');
+    });
+
+    it('should leave what a person typed, and say that there is a newer version', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        await type(field(m.automation_field_description()), 'Mine');
+        noteOf = () => m.automation_newer_title({ name: 'Max' });
+
+        await saveAsAgent();
+
+        expect({
+            mine: field(m.automation_field_description()).value,
+            canSave: !isOff(button(m.automation_save())),
+        }).toEqual({ mine: 'Mine', canSave: false });
     });
 });
 

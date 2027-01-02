@@ -22,6 +22,7 @@ import {
 } from 'react';
 
 import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
+import { AutomationCard } from '../features/automations/AutomationCard';
 import { canDownloadRemoteFile, downloadImageBlob, loadShownImage } from '../features/files/downloadFile';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
@@ -593,7 +594,7 @@ export const StreamView = observer(function StreamView({
     const forkPoint = forkedFrom && forkPointId(items, forkedFrom.atSeq);
     const lastItem = items.at(-1);
     const last = lastItem?.body;
-    const lastBlock = blocks.at(-1);
+    const lastBlock = blocks.findLast(block => block.kind !== 'automation');
     const endsWithCompaction = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'done';
     const compacting = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'running';
     const command = active && working === true && !compacting ? commandBeforeReply(items) : undefined;
@@ -686,7 +687,9 @@ export const StreamView = observer(function StreamView({
     /** The divider of a fork goes after the block that holds its fork point: the answer itself, or the fold the point is inside. */
     const endsHistory = (block: StreamBlock) =>
         forkPoint !== undefined &&
-        (block.kind === 'item' ? block.item.id === forkPoint : block.items.some(item => item.id === forkPoint));
+        (block.kind === 'item'
+            ? block.item.id === forkPoint
+            : block.kind !== 'automation' && block.items.some(item => item.id === forkPoint));
 
     const transport = useOptionalPlaceTransport();
     const canDownloadImages = canDownloadRemoteFile(transport);
@@ -804,6 +807,10 @@ export const StreamView = observer(function StreamView({
                                                         <SharedImages items={block.items} />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
+                                                );
+                                            case 'automation':
+                                                return (
+                                                    <AutomationCard key={block.key} id={block.id} name={block.name} />
                                                 );
                                             case 'item':
                                                 return (

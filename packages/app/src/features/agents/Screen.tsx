@@ -43,6 +43,7 @@ import { spaceSwitcher } from './spaceSwitcherPreference';
 import { isTerminalStatus } from './syncingDevices';
 import { useSpaceBindingsData } from './useSpaceBindingsData';
 
+import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type { FolderId } from '@clowdy/protocol';
 import type { AutomationsPlace } from '../automations/place';
 
@@ -113,6 +114,13 @@ export function Screen() {
 
     const panel = useSidePanel();
     const goInAutomations = useCallback((place: AutomationsPlace) => ui.openAutomations(place), [ui]);
+    const openAutomationChat = (automationId: string, doc: ComposerDoc) =>
+        ui.openAutomationChat(automationId, doc, chatId =>
+            bindings.some(({ state }) => {
+                const known = state?.chats.get(chatId);
+                return known !== undefined && known.archivedAt === undefined;
+            })
+        );
     const comeBackToAutomations = useCallback(
         (place: AutomationsPlace) => {
             root.selectProject(spaceProject.id);
@@ -125,19 +133,21 @@ export function Screen() {
     const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
     const automations = ui.automations ? automationsOf(root, spaceProject.id) : undefined;
     const automationsPlace = automations && ui.automations;
-    const selection = automationsPlace
-        ? { chat: undefined, run: undefined, draft: false }
-        : activeProject
-          ? resolveSelection(
-                activeProject.chats,
-                chats,
-                activeProject.runs,
-                ui.chatId,
-                ui.runId,
-                ui.draft,
-                !!ui.checkout
-            )
-          : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
+    const isChatBeside = automationsPlace?.page === 'automation' && automationsPlace.withChat === true;
+    const selection =
+        automationsPlace && !isChatBeside
+            ? { chat: undefined, run: undefined, draft: false }
+            : activeProject
+              ? resolveSelection(
+                    activeProject.chats,
+                    chats,
+                    activeProject.runs,
+                    ui.chatId,
+                    ui.runId,
+                    ui.draft,
+                    !!ui.checkout
+                )
+              : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
     const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
     const activeStreamRunId = activeProject?.status === 'ready' ? (run?.id ?? chat?.orchestratorRunId) : undefined;
@@ -727,7 +737,7 @@ export function Screen() {
         ? 'settings'
         : expanded
           ? 'panel'
-          : automationsPlace
+          : automationsPlace && !isChatBeside
             ? 'automations'
             : loadingRequestedChat || anyDeviceLoading
               ? undefined
@@ -792,6 +802,199 @@ export function Screen() {
         }
     }
 
+    const chatContent =
+        ui.checkout && checkoutProblem ? (
+            <CheckoutUnavailableOverview checkout={ui.checkout} {...checkoutProblem} />
+        ) : root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
+            <PanelEmptyState
+                className={styles.empty}
+                title={m.desktop_connections_remote_devices_paused()}
+                action={
+                    <Button variant="bordered" onPress={() => root.ui.showSettingsPage('machines')}>
+                        {m.desktop_settings_command_open_settings()}
+                    </Button>
+                }
+            />
+        ) : loadingRequestedChat ? (
+            <ScreenLoader label={m.desktop_loading_chat()} />
+        ) : unavailableBinding && !unavailableConnecting && !draftHasUnavailableTarget ? (
+            <PanelEmptyState
+                className={styles.empty}
+                title={
+                    unavailableBinding.status === 'revoked'
+                        ? m.desktop_conversation_workspace_access_was_revoked()
+                        : m.desktop_conversation_device_offline({
+                              name: root.daemonLabel(unavailableBinding.daemonId),
+                          })
+                }
+                description={unavailableBinding.error}
+                action={
+                    <Button
+                        variant="bordered"
+                        onPress={() => {
+                            void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
+                        }}
+                    >
+                        {m.desktop_retry()}
+                    </Button>
+                }
+            />
+        ) : failedBinding && !draftHasUnavailableTarget ? (
+            <PanelEmptyState
+                className={styles.empty}
+                title={m.desktop_conversation_space_load_failed_on_device({
+                    name: root.daemonLabel(activeBinding!.daemonId),
+                })}
+                description={activeBinding?.state?.error}
+                action={
+                    <Button variant="bordered" onPress={() => void activeBinding?.state?.load()}>
+                        {m.desktop_retry()}
+                    </Button>
+                }
+            />
+        ) : ui.checkout && activeProject ? (
+            wrap(
+                <CheckoutOverview
+                    key={JSON.stringify([
+                        ui.checkout.daemonId,
+                        activeProject.id,
+                        ui.checkout.folder.id,
+                        ui.checkout.workspace?.id,
+                    ])}
+                    checkout={ui.checkout}
+                    missing={activeMissing.has(ui.checkout.folder.id)}
+                    worktrees={activeSidebarWorktrees}
+                />
+            )
+        ) : run ? (
+            wrap(<RunDetail key={run.id} run={run} />)
+        ) : chat ? (
+            wrap(
+                <ChatView
+                    key={chat.id}
+                    chat={chat}
+                    controls={
+                        <>
+                            {activeBinding?.isLocal === false && <ChatDevice daemonId={activeBinding.daemonId} />}
+                            {where && (
+                                <ChatFolder
+                                    name={where.name}
+                                    folder={where.folder}
+                                    missing={activeMissing.has(where.folder.id)}
+                                    workspace={chatWorkspace}
+                                    worktreeGroup={worktreeGroup}
+                                    chat={chat}
+                                    showFolder={!ui.groupByFolder}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            )
+        ) : folderScope &&
+          folderConnection &&
+          !openMachineFolders &&
+          !hasPlace &&
+          !anyDeviceLoading &&
+          !draftHasUnavailableTarget ? (
+            <SpacePlacementState space={folderScope} project={spaceProject} />
+        ) : !hasPlace && !anyDeviceLoading && !draftHasUnavailableTarget ? (
+            <PanelEmptyState
+                className={styles.empty}
+                title={
+                    ensuringMachine
+                        ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
+                        : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
+                }
+                description={ensuringMachine ? undefined : machineError?.message}
+                action={
+                    (openMachineFolders || openMachineGitSettings || retryMachine) && (
+                        <Box direction="row" justify="center" gap="sm" wrap>
+                            {retryMachine && (root.cloudOnly || !openMachineFolders) && (
+                                <Button variant="bordered" onPress={retryMachine} isDisabled={Boolean(ensuringMachine)}>
+                                    {m.desktop_retry()}
+                                </Button>
+                            )}
+                            {openMachineFolders && (
+                                <Button variant="bordered" onPress={openMachineFolders}>
+                                    {m.desktop_settings_edit_space_folders_action()}
+                                </Button>
+                            )}
+                            {openMachineGitSettings && (
+                                <Button variant="bordered" onPress={openMachineGitSettings}>
+                                    {m.desktop_conversation_set_up_git()}
+                                </Button>
+                            )}
+                        </Box>
+                    )
+                }
+            />
+        ) : (
+            wrap(
+                <DraftChat
+                    key={draftKey}
+                    deferOpenDraft={deferOpenDraft}
+                    onClaimImplicitDraft={claimImplicitDraft}
+                    missing={activeMissing}
+                    sidebarWorktrees={activeSidebarWorktrees}
+                    folderTarget={draftDeviceTarget({
+                        choice: machineChoices.find(choice => choice.daemonId === activeDaemonId) ?? {
+                            daemonId: activeDaemonId ?? '',
+                            name: '',
+                            isLocal: false,
+                            linked: false,
+                            online: false,
+                            status: 'unavailable',
+                        },
+                        catalog: sourceFolders,
+                        referenceFolders: spaceProject.project.folders,
+                        sourceFolders: activeProject?.project.folders,
+                        sourceFolderId: ui.draftFolderId,
+                        info: activeBinding ? infoByDaemon.get(activeBinding.daemonId) : undefined,
+                        referenceGitUrls: new Map(
+                            [...infoByDaemon.values()].flatMap(info =>
+                                info.folders.map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)] as const)
+                            )
+                        ),
+                        isPersonal: spaceProject.project.personal,
+                        isHidden: keys =>
+                            !spaceProject.project.personal &&
+                            activeDaemonId !== undefined &&
+                            root.isFolderHidden(spaceProject.id, activeDaemonId, keys),
+                    })}
+                    disableRemoteReason={disableRemoteReason}
+                    machineChoices={machineChoices}
+                    selectedDaemonId={activeDaemonId}
+                    deviceReady={
+                        !activeDaemonId ||
+                        (activeBinding?.daemonId === activeDaemonId &&
+                            activeBinding.status === 'connected' &&
+                            Boolean(activeBinding.state) &&
+                            activeBinding.state?.status !== 'failed')
+                    }
+                    ensuringMachine={ensuringMachine}
+                    ensuringMachineName={ensuringMachineName}
+                    ensuringFolderId={ensuringState?.folderId}
+                    ensuringFolderName={ensuringState?.folderName}
+                    machineStatusError={machineError?.message ?? offlineDraftError}
+                    machineErrorName={
+                        machineErrorName ?? (offlineDraftDaemonId ? root.daemonLabel(offlineDraftDaemonId) : undefined)
+                    }
+                    machineErrorFolderName={machineError?.folderName}
+                    onRetryMachine={machineError ? retryMachine : offlineDraftRetry}
+                    onSetUpMachineFolders={openMachineFolders}
+                    onSetUpMachineGit={openMachineGitSettings}
+                    onDismissMachineError={() => setMachineError(null)}
+                    onCancelEnsure={cancelEnsure}
+                    onPickMachine={choice => void pickDraftDevice(choice)}
+                    onEnsureFolder={folder => {
+                        const selectedChoice = machineChoices.find(choice => choice.daemonId === activeDaemonId);
+                        if (selectedChoice) void pickDraftDevice(selectedChoice, folder.id);
+                    }}
+                />
+            )
+        );
+
     return (
         <ScreenLayout
             screen="agents"
@@ -832,208 +1035,12 @@ export function Screen() {
                         place={automationsPlace}
                         onGo={goInAutomations}
                         onComeBack={comeBackToAutomations}
-                    />
-                ) : ui.checkout && checkoutProblem ? (
-                    <CheckoutUnavailableOverview checkout={ui.checkout} {...checkoutProblem} />
-                ) : root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
-                    <PanelEmptyState
-                        className={styles.empty}
-                        title={m.desktop_connections_remote_devices_paused()}
-                        action={
-                            <Button variant="bordered" onPress={() => root.ui.showSettingsPage('machines')}>
-                                {m.desktop_settings_command_open_settings()}
-                            </Button>
-                        }
-                    />
-                ) : loadingRequestedChat ? (
-                    <ScreenLoader label={m.desktop_loading_chat()} />
-                ) : unavailableBinding && !unavailableConnecting && !draftHasUnavailableTarget ? (
-                    <PanelEmptyState
-                        className={styles.empty}
-                        title={
-                            unavailableBinding.status === 'revoked'
-                                ? m.desktop_conversation_workspace_access_was_revoked()
-                                : m.desktop_conversation_device_offline({
-                                      name: root.daemonLabel(unavailableBinding.daemonId),
-                                  })
-                        }
-                        description={unavailableBinding.error}
-                        action={
-                            <Button
-                                variant="bordered"
-                                onPress={() => {
-                                    void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
-                                }}
-                            >
-                                {m.desktop_retry()}
-                            </Button>
-                        }
-                    />
-                ) : failedBinding && !draftHasUnavailableTarget ? (
-                    <PanelEmptyState
-                        className={styles.empty}
-                        title={m.desktop_conversation_space_load_failed_on_device({
-                            name: root.daemonLabel(activeBinding!.daemonId),
-                        })}
-                        description={activeBinding?.state?.error}
-                        action={
-                            <Button variant="bordered" onPress={() => void activeBinding?.state?.load()}>
-                                {m.desktop_retry()}
-                            </Button>
-                        }
-                    />
-                ) : ui.checkout && activeProject ? (
-                    wrap(
-                        <CheckoutOverview
-                            key={JSON.stringify([
-                                ui.checkout.daemonId,
-                                activeProject.id,
-                                ui.checkout.folder.id,
-                                ui.checkout.workspace?.id,
-                            ])}
-                            checkout={ui.checkout}
-                            missing={activeMissing.has(ui.checkout.folder.id)}
-                            worktrees={activeSidebarWorktrees}
-                        />
-                    )
-                ) : run ? (
-                    wrap(<RunDetail key={run.id} run={run} />)
-                ) : chat ? (
-                    wrap(
-                        <ChatView
-                            key={chat.id}
-                            chat={chat}
-                            controls={
-                                <>
-                                    {activeBinding?.isLocal === false && (
-                                        <ChatDevice daemonId={activeBinding.daemonId} />
-                                    )}
-                                    {where && (
-                                        <ChatFolder
-                                            name={where.name}
-                                            folder={where.folder}
-                                            missing={activeMissing.has(where.folder.id)}
-                                            workspace={chatWorkspace}
-                                            worktreeGroup={worktreeGroup}
-                                            chat={chat}
-                                            showFolder={!ui.groupByFolder}
-                                        />
-                                    )}
-                                </>
-                            }
-                        />
-                    )
-                ) : folderScope &&
-                  folderConnection &&
-                  !openMachineFolders &&
-                  !hasPlace &&
-                  !anyDeviceLoading &&
-                  !draftHasUnavailableTarget ? (
-                    <SpacePlacementState space={folderScope} project={spaceProject} />
-                ) : !hasPlace && !anyDeviceLoading && !draftHasUnavailableTarget ? (
-                    <PanelEmptyState
-                        className={styles.empty}
-                        title={
-                            ensuringMachine
-                                ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
-                                : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
-                        }
-                        description={ensuringMachine ? undefined : machineError?.message}
-                        action={
-                            (openMachineFolders || openMachineGitSettings || retryMachine) && (
-                                <Box direction="row" justify="center" gap="sm" wrap>
-                                    {retryMachine && (root.cloudOnly || !openMachineFolders) && (
-                                        <Button
-                                            variant="bordered"
-                                            onPress={retryMachine}
-                                            isDisabled={Boolean(ensuringMachine)}
-                                        >
-                                            {m.desktop_retry()}
-                                        </Button>
-                                    )}
-                                    {openMachineFolders && (
-                                        <Button variant="bordered" onPress={openMachineFolders}>
-                                            {m.desktop_settings_edit_space_folders_action()}
-                                        </Button>
-                                    )}
-                                    {openMachineGitSettings && (
-                                        <Button variant="bordered" onPress={openMachineGitSettings}>
-                                            {m.desktop_conversation_set_up_git()}
-                                        </Button>
-                                    )}
-                                </Box>
-                            )
-                        }
+                        onOpenChat={openAutomationChat}
+                        onDescribe={doc => ui.openNewDraftWithDoc(doc)}
+                        chat={isChatBeside ? chatContent : undefined}
                     />
                 ) : (
-                    wrap(
-                        <DraftChat
-                            key={draftKey}
-                            deferOpenDraft={deferOpenDraft}
-                            onClaimImplicitDraft={claimImplicitDraft}
-                            missing={activeMissing}
-                            sidebarWorktrees={activeSidebarWorktrees}
-                            folderTarget={draftDeviceTarget({
-                                choice: machineChoices.find(choice => choice.daemonId === activeDaemonId) ?? {
-                                    daemonId: activeDaemonId ?? '',
-                                    name: '',
-                                    isLocal: false,
-                                    linked: false,
-                                    online: false,
-                                    status: 'unavailable',
-                                },
-                                catalog: sourceFolders,
-                                referenceFolders: spaceProject.project.folders,
-                                sourceFolders: activeProject?.project.folders,
-                                sourceFolderId: ui.draftFolderId,
-                                info: activeBinding ? infoByDaemon.get(activeBinding.daemonId) : undefined,
-                                referenceGitUrls: new Map(
-                                    [...infoByDaemon.values()].flatMap(info =>
-                                        info.folders.map(
-                                            folder => [folder.folderId, portableGitUrl(folder.remoteUrl)] as const
-                                        )
-                                    )
-                                ),
-                                isPersonal: spaceProject.project.personal,
-                                isHidden: keys =>
-                                    !spaceProject.project.personal &&
-                                    activeDaemonId !== undefined &&
-                                    root.isFolderHidden(spaceProject.id, activeDaemonId, keys),
-                            })}
-                            disableRemoteReason={disableRemoteReason}
-                            machineChoices={machineChoices}
-                            selectedDaemonId={activeDaemonId}
-                            deviceReady={
-                                !activeDaemonId ||
-                                (activeBinding?.daemonId === activeDaemonId &&
-                                    activeBinding.status === 'connected' &&
-                                    Boolean(activeBinding.state) &&
-                                    activeBinding.state?.status !== 'failed')
-                            }
-                            ensuringMachine={ensuringMachine}
-                            ensuringMachineName={ensuringMachineName}
-                            ensuringFolderId={ensuringState?.folderId}
-                            ensuringFolderName={ensuringState?.folderName}
-                            machineStatusError={machineError?.message ?? offlineDraftError}
-                            machineErrorName={
-                                machineErrorName ??
-                                (offlineDraftDaemonId ? root.daemonLabel(offlineDraftDaemonId) : undefined)
-                            }
-                            machineErrorFolderName={machineError?.folderName}
-                            onRetryMachine={machineError ? retryMachine : offlineDraftRetry}
-                            onSetUpMachineFolders={openMachineFolders}
-                            onSetUpMachineGit={openMachineGitSettings}
-                            onDismissMachineError={() => setMachineError(null)}
-                            onCancelEnsure={cancelEnsure}
-                            onPickMachine={choice => void pickDraftDevice(choice)}
-                            onEnsureFolder={folder => {
-                                const selectedChoice = machineChoices.find(
-                                    choice => choice.daemonId === activeDaemonId
-                                );
-                                if (selectedChoice) void pickDraftDevice(selectedChoice, folder.id);
-                            }}
-                        />
-                    )
+                    chatContent
                 )}
             </section>
         </ScreenLayout>

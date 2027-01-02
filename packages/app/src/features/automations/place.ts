@@ -2,7 +2,8 @@
 export type AutomationsPlace =
     | { page: 'runs'; automationId?: string }
     | { page: 'list' }
-    | { page: 'automation'; automationId: string }
+    /** `withChat`: the chat that changes it stands beside it, as the chat or the new-chat page the window has selected. */
+    | { page: 'automation'; automationId: string; withChat?: true }
     /** A new one that is not saved yet, from a ready automation. */
     | { page: 'new'; template: string }
     | { page: 'run'; runId: string };

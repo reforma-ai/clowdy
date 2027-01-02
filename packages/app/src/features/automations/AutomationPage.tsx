@@ -7,7 +7,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { CircleWarning, List, More, Trash } from '@clowdy/icons/14';
+import { CircleWarning, List, Message, More, Trash } from '@clowdy/icons/14';
 import { flattenAutomationSteps, MAX_AUTOMATION_STEPS } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -95,7 +95,7 @@ const Editor = observer(function Editor({
     isGone?: boolean;
     onSaved?: (id: string) => void;
 }) {
-    const { store, go } = useAutomations();
+    const { store, go, openChat, isChatOpen } = useAutomations();
     const choices = useSpaceChoices(store);
     const [isStarting, setStarting] = useState(false);
     const { document, base, selection } = draft;
@@ -161,6 +161,18 @@ const Editor = observer(function Editor({
             <SectionHead onBack={() => go({ page: 'list' })} backLabel={m.automation_back_to_list()}>
                 <HeadTitle>{document.name || m.automation_new()}</HeadTitle>
                 <div className={styles.headActions}>
+                    {base && store.isAdmin && !isChatOpen && (
+                        <Button
+                            size="sm"
+                            variant="bordered"
+                            className={styles.chatButton}
+                            aria-label={m.automation_change_by_chat()}
+                            onPress={() => openChat(base)}
+                        >
+                            <Message />
+                            <span className={styles.chatButtonText}>{m.automation_change_by_chat()}</span>
+                        </Button>
+                    )}
                     <Button
                         size="sm"
                         variant="filled"

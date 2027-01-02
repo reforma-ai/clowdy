@@ -5583,5 +5583,36 @@
             }
         }
     ],
-    "automation_only_admin_edits": "Менять это может только администратор организации"
+    "automation_only_admin_edits": "Менять это может только администратор организации",
+    "automation_open_graph": "Открыть граф",
+    "automation_all_changes": "Показать все изменения",
+    "automation_card_waits": "Не работает, пока её не подтвердит администратор",
+    "automation_card_steps": "Шаги",
+    "automation_confirmed_by": "Подтверждено: {name}",
+    "automation_put_back_by": "Прежнюю версию вернули: {name}",
+    "automation_change_by_chat": "Изменить в чате",
+    "automation_describe_in_chat": "Описать в чате",
+    "automation_describe_in_chat_description": "Агент сделает её по твоим словам",
+    "automation_describe_start": "Сделай автоматизацию, которая",
+    "automation_chat_back": "Назад к графу",
+    "automation_chat_close": "Закрыть чат",
+    "automation_mention": "автоматизация «{name}»",
+    "automation_trigger_each_minute": "Каждую минуту",
+    "automation_trigger_each_hour": "Каждый час",
+    "automation_trigger_each_day": "Раз в день",
+    "automation_trigger_each_week": "Раз в неделю",
+    "automation_trigger_every_days": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Каждый {count} день",
+                "category=few": "Каждые {count} дня",
+                "category=many": "Каждые {count} дней",
+                "category=*": "Каждые {count} дня"
+            }
+        }
+    ],
+    "automation_made_by": "Автор: {name}",
+    "automation_made_by_agent": "Автор: агент {name}"
 }

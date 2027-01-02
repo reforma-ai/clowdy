@@ -467,6 +467,8 @@ export class ProjectUi {
     chatId: ChatId | null = null;
     /** The Automations section over the chat and the side panel. Not kept between sessions. */
     automations: AutomationsPlace | null = null;
+    /** The chat that was last opened beside each automation, while the window lives. */
+    readonly #automationChats = new Map<string, { draftId: string } | { chatId: ChatId }>();
     taskId: TaskId | null = null;
     runId: RunId | null = null;
     /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
@@ -1269,6 +1271,27 @@ export class ProjectUi {
         this.navigationVersion++;
         this.showChat();
         this.automations = place;
+    }
+
+    /** Opens a chat beside an automation to change it there: the one that did so before, or a new one that starts with `doc`. */
+    openAutomationChat(automationId: string, doc: ComposerDoc, hasChat: (chatId: ChatId) => boolean): void {
+        const known = this.#automationChats.get(automationId);
+        if (known && 'draftId' in known && this.newChatDrafts.get(known.draftId)) this.openDraftId(known.draftId);
+        else if (known && 'chatId' in known && hasChat(known.chatId)) this.openChat(known.chatId);
+        else {
+            this.openNewDraftWithDoc(doc);
+            if (this.draftId) this.#automationChats.set(automationId, { draftId: this.draftId });
+        }
+        this.automations = { page: 'automation', automationId, withChat: true };
+    }
+
+    /** The chat a new-chat page has made takes the place of the page, also beside an automation. */
+    openMadeChat(chatId: ChatId): void {
+        const beside = this.automations?.page === 'automation' && this.automations.withChat ? this.automations : null;
+        this.openChat(chatId);
+        if (!beside) return;
+        this.#automationChats.set(beside.automationId, { chatId });
+        this.automations = beside;
     }
 
     /** Shows the chat; `null` leaves none selected. */

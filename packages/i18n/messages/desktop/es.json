@@ -5400,5 +5400,34 @@
             }
         }
     ],
-    "automation_only_admin_edits": "Solo un administrador de la organización puede cambiar esto"
+    "automation_only_admin_edits": "Solo un administrador de la organización puede cambiar esto",
+    "automation_open_graph": "Abrir el gráfico",
+    "automation_all_changes": "Mostrar todos los cambios",
+    "automation_card_waits": "No funciona hasta que un administrador la confirme",
+    "automation_card_steps": "Pasos",
+    "automation_confirmed_by": "Confirmada por {name}",
+    "automation_put_back_by": "Restaurada por {name}",
+    "automation_change_by_chat": "Cambiar por chat",
+    "automation_describe_in_chat": "Describirla en un chat",
+    "automation_describe_in_chat_description": "Un agente la crea a partir de tus palabras",
+    "automation_describe_start": "Crea una automatización que",
+    "automation_chat_back": "Volver al gráfico",
+    "automation_chat_close": "Cerrar el chat",
+    "automation_mention": "automatización «{name}»",
+    "automation_trigger_each_minute": "Cada minuto",
+    "automation_trigger_each_hour": "Cada hora",
+    "automation_trigger_each_day": "Una vez al día",
+    "automation_trigger_each_week": "Una vez por semana",
+    "automation_trigger_every_days": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Cada día",
+                "category=*": "Cada {count} días"
+            }
+        }
+    ],
+    "automation_made_by": "Creada por {name}",
+    "automation_made_by_agent": "Creada por un agente de {name}"
 }

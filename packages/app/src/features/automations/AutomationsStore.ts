@@ -306,15 +306,15 @@ export class AutomationsStore {
                 this.revision = next;
                 this.isAway = false;
             });
-            const isSection = [...this.#interests].some(({ level }) => level === 'section');
-            if (!last || !isSection) return;
+            if (!last) return;
             const now = Date.now();
             const hasActive = [...this.#runLists.values()].some(list =>
                 list.runs.some(run => !isTerminalAutomationRunState(run.state))
             );
             const readsRuns = next.runs !== last.runs || (hasActive && now - this.#onlineAt >= ONLINE_POLL_MS);
             if (readsRuns) this.#onlineAt = now;
-            if (next.automations !== last.automations || next.runs !== last.runs) void this.readList();
+            const isSection = [...this.#interests].some(({ level }) => level === 'section');
+            if (isSection && (next.automations !== last.automations || next.runs !== last.runs)) void this.readList();
             for (const { of, read } of this.#open.values())
                 if (of === 'runs' ? readsRuns : next.automations !== last.automations) void read();
         } catch (error) {

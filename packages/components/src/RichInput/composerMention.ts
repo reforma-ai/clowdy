@@ -17,6 +17,7 @@ const MENTION_KINDS = new Set([
     'chat',
     'attachment',
     'quote',
+    'automation',
 ]);
 
 function isQuotePayload(data: Record<string, unknown>): boolean {
@@ -44,7 +45,7 @@ export function isComposerMentionElement(element: Element): boolean {
     if (!MENTION_KINDS.has(kind)) return false;
 
     const raw = element.getAttribute('data-payload');
-    if (raw == null) return !['task', 'chat', 'command', 'file', 'doc', 'quote'].includes(kind);
+    if (raw == null) return !['task', 'chat', 'command', 'file', 'doc', 'quote', 'automation'].includes(kind);
     try {
         const data: unknown = JSON.parse(raw);
         if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -54,7 +55,7 @@ export function isComposerMentionElement(element: Element): boolean {
                 ? 'key'
                 : kind === 'chat'
                   ? 'chatId'
-                  : kind === 'command'
+                  : kind === 'command' || kind === 'automation'
                     ? 'name'
                     : kind === 'file' || kind === 'doc'
                       ? 'path'
