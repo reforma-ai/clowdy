@@ -11,7 +11,7 @@ import { interactiveLane } from '../../daemon/interactiveRoutes';
 import { TestHttpTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { SudoApprovals } from './SudoApprovals';
+import { SudoApprovals } from './SudoApprovals.tsx';
 import { SudoApprovalsStore } from './sudoApprovals';
 
 import type { SudoApprovalRequest } from '@clowdy/protocol';
