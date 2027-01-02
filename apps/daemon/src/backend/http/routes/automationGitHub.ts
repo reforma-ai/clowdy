@@ -4,19 +4,22 @@ import { CommandError } from '../../../errors';
 import {
     commentOnPullRequest,
     listPullRequests,
+    OPEN_PULL_REQUEST,
     openPullRequest,
+    openPullRequestOf,
     readPullRequestHead,
 } from '../../../git/gitHubPullRequests';
 import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
 import { accessProblemOf, GitHubApi } from '../../../github/api';
 import { automationActor } from '../../automationDevices/access';
+import { isChatOfRun } from '../../automations/chatRun';
 import { queryOne } from '../../database';
 import { BackendError } from '../../errors';
 import { validRemoteBranchName } from '../../githubChannel';
 import { tokensFor } from '../../githubOperations';
 import { GitHubRefused } from '../../githubRefusal';
 import { readSpaceFolders } from '../../tasks/folders';
-import { printableIdSchema, readParsedJson, safePositiveInt } from '../validation';
+import { executionHeaders, printableIdSchema, readParsedJson, safePositiveInt } from '../validation';
 import { githubRepositorySchema } from './githubExecution';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
@@ -37,6 +40,8 @@ const gitSchema = z.strictObject({
     operation: z.enum(['fetch', 'push']),
     /** The device's own ID of what waits for the access. */
     request: printableIdSchema,
+    /** The branch a push changes. */
+    branch: branch.optional(),
 });
 
 const pullRequestsSchema = z.strictObject({
@@ -73,6 +78,8 @@ interface Target {
     chatId: string;
     folderId: string;
     repository: string;
+    /** The run the device says the chat is of. */
+    runId?: string;
 }
 
 /**
@@ -83,7 +90,7 @@ async function accountOf(
     services: BackendRouteServices,
     tx: BackendTransaction,
     token: string,
-    { spaceId, chatId, folderId, repository }: Target
+    { spaceId, chatId, folderId, repository, runId }: Target
 ): Promise<{ machineId: string; account: Extract<BackendPrincipal, { kind: 'client' }> }> {
     const { store } = services;
     const worker = await store.authenticate(tx, token);
@@ -101,6 +108,7 @@ async function accountOf(
     );
     if (!chat) throw new GitHubRefused('unknown_chat');
     if (chat.ownerUserId !== actor.userId) throw new GitHubRefused('not_automation_chat');
+    if (!(await isChatOfRun(tx, { machineId, spaceId, chatId, runId }))) throw new GitHubRefused('no_run');
     const url = (await readSpaceFolders(tx, spaceId)).find(({ id }) => id === folderId)?.git?.url;
     const remote = url && isGitHubComRemote(url) ? parseRemote(url) : undefined;
     if (!remote || `${remote.owner}/${remote.name}`.toLowerCase() !== repository)
@@ -164,7 +172,33 @@ function toldOf(error: unknown): BackendError {
     if (!(error instanceof CommandError)) return new GitHubRefused('unavailable');
     const problem = accessProblemOf(error);
     if (problem) return new GitHubRefused(problem === 'unavailable' ? 'unavailable' : 'access_ended');
-    return new BackendError(error.code === 'invalid' ? 'invalid' : 'conflict', error.message);
+    const open = openPullRequestOf(error);
+    return new BackendError(
+        error.code === 'invalid' ? 'invalid' : 'conflict',
+        error.message,
+        undefined,
+        open ? { reason: OPEN_PULL_REQUEST, url: open } : undefined
+    );
+}
+
+async function defaultBranchOf(
+    { githubFetch }: BackendRouteServices,
+    repository: string,
+    credential: string
+): Promise<string> {
+    const api = new GitHubApi({
+        tokens: tokensFor(repository, credential),
+        ...(githubFetch && { fetch: githubFetch }),
+    });
+    const [owner, name] = repository.split('/') as [string, string];
+    try {
+        const { status, body } = await api.repository(owner, name, call => call('GET', `/repos/${owner}/${name}`));
+        const found = (body as { default_branch?: unknown } | undefined)?.default_branch;
+        if (status !== 200 || typeof found !== 'string') throw new GitHubRefused('unavailable');
+        return found;
+    } finally {
+        api.stop();
+    }
 }
 
 /** The Git of an automation chat: the access goes to the device over its own channel, where what asked for it waits. */
@@ -176,10 +210,22 @@ export async function handleAutomationGit(
     spaceId: string
 ): Promise<Response> {
     server.timeout(request, REQUEST_SECONDS);
-    const { operation, request: id, ...body } = await readParsedJson(request, gitSchema);
-    const target = { ...body, spaceId, repository: body.repository.toLowerCase() };
-    const { store, hub } = services;
+    const { operation, request: id, branch, ...body } = await readParsedJson(request, gitSchema);
+    if (operation === 'push' && branch === undefined) throw new BackendError('invalid');
+    const { automationRunId: runId } = executionHeaders(request);
+    const target = { ...body, spaceId, repository: body.repository.toLowerCase(), runId };
+    const { store, github, hub } = services;
     await withAccess(services, token, target, operation, async (credential, { machineId, account }) => {
+        if (branch !== undefined) {
+            const grants = await store.db.read(tx => github.get(tx, account, spaceId));
+            const grant = grants.find(({ repository }) => repository === target.repository);
+            // Whoever may merge may change the default branch. Everybody else goes through a pull request.
+            if (
+                !grant?.operations.includes('merge_pull_request') &&
+                branch === (await defaultBranchOf(services, target.repository, credential))
+            )
+                throw new GitHubRefused('default_branch');
+        }
         const socket = hub.sockets.get(machineId);
         if (!socket?.data.ready || !socket.data.git) throw new GitHubRefused('device_busy');
         await socket.data.git
@@ -217,7 +263,8 @@ export async function handleAutomationPullRequests(
 ): Promise<Response> {
     server.timeout(request, REQUEST_SECONDS);
     const { action, ...body } = await readParsedJson(request, pullRequestsSchema);
-    const target = { ...body, spaceId, repository: body.repository.toLowerCase() };
+    const { automationRunId: runId } = executionHeaders(request);
+    const target = { ...body, spaceId, repository: body.repository.toLowerCase(), runId };
     // As the device wrote it: GitHub finds a branch by `owner:branch` only with the owner's own letters.
     const [owner, name] = body.repository.split('/') as [string, string];
     const repo = { owner, name };

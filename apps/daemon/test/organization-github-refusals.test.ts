@@ -30,7 +30,7 @@ function asks(d: OrganizationDevice, chatId: string) {
                     chatId,
                     folderId: d.cloudFolderId,
                     repository: 'acme/app',
-                    ...(route === 'git' ? { operation: 'push', request: 'nobody-waits' } : {}),
+                    ...(route === 'git' ? { operation: 'push', request: 'nobody-waits', branch: 'work' } : {}),
                     ...changes,
                 }),
                 unreachable: 'away',
@@ -124,6 +124,7 @@ test('Cloud refuses another Space, another repository, a chat of a person, a cha
             ),
         ];
     });
+    expect(await ask({ branch: undefined })).not.toBe('done');
     expect(await ask({}, second.id)).toContain('not registered in the Space');
     expect(await ask({}, foreign.id)).toContain('may no longer work for the automations of this Space');
 

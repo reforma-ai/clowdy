@@ -40,7 +40,14 @@ const DROPPED =
 export type GitNetworkKind = 'read' | 'write';
 
 /** Where a network command goes: a remote of the repository in `cwd`, by name, or an address a clone is given (run in `cwd`, which need not be a repository). */
-export type GitNetworkTarget = { cwd: string; remote: string } | { cwd: string; address: string };
+export type GitNetworkTarget =
+    | {
+          cwd: string;
+          remote: string;
+          /** The branch on the server that a write changes, without `refs/heads/`. */
+          branch?: string;
+      }
+    | { cwd: string; address: string };
 
 /**
  * Runs one Git network command. `git` gets the arguments to put before the subcommand (`-c` pairs), the environment to run with, and `remote`: what the

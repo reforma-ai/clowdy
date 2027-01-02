@@ -285,7 +285,8 @@ export async function mergeTeamPullRequest(
         throw new BackendError('invalid');
 
     type MergeOutcome = { ok: true; sha: string } | { ok: false; error: BackendError };
-    const outcome = await github.execute<MergeOutcome>(worker, authorization, issuer, async (token, context) => {
+    let outcome: MergeOutcome | undefined;
+    const merge = async (token: string, context: { repository: string; operation: string }): Promise<MergeOutcome> => {
         await current?.();
         if (context.operation !== 'merge_pull_request') throw new BackendError('forbidden');
         const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
@@ -301,7 +302,17 @@ export async function mergeTeamPullRequest(
         } finally {
             api.stop();
         }
-    });
+    };
+    try {
+        await github.execute(worker, authorization, issuer, async (token, context) => {
+            outcome = await merge(token, context);
+        });
+    } catch (error) {
+        if (!outcome) throw error;
+        // GitHub gave its answer, and to call a merge failed would have it done again. The token ends by itself within the hour.
+        console.error('A GitHub token of an Organization could not be revoked');
+    }
+    if (!outcome) throw new BackendError('forbidden');
     if (!outcome.ok) throw outcome.error;
     return { sha: outcome.sha };
 }

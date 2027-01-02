@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 
 import { actingChat, actingMember, isAutomationAccount } from '../../actor';
+import { automationRunOfChat, getAutomationRun, reportedChatOf } from '../../db/automationRuns';
 import { getChat } from '../../db/chats';
 import { gitAnswer } from '../../domain/git';
 import { CommandError, conflict, unauthorized, unavailable } from '../../errors';
@@ -11,6 +12,7 @@ import { type BackendTaskLink, backendFetch, backendLinkOf, workerStoreFor } fro
 import { BackendError } from '../errors';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, GitHubRepo } from '@clowdy/protocol';
+import type { ChatOwner } from '../../actor';
 import type { ListedPullRequest, ListPullRequestsInput, OpenPullRequestInput } from '../../git/gitHubPullRequests';
 import type { GitHubPullRequestMergeMethod } from '../../git/mergePullRequest';
 import type { GitNetwork, GitNetworkKind, GitNetworkTarget } from '../../github/gitTransport';
@@ -29,6 +31,7 @@ const OPERATION_TIMEOUT_MS = 240_000;
 /** An operation an automation chat may do with the GitHub connection of its Organization. */
 export interface OrganizationAccess {
     link: BackendTaskLink;
+    /** `chatId` is the one Cloud knows the work by, which for a thread is a chat above it. */
     execution: BackendExecution & { chatId: string; ownerUserId: string };
     folderId: string;
     repo: Pick<GitHubRepo, 'owner' | 'name'>;
@@ -94,8 +97,8 @@ export class OrganizationGitHub implements GitNetwork {
         return access?.grant.operations.includes(operation) ? access : undefined;
     }
 
-    /** The same whatever the Organization allows there. */
-    async grantOf(folder: string): Promise<OrganizationAccess | undefined> {
+    /** The chat of the Automations account that works now, with the Space its Organization allows things in. */
+    private working(): { owner: ChatOwner; chatId: string; link: BackendTaskLink } | undefined {
         const { dataDir, store } = this.deps;
         const owner = actingMember();
         const chatId = actingChat();
@@ -103,18 +106,35 @@ export class OrganizationGitHub implements GitNetwork {
         const chat = getChat(store.db, chatId);
         const link = chat && backendLinkOf(dataDir, chat.projectId);
         if (!link || link.backendId !== owner.backendId || link.spaceId !== owner.spaceId) return undefined;
+        return { owner, chatId, link };
+    }
+
+    /** Whether the Organization allows anything in this repository where the chat works, whatever checkout it is reached from. */
+    async isGranted(repo: Pick<GitHubRepo, 'owner' | 'name'>): Promise<boolean> {
+        const at = this.working();
+        if (!at) return false;
+        const grants = await this.grantsOf(at.link, at.chatId);
+        return grants.some(({ repository }) => repository.toLowerCase() === slugOf(repo));
+    }
+
+    /** The same whatever the Organization allows there. */
+    async grantOf(folder: string): Promise<OrganizationAccess | undefined> {
+        const at = this.working();
+        if (!at) return undefined;
+        const { owner, chatId, link } = at;
         const route = await this.route({ cwd: folder, remote: 'origin' }, inheritedEnv(), false).catch(error => {
             // A remote of several addresses gets no credential of ours.
             if (error instanceof CommandError && error.code === 'conflict') return undefined;
             throw error;
         });
         if (!route) return undefined;
-        const grant = (await this.grantsOf(link)).find(({ repository }) => repository.toLowerCase() === slugOf(route));
+        const grants = await this.grantsOf(link, chatId);
+        const grant = grants.find(({ repository }) => repository.toLowerCase() === slugOf(route));
         const folderId = grant && (await this.folderOf(link, folder));
         if (!grant || !folderId) return undefined;
         return {
             link,
-            execution: { chatId, ownerUserId: owner.userId },
+            execution: { ...reportedChatOf(this.deps.store.db, chatId), ownerUserId: owner.userId },
             folderId,
             repo: { owner: route.owner, name: route.name },
             grant,
@@ -133,7 +153,7 @@ export class OrganizationGitHub implements GitNetwork {
         return undefined;
     }
 
-    private async grantsOf(link: BackendTaskLink): Promise<BackendGitHubGrant[]> {
+    private async grantsOf(link: BackendTaskLink, chatId: string): Promise<BackendGitHubGrant[]> {
         const key = `${link.backendId}\0${link.spaceId}`;
         const kept = this.grants.get(key);
         if (kept && Date.now() - kept.at < GRANTS_KEEP_MS) return kept.grants;
@@ -142,8 +162,13 @@ export class OrganizationGitHub implements GitNetwork {
             this.grants.set(key, { at: Date.now(), grants });
             return grants;
         } catch (error) {
+            if (!(error instanceof CommandError) || error.code !== 'unavailable') throw error;
             // Without Cloud there is no access of the Organization. What it allowed last says whose way it is, and the operation then says that Cloud is away.
-            if (error instanceof CommandError && error.code === 'unavailable') return kept?.grants ?? [];
+            if (kept) return kept.grants;
+            // Nothing is known since the daemon started, and the account of this device may stand in only where the run was told to use it.
+            const { db } = this.deps.store;
+            const runId = automationRunOfChat(db, chatId);
+            if (runId && getAutomationRun(db, runId)?.git === 'device') return [];
             throw error;
         }
     }
@@ -155,8 +180,8 @@ export class OrganizationGitHub implements GitNetwork {
         git: (config: string[], env: Record<string, string>, remote: string) => Promise<T>
     ): Promise<T> {
         const operation = kind === 'write' ? 'push' : 'fetch';
-        const access =
-            'remote' in target && target.remote === 'origin' ? await this.accessTo(target.cwd, operation) : undefined;
+        if (!('remote' in target) || target.remote !== 'origin') return this.deps.device.run(target, kind, env, git);
+        const access = await this.accessTo(target.cwd, operation);
         if (!access) return this.deps.device.run(target, kind, env, git);
 
         const refused = async (): Promise<never> => {
@@ -170,7 +195,7 @@ export class OrganizationGitHub implements GitNetwork {
                 checkRepository: refused,
                 withRepositoryToken: (owner, name, use) =>
                     slugOf({ owner, name }) === slugOf(access.repo)
-                        ? this.withToken(access, operation, use)
+                        ? this.withToken(access, operation, use, target.branch)
                         : refused(),
             },
             directory: this.deps.directory,
@@ -191,7 +216,8 @@ export class OrganizationGitHub implements GitNetwork {
     private async withToken<T>(
         access: OrganizationAccess,
         operation: 'fetch' | 'push',
-        use: (token: string) => Promise<T>
+        use: (token: string) => Promise<T>,
+        branch?: string
     ): Promise<T> {
         const { link, execution, folderId, repo } = access;
         const id = randomUUID();
@@ -217,7 +243,7 @@ export class OrganizationGitHub implements GitNetwork {
         });
         let failure: unknown;
         try {
-            await this.askFor(access, '/github/git', { operation, request: id });
+            await this.askFor(access, '/github/git', { operation, request: id, ...(branch && { branch }) });
         } catch (error) {
             failure = error;
         } finally {
@@ -309,7 +335,7 @@ export class OrganizationGitHub implements GitNetwork {
             unreachable:
                 method === 'POST'
                     ? 'Clowdy Cloud did not answer, and the GitHub connection of the Organization works only through it. Look at what was done before you try again'
-                    : 'The GitHub connection of the Organization could not be read',
+                    : 'Clowdy Cloud did not say whether the GitHub connection of the Organization is for this repository, and nothing else is used in its place. Try again later',
         });
     }
 }

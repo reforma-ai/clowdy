@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
+import { isChatOfRun } from '../src/backend/automations/chatRun';
 import { type AutomationStoreFixture, automationStore, DIALECTS, MINUTE } from './automation-store-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 
@@ -391,6 +392,30 @@ for (const dialect of DIALECTS) {
             await c.alice('POST', `automations/${id}/verify`, { version: 2 });
             await c.startRun(id);
             expect((await read()).runs).toBeGreaterThan(changed.runs);
+        });
+
+        test('a chat is one of a run while that goes on or once it was reported, and not when the automation is removed', async () => {
+            const c = await automationStore(dialect);
+            const { id } = await c.create();
+            const { id: runId } = await c.startRun(id);
+            const is = (chatId: string, more: { runId?: string; machineId?: string } = {}) =>
+                c.store.db.read(tx =>
+                    isChatOfRun(tx, { machineId: c.laptop.id, spaceId: c.space.id, chatId, ...more })
+                );
+            // The device has not been sent it yet.
+            expect(await is('cht_new', { runId })).toBe(false);
+            await c.take(runId);
+            expect(await is('cht_new')).toBe(false);
+            expect(await is('cht_new', { runId })).toBe(true);
+            expect(await is('cht_new', { runId, machineId: c.bobs.id })).toBe(false);
+
+            expect(await c.report(runId, { chatIds: ['cht_work'], state: 'succeeded' })).toBe(true);
+            expect(await is('cht_work')).toBe(true);
+            expect(await is('cht_work', { machineId: c.bobs.id })).toBe(false);
+            expect(await is('cht_new', { runId })).toBe(false);
+
+            c.ok(await c.alice('DELETE', `automations/${id}`));
+            expect(await is('cht_work')).toBe(false);
         });
     });
 }

@@ -17,6 +17,7 @@ import { samePlace } from '../domain/workspaces';
 import { errorMessage, invalid, unauthorized, unavailable } from '../errors';
 import { checkoutAt, nativePullRequestHint } from '../git/agentGit';
 import { mergeableHead, pullRequestNumber } from '../git/createPullRequest';
+import { openPullRequestOf } from '../git/gitHubPullRequests';
 import { rebaseUnderWay, workingTreeRoot } from '../git/state';
 import { MERGE_METHODS } from './pullRequestMerge';
 import { defineTool } from './tool-kit';
@@ -235,25 +236,36 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                     // A stored value that is no choice adds nothing to the text.
                 }
 
-                const opened = await deps.pullRequests.open(
-                    place,
-                    { ...request, attribution },
-                    signal,
-                    access && ((_repo, pull) => organizationGitHub!.open(access, pull))
-                );
+                const link = (url: string, branch?: string) => {
+                    if (!run.chatId) return;
+                    const { id: folderId } = place.folder;
+                    tryLinkChatPullRequest(deps.store, {
+                        chatId: run.chatId,
+                        url,
+                        ...(branch && { branch }),
+                        folderId,
+                    });
+                };
+                const opened = await deps.pullRequests
+                    .open(
+                        place,
+                        { ...request, attribution },
+                        signal,
+                        access && ((_repo, pull) => organizationGitHub!.open(access, pull))
+                    )
+                    .catch(async error => {
+                        // The answer that it was opened can be lost on its way. It is the chat's all the same.
+                        const open = openPullRequestOf(error);
+                        if (open) link(open, await gitAnswer(root, ['branch', '--show-current']));
+                        throw error;
+                    });
                 recordUsage(deps.store.db, {
                     projectId: run.projectId,
                     at: Date.now(),
                     pullRequests: 1,
                     agentPullRequests: 1,
                 });
-                if (run.chatId)
-                    tryLinkChatPullRequest(deps.store, {
-                        chatId: run.chatId,
-                        url: opened.url,
-                        branch: opened.branch,
-                        folderId: place.folder.id,
-                    });
+                link(opened.url, opened.branch);
                 return opened;
             },
             { cli: {} }
@@ -321,7 +333,9 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                     .string()
                     .regex(/^[a-f0-9]{40}$/)
                     .optional()
-                    .describe('The full commit SHA to pin (required for Merge when ready)'),
+                    .describe(
+                        'The full commit SHA to pin (required for Merge when ready and in a chat of an automation)'
+                    ),
                 method: z.enum(MERGE_METHODS).describe("The way of the project's rules"),
                 cwd: z.string().optional().describe('Folder of the repository; the current one'),
             }),
@@ -340,6 +354,7 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                         throw unauthorized(
                             'The GitHub connection of the Organization is not allowed to merge pull requests here. An administrator can allow it'
                         );
+                    if (!sha) throw invalid('Give --sha <full commit sha>, the commit that was checked');
                     const number = pullRequestNumber(url, access.repo);
                     const live = await deps.organizationGitHub!.read(access, number);
                     const merged = await deps.organizationGitHub!.merge(access, {

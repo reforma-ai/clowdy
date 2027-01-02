@@ -594,7 +594,7 @@ export class GitSwitch {
         };
         await validate();
         const ref = `refs/heads/${branch}`;
-        await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, async (config, scoped, remote) => {
+        await this.#network.run({ cwd, remote: ORIGIN, branch }, 'write', env, async (config, scoped, remote) => {
             await validate();
             const current = admit ? await admit() : undefined;
             if (admit) await validate();

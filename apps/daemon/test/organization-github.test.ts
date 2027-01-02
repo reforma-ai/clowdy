@@ -35,7 +35,7 @@ test('an automation chat commits, pushes, opens, comments on and merges a pull r
 
     expect(await sh('clowdy git pr-comment 1 --body "Looked at it"')).toMatchObject({ code: 0 });
     expect(d.organization.pulls[0]!.comments).toEqual(['Looked at it']);
-    expect(await sh('clowdy git pr-merge 1 --method merge')).toMatchObject({ code: 0 });
+    expect(await sh('clowdy git pr-merge 1 --sha $(git rev-parse HEAD) --method merge')).toMatchObject({ code: 0 });
     expect(d.organization.pulls[0]!.merged).toBe(true);
 
     // Each token had one repository and only what its operation needs, and none is left.

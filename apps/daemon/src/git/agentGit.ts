@@ -48,7 +48,7 @@ export class AgentGit {
             network: Pick<GitHubGitTransport, 'route'>;
             modes: Pick<RepositoryModes, 'read'>;
             remote: Pick<GitRemote, 'push' | 'pull' | 'fetch'>;
-            organization?: Pick<OrganizationGitHub, 'accessTo'>;
+            organization?: Pick<OrganizationGitHub, 'accessTo' | 'isGranted'>;
             /** What GitHub says of the branch is asked again after it moved. */
             forget?: (place: Place) => Promise<unknown>;
         }
@@ -58,6 +58,17 @@ export class AgentGit {
     async #isOrganizations(root: string, command: CarriedCommand): Promise<boolean> {
         const access = await this.deps.organization?.accessTo(root, command === 'push' ? 'push' : 'fetch');
         return access !== undefined;
+    }
+
+    /** Whether one of the addresses in these words is a repository of the chat's Organization, which its agent reaches through the connection or not at all. */
+    async #isGranted(words: string[]): Promise<boolean> {
+        const { organization } = this.deps;
+        if (!organization || !isAutomationAccount(actingMember())) return false;
+        for (const address of new Set(words.flatMap(text => text.split(/\s+/)))) {
+            const repo = isGitHubComRemote(address) ? parseRemote(address) : undefined;
+            if (repo && (await organization.isGranted(repo))) return true;
+        }
+        return false;
     }
 
     /** Whether the checkout's `origin` is reached through the App. A remote whose addresses do not agree is not, and gets no credential of the App. */
@@ -82,9 +93,15 @@ export class AgentGit {
 
         if (asked.gitDir !== undefined) {
             // The repository is not the one of the folder, so only its address says whose way it goes.
-            const address = await gitAnswer(asked.cwd, ['--git-dir', asked.gitDir, 'remote', 'get-url', 'origin']);
+            const at = ['--git-dir', asked.gitDir];
+            const address = await gitAnswer(asked.cwd, [...at, 'remote', 'get-url', 'origin']);
             const repo = address && isGitHubComRemote(address) ? parseRemote(address) : undefined;
-            if (!repo || this.deps.modes.read(repo.owner, repo.name) !== 'app') return { carried: false };
+            const isApp = repo !== undefined && this.deps.modes.read(repo.owner, repo.name) === 'app';
+            if (
+                !isApp &&
+                !(await this.#isGranted([(await gitAnswer(asked.cwd, [...at, 'remote', '-v'])) ?? '', ...request.args]))
+            )
+                return { carried: false };
             throw invalid(carryRefusal(command, 'A repository named by --git-dir or GIT_DIR is not supported'));
         }
 

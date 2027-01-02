@@ -101,6 +101,15 @@ export async function postPullRequest(
     return url;
 }
 
+/** In the details of a refusal to open a pull request: there is one already, at `url`. */
+export const OPEN_PULL_REQUEST = 'pull_request_open';
+
+/** The address of the pull request that is open already, when that is why none was opened. */
+export function openPullRequestOf(error: unknown): string | undefined {
+    const details = error instanceof CommandError ? asObject(error.details) : undefined;
+    return details?.reason === OPEN_PULL_REQUEST ? asString(details.url) : undefined;
+}
+
 /** Opens a pull request from a branch GitHub has at `commit`. One that is open for the branch already is refused with its address. */
 export async function openPullRequest(
     api: GitHubApi,
@@ -131,7 +140,10 @@ export async function openPullRequest(
         if (!Array.isArray(open)) throw unavailable(UNREADABLE);
         if (open.length > 0) {
             const url = asString(asObject(open[0])?.html_url);
-            throw conflict(`A pull request is already open for ${head}${url ? `: ${url}` : ''}`);
+            throw conflict(
+                `A pull request is already open for ${head}${url ? `: ${url}` : ''}`,
+                url && { reason: OPEN_PULL_REQUEST, url }
+            );
         }
         if (asString(asObject(asObject(ref)?.object)?.sha) !== commit)
             throw conflict(`GitHub has another commit of ${head} than this checkout. Run git push first`);

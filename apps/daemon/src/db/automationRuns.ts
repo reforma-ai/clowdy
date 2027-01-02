@@ -819,6 +819,22 @@ export function automationRunOfChat(db: Database, chatId: string): AutomationRun
     return undefined;
 }
 
+/**
+ * The chat whose run a backend knows an agent's work by: the chat itself when it has a step of the run, else the nearest chat above it that has. A thread that was opened after
+ * the run ended is in no report of it.
+ */
+export function reportedChatOf(db: Database, chatId: string): { chatId: string; automationRunId?: AutomationRunId } {
+    const automationRunId = automationRunOfChat(db, chatId);
+    if (!automationRunId) return { chatId };
+    const steps = new Set(getAutomationRun(db, automationRunId)?.steps.map(step => step.chatId));
+    const seen = new Set<string>();
+    for (let id: string | undefined = chatId; id !== undefined && !seen.has(id); id = getChat(db, id)?.parentChatId) {
+        if (steps.has(id)) return { chatId: id, automationRunId };
+        seen.add(id);
+    }
+    return { chatId, automationRunId };
+}
+
 /** Records that `workflowRunId` was started by automation run `runId`. */
 export function recordAutomationWorkflow(db: Database, runId: AutomationRunId, workflowRunId: string): void {
     const stored = getStoredAutomationRun(db, runId);
