@@ -23,43 +23,50 @@ flow:
 
 ## Fix a bug
 
-Started by hand. The tests are a script, so the run cannot go on without them, and two reviewers report to the agent that wrote the fix.
+The same as the ready one in the app. A task that gets the label in To do starts it, and each task keeps one chat. The tests are a script, so they run every time and the agent that wrote the fix hears when they fail. Two reviewers work side by side as its threads. Ask the user for the label and the test command. Without a label every task in To do would be work for it. When the project has no tests, leave the script out. Take a role for security if the Organization has one, and no `role` when it has no Review.
 
 ```yaml
 name: Fix a bug
-description: From the oldest open bug to a reviewed pull request
 triggers:
-  - { type: manual }
-where: { device: Studio Mac, folder: website }
-work: { ask: true, tests: true, result: pull request }
+  - { type: task, when: { status: [To do], labels: [bug] } }
+where: { device: Studio Mac, folder: website, chat: same }
+work: { ask: true, tests: true, review: false, result: pull request }
 flow:
   - agent: lead
     name: Find and fix
     do: |
-      Take the oldest open issue with the label "bug". Find the cause, fix it and add a test that fails without the fix.
-      If it is a question and not a bug, answer in the issue and stop the run.
-      If there are several good solutions, ask a person.
+      Read the task and find the cause of the bug. Fix it and add a test that fails without the fix. Fix small things yourself and give large ones to threads.
+      If it is a question and not a bug, answer in a comment on the task and stop the run.
+      If there are several good solutions, ask a person which one to take.
+      Commit the fix. Do not open a pull request yet: tests and reviews come first.
   - script: tests
     name: Tests
     run: bun run test
     if_fails: { tell: lead }
-  - parallel:
+  - id: reviews
+    parallel:
       - agent: code-review
         name: Code review
         role: Review
         thread_of: lead
-        do: Check the changes for bugs. Change nothing, return a list with files and lines.
-      - agent: security
-        name: Security
+        do: |
+          Check the changes of this run for mistakes, missed cases and missing tests. Fix serious mistakes and obvious bugs at once and commit them.
+          Return what is disputable as a list with files and lines, and say what you fixed yourself.
+      - agent: security-review
+        name: Security review
         role: Review
         thread_of: lead
-        do: Check access, secrets and input in the changes. Change nothing, return a list.
-  - agent: close
-    name: Finish
+        do: |
+          Check the changes of this run for security: access rights, secrets and input from outside. Change nothing.
+          Return what you found as a list with files and lines, or say that there is nothing.
+  - agent: finish
+    name: Close the findings
     continue: lead
     do: |
-      Fix what the reviews found. Ask the reviewers again if much has changed, three rounds at most.
-      When all is clean, run the tests and open a pull request. Otherwise open a draft and ask a person.
+      Go through the findings of both reviews. Fix each one or say why it is not a problem.
+      If much has changed, ask the same reviewers again, three rounds of review at most.
+      When all is clean, run the tests and open a pull request that names the task and says what was checked and what was not.
+      If something is still open after three rounds, open a draft pull request and ask a person.
 ```
 
 ## Check the site

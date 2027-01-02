@@ -203,9 +203,10 @@ Three ready automations are offered on the empty screen and when adding a new on
 | Scheduled upkeep | Weekly | One agent that updates dependencies, repairs what broke, runs the tests and opens a PR | Same |
 
 - What the user asked for earlier lives in their instructions as ordinary text to edit: fix serious mistakes and obvious bugs at once and return what is disputable, three rounds of review at most, then a draft PR and a question to a person.
-- The test command is asked for when one is chosen, and it can be left empty.
+- Fix a bug opens with the column for work to do, its roles and the flow filled in. The label, the device, the folder and the test command are left to the person. They stand in a note over the graph, each with the way to its field, and it is not saved without them. A Space with one folder has it chosen already. A project without tests needs the Tests step removed.
+- Its reviewers take the roles of the Organization: Review for the code, and for security a role with that word in its name, otherwise Review. Where Review was removed they work in the Default role.
 - On a schedule the agent continues its one chat and decides for itself (33). It is told what happened to its earlier PR, so it can add to it, start afresh or stop because the last one still waits for people.
-- Each appears once its trigger exists. None of them merges. **Default**
+- Each appears once its trigger exists, so Review a PR is not offered yet. None of them merges. **Default**
 
 ## Interface
 
