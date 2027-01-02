@@ -23,6 +23,10 @@ export const MAX_PARALLEL_AUTOMATION_RUNS = 3;
 export const AUTOMATION_START_WINDOW_MS = 60 * 60_000;
 /** How long a finished run is kept, and the history of a deleted automation. */
 export const AUTOMATION_RUN_RETENTION_DAYS = 90;
+/** Finished runs that are kept of one automation within that time. Older ones are removed first. */
+export const MAX_FINISHED_AUTOMATION_RUNS = 1000;
+/** How long after the first cancel a second one closes a run in Cloud that its device has not stopped. */
+export const AUTOMATION_CLOSE_AFTER_MS = 60_000;
 /** Automations one Space can have. */
 export const MAX_SPACE_AUTOMATIONS = 200;
 /** The longest result, error or question Cloud keeps of a step or a run. A longer one is cut, and the whole text is in the chat or the log. */
@@ -166,10 +170,25 @@ export type AutomationRunFailure =
     | 'start_refused'
     /** Automations may no longer use the device or the Space, or the folder left the Space. The run is stopped on the device, now or when it is back. */
     | 'access_lost'
+    /** The person who started it lost access to the Space before it began. The run is `cancelled`. */
+    | 'starter_lost_access'
     /** The automation was deleted or stopped being verified while the run waited in line or for the device. */
     | 'automation_changed'
     /** The device no longer knows the run. */
     | 'run_lost';
+
+/** Something to know about the copy of a run, beside its state. */
+export type AutomationRunNote =
+    /** The device told something about the run that Cloud cannot read, such as a newer version of the device does. What is shown may be older. */
+    | 'report_unreadable'
+    /** The run was closed in Cloud while its device had not stopped it. It may still be running there, and it is stopped when the device is back. */
+    | 'may_still_run';
+
+/** The notes in words, for an agent that reads them in a shell. */
+export const AUTOMATION_RUN_NOTE_TEXT: Record<AutomationRunNote, string> = {
+    report_unreadable: 'Cloud could not read the last news of the device about this run',
+    may_still_run: 'The run was closed in Cloud, and it may still be running on the device',
+};
 
 /** What a run waits for. */
 export type AutomationRunWait =
@@ -209,15 +228,23 @@ export interface AutomationPullRequest {
     chatId?: string;
 }
 
+/** A pull request as people see it. It has `url` or `text`, never both. */
+export interface AutomationPullRequestLink extends Omit<AutomationPullRequest, 'url'> {
+    /** An address to open: `https` on the Git host of the run's folder, or on any host when Cloud does not know that one. */
+    url?: string;
+    /** What the device gave as an address and is not to be opened. Show it as plain text. */
+    text?: string;
+}
+
 /** A run in the list. Cloud has all of it, so it is readable while the device is offline. */
 export interface AutomationRunListItem {
     id: AutomationRunId;
     spaceId: string;
     automation: {
         id: string;
-        /** The name it had when the run was made. */
+        /** The name in that version. */
         name: string;
-        /** The version the run works by. */
+        /** The version the run works by: the newest verified one when its start leaves for the device. Before that it is the one of the time the run was made. */
         version: number;
         deleted?: true;
     };
@@ -236,10 +263,11 @@ export interface AutomationRunListItem {
     result?: string;
     error?: string;
     failure?: AutomationRunFailure;
-    /** Somebody asked to cancel it, and the device has not stopped it yet. */
+    note?: AutomationRunNote;
+    /** Somebody asked to cancel it, and the device has not stopped it yet. `AUTOMATION_CLOSE_AFTER_MS` later another cancel closes it in Cloud. */
     cancelRequestedAt?: number;
     cancelledBy?: AutomationAuthor;
-    pullRequests: AutomationPullRequest[];
+    pullRequests: AutomationPullRequestLink[];
     usage?: AutomationUsage;
     /** Time of work so far, without waiting for a person. */
     workMs: number;
@@ -252,6 +280,7 @@ export interface AutomationRunListItem {
     revision: number;
 }
 
+/** Everyone with access to the Space can read the chats and the logs of a run, whoever started it. The page of a run and the form say so. */
 export interface AutomationRunDetail extends AutomationRunListItem {
     /** The document the run works by, for its graph. */
     document: AutomationDocument;
@@ -406,7 +435,10 @@ export interface AutomationStoreRoutes {
      * readable for 90 days.
      */
     'DELETE /v1/spaces/:space/automations/:automation': { response: { automationId: string } };
-    /** Space. Starts the newest version, which has to be verified. It works for an automation that is off. */
+    /**
+     * Space. Starts the newest version, which has to be verified. It works for an automation that is off. A run in line takes the newest verified version of the moment
+     * it starts, and ends with `automation_changed` when the newest one is not verified then.
+     */
     'POST /v1/spaces/:space/automations/:automation/runs': {
         body: BackendIdempotentWrite;
         response: AutomationRunListItem;
@@ -420,7 +452,8 @@ export interface AutomationStoreRoutes {
     'GET /v1/spaces/:space/automation-runs/:run': { response: AutomationRunDetail };
     /**
      * Space. A run that no device has is cancelled at once. Another one gets `cancelRequestedAt`, and is `cancelled` when the device says it has stopped,
-     * also when the device returns later. Repeating it changes nothing, except that after a minute the device closes a run it cannot stop.
+     * also when the device returns later. Repeating it changes nothing for a minute. After that (`AUTOMATION_CLOSE_AFTER_MS`) it closes the run in Cloud as
+     * `cancelled` with the note `may_still_run` and frees its place. The device is still told to stop it, and what it says later changes nothing.
      */
     'POST /v1/spaces/:space/automation-runs/:run/cancel': { response: AutomationRunListItem };
     /** Space. Goes on from the failed step of a run that a device has, by the same document. It needs the device online and the automation verified. */

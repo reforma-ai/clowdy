@@ -18,7 +18,7 @@ import {
     workspaceCommandRevision,
 } from '@clowdy/protocol';
 
-import { BackendError } from '../errors';
+import { BackendError, TooManyTunnelRequests } from '../errors';
 import { acceptsGzip } from '../http/guards';
 import { AUTOMATIONS_COMMIT_PROFILE } from '../store/serviceUsers';
 import {
@@ -161,8 +161,8 @@ export class TunnelRequestProxy {
         websocket: boolean,
         policy: BackendMachines
     ): Promise<Response> {
-        const { access, epochs, desktopClient, clientIdentity, credentialId, countedAs, automations } =
-            await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
+        const authorized = await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
+        const { access, epochs, desktopClient, clientIdentity, credentialId, automations } = authorized;
         const opaqueClientId = this.host.opaqueClientId(machineId, access.userId, clientIdentity);
         // Told at once: a client asking why its socket was refused (a plain request to the socket's route), and a desktop that holds back a message
         // it can send without this answer.
@@ -229,6 +229,9 @@ export class TunnelRequestProxy {
         const limit = route.transport === 'websocket' ? Infinity : spec.maxBodyBytes;
         if (hasBody && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
 
+        // Each kind of question of Cloud itself has places of its own, so what it holds open for news never keeps a start out.
+        const countedAs =
+            automations?.caller === 'cloud' ? `${authorized.countedAs}:${route.operation}` : authorized.countedAs;
         let onMachine = 0;
         let forActor = 0;
         let actorStreams = 0;
@@ -249,7 +252,7 @@ export class TunnelRequestProxy {
             forUser >= MAX_USER_REQUESTS ||
             (isStream && actorStreams >= MAX_ACTOR_STREAMS)
         )
-            throw new BackendError('conflict', 'Too many tunnel requests');
+            throw new TooManyTunnelRequests();
 
         const requestId = crypto.randomUUID();
         const window = requestWindow(route.operation);

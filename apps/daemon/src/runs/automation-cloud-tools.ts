@@ -1,5 +1,6 @@
 import {
     AUTOMATION_RUN_ID_PATTERN,
+    AUTOMATION_RUN_NOTE_TEXT,
     type AutomationDetail,
     type AutomationDocument,
     type AutomationListItem,
@@ -101,8 +102,9 @@ const describeRun = (run: AutomationRunListItem) => ({
     ...(run.wait && { waitsFor: run.wait }),
     ...(run.result && { result: run.result }),
     ...(run.error && { error: run.error }),
+    ...(run.note && { note: AUTOMATION_RUN_NOTE_TEXT[run.note] }),
     ...(run.cancelRequestedAt !== undefined && !isTerminalAutomationRunState(run.state) && { cancelRequested: true }),
-    ...(run.pullRequests.length > 0 && { pullRequests: run.pullRequests.map(({ url }) => url) }),
+    ...(run.pullRequests.length > 0 && { pullRequests: run.pullRequests.map(({ url, text }) => url ?? text) }),
     createdAt: time(run.createdAt),
     ...(run.finishedAt !== undefined && { finishedAt: time(run.finishedAt) }),
 });

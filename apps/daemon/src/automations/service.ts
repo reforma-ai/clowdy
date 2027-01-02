@@ -1242,6 +1242,8 @@ export class AutomationService implements AutomationRunController {
                 }
 
                 const reason = errorMessage(error);
+                // Cloud gets a reason in our own words (`report.ts`), so the whole one is here.
+                console.warn(`[clowdy] automation run ${runId} failed: ${reason}`);
                 await this.finishStoppingRun(live, { kind: 'error', reason });
             } catch (stopError) {
                 if (stopError instanceof ShutdownError || this.isShuttingDown(live)) {
@@ -1809,8 +1811,10 @@ export class AutomationService implements AutomationRunController {
                         : undefined);
                 if (stopChoice && state !== 'cancelled') {
                     step.state = stopChoice.failed ? 'failed' : 'succeeded';
-                    if (stopChoice.failed) step.error = stopChoice.reason;
-                    else step.result = stopChoice.reason;
+                    if (stopChoice.failed) {
+                        step.error = stopChoice.reason;
+                        current.runtimeState.statedFailure = stopChoice.reason;
+                    } else step.result = stopChoice.reason;
                     step.finishedAt = at;
                     updateAutomationStep(this.deps.store.db, runId, step);
                     continue;

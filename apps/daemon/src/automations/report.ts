@@ -5,6 +5,7 @@ import { listChatPullRequestLinks } from '../db/chatPullRequests';
 import { getChat, listChatDescendants } from '../db/chats';
 import { listOpenQuestions } from '../db/items';
 import { getRun } from '../db/runs';
+import { runReason, stepReason } from './reasons';
 
 import type { Database } from 'bun:sqlite';
 import type {
@@ -23,7 +24,7 @@ const short = (text: string) => text.slice(0, MAX_AUTOMATION_COPY_TEXT);
 /** The short copy of a run that Cloud keeps, as of its last number. It names no folder, worktree or log file of the device. */
 export function automationRunReport(db: Database, stored: StoredAutomationRun, now: number): AutomationRunReport {
     const { run } = stored;
-    const steps = run.steps.map(step => stepCopy(db, step));
+    const steps = run.steps.map(step => stepCopy(db, stored, step));
     const usage = totalUsage(run.steps, steps);
     const pullRequests = pullRequestsOf(db, run.steps);
     return {
@@ -34,7 +35,7 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
         steps,
         ...(run.state === 'waiting_user' && { wait: waitOf(db, stored, now) }),
         ...(run.result !== undefined && { result: short(run.result) }),
-        ...(run.error !== undefined && { error: short(run.error) }),
+        ...(run.error !== undefined && { error: short(runReason(stored, run.error)) }),
         pullRequests,
         ...(usage && { usage }),
         workMs: Math.round(run.workMs),
@@ -43,7 +44,11 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
     };
 }
 
-function stepCopy(db: Database, step: AutomationStepRun): AutomationRunReport['steps'][number] {
+function stepCopy(
+    db: Database,
+    stored: StoredAutomationRun,
+    step: AutomationStepRun
+): AutomationRunReport['steps'][number] {
     const usage = step.usage && {
         ...step.usage,
         ...((step.usage.incomplete || isUncounted(db, step)) && { incomplete: true as const }),
@@ -56,7 +61,7 @@ function stepCopy(db: Database, step: AutomationStepRun): AutomationRunReport['s
         ...(step.chatId !== undefined && step.kind === 'agent' && { chatId: step.chatId }),
         ...(step.exitCode !== undefined && { exitCode: step.exitCode }),
         ...(step.result !== undefined && { result: short(step.result) }),
-        ...(step.error !== undefined && { error: short(step.error) }),
+        ...(step.error !== undefined && { error: short(stepReason({ ...step, error: step.error }, stored)) }),
         attempts: step.attempts,
         ...(usage && { usage }),
         ...(step.startedAt !== undefined && { startedAt: step.startedAt }),

@@ -24,6 +24,14 @@ export const AUTOMATION_RUNS_STOP_OPERATION = 'automation-runs-stop';
 export const MAX_AUTOMATION_PROGRESS_WAIT_MS = 25_000;
 /** A device answers with fewer reports rather than with more than this, and Cloud asks again at once. */
 export const MAX_AUTOMATION_PROGRESS_BYTES = 2 * 1024 * 1024;
+/** Cloud reads no more of an answer than this. One report with every text at its longest and each character escaped is smaller than `taken`. */
+export const MAX_AUTOMATION_ANSWER_BYTES = {
+    taken: 3 * 1024 * 1024,
+    progress: MAX_AUTOMATION_PROGRESS_BYTES + 3 * 1024 * 1024,
+    stopped: 128 * 1024,
+    readiness: 256 * 1024,
+    command: 1024 * 1024,
+} as const;
 export const MAX_AUTOMATION_RUNS_ASKED = 600;
 
 const runId$ = z.string().regex(AUTOMATION_RUN_ID_PATTERN);
@@ -58,7 +66,7 @@ export type AutomationRunStart = z.infer<typeof automationRunStartSchema>;
 export const automationRunRetrySchema = z.strictObject({ runId: runId$ });
 export type AutomationRunRetry = z.infer<typeof automationRunRetrySchema>;
 
-const usage$ = z.strictObject({
+const usage$ = z.object({
     inputTokens: count$,
     cacheReadTokens: count$,
     outputTokens: count$,
@@ -66,7 +74,7 @@ const usage$ = z.strictObject({
     incomplete: z.literal(true).optional(),
 });
 
-const step$ = z.strictObject({
+const step$ = z.object({
     stepId: stepId$,
     kind: z.enum(['agent', 'script']),
     name: name$.optional(),
@@ -81,8 +89,11 @@ const step$ = z.strictObject({
     finishedAt: time$.optional(),
 });
 
-/** The whole short copy of a run as of `seq`, so one that was lost or came twice needs no repair. Strict, so a path nobody decided to send is refused. */
-export const automationRunReportSchema = z.strictObject({
+/**
+ * The whole short copy of a run as of `seq`, so one that was lost or came twice needs no repair. A field nobody knows here is dropped, so a newer device may add one and
+ * a path nobody decided to send is not kept.
+ */
+export const automationRunReportSchema = z.object({
     runId: runId$,
     /** The number of the engine, which only grows. */
     seq: count$,
@@ -90,16 +101,16 @@ export const automationRunReportSchema = z.strictObject({
     projectId: id$,
     steps: z.array(step$).max(MAX_AUTOMATION_STEPS),
     wait: z
-        .strictObject({
+        .object({
             since: time$,
             text: text$.optional(),
             stepId: stepId$.optional(),
             chatId: id$.optional(),
             question: z
-                .strictObject({
+                .object({
                     questionId: id$,
                     title: text$,
-                    questions: z.array(z.strictObject({ prompt: text$, options: z.array(name$).max(20) })).max(20),
+                    questions: z.array(z.object({ prompt: text$, options: z.array(name$).max(20) })).max(20),
                 })
                 .optional(),
         })
@@ -108,8 +119,9 @@ export const automationRunReportSchema = z.strictObject({
     error: text$.optional(),
     pullRequests: z
         .array(
-            z.strictObject({
-                url: z.url({ protocol: /^https?$/ }).max(2048),
+            z.object({
+                /** Any text. Cloud decides whether it is an address to open. */
+                url: z.string().transform(url => url.slice(0, 2048)),
                 number: count$,
                 repo: name$.optional(),
                 provider: z.enum(['github', 'gitlab']).optional(),
@@ -126,8 +138,8 @@ export type AutomationRunReport = z.infer<typeof automationRunReportSchema>;
 
 /** Why a device did not take a start or a retry. `later`: it may take it at another time. The device's own words stay on the device. */
 export const automationRunTakenSchema = z.union([
-    z.strictObject({ taken: z.literal(true), report: automationRunReportSchema }),
-    z.strictObject({
+    z.object({ taken: z.literal(true), report: automationRunReportSchema }),
+    z.object({
         taken: z.literal(false),
         later: z.boolean(),
         reason: z.enum(['stopped', 'expired', 'invalid', 'busy', 'not_found', 'failed']),
@@ -145,13 +157,12 @@ export const automationRunsProgressSchema = z.strictObject({
 });
 export type AutomationRunsProgress = z.infer<typeof automationRunsProgressSchema>;
 
-export const automationRunsReportedSchema = z.strictObject({
-    /** Only the runs with something newer. */
-    reports: z.array(automationRunReportSchema).max(MAX_AUTOMATION_RUNS_ASKED),
+export interface AutomationRunsReported {
+    /** Only the runs with something newer. Cloud reads them one by one, so one it cannot read holds up no other. */
+    reports: AutomationRunReport[];
     /** The device does not know these, or no longer. */
-    unknown: z.array(runId$).max(MAX_AUTOMATION_RUNS_ASKED),
-});
-export type AutomationRunsReported = z.infer<typeof automationRunsReportedSchema>;
+    unknown: string[];
+}
 
 export const automationRunsStopSchema = z.strictObject({
     runs: z
@@ -161,6 +172,6 @@ export const automationRunsStopSchema = z.strictObject({
 });
 export type AutomationRunsStop = z.infer<typeof automationRunsStopSchema>;
 
-/** The stop is written down on the device, also for a run it does not know: a start with that ID is refused from then on. */
-export const automationRunsStoppedSchema = z.strictObject({ stopped: z.array(runId$).max(MAX_AUTOMATION_RUNS_ASKED) });
+/** The stop is written down on the device, and a run that is not named here has to be asked for again. It is written down also for a run it does not know: a start with that ID is refused from then on. */
+export const automationRunsStoppedSchema = z.object({ stopped: z.array(runId$).max(MAX_AUTOMATION_RUNS_ASKED) });
 export type AutomationRunsStopped = z.infer<typeof automationRunsStoppedSchema>;

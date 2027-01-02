@@ -1,21 +1,51 @@
 import {
+    AUTOMATION_RUN_ID_PATTERN,
+    type AutomationRunReport,
     type AutomationRunRetry,
     type AutomationRunStart,
     type AutomationRunsProgress,
-    type AutomationRunsReported,
     type AutomationRunsStop,
     type AutomationRunTaken,
-    automationRunsReportedSchema,
+    automationRunReportSchema,
     automationRunsStoppedSchema,
     automationRunTakenSchema,
+    MAX_AUTOMATION_ANSWER_BYTES,
+    MAX_AUTOMATION_RUNS_ASKED,
 } from '@clowdy/protocol';
+import { z } from 'zod';
 
-import type { z } from 'zod';
+import { readAnswer } from '../automationDevices/answer';
+import { TooManyTunnelRequests } from '../errors';
+
 import type { AutomationConnection } from '../automationDevices/access';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
 
 /** The device did not answer, or not in a way that can be read. What it did with the question is not known. */
 export class NoAnswer extends Error {}
+
+/** Too much is being asked of the device already, so the question never left. */
+export class NoPlace extends NoAnswer {}
+
+/** A start or a retry that was taken. Without a `report` the device said something about the run that cannot be read. */
+export type Taken = { taken: true; report?: AutomationRunReport } | Extract<AutomationRunTaken, { taken: false }>;
+
+export interface Progress {
+    reports: AutomationRunReport[];
+    unknown: string[];
+    /** Reports that cannot be read, by the run they are about, with their number when that much can be read. */
+    unreadable: { runId: string; seq?: number }[];
+}
+
+const runId$ = z.string().regex(AUTOMATION_RUN_ID_PATTERN);
+const taken$ = z.object({ taken: z.literal(true), report: z.unknown() });
+const progress$ = z.object({
+    reports: z.array(z.unknown()).max(MAX_AUTOMATION_RUNS_ASKED),
+    unknown: z.array(z.unknown()).max(MAX_AUTOMATION_RUNS_ASKED),
+});
+const about$ = z.object({
+    runId: runId$,
+    seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
+});
 
 /** Cloud's side of `automationDelivery.ts`: one question to one device. Who may be asked is decided by the connection, again for every question. */
 export class DeviceRuns {
@@ -25,35 +55,68 @@ export class DeviceRuns {
         return this.tunnel.deviceRevision(machineId) !== undefined;
     }
 
-    start(machineId: string, spaceId: string, start: AutomationRunStart): Promise<AutomationRunTaken> {
-        return this.ask({ spaceId }, machineId, 'start', start, automationRunTakenSchema);
+    start(machineId: string, spaceId: string, start: AutomationRunStart): Promise<Taken> {
+        return this.take(machineId, spaceId, 'start', start);
     }
 
-    retry(machineId: string, spaceId: string, retry: AutomationRunRetry): Promise<AutomationRunTaken> {
-        return this.ask({ spaceId }, machineId, 'retry', retry, automationRunTakenSchema);
+    retry(machineId: string, spaceId: string, retry: AutomationRunRetry): Promise<Taken> {
+        return this.take(machineId, spaceId, 'retry', retry);
     }
 
-    progress(
+    /** Each report is read by itself: one that makes no sense says nothing about the others. */
+    async progress(
         machineId: string,
         spaceId: string,
         progress: AutomationRunsProgress,
         signal?: AbortSignal
-    ): Promise<AutomationRunsReported> {
-        return this.ask({ spaceId }, machineId, 'progress', progress, automationRunsReportedSchema, signal);
+    ): Promise<Progress> {
+        const answer = readable(
+            progress$,
+            await this.ask({ spaceId }, machineId, 'progress', progress, MAX_AUTOMATION_ANSWER_BYTES.progress, signal)
+        );
+        const read: Progress = { reports: [], unknown: [], unreadable: [] };
+        for (const each of answer.reports) {
+            const report = automationRunReportSchema.safeParse(each);
+            if (report.success) {
+                read.reports.push(report.data);
+                continue;
+            }
+            const about = about$.safeParse(each);
+            if (about.success) read.unreadable.push(about.data);
+        }
+        for (const each of answer.unknown) {
+            const runId = runId$.safeParse(each);
+            if (runId.success) read.unknown.push(runId.data);
+        }
+        return read;
     }
 
     async stop(machineId: string, stop: AutomationRunsStop): Promise<string[]> {
-        return (await this.ask({ stop: true }, machineId, 'stop', stop, automationRunsStoppedSchema)).stopped;
+        const answer = await this.ask({ stop: true }, machineId, 'stop', stop, MAX_AUTOMATION_ANSWER_BYTES.stopped);
+        return readable(automationRunsStoppedSchema, answer).stopped;
     }
 
-    private async ask<Schema extends z.ZodType>(
+    private async take(
+        machineId: string,
+        spaceId: string,
+        what: 'start' | 'retry',
+        body: AutomationRunStart | AutomationRunRetry
+    ): Promise<Taken> {
+        const answer = await this.ask({ spaceId }, machineId, what, body, MAX_AUTOMATION_ANSWER_BYTES.taken);
+        const whole = automationRunTakenSchema.safeParse(answer);
+        if (whole.success && (!whole.data.taken || whole.data.report.runId === body.runId)) return whole.data;
+        readable(taken$, answer);
+        return { taken: true };
+    }
+
+    private async ask(
         connection: AutomationConnection,
         machineId: string,
         what: 'start' | 'retry' | 'progress' | 'stop',
         body: unknown,
-        answer: Schema,
+        maxBytes: number,
         signal?: AbortSignal
-    ): Promise<z.infer<Schema>> {
+    ): Promise<unknown> {
         const rest = `automations/cloud-runs/${what}`;
         try {
             const response = await this.tunnel.request(
@@ -73,9 +136,17 @@ export class DeviceRuns {
                 await response.body?.cancel();
                 throw new NoAnswer(String(response.status));
             }
-            return answer.parse(await response.json());
+            return await readAnswer(response, maxBytes);
         } catch (error) {
-            throw error instanceof NoAnswer ? error : new NoAnswer(error instanceof Error ? error.name : 'unknown');
+            if (error instanceof NoAnswer) throw error;
+            if (error instanceof TooManyTunnelRequests) throw new NoPlace(error.message);
+            throw new NoAnswer(error instanceof Error ? error.name : 'unknown');
         }
     }
+}
+
+function readable<Schema extends z.ZodType>(schema: Schema, answer: unknown): z.infer<Schema> {
+    const read = schema.safeParse(answer);
+    if (!read.success) throw new NoAnswer('unreadable');
+    return read.data;
 }

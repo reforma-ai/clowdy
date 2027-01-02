@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
     AUTOMATION_REASON_TEXT,
+    AUTOMATION_START_WINDOW_MS,
     type AutomationAuthor,
     type AutomationDevice,
     type AutomationDocument,
@@ -19,10 +20,11 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { automationOf, type BackendAutomationStore, versionOf } from './automations';
-import { type DeviceRuns, NoAnswer } from './deviceRuns';
+import { type DeviceRuns, NoAnswer, NoPlace, type Progress, type Taken } from './deviceRuns';
 import { placesOf, roleIdsOf, shown } from './places';
 import { refusal } from './refusal';
-import { type BackendAutomationRuns, changeRun, failRun, type RunRow, runById } from './runs';
+import { type BackendAutomationRuns, changeRun, failRun, type RunRow, runById, takeNewestVersion } from './runs';
+import { Turns } from './turns';
 
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
@@ -37,6 +39,8 @@ export interface AutomationRunnerTimes {
     /** How often access is looked at while runs work, beside each change through the API. */
     accessMs: number;
     progressWaitMs: number;
+    /** The shortest time between two questions about progress. News of a busy run come together in the next answer. */
+    progressGapMs: number;
 }
 
 const TIMES: AutomationRunnerTimes = {
@@ -44,9 +48,18 @@ const TIMES: AutomationRunnerTimes = {
     noAnswerMs: 5_000,
     accessMs: 30_000,
     progressWaitMs: MAX_AUTOMATION_PROGRESS_WAIT_MS - 5_000,
+    progressGapMs: 250,
 };
 const CLEAN_UP_MS = 60 * 60_000;
 const MAX_SLEEP_MS = 10 * 60_000;
+/** Starts that are on their way to one device at once. The others wait here and hold no request open. */
+const PARALLEL_STARTS = 4;
+/** Questions about progress one device holds at once, each for another Space. With more Spaces than that they take turns. */
+const PARALLEL_WATCHES = 8;
+const SHORT_WATCH_MS = 2_000;
+const LONGEST_PAUSE_MS = 60_000;
+/** Between two steps of the cleanup, for the writes of others. */
+const CLEAN_UP_PAUSE_MS = 20;
 
 interface Services {
     store: BackendStore;
@@ -61,6 +74,10 @@ interface Watch {
     abort: AbortController;
     /** The runs it asked about, to see when there are others. */
     asked: string;
+    /** How many answers in a row brought nothing. */
+    idle: number;
+    /** The number of the last report of a run that could not be read, so the same one is not asked for again. */
+    unread: Map<string, number>;
 }
 
 /**
@@ -75,11 +92,19 @@ export class BackendAutomationRunner {
     private readonly ending = new AbortController();
     private stopped = true;
     private cleanedUpAt = 0;
+    /** The time of the last look. Before the first one the clock may have changed unseen. */
+    private lookedAt = Number.POSITIVE_INFINITY;
+    private isCleaning = false;
     /** Runs a start or a retry of which is on its way. */
     private readonly busy = new Set<string>();
+    /** How many starts are on their way, by device. */
+    private readonly starting = new Map<string, number>();
+    private readonly turns = new Turns(PARALLEL_WATCHES);
     private readonly watches = new Map<string, Watch>();
     private readonly stopping = new Set<string>();
     private readonly stopAgainAt = new Map<string, number>();
+    /** How many times in a row a device did not take all of its stops. */
+    private readonly stopFailures = new Map<string, number>();
     private readonly work = new Set<Promise<unknown>>();
 
     constructor(
@@ -100,6 +125,7 @@ export class BackendAutomationRunner {
         this.stopped = true;
         clearTimeout(this.timer);
         this.ending.abort();
+        this.turns.close();
         for (const { abort } of this.watches.values()) abort.abort();
         await this.running;
         await Promise.allSettled([...this.work]);
@@ -164,6 +190,7 @@ export class BackendAutomationRunner {
         const { store, runs } = this.services;
         const { db } = store;
         let least = 0;
+        await this.watchClock();
         for (const id of await db.read(tx => runs.dueAutomations(tx))) {
             if (this.stopped) return 0;
             // Each in a transaction of its own, so one that cannot be read stops no other.
@@ -177,14 +204,14 @@ export class BackendAutomationRunner {
         await this.endLostRuns();
 
         const now = this.now();
-        if (now - this.cleanedUpAt >= CLEAN_UP_MS) {
+        if (now - this.cleanedUpAt >= CLEAN_UP_MS && !this.isCleaning) {
             this.cleanedUpAt = now;
-            await db.write(tx => runs.cleanUp(tx));
+            this.keepWorking(this.cleanUp());
         }
         const { tries, open, stops, nextAt } = await db.read(async tx => ({
-            tries: await queryAll<Pick<RunRow, 'id' | 'nextTryAt'>>(
+            tries: await queryAll<Pick<RunRow, 'id' | 'machineId' | 'nextTryAt' | 'startUntil' | 'sentAt'>>(
                 tx,
-                `SELECT id, "nextTryAt" FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' ORDER BY "nextTryAt"`
+                `SELECT id, "machineId", "nextTryAt", "startUntil", "sentAt" FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' ORDER BY "nextTryAt", position`
             ),
             open: await queryAll<Pick<RunRow, 'machineId' | 'spaceId'>>(
                 tx,
@@ -195,12 +222,23 @@ export class BackendAutomationRunner {
         }));
         if (this.stopped) return 0;
         for (const { machineId } of stops) this.sendStops(machineId);
-        for (const { id, nextTryAt } of tries) if ((nextTryAt ?? 0) <= now && !this.busy.has(id)) this.hold(id);
+        // A start that no device has heard of ends on time, also while others keep its device busy.
+        const isOver = (run: (typeof tries)[number]) => run.sentAt === null && (run.startUntil ?? 0) <= now;
+        const isFull = (machineId: string) => (this.starting.get(machineId) ?? 0) >= PARALLEL_STARTS;
+        for (const run of tries)
+            if (!this.busy.has(run.id) && (isOver(run) || ((run.nextTryAt ?? 0) <= now && !isFull(run.machineId))))
+                this.hold(run.id, run.machineId);
         for (const { machineId, spaceId } of open) this.watch(machineId, spaceId);
 
         const times = [
             ...(nextAt?.at == null ? [] : [nextAt.at]),
-            ...tries.filter(({ id }) => !this.busy.has(id)).map(run => run.nextTryAt ?? now),
+            ...tries
+                .filter(({ id }) => !this.busy.has(id))
+                .flatMap(run => {
+                    if (!isFull(run.machineId)) return [run.nextTryAt ?? now];
+                    // The next place that gets free wakes the loop.
+                    return run.sentAt === null ? [run.startUntil ?? now] : [];
+                }),
             ...(open.length > 0 ? [now + this.times.accessMs] : []),
             ...this.stopAgainAt.values(),
             this.cleanedUpAt + CLEAN_UP_MS,
@@ -209,8 +247,9 @@ export class BackendAutomationRunner {
     }
 
     /** Tries one start at a time for a run. One that failed in a way nobody expected is tried again after a pause, as any other. */
-    private hold(id: string): void {
+    private hold(id: string, machineId: string): void {
         this.busy.add(id);
+        this.starting.set(machineId, (this.starting.get(machineId) ?? 0) + 1);
         const attempt = async () => {
             try {
                 await this.tryStart(id);
@@ -221,18 +260,49 @@ export class BackendAutomationRunner {
                         error instanceof Error ? error.name : 'unknown'
                     );
                 await this.pause(this.times.noAnswerMs);
-                await this.postpone(id, 'device_not_ready', 'The run could not be started');
+                await this.postpone(id, { text: 'The run could not be started' });
             } finally {
                 this.busy.delete(id);
+                const left = this.starting.get(machineId)! - 1;
+                if (left > 0) this.starting.set(machineId, left);
+                else this.starting.delete(machineId);
                 this.wake();
             }
         };
         this.keepWorking(attempt());
     }
 
-    /** Waits, and not past the end of the process. */
-    private pause(ms: number): Promise<void> {
-        const { signal } = this.ending;
+    /** Sees that the clock of Cloud went back, and then lets nothing wait for a time that only the old clock would have reached. */
+    private async watchClock(): Promise<void> {
+        const now = this.now();
+        if (now < this.lookedAt) {
+            await this.services.store.db.write(tx => this.services.runs.boundTimes(tx));
+            this.stopAgainAt.clear();
+            this.cleanedUpAt = Math.min(this.cleanedUpAt, now);
+        }
+        this.lookedAt = now;
+    }
+
+    private async cleanUp(): Promise<void> {
+        const { store, runs } = this.services;
+        this.isCleaning = true;
+        try {
+            while (!this.stopped && (await store.db.write(tx => runs.removeOldRuns(tx))))
+                await this.pause(CLEAN_UP_PAUSE_MS);
+            if (!this.stopped) await store.db.write(tx => runs.removeTheRest(tx));
+        } finally {
+            this.isCleaning = false;
+        }
+    }
+
+    /** How long to wait after so many failures or answers without news in a row: twice as long each time. */
+    private growing(times: number): number {
+        return Math.min(LONGEST_PAUSE_MS, this.times.noAnswerMs * 2 ** Math.min(times - 1, 20));
+    }
+
+    /** Waits, and not past the end of the process or of what it is for. */
+    private pause(ms: number, until?: AbortSignal): Promise<void> {
+        const signal = until ? AbortSignal.any([this.ending.signal, until]) : this.ending.signal;
         if (signal.aborted) return Promise.resolve();
         return new Promise(resolve => {
             const done = () => {
@@ -297,23 +367,36 @@ export class BackendAutomationRunner {
 
     /** The run when it may still start, after everything that could have changed was asked again. Otherwise it has ended, or is not ours to start. */
     private async startable(tx: BackendTransaction, id: string) {
-        const run = await runById(tx, id);
-        if (!run || run.state !== 'waiting_device' || run.finishedAt !== null) return undefined;
+        const waiting = await runById(tx, id);
+        if (!waiting || waiting.state !== 'waiting_device' || waiting.finishedAt !== null) return undefined;
         const now = this.now();
-        const automation = await automationOf(tx, run.spaceId, run.automationId, { deleted: true });
+        const automation = await automationOf(tx, waiting.spaceId, waiting.automationId, { deleted: true });
         if (automation.deletedAt !== null || automation.verifiedVersion !== automation.version) {
             const why =
                 automation.deletedAt === null
                     ? 'The automation waits for an admin to confirm it'
                     : 'The automation was deleted';
-            await failRun(tx, run, 'automation_changed', why, now);
+            await failRun(tx, waiting, 'automation_changed', why, now);
             return undefined;
         }
+        const run = await takeNewestVersion(tx, waiting, automation);
         if (!(await this.hasAccess(tx, run.machineId, run.spaceId, run.folderId))) {
             await failRun(tx, run, 'access_lost', NO_ACCESS, now);
             return undefined;
         }
+        if (!(await this.hasStarter(tx, run))) {
+            await failRun(tx, run, 'starter_lost_access', NO_STARTER, now, 'cancelled');
+            return undefined;
+        }
         return run;
+    }
+
+    /** Whether the person who started the run, by hand or through an agent, may still see the Space. A schedule has nobody behind it. */
+    private async hasStarter(tx: BackendTransaction, run: RunRow): Promise<boolean> {
+        if (run.startedBy === null) return true;
+        const { store } = this.services;
+        const { userId } = JSON.parse(run.startedBy) as AutomationAuthor;
+        return (await store.isActiveUser(tx, userId)) && (await store.access.canUseSpace(tx, run.spaceId, userId));
     }
 
     private async tryStart(id: string): Promise<void> {
@@ -321,45 +404,51 @@ export class BackendAutomationRunner {
         const run = await store.db.write(tx => this.startable(tx, id));
         if (!run || this.stopped) return;
         const { machineId, spaceId } = run;
-        if (!device.isOnline(machineId)) return this.postpone(id, 'device_offline');
+        if (!device.isOnline(machineId)) return this.postpone(id);
+        if (run.sentAt === null && this.now() >= run.startUntil!) return this.postpone(id, { text: BUSY });
 
         // An answer to an earlier start can be lost while the run works. Asking first takes it over without a new look at the device, which is busy with it.
         if (run.sentAt !== null) {
             try {
-                const { reports } = await device.progress(machineId, spaceId, {
+                const { reports, unreadable } = await device.progress(machineId, spaceId, {
                     runs: [{ runId: id, after: 0 }],
                     waitMs: 0,
                 });
-                if (reports[0]) return await this.taken(id, { taken: true, report: reports[0] });
+                const report = reports.find(({ runId }) => runId === id);
+                if (report || unreadable.some(({ runId }) => runId === id))
+                    return await this.taken(id, { taken: true, ...(report && { report }) });
             } catch (error) {
-                return this.postpone(id, 'device_offline', undefined, error);
+                return this.unanswered(id, error);
             }
         }
 
         const { document, names } = await store.db.read(tx => versionOf(tx, run.automationId, run.version));
         const missing = blockerOf(await this.readiness(machineId, spaceId), document);
-        if (missing) return this.postpone(id, missing.reason, missing.text);
+        if (missing) return this.postpone(id, missing);
 
         let prepared: Awaited<ReturnType<typeof prepareSpace>>;
         try {
             prepared = await prepareSpace(store, tunnel, withEnsureLock, machineId, spaceId, run.folderId ?? undefined);
         } catch {
-            return this.postpone(id, 'device_not_ready', 'The Space could not be prepared on the device');
+            return this.postpone(id, { text: 'The Space could not be prepared on the device' });
         }
 
         // Written down before it leaves: whatever happens from here on, Cloud knows that the device may have the run.
         const sent = await store.db.write(async tx => {
             const current = await this.startable(tx, id);
-            const validMs = (current?.startUntil ?? 0) - this.now();
+            const validMs = Math.min(AUTOMATION_START_WINDOW_MS, (current?.startUntil ?? 0) - this.now());
             if (!current || validMs <= 0) return undefined;
+            // Saved while the device was being asked: that version may need another device, so everything is asked again.
+            if (current.version !== run.version) return 'changed' as const;
             await changeRun(tx, current, { sentAt: current.sentAt ?? this.now() });
             const places = await placesOf(tx, store, spaceId);
             // Says it again in the words the tunnel will ask for, so a start never leaves for an access that is not there.
             await automationActor(tx, store, machineId, spaceId);
             return { validMs, document: shown(document, places, names) };
         });
-        if (!sent) return this.postpone(id, 'device_not_ready', 'The device needed too long to prepare the Space');
-        let answer: AutomationRunTaken;
+        if (sent === 'changed') return;
+        if (!sent) return this.postpone(id, { text: 'The device needed too long to prepare the Space' });
+        let answer: Taken;
         try {
             answer = await device.start(machineId, spaceId, {
                 runId: id,
@@ -376,13 +465,22 @@ export class BackendAutomationRunner {
                 validMs: sent.validMs,
             });
         } catch (error) {
-            return this.postpone(id, 'device_offline', undefined, error);
+            return this.unanswered(id, error);
         }
         return this.taken(id, answer);
     }
 
-    private async taken(id: string, answer: AutomationRunTaken): Promise<void> {
-        if (!answer.taken && answer.later) return this.postpone(id, 'device_not_ready', REFUSED[answer.reason]);
+    /** What to do with a run after a question to its device that brought no answer. */
+    private unanswered(id: string, error: unknown): Promise<void> {
+        if (!(error instanceof NoAnswer)) throw error;
+        return this.postpone(id, {
+            text: error instanceof NoPlace ? BUSY : AUTOMATION_REASON_TEXT.no_answer,
+            soon: true,
+        });
+    }
+
+    private async taken(id: string, answer: Taken): Promise<void> {
+        if (!answer.taken && answer.later) return this.postpone(id, { text: REFUSED[answer.reason] });
         await this.services.store.db.write(async tx => {
             const run = await runById(tx, id);
             // Cancelled or given up while the start was on its way: its stop is already written down.
@@ -397,45 +495,37 @@ export class BackendAutomationRunner {
                 startUntil: null,
                 nextTryAt: null,
             });
-            await this.services.runs.report(tx, run.machineId, answer.report);
+            if (answer.report) await this.services.runs.report(tx, run.machineId, answer.report);
+            else await this.services.runs.unreadable(tx, run.machineId, id);
         });
     }
 
-    /** Tries again later, or gives up when the hour is over. */
-    private async postpone(
-        id: string,
-        reason: 'device_offline' | 'device_not_ready',
-        text?: string,
-        error?: unknown
-    ): Promise<void> {
+    /** Tries again later, or gives up when the hour is over. `text` says what a device that is there does not have. One that is away needs no more words. */
+    private async postpone(id: string, { text, soon = false }: { text?: string; soon?: boolean } = {}): Promise<void> {
         if (this.stopped) return;
-        if (error !== undefined && !(error instanceof NoAnswer)) throw error;
         await this.services.store.db.write(async tx => {
             const run = await runById(tx, id);
             if (!run || run.state !== 'waiting_device' || run.finishedAt !== null) return;
             const now = this.now();
+            // A device that is away says itself when it is back. One that is back already may have said so before this was written.
+            const isAway = !this.services.device.isOnline(run.machineId);
+            const reason = isAway || text === undefined ? 'device_offline' : 'device_not_ready';
+            const waitText = reason === 'device_offline' ? null : text!;
             if (now >= run.startUntil!)
                 return failRun(
                     tx,
                     run,
                     reason,
-                    reason === 'device_offline'
-                        ? 'The device was offline when the run had to start'
-                        : (text ?? 'The device was not ready'),
+                    reason === 'device_offline' ? 'The device was offline when the run had to start' : text!,
                     now
                 );
-            // A device that is away says itself when it is back. One that is back already may have said so before this was written.
-            const isAway = !this.services.device.isOnline(run.machineId);
-            const wait = isAway
-                ? MAX_SLEEP_MS
-                : reason === 'device_offline'
-                  ? this.times.noAnswerMs
-                  : this.times.notReadyMs;
+            let wait = MAX_SLEEP_MS;
+            if (!isAway) wait = soon || text === undefined ? this.times.noAnswerMs : this.times.notReadyMs;
             const nextTryAt = Math.min(now + wait, run.startUntil!);
             // The same reason again is no news for anybody who reads the run.
-            if (run.waitReason === reason && run.waitText === (text ?? null))
+            if (run.waitReason === reason && run.waitText === waitText)
                 await tx.execute('UPDATE automation_runs SET "nextTryAt"=$2 WHERE id=$1', [id, nextTryAt]);
-            else await changeRun(tx, run, { waitReason: reason, waitText: text ?? null, nextTryAt });
+            else await changeRun(tx, run, { waitReason: reason, waitText, nextTryAt });
         });
     }
 
@@ -463,7 +553,7 @@ export class BackendAutomationRunner {
             return;
         }
         if (!this.services.device.isOnline(machineId)) return;
-        const own: Watch = { abort: new AbortController(), asked: '' };
+        const own: Watch = { abort: new AbortController(), asked: '', idle: 0, unread: new Map() };
         this.watches.set(key, own);
         this.keepWorking(
             this.follow(machineId, spaceId, own).finally(() => {
@@ -486,49 +576,102 @@ export class BackendAutomationRunner {
     }
 
     private async follow(machineId: string, spaceId: string, watch: Watch): Promise<void> {
-        const { store, device, runs } = this.services;
+        const { device } = this.services;
         while (!this.stopped && device.isOnline(machineId)) {
-            const open = await this.openRuns(machineId, spaceId);
-            if (open.length === 0) return;
-            watch.asked = open.map(({ id }) => id).join();
-            watch.abort = new AbortController();
-            let answer: Awaited<ReturnType<DeviceRuns['progress']>>;
+            const giveBack = await this.turns.take(machineId);
+            let pause: number;
             try {
-                answer = await device.progress(
-                    machineId,
-                    spaceId,
-                    {
-                        runs: open.map(({ id, deviceSeq }) => ({ runId: id, after: deviceSeq })),
-                        waitMs: this.times.progressWaitMs,
-                    },
-                    watch.abort.signal
-                );
-            } catch (error) {
-                if (!(error instanceof NoAnswer)) throw error;
-                if (!watch.abort.signal.aborted) {
-                    // Access may be what ended it.
-                    this.wake();
-                    await this.pause(this.times.noAnswerMs);
-                }
-                continue;
+                if (this.stopped || !device.isOnline(machineId)) return;
+                const open = await this.openRuns(machineId, spaceId);
+                if (open.length === 0) return;
+                watch.asked = open.map(({ id }) => id).join();
+                watch.abort = new AbortController();
+                pause = await this.askProgress(machineId, spaceId, open, watch);
+            } finally {
+                giveBack();
             }
-            const asked = new Set(open.map(({ id }) => id));
-            let ended = false;
-            await store.db.write(async tx => {
-                for (const report of answer.reports) {
-                    if (!asked.has(report.runId) || !(await this.belongs(tx, report.runId, spaceId))) continue;
-                    const counted = await runs.report(tx, machineId, report);
-                    ended ||= counted && isTerminalAutomationRunState(report.state);
-                }
-                for (const id of answer.unknown) {
-                    const run = asked.has(id) && !this.busy.has(id) ? await runById(tx, id) : undefined;
-                    if (run?.machineId !== machineId || run.finishedAt !== null || run.takenAt === null) continue;
-                    await failRun(tx, run, 'run_lost', 'The device no longer knows the run', this.now());
-                    ended = true;
-                }
-            });
-            if (ended) this.wake();
+            await this.pause(pause, watch.abort.signal);
         }
+    }
+
+    /** One question about progress. Answers how long to wait before the next one. */
+    private async askProgress(
+        machineId: string,
+        spaceId: string,
+        open: Pick<RunRow, 'id' | 'deviceSeq'>[],
+        watch: Watch
+    ): Promise<number> {
+        const after = new Map(open.map(({ id, deviceSeq }) => [id, Math.max(deviceSeq, watch.unread.get(id) ?? 0)]));
+        const waitMs = this.turns.isWaitedFor(machineId)
+            ? Math.min(SHORT_WATCH_MS, this.times.progressWaitMs)
+            : this.times.progressWaitMs;
+        const askedAt = performance.now();
+        let answer: Progress;
+        try {
+            answer = await this.services.device.progress(
+                machineId,
+                spaceId,
+                { runs: [...after].map(([runId, seq]) => ({ runId, after: seq })), waitMs },
+                watch.abort.signal
+            );
+        } catch (error) {
+            if (!(error instanceof NoAnswer)) throw error;
+            if (watch.abort.signal.aborted) return 0;
+            // Access may be what ended it.
+            this.wake();
+            return this.growing(++watch.idle);
+        }
+        if (await this.takeProgress(machineId, spaceId, answer, after, watch)) {
+            watch.idle = 0;
+            return this.times.progressGapMs;
+        }
+        // A device that has nothing to say waits before it says so. One that answers at once would be asked again at once, for ever.
+        if (performance.now() - askedAt >= waitMs * 0.8) {
+            watch.idle = 0;
+            return 0;
+        }
+        return this.growing(++watch.idle);
+    }
+
+    /** Writes down what is new in an answer, and nothing when nothing is. Answers whether anything was. */
+    private async takeProgress(
+        machineId: string,
+        spaceId: string,
+        answer: Progress,
+        after: ReadonlyMap<string, number>,
+        watch: Watch
+    ): Promise<boolean> {
+        const { store, runs } = this.services;
+        const isNew = ({ runId, seq }: { runId: string; seq?: number }) =>
+            after.has(runId) && (seq ?? Number.MAX_SAFE_INTEGER) > after.get(runId)!;
+        const reports = answer.reports.filter(isNew);
+        const unreadable = answer.unreadable.filter(each => isNew(each) && !watch.unread.has(each.runId));
+        const unknown = answer.unknown.filter(id => after.has(id) && !this.busy.has(id));
+        for (const { runId, seq } of answer.unreadable)
+            if (after.has(runId)) watch.unread.set(runId, Math.max(after.get(runId)!, seq ?? 0));
+        if (reports.length + unreadable.length + unknown.length === 0) return false;
+        let isAnyNew = unreadable.length > 0;
+        let hasEnded = false;
+        await store.db.write(async tx => {
+            for (const report of reports) {
+                if (!(await this.belongs(tx, report.runId, spaceId))) continue;
+                const counted = await runs.report(tx, machineId, report);
+                if (counted) watch.unread.delete(report.runId);
+                isAnyNew ||= counted;
+                hasEnded ||= counted && isTerminalAutomationRunState(report.state);
+            }
+            for (const { runId } of unreadable)
+                if (await this.belongs(tx, runId, spaceId)) await runs.unreadable(tx, machineId, runId);
+            for (const id of unknown) {
+                const run = await runById(tx, id);
+                if (run?.machineId !== machineId || run.finishedAt !== null || run.takenAt === null) continue;
+                await failRun(tx, run, 'run_lost', 'The device no longer knows the run', this.now());
+                isAnyNew = true;
+                hasEnded = true;
+            }
+        });
+        if (hasEnded) this.wake();
+        return isAnyNew;
     }
 
     private async belongs(tx: BackendTransaction, id: string, spaceId: string): Promise<boolean> {
@@ -553,10 +696,16 @@ export class BackendAutomationRunner {
                 )
             );
             if (stops.length === 0) return;
+            const again = () => {
+                const failures = (this.stopFailures.get(machineId) ?? 0) + 1;
+                this.stopFailures.set(machineId, failures);
+                this.stopAgainAt.set(machineId, this.now() + this.growing(failures));
+            };
             try {
                 const stopped = new Set(
                     await device.stop(machineId, { runs: stops.map(({ runId, reason }) => ({ runId, reason })) })
                 );
+                if (stopped.size === 0) return again();
                 await store.db.write(async tx => {
                     // One asked for again meanwhile has a later time, and goes out once more.
                     for (const { runId, requestedAt } of stops)
@@ -566,9 +715,11 @@ export class BackendAutomationRunner {
                                 requestedAt,
                             ]);
                 });
+                if (stops.every(({ runId }) => stopped.has(runId))) this.stopFailures.delete(machineId);
+                else again();
             } catch (error) {
                 if (!(error instanceof NoAnswer)) throw error;
-                this.stopAgainAt.set(machineId, this.now() + this.times.noAnswerMs);
+                again();
             }
         };
         this.keepWorking(
@@ -622,7 +773,7 @@ export class BackendAutomationRunner {
                 return run;
             });
             if (!before) return await store.db.read(item);
-            let answer: AutomationRunTaken | undefined;
+            let answer: Taken | undefined;
             try {
                 answer = await device.retry(before.machineId, spaceId, { runId: id });
             } catch (error) {
@@ -631,7 +782,8 @@ export class BackendAutomationRunner {
             return await store.db
                 .write(async tx => {
                     const run = (await runById(tx, id))!;
-                    if (answer?.taken) await runs.report(tx, run.machineId, answer.report);
+                    if (answer?.taken && answer.report) await runs.report(tx, run.machineId, answer.report);
+                    else if (answer?.taken) await runs.unreadable(tx, run.machineId, id);
                     else if (answer && run.finishedAt === null)
                         await changeRun(tx, run, {
                             state: before.state,
@@ -654,6 +806,8 @@ export class BackendAutomationRunner {
 }
 
 const NO_ACCESS = 'Automations may no longer use the device, the folder or the Space';
+const NO_STARTER = 'The person who started the run has no access to the Space any more';
+const BUSY = 'The device is busy with other requests';
 
 const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], string> = {
     stopped: 'The run was stopped on the device before it began',
@@ -671,23 +825,25 @@ const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], s
 export function blockerOf(
     { readiness }: AutomationDevice,
     { work, flow }: Pick<AutomationDocument, 'work' | 'flow'>
-): { reason: 'device_offline' | 'device_not_ready'; text?: string } | undefined {
+): { text?: string; soon?: boolean } | undefined {
     const opens = work?.result === 'pull request' || work?.result === 'merge';
     const pushes = opens || work?.result === 'push';
     const hasAgents = flattenAutomationSteps(flow).some(({ kind }) => kind === 'agent');
     for (const check of readiness.checks) {
         if (check.id === 'agents' && !hasAgents) continue;
         if (check.answer !== 'no') {
-            if (check.reason === 'no_answer' || (check.id !== 'online' && check.reason === 'not_checked'))
-                return { reason: 'device_not_ready', text: AUTOMATION_REASON_TEXT[check.reason] };
+            // It was not asked, because too much was being asked of it.
+            if (check.id === 'online' && check.reason === 'not_checked') return { text: BUSY, soon: true };
+            if (check.reason === 'no_answer' || check.reason === 'not_checked')
+                return { text: AUTOMATION_REASON_TEXT[check.reason] };
             continue;
         }
-        if (check.reason === 'offline') return { reason: 'device_offline' };
+        if (check.reason === 'offline') return {};
         if (check.reason === 'push_denied' && !pushes) continue;
         if (!opens && (check.reason === 'pull_requests_signed_out' || check.reason === 'pull_requests_unsupported'))
             continue;
         const text = AUTOMATION_REASON_TEXT[check.reason];
-        return { reason: 'device_not_ready', text: check.subject ? `${text}: ${check.subject}` : text };
+        return { text: check.subject ? `${text}: ${check.subject}` : text };
     }
     return undefined;
 }

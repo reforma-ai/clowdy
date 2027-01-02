@@ -15,6 +15,7 @@ import {
     automationRunStartSchema,
     automationRunsProgressSchema,
     automationRunsStopSchema,
+    isTerminalAutomationRunState,
     MAX_AUTOMATION_PROGRESS_BYTES,
     validateAutomationDocument,
 } from '@clowdy/protocol';
@@ -166,20 +167,28 @@ export function automationRuns({ store, automations }: Services): AutomationRuns
     };
 
     const stop = ({ runs }: AutomationRunsStop, membership: WorkerMembership): AutomationRunsStopped => {
+        const stopped: string[] = [];
         for (const { runId, reason } of runs) {
             const known = cloudAutomationRun(store.db, runId);
             // A run of another backend, or of the device itself, is none of this one's. It is told the same, so it does not learn that there is one.
-            if (known ? known.backendId !== membership.backendId : automations.getRun(runId)) continue;
-            if (!automations.getRun(runId)) {
-                markCloudAutomationRunStopped(store.db, { runId, backendId: membership.backendId }, Date.now());
+            if (known ? known.backendId !== membership.backendId : automations.getRun(runId)) {
+                stopped.push(runId);
                 continue;
             }
-            // The engine writes the intention down before it waits for anything, and goes on with it after a restart.
+            if (!automations.getRun(runId)) {
+                markCloudAutomationRunStopped(store.db, { runId, backendId: membership.backendId }, Date.now());
+                stopped.push(runId);
+                continue;
+            }
+            // The engine writes the intention down before it waits for anything, and goes on with it after a restart. While it shuts down it takes none.
             void automations.cancel(runId, reason).catch(error => {
                 console.warn(`[clowdy] automation run ${runId} was not stopped: ${errorMessage(error)}`);
             });
+            const run = automations.getRun(runId);
+            if (!run || run.cancelRequestedAt !== undefined || isTerminalAutomationRunState(run.state))
+                stopped.push(runId);
         }
-        return { stopped: runs.map(({ runId }) => runId) };
+        return { stopped };
     };
 
     const handle: AutomationRunsHandler = async (operation, body, membership, actor, signal) => {

@@ -248,13 +248,12 @@ test('clowdy automation devices says in words what is missing, and refuses in th
     await expect(runIn('member')).rejects.toThrow();
 });
 
-test('a report with a field nobody decided to send is refused', () => {
+test('a field of a report that nobody knows is dropped', () => {
     const report = {
         agents: { answer: 'yes', reason: 'ready', fixedBy: 'nobody' },
         git: { answer: 'yes', reason: 'ready', fixedBy: 'nobody' },
         agentList: [],
         pullRequestAccounts: [],
     };
-    expect(automationDeviceReportSchema.safeParse(report).success).toBe(true);
-    expect(automationDeviceReportSchema.safeParse({ ...report, token: 'x' }).success).toBe(false);
+    expect(automationDeviceReportSchema.parse({ ...report, token: 'x' })).toEqual(report as never);
 });

@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { NoAnswer } from '../src/backend/automations/deviceRuns';
+import { NoAnswer, NoPlace } from '../src/backend/automations/deviceRuns';
 import { type CloudAutomations, cloudAutomations } from './automation-cloud-fixture';
 import { play } from './automation-devices-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
@@ -13,6 +13,7 @@ import type { DeviceRuns } from '../src/backend/automations/deviceRuns';
 afterEach(closeFixtures);
 afterAll(cleanTempDirs);
 
+const never = () => new Promise<never>(() => {});
 const signedIn = { fake: { signIn: { status: 'signed-in', account: { method: 'subscription' } } } };
 /** A script that writes down each time it ran. */
 const counted = (more = '') => {
@@ -115,6 +116,24 @@ describe('a start', () => {
         const { id } = await c.start(automation.id);
         await c.until(id, 'succeeded');
         expect(times()).toBe(1);
+    });
+
+    test('has places of its own beside the questions that wait for news', async () => {
+        const c = await cloudAutomations();
+        const automation = await c.create({ flow: [{ script: 'work', run: 'sleep 30' }] });
+        const { id } = await c.start(automation.id);
+        await c.until(id, 'running');
+        const wait = { runs: [{ runId: id, after: 1_000_000 }], waitMs: 5000 };
+        const held = Array.from({ length: 20 }, () =>
+            c.device.progress(c.machineId, c.space.id, wait).catch(error => error)
+        );
+        const full = await Promise.any(
+            held.map(each => each.then(answer => (answer instanceof NoPlace ? answer : never())))
+        );
+        expect(full).toBeInstanceOf(NoPlace);
+        const second = await c.start(automation.id);
+        await c.until(second.id, ({ state }) => state !== 'waiting_device' && state !== 'queued', 3000);
+        for (const run of [id, second.id]) await c.request(c.admin, 'POST', `automation-runs/${run}/cancel`, {});
     });
 
     test('with a known ID starts nothing twice', async () => {

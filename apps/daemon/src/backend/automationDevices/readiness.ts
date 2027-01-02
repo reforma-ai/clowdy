@@ -7,13 +7,15 @@ import {
     type AutomationDeviceReadiness,
     type AutomationDeviceReport,
     automationDeviceReportSchema,
+    MAX_AUTOMATION_ANSWER_BYTES,
 } from '@clowdy/protocol';
 
 import { queryAll, queryOne } from '../database';
-import { BackendError } from '../errors';
+import { BackendError, TooManyTunnelRequests } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { readSpaceFolders } from '../tasks/folders';
 import { type AutomationConnection, deviceOpenness } from './access';
+import { readAnswer } from './answer';
 import { checkOfAgents, no, unknown, YES } from './checks';
 
 import type { AutomationReadinessRequest } from '@clowdy/protocol';
@@ -119,7 +121,9 @@ export async function readinessOfDevice(
     let kept = organization.answer === 'yes' ? known.kept : undefined;
     if (organization.answer === 'yes' && online.answer === 'yes') {
         const report = await ask(tunnel, input, space);
-        if (report) {
+        // It was not asked at all, which says nothing about the device.
+        if (report === 'no_place') online = unknown('not_checked', 'nobody');
+        else if (report) {
             kept = { report, checkedAt: Date.now() };
             // What was asked about other agents than the device's own says less than the last whole answer.
             if (!agents) await keep(store, input, kept);
@@ -173,12 +177,12 @@ function forAgents(kept: Kept, agents: string[] | undefined): Kept {
     return { ...kept, report: { ...kept.report, agents: checkOfAgents(agentList, true), agentList } };
 }
 
-/** The device's own answer, or none when it gave none that can be read. */
+/** The device's own answer, or none when it gave none that can be read. `no_place`: too much is being asked of it already. */
 async function ask(
     tunnel: BackendDaemonTunnel,
     { teamId, machineId, spaceId, agents }: AutomationReadinessInput,
     space: AutomationReadinessRequest['space']
-): Promise<AutomationDeviceReport | undefined> {
+): Promise<AutomationDeviceReport | 'no_place' | undefined> {
     const connection: AutomationConnection = spaceId === undefined ? { teamId } : { spaceId };
     const body: AutomationReadinessRequest = { ...(space && { space }), ...(agents && { agents }) };
     try {
@@ -198,10 +202,12 @@ async function ask(
             await response.body?.cancel();
             return undefined;
         }
-        const report = automationDeviceReportSchema.safeParse(await response.json());
+        const report = automationDeviceReportSchema.safeParse(
+            await readAnswer(response, MAX_AUTOMATION_ANSWER_BYTES.readiness)
+        );
         return report.success ? report.data : undefined;
-    } catch {
-        return undefined;
+    } catch (error) {
+        return error instanceof TooManyTunnelRequests ? 'no_place' : undefined;
     }
 }
 

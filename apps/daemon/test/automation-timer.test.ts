@@ -301,6 +301,193 @@ for (const dialect of DIALECTS) {
             });
         });
 
+        test('a run in line takes the newest verified version when it starts, with its device and folder', async () => {
+            const c = await automationStore(dialect);
+            const folder = c.ok(await c.alice('POST', 'folders', { name: 'web' }));
+            const { id } = await c.create();
+            const [first, second, third, queued] = [
+                await c.startRun(id),
+                await c.startRun(id),
+                await c.startRun(id),
+                await c.startRun(id),
+            ];
+            await c.settle();
+            // The first has left for its device, so it may be there by its own version already.
+            await c.store.db.write(tx =>
+                tx.execute('UPDATE automation_runs SET "sentAt"=$2 WHERE id=$1', [first.id, c.clock.now])
+            );
+            await c.take(third.id);
+            c.ok(
+                await c.alice('PUT', `automations/${id}`, {
+                    document: c.document({
+                        name: 'Care',
+                        where: { device: 'Laptop', folder: 'web' },
+                        flow: [
+                            { script: 'work', run: 'echo new' },
+                            { script: 'more', run: 'echo more' },
+                        ],
+                    }),
+                    baseVersion: 1,
+                })
+            );
+            expect(await read(c, queued.id)).toMatchObject({ state: 'queued', automation: { version: 1 } });
+            await finish(c, third.id);
+            await c.pass(15 * MINUTE);
+            const at = async (run: { id: string }) => {
+                const { automation, stepsTotal, document } = await read(c, run.id);
+                return [automation.version, automation.name, stepsTotal, document.where.folder];
+            };
+            expect(await at(first)).toEqual([1, 'Upkeep', 1, undefined]);
+            expect(await at(third)).toEqual([1, 'Upkeep', 1, undefined]);
+            expect(await at(second)).toEqual([2, 'Care', 2, 'web']);
+            expect(await at(queued)).toEqual([2, 'Care', 2, 'web']);
+            expect(await c.rows('SELECT "folderId" FROM automation_runs WHERE id=$1', [queued.id])).toEqual([
+                { folderId: folder.id },
+            ]);
+            // One that nobody confirmed is taken by none.
+            await c.agent('PUT', `automations/${id}`, { document: c.document({ name: 'Worse' }), baseVersion: 2 });
+            await c.pass(15 * MINUTE);
+            expect(await read(c, queued.id)).toMatchObject({
+                state: 'failed',
+                failure: 'automation_changed',
+                automation: { version: 2 },
+            });
+        });
+
+        test('runs of somebody who lost access before they began are cancelled with the reason', async () => {
+            const c = await automationStore(dialect);
+            const { id } = await c.create();
+            const byBob = async () => c.ok(await c.bob('POST', `automations/${id}/runs`, {}));
+            const works = await byBob();
+            const [waits, own] = [await byBob(), await c.startRun(id)];
+            const inLine = await byBob();
+            await c.settle();
+            await c.take(works.id);
+            await c.store.db.write(tx =>
+                tx.execute('DELETE FROM memberships WHERE "teamId"=$1 AND "userId"=$2', [
+                    c.org.id,
+                    c.people.bob.user.id,
+                ])
+            );
+            await c.pass(15 * MINUTE);
+            await c.settle();
+            for (const run of [waits, inLine])
+                expect(await read(c, run.id)).toMatchObject({
+                    state: 'cancelled',
+                    failure: 'starter_lost_access',
+                    error: 'The person who started the run has no access to the Space any more',
+                });
+            expect(await read(c, works.id)).toMatchObject({ state: 'preparing' });
+            expect(await read(c, own.id)).toMatchObject({ state: 'waiting_device' });
+            expect(await stops(c)).toEqual([]);
+        });
+
+        test('a second cancel after a minute closes the run in Cloud and frees its place', async () => {
+            const c = await automationStore(dialect);
+            const { id } = await c.create();
+            const [stuck, , , next] = [
+                await c.startRun(id),
+                await c.startRun(id),
+                await c.startRun(id),
+                await c.startRun(id),
+            ];
+            await c.settle();
+            await c.take(stuck.id);
+            await c.report(stuck.id);
+            const cancel = async () => c.ok(await c.bob('POST', `automation-runs/${stuck.id}/cancel`, {}));
+            expect(await cancel()).toMatchObject({ state: 'running' });
+            await c.pass(MINUTE);
+            expect(await cancel()).toMatchObject({ state: 'running' });
+            expect(await read(c, next.id)).toMatchObject({ state: 'queued' });
+            await c.pass(1);
+            const closed = await cancel();
+            expect(closed).toMatchObject({ state: 'cancelled', note: 'may_still_run', finishedAt: c.clock.now });
+            expect(await read(c, next.id)).toMatchObject({ state: 'waiting_device' });
+            expect(await stops(c)).toEqual([stuck.id]);
+            expect(await c.report(stuck.id, { seq: 9, state: 'succeeded' })).toBe(false);
+            expect(await read(c, stuck.id)).toMatchObject({ state: 'cancelled', note: 'may_still_run' });
+        });
+
+        test('a clock that goes back moves the next times and the time to start with it', async () => {
+            const c = await automationStore(dialect);
+            await scheduled(c);
+            const daily = await c.create({
+                name: 'Daily',
+                triggers: [
+                    {
+                        type: 'schedule',
+                        days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                        at: '12:00',
+                        timezone: 'UTC',
+                    },
+                ],
+            });
+            await c.enable(daily.id);
+            await c.pass(5 * MINUTE);
+            const [run] = await c.runs();
+            await c.sleepTo(c.clock.now - DAY);
+            const now = c.clock.now;
+            expect((await nextAt(c)).sort()).toEqual([now + 5 * MINUTE, now + 2 * HOUR - 5 * MINUTE].sort());
+            expect((await read(c, run!.id)).wait.until).toBe(now + HOUR);
+            await c.restart();
+            await c.sleepTo(now - DAY);
+            expect((await nextAt(c)).sort()).toEqual(
+                [now - DAY + 5 * MINUTE, now - DAY + 2 * HOUR - 5 * MINUTE].sort()
+            );
+            // Put right by a little, it fires nothing twice.
+            await c.sleepTo(now - DAY + 5 * MINUTE);
+            const before = [(await c.runs()).length, await nextAt(c)];
+            await c.sleepTo(c.clock.now - 1000);
+            expect([(await c.runs()).length, await nextAt(c)]).toEqual(before);
+        });
+
+        test('an automation keeps its last 1000 finished runs', async () => {
+            const c = await automationStore(dialect);
+            const { id } = await c.create();
+            const other = await c.create({ name: 'Other' });
+            const [model, open, kept] = [await c.startRun(id), await c.startRun(id), await c.startRun(other.id)];
+            await c.settle();
+            for (const run of [model, open, kept]) await c.take(run.id);
+            for (const run of [model, kept]) await finish(c, run.id);
+            const columns = Object.keys((await c.rows('SELECT * FROM automation_runs LIMIT 1'))[0]!);
+            await c.store.db.write(async tx => {
+                for (let copy = 1; copy <= 1450; copy++)
+                    await tx.execute(
+                        `INSERT INTO automation_runs (${columns.map(name => `"${name}"`).join(',')})
+                         SELECT ${columns.map(name => (name === 'id' ? "id||'-'||$2" : name === 'position' ? 'position+$3' : `"${name}"`)).join(',')}
+                         FROM automation_runs WHERE id=$1`,
+                        [model.id, String(copy), 1000 + copy]
+                    );
+            });
+            await c.pass(HOUR);
+            const left = await c.rows<{ id: string }>(
+                'SELECT id FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NOT NULL ORDER BY position',
+                [id]
+            );
+            expect(left).toHaveLength(1000);
+            expect(left[0]!.id).toBe(`${model.id}-451`);
+            expect((await read(c, open.id)).state).toBe('preparing');
+            expect((await read(c, kept.id)).state).toBe('succeeded');
+        });
+
+        test('a pull request is a link only on the Git host of the folder, over https', async () => {
+            const c = await automationStore(dialect);
+            c.ok(await c.alice('POST', 'folders', { name: 'web', gitUrl: 'git@github.com:acme/web.git' }));
+            const run = await c.startRun((await c.create()).id);
+            await c.settle();
+            await c.take(run.id);
+            await c.report(run.id, {
+                pullRequests: [
+                    { url: 'https://github.com/acme/web/pull/1', number: 1 },
+                    { url: 'https://github.com.evil.example/acme/web/pull/2', number: 2 },
+                ],
+            });
+            expect((await read(c, run.id)).pullRequests).toEqual([
+                { url: 'https://github.com/acme/web/pull/1', number: 1 },
+                { text: 'https://github.com.evil.example/acme/web/pull/2', number: 2 },
+            ]);
+        });
+
         test('runs are kept for 90 days, and a deleted automation for as long as it has any', async () => {
             const c = await automationStore(dialect);
             const { id } = await c.create();

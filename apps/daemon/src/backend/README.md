@@ -256,11 +256,15 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 
 **Cloud asks, and the device answers** (`packages/protocol/src/automationDelivery.ts`, the device's side is `worker/automationRuns.ts`). There is no message that a device sends by itself, so a report can only come from the device the run was sent to.
 
-- **Start.** Cloud writes `sentAt` before the start leaves. When the answer is lost it asks for the progress of that run first, and the same run ID never starts twice. The access and the readiness of the device are asked again at each try, for an hour from the planned time. The device keeps no queue: it starts now or refuses.
+- **Answers.** A device can send anything. Every answer is read up to a limit in bytes by one function (`automationDevices/answer.ts`), and each report is parsed by itself: one that cannot be read leaves a note on its run and holds up no other, and a field nobody knows is dropped. A device that answers at once with nothing new is asked again after pauses that double up to a minute, and nothing is written. The same goes for stops it does not take.
+- **Places.** A device gets at most four starts at once, and eight held questions about progress. With more Spaces than that the questions take turns. In the tunnel each kind of question of Cloud has its own places, so a held one never keeps a start out. A question that found no place is told apart from one without an answer.
+- **Start.** Cloud writes `sentAt` before the start leaves. When the answer is lost it asks for the progress of that run first, and the same run ID never starts twice. The access and the readiness of the device are asked again at each try, for an hour from the planned time, and so is the access of the person who started it. The run takes the newest verified version until its start leaves. The device keeps no queue: it starts now or refuses.
 - **Progress** is one held question for each device and Space, with the last number Cloud has of each run. The engine numbers every change of a run, and only a higher number counts. Cloud keeps the short copy, and the logs and chats stay on the device.
-- **Stop.** `automation_stops` has every run a device must stop until it says that it wrote this down. The table names no Space, so a stop survives the loss of access and a deleted Space. It travels over a connection that can do nothing else. A stop for a run the device has not seen is kept there, and a start that comes later is refused.
+- **Stop.** `automation_stops` has every run a device must stop until it says that it wrote this down, which an engine that shuts down does not. The table names no Space, so a stop survives the loss of access and a deleted Space. It travels over a connection that can do nothing else. A stop for a run the device has not seen is kept there, and a start that comes later is refused.
 
-Finished runs and the history of deleted automations stay for 90 days, and the logs of scripts stay on the device for 30. The copies of runs do not count in the text quota of an account, and the versions of documents do.
+**The clock.** When the clock of Cloud went back, and at each start of Cloud, no next time, no try and no end of an hour stays further away than it can be from now.
+
+Finished runs, at most 1000 of each automation, and the history of deleted automations stay for 90 days, and the logs of scripts stay on the device for 30. The copies of runs do not count in the text quota of an account, and the versions of documents do.
 
 ## Public account lifecycle (v15–16)
 
