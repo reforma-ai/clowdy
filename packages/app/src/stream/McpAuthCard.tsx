@@ -53,13 +53,6 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
     const isPending = auth.state === 'pending';
     const desktopOAuthAvailable = canSignIn ?? Boolean(window.desktop?.mcpOAuth);
     const heading = m.desktop_settings_mcp_sign_in_name({ name: auth.serverName });
-    const scopeLabel =
-        auth.scope === 'space' && auth.spaceName
-            ? m.desktop_conversation_mcp_scope_space({ name: auth.spaceName })
-            : auth.scope === 'global'
-              ? m.desktop_conversation_mcp_scope_global()
-              : undefined;
-    const metaLine = [scopeLabel, auth.machine].filter(Boolean).join(', ');
 
     const start = () => {
         if (!onSignIn || signingIn || !isPending) return;
@@ -101,19 +94,10 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
                 )}
             </div>
 
-            {(auth.url || metaLine) && (
-                <div className={styles.details}>
-                    {auth.url && (
-                        <Text variant="sm" color="secondary" className={styles.url}>
-                            {auth.url}
-                        </Text>
-                    )}
-                    {metaLine && (
-                        <Text variant="xs" color="secondary" className={styles.meta}>
-                            {metaLine}
-                        </Text>
-                    )}
-                </div>
+            {auth.url && (
+                <Text variant="sm" color="secondary" className={styles.url}>
+                    {auth.url}
+                </Text>
             )}
 
             {isPending && (!onSignIn || !desktopOAuthAvailable) && (

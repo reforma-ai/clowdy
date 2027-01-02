@@ -47,7 +47,7 @@ const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button'
 const button = (label: string) => buttons().find(candidate => candidate.textContent === label);
 
 describe('McpAuthCard', () => {
-    it('renders the MCP icon, server name, URL, scope, machine, and Sign in button when pending', async () => {
+    it('renders the MCP icon, server name, URL, and Sign in button when pending', async () => {
         const onSignIn = vi.fn();
         await draw({}, { onSignIn, canSignIn: true });
 
@@ -56,19 +56,10 @@ describe('McpAuthCard', () => {
         expect(container.querySelector('svg')?.innerHTML).toBe(expected.querySelector('svg')!.innerHTML);
         expect(container.textContent).toContain('Sign in to reforma');
         expect(container.textContent).toContain('https://mcp.reforma.dev/mcp');
-        expect(container.textContent).toContain('Space: Crypto');
-        expect(container.textContent).toContain('macbook-pro');
+        expect(container.textContent).not.toContain('Space: Crypto');
+        expect(container.textContent).not.toContain('macbook-pro');
         expect(button('Sign in')).toBeDefined();
         expect(onSignIn).not.toHaveBeenCalled();
-    });
-
-    it('shows Global scope for global MCP servers', async () => {
-        await draw(
-            { scope: 'global', projectId: undefined, spaceName: undefined },
-            { onSignIn: vi.fn(), canSignIn: true }
-        );
-
-        expect(container.textContent).toContain('Global');
     });
 
     it('shows in-progress browser hint and Cancel button while signing in, and cancels cleanly', async () => {
