@@ -418,6 +418,13 @@ export function setAutomationStepUsage(
     );
 }
 
+/** Ended runs that still have logs to remove: the ones that ended before a time. */
+export function automationRunsEndedBefore(db: Database, before: number): AutomationRunId[] {
+    return (
+        db.query('SELECT id FROM automation_runs WHERE finished_at < ?').all(before) as { id: AutomationRunId }[]
+    ).map(({ id }) => id);
+}
+
 export function appendAutomationRunEvent(
     db: Database,
     runId: AutomationRunId,

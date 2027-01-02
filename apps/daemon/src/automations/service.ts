@@ -28,6 +28,7 @@ import {
     type AutomationPendingStop,
     type AutomationRunQuery,
     appendAutomationRunEvent,
+    automationRunsEndedBefore,
     countAutomationRuns,
     getStoredAutomationRun,
     insertAutomationRun,
@@ -54,6 +55,7 @@ import {
     executeScriptStep,
     killInterruptedScript,
     readScriptLog,
+    removeScriptLogs,
     SCRIPT_RESTART_INTERRUPTED_REASON,
     type ScriptProcessLiveness,
 } from './scripts';
@@ -257,6 +259,9 @@ const DEFAULT_REMINDER_SETTLE_MS = 50;
 const DEFAULT_STOP_GRACE_MS = 2000;
 const DEFAULT_STOPPING_POLL_MS = 500;
 const DEFAULT_FORCE_CANCEL_AFTER_MS = 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** How long the logs of scripts stay on the device after their run ended. The chats of agents have their own rules. */
+const LOG_RETENTION_DAYS = 30;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 100;
 
@@ -319,6 +324,7 @@ export class AutomationService implements AutomationRunController {
     private readonly unsubscribeStore: () => void;
     private readonly previousNoticeFlushed: (parentChatId: string) => void;
     private readonly previousSuppressFailure: (chatId: string) => boolean;
+    private logTimer?: ReturnType<typeof setInterval>;
     private readonly previousUsage: RunService['onUsage'];
     private stopped = false;
 
@@ -1018,6 +1024,9 @@ export class AutomationService implements AutomationRunController {
      * reuses their chat/worktree before their termination is confirmed.
      */
     recover(): number {
+        this.removeOldLogs();
+        this.logTimer = setInterval(() => this.removeOldLogs(), DAY_MS);
+        this.logTimer.unref?.();
         const activeRuns = listActiveAutomationRuns(this.deps.store.db);
         const hasStopIntention = (stored: StoredAutomationRun): boolean =>
             stored.run.cancelRequestedAt !== undefined ||
@@ -1070,6 +1079,7 @@ export class AutomationService implements AutomationRunController {
     /** Stops live timers and running scripts cleanly on daemon shutdown without failing runs so restart recovers them. */
     async shutdown(): Promise<void> {
         this.stopped = true;
+        clearInterval(this.logTimer);
         this.unsubscribeStore();
         this.deps.runs.onUsage = this.previousUsage;
         this.deps.notices.onFlushed = this.previousNoticeFlushed;
@@ -2148,6 +2158,11 @@ export class AutomationService implements AutomationRunController {
 
     private wakeAll(): void {
         for (const live of this.active.values()) this.wake(live);
+    }
+
+    private removeOldLogs(): void {
+        const ended = automationRunsEndedBefore(this.deps.store.db, this.now() - LOG_RETENTION_DAYS * DAY_MS);
+        removeScriptLogs(this.deps.config.dataDir, new Set(ended));
     }
 
     private publishEvent(stored: StoredAutomationRun, event: AutomationProgressEvent): void {
