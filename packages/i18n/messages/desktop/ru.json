@@ -5765,7 +5765,7 @@
     "automation_started_by_agent": "Запуск: агент ({name})",
     "automation_state_waiting_you": "Ждёт тебя",
     "automation_template_bug": "Исправить баг",
-    "automation_template_bug_description": "От задачи с меткой до pull request",
+    "automation_template_bug_description": "От задачи с лейблом до pull request",
     "automation_template_bug_fix": "Найти и исправить",
     "automation_template_bug_fix_instruction": "Прочитай задачу и найди причину бага. Исправь его и добавь тест, который без исправления падает. Мелкое исправляй сам, крупное раздавай тредам.\nЕсли это вопрос, а не баг, ответь в комментарии к задаче и останови запуск.\nЕсли хороших решений несколько, спроси у человека, какое выбрать.\nСделай коммит с исправлением. Pull request пока не открывай: сначала тесты и проверки.",
     "automation_template_bug_tests": "Тесты",
@@ -5778,7 +5778,7 @@
     "automation_to_fill_in": "Осталось заполнить",
     "automation_chat_same_task_hint": "У каждой задачи один чат. Новый запуск по ней останавливает предыдущий.",
     "automation_issue_folder": "Выбери папку",
-    "automation_issue_label": "Выбери метку",
+    "automation_issue_label": "Выбери лейбл",
     "automation_issue_test_command": "Введи команду для тестов",
     "automation_test_command_hint": "Если тестов в проекте нет, удали этот шаг"
 }

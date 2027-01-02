@@ -5320,7 +5320,7 @@
     "automation_template_empty": "Automatización vacía",
     "automation_template_empty_description": "Un agente que se inicia a mano",
     "automation_template_upkeep": "Mantenimiento programado",
-    "automation_template_upkeep_description": "Cuida el código por la noche y abre un pull request",
+    "automation_template_upkeep_description": "Cuidado nocturno hasta un pull request",
     "automation_template_upkeep_instruction": "Busca pequeñas tareas de mantenimiento en el repositorio: dependencias desactualizadas con actualizaciones seguras, pruebas que fallan o son inestables, código muerto y documentación obsoleta. Elige la más útil, hazla y compruébala. Si no hay nada que merezca la pena, dilo y no cambies nada.",
     "automation_template_upkeep_step": "Mantenimiento",
     "automation_thread_hint": "Empieza como un hilo de ese chat",
