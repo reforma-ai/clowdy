@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
@@ -12,12 +13,19 @@ import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { normalizeQuestions } from '../../stream/questionModel';
 import { StreamView } from '../../stream/StreamView';
 import { reasonOf } from '../remote/remoteActions';
+import { QuestionOfRun } from './AnswerParts';
 import styles from './Automations.module.css';
 import { answerForCloud, answerRun, askedOf, firstAnswer } from './answers';
 import { AutomationChat } from './automationChat';
 import { useAutomations } from './context';
 
-import type { Attachment, AutomationRunDetail, QuestionEntryAnswerInput, QuestionNoteInput } from '@clowdy/protocol';
+import type {
+    Attachment,
+    AutomationQuestionCopy,
+    AutomationRunDetail,
+    QuestionEntryAnswerInput,
+    QuestionNoteInput,
+} from '@clowdy/protocol';
 import type { CommandInput, Transport } from '../../daemon/transport';
 
 /** The chat of a step with its question cards, and a box to write to the agent. Everyone with access to the Space reads and writes here. */
@@ -28,6 +36,7 @@ export const AutomationChatView = observer(function AutomationChatView({
     isWorking,
     isActive,
     run: owner,
+    question,
 }: {
     machineId: string;
     projectId: string | undefined;
@@ -37,6 +46,8 @@ export const AutomationChatView = observer(function AutomationChatView({
     /** The step has not ended. */
     isActive: boolean;
     run: AutomationRunDetail;
+    /** What this step asks a person now. Cloud takes the answer also when the chat cannot be read. */
+    question: AutomationQuestionCopy | undefined;
 }) {
     const { store } = useAutomations();
     const [chat, setChat] = useState<AutomationChat>();
@@ -59,18 +70,29 @@ export const AutomationChatView = observer(function AutomationChatView({
     }, [store, machineId, projectId]);
 
     if (!chat || (!chat.isRead && !chat.failure)) return <PanelLoadingState label={m.desktop_loading_chat()} />;
-    if (chat.failure && chat.items.length === 0)
-        return (
-            <PanelEmptyState
-                title={m.automation_chat_failed()}
-                description={chat.failure.message}
-                action={
-                    <Button variant="bordered" onPress={() => chat.retry()}>
-                        {m.desktop_retry()}
-                    </Button>
-                }
-            />
+    if (chat.failure && chat.items.length === 0) {
+        const retry = (
+            <Button variant="bordered" onPress={() => chat.retry()}>
+                {m.desktop_retry()}
+            </Button>
         );
+        return question ? (
+            <Scrollable className={styles.scroll} contentClass={styles.offline} edgeFade>
+                <div>
+                    <Text as="p" variant="md" weight="medium">
+                        {m.automation_chat_failed()}
+                    </Text>
+                    <Text as="p" variant="sm" color="secondary">
+                        {chat.failure.message}
+                    </Text>
+                </div>
+                <div>{retry}</div>
+                <QuestionOfRun run={owner} asked={question} />
+            </Scrollable>
+        ) : (
+            <PanelEmptyState title={m.automation_chat_failed()} description={chat.failure.message} action={retry} />
+        );
+    }
 
     const tried = async (work: Promise<void>): Promise<boolean> => {
         try {

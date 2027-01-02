@@ -466,6 +466,7 @@ const StepOfRun = observer(function StepOfRun({
                     isWorking={isWorking}
                     isActive={isActive}
                     run={run}
+                    question={question}
                 />
             ) : (
                 <PanelLoadingState label={m.automation_chat_opening()} />
