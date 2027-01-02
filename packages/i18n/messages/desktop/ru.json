@@ -5245,6 +5245,7 @@
     "automation_reason_pull_requests_unsupported": "Для {subject} pull request открываться не будут",
     "automation_reason_organization_git": "Git работает в {subject} через подключение GitHub организации",
     "automation_reason_connection_broken": "У приложения Clowdy на GitHub нет доступа к {subject} или не хватает разрешения",
+    "automation_reason_connection_no_pull_requests": "Приложению Clowdy на GitHub нельзя открывать pull request в {subject}",
     "stream_answered_by": "Ответ от {name}",
     "automation_actions": "Действия: {name}",
     "automation_add_agent_beside": "Добавить агента рядом",

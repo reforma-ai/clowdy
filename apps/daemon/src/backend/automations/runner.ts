@@ -6,6 +6,7 @@ import {
     type AutomationAuthor,
     type AutomationDevice,
     type AutomationDocument,
+    type AutomationReason,
     type AutomationRunListItem,
     type AutomationRunTaken,
     type AutomationTaskConditions,
@@ -1015,6 +1016,13 @@ const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], s
     failed: 'The device could not start the run',
 };
 
+/** What stands in the way only of a pull request. */
+const NEEDED_FOR_PULL_REQUESTS: ReadonlySet<AutomationReason> = new Set([
+    'pull_requests_signed_out',
+    'pull_requests_unsupported',
+    'connection_no_pull_requests',
+]);
+
 /**
  * What keeps a device from doing this automation now. Only a clear no does: an agent that cannot say whether it is signed in may well work. Pushing and opening pull requests
  * matter only to an automation that ends with one, and agents only to one that has any.
@@ -1038,8 +1046,7 @@ export function blockerOf(
         if (check.reason === 'offline') return {};
         if (check.id === 'git' && (check.reason === 'push_denied' || check.reason === 'connection_broken') && !pushes)
             continue;
-        if (!opens && (check.reason === 'pull_requests_signed_out' || check.reason === 'pull_requests_unsupported'))
-            continue;
+        if (!opens && NEEDED_FOR_PULL_REQUESTS.has(check.reason)) continue;
         const text = AUTOMATION_REASON_TEXT[check.reason];
         return { text: check.subject ? `${text}: ${check.subject}` : text };
     }

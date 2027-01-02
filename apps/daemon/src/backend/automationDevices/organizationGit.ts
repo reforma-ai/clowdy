@@ -12,7 +12,6 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendGitHub, GitHubChecked, TeamGitHubIssuer } from '../github';
-import type { GitHubPermissions } from '../githubPermissions';
 import type { WorkerHub } from '../http/workerHub';
 import type { BackendStore } from '../store';
 
@@ -39,16 +38,11 @@ export const grantOfFolder = (grants: readonly BackendGitHubGrant[], folder: Pic
     return grants.find(grant => grant.repository.toLowerCase() === repository);
 };
 
-/** What the allowed operations need of the App together. That the checks of a pull request cannot be read breaks none of them. */
-function permissionsOf(operations: readonly BackendGitHubOperation[]): GitHubPermissions {
-    const all: GitHubPermissions = {};
-    for (const operation of operations) {
-        const { contents, pull_requests } = OPERATION_PERMISSIONS[operation];
-        if (contents && all.contents !== 'write') all.contents = contents;
-        if (pull_requests && all.pull_requests !== 'write') all.pull_requests = pull_requests;
-    }
-    return all;
-}
+/** Whether the App has what an operation needs. */
+const permits = (permissions: NonNullable<GitHubChecked['permissions']>, operation: BackendGitHubOperation) =>
+    Object.entries(OPERATION_PERMISSIONS[operation]).every(
+        ([key, level]) => permissions[key] === level || permissions[key] === 'write'
+    );
 
 /** What the GitHub connection of an Organization does for its automations before there is a chat: whether it reaches a repository, its first clone and the newest state of it. */
 export class OrganizationGit {
@@ -81,14 +75,23 @@ export class OrganizationGit {
     async accessTo(grants: readonly BackendGitHubGrant[], folder: GitFolder): Promise<FolderAccess | undefined> {
         const grant = grantOfFolder(grants, folder);
         if (!grant || grant.operations.length === 0) return undefined;
-        const { problem, login } = await this.check(grant);
+        const { problem, permissions, login } = await this.check(grant);
         const allows = (operation: BackendGitHubOperation) => grant.operations.includes(operation);
+        // That GitHub did not answer says nothing about the connection.
+        const isBroken = (operation: BackendGitHubOperation) =>
+            allows(operation) &&
+            ((problem !== undefined && problem !== 'unavailable') ||
+                (permissions !== undefined && !permits(permissions, operation)));
+        const broken = {
+            ...(isBroken('clone') && { clone: true as const }),
+            ...(isBroken('push') && { push: true as const }),
+            ...(isBroken('create_pull_request') && { pullRequests: true as const }),
+        };
         return {
             clone: allows('clone'),
             push: allows('push'),
             pullRequests: allows('create_pull_request'),
-            // That GitHub did not answer says nothing about the connection.
-            ...(problem && problem !== 'unavailable' && { broken: true }),
+            ...(Object.keys(broken).length > 0 && { broken }),
             ...(login && { login }),
         };
     }
@@ -96,15 +99,11 @@ export class OrganizationGit {
     private async check(grant: BackendGitHubGrant): Promise<GitHubChecked> {
         const { githubIssuer } = this.services;
         if (!githubIssuer?.check) return {};
-        const { repository, installationId, revision, spaceId } = grant;
+        const { repository, repositoryId, installationId, revision, spaceId } = grant;
         const key = JSON.stringify([spaceId, repository, installationId, revision]);
         const kept = this.checked.get(key);
         if (kept && kept.until > Date.now()) return kept.result;
-        const result = await githubIssuer.check({
-            repository,
-            installationId,
-            permissions: permissionsOf(grant.operations),
-        });
+        const result = await githubIssuer.check({ repository, repositoryId, installationId });
         if (this.checked.size >= MAX_KEPT) this.checked.clear();
         this.checked.set(key, {
             until: Date.now() + (result.problem ? PROBLEM_KEEP_MS : CHECKED_KEEP_MS),

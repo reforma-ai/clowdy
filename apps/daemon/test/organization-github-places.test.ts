@@ -2,12 +2,13 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { blockerOf } from '../src/backend/automations/runner';
 import { play } from './automation-devices-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
 import { organizationDevice } from './organization-github-fixture';
 
-import type { AutomationCheckId } from '@clowdy/protocol';
+import type { AutomationCheckId, AutomationDevice, AutomationWork } from '@clowdy/protocol';
 import type { OrganizationDevice } from './organization-github-fixture';
 
 afterEach(closeFixtures);
@@ -77,7 +78,11 @@ describe('whether a device is ready', () => {
         expect(there.checks.filter(({ answer }) => answer !== 'yes')).toEqual([]);
         expect(there.check('git')).toMatchObject({ answer: 'yes', reason: 'organization_git', subject: 'app' });
         expect(there.pullRequestAccounts).toEqual([{ host: 'github.com', login: 'clowdy-test[bot]' }]);
-        expect(d.organization.tokens.size).toBe(0);
+        // GitHub was asked with tokens that open nothing, and they are over.
+        expect([...d.organization.tokens.values()].map(({ permissions }) => permissions)).toEqual([
+            { metadata: 'read' },
+        ]);
+        expect(d.organization.alive()).toEqual([]);
 
         const away = await organizationDevice({ here: false });
         expect((await readiness(away)).check('project')).toMatchObject({ answer: 'yes', reason: 'will_clone' });
@@ -86,8 +91,13 @@ describe('whether a device is ready', () => {
     test.each([
         ['the repository is not in the installation', (d: OrganizationDevice) => d.organization.covered.clear()],
         [
-            'a permission is missing',
-            (d: OrganizationDevice) => void (d.organization.installation.permissions.pull_requests = 'read'),
+            'the repository has another name',
+            (d: OrganizationDevice) => d.organization.renamed.set('acme/app', 'acme/moved'),
+        ],
+        ['another repository took its name', (d: OrganizationDevice) => d.organization.covered.set('acme/app', 99)],
+        [
+            'the App may not write',
+            (d: OrganizationDevice) => void (d.organization.installation.permissions.contents = 'read'),
         ],
     ])(
         'an administrator is to put it right when %s',
@@ -104,5 +114,38 @@ describe('whether a device is ready', () => {
     test('without pull requests in what is allowed, the account of the device is the one that counts', async () => {
         const d = await organizationDevice({ operations: ['clone', 'fetch', 'push'] });
         expect((await readiness(d)).check('git')).toMatchObject({ answer: 'no', reason: 'pull_requests_signed_out' });
+    }, 60_000);
+
+    test('a permission that is missing counts only for what needs it', async () => {
+        const d = await organizationDevice();
+        const { permissions } = d.organization.installation;
+        permissions.pull_requests = 'read';
+        const { checks, check } = await readiness(d);
+        expect(check('git')).toMatchObject({ answer: 'no', reason: 'connection_no_pull_requests', fixedBy: 'admin' });
+        const blocks = (result?: AutomationWork['result']) =>
+            blockerOf({ readiness: { checks } } as AutomationDevice, { work: result && { result }, flow: [] })?.text;
+        for (const result of ['push', 'commit', 'nothing'] as const)
+            expect([result, blocks(result)]).toEqual([result, undefined]);
+        for (const result of ['pull request', 'merge'] as const)
+            expect(blocks(result)).toContain('may not open pull requests');
+
+        // A clone that is not there yet needs only to be read.
+        const away = await organizationDevice({ here: false });
+        away.organization.installation.permissions.contents = 'read';
+        const first = await readiness(away);
+        expect(first.check('project')).toMatchObject({ answer: 'yes', reason: 'will_clone' });
+        expect(first.check('git')).toMatchObject({ answer: 'no', reason: 'connection_broken' });
+    }, 60_000);
+
+    test('GitHub is asked about the folders of a Space side by side', async () => {
+        const d = await organizationDevice();
+        await d.allow(['clone', 'fetch', 'push'], 'acme/other');
+        const made = await d.f.call(d.f.client.token, `/v1/spaces/${d.space.id}/folders`, 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: 'other', gitUrl: 'https://github.com/acme/other.git' }),
+        });
+        expect(made.status).toBe(200);
+        await readiness(d);
+        expect(d.organization.atOnce).toBe(2);
     }, 60_000);
 });

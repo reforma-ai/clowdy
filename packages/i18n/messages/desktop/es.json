@@ -5078,6 +5078,7 @@
     "automation_reason_pull_requests_unsupported": "No se abrirán pull requests para {subject}",
     "automation_reason_organization_git": "Git funciona en {subject} a través de la conexión de GitHub de la organización",
     "automation_reason_connection_broken": "La app de GitHub de Clowdy no tiene acceso a {subject} o le falta un permiso",
+    "automation_reason_connection_no_pull_requests": "La app de GitHub de Clowdy no puede abrir pull requests en {subject}",
     "stream_answered_by": "Respondido por {name}",
     "automation_actions": "Acciones de {name}",
     "automation_add_agent_beside": "Añadir un agente al lado",

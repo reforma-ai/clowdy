@@ -71,3 +71,18 @@ test('with the connection of the Organization what it allows counts, and not the
     await look(c);
     expect(await warnings(c, 'push')).toEqual(['result_not_possible']);
 }, 60_000);
+
+test('a grant that was taken back is a warning at once, before the device is asked again', async () => {
+    const d = await organizationDevice();
+    const c = await cloudAutomations({ on: d });
+    play(d, { fake: { signIn: { status: 'signed-in' } } }, { state: 'not_signed_in' });
+    await look(c);
+    expect(await warnings(c, 'merge')).toEqual([]);
+
+    await d.allow(['clone', 'fetch', 'push']);
+    expect(await warnings(c, 'pull request')).toEqual(['result_not_possible']);
+    expect(await warnings(c, 'push')).toEqual([]);
+    await d.allow([]);
+    expect(await warnings(c, 'push')).toEqual(['result_not_possible']);
+    expect(await warnings(c, 'commit')).toEqual([]);
+}, 60_000);

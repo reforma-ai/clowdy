@@ -14,6 +14,8 @@ type Issuance = Parameters<TeamGitHubIssuer['withToken']>[0];
 /** What a refused request of the App's own says. GitHub's words are only looked at, never passed on. */
 async function refusalOf(response: Response): Promise<BackendError> {
     const { status } = response;
+    // A repository under another name: what is granted is the name it had.
+    if (status >= 300 && status < 400) return new GitHubRefused('not_covered');
     if (status === 401) return new GitHubRefused('not_configured');
     if (status === 429 || status >= 500) return new GitHubRefused('unavailable');
     if (status === 404) return new GitHubRefused('not_installed');
@@ -22,6 +24,15 @@ async function refusalOf(response: Response): Promise<BackendError> {
     if (/rate limit/i.test(text)) return new GitHubRefused('unavailable');
     return /suspended/i.test(text) ? new GitHubRefused('not_installed') : new BackendError('forbidden');
 }
+
+/** Whether GitHub means the repository that was granted: one that was renamed, moved or made again under its name is another. */
+const isRepository = (
+    found: { id?: unknown; full_name?: unknown } | undefined,
+    { repository, repositoryId }: Pick<Issuance, 'repository' | 'repositoryId'>
+) =>
+    found?.id === repositoryId &&
+    typeof found.full_name === 'string' &&
+    found.full_name.toLowerCase() === repository.toLowerCase();
 
 /** Backend-only signer; never construct this in a worker or with user-supplied key material. */
 export class GitHubInstallationIssuer implements TeamGitHubIssuer {
@@ -56,7 +67,8 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
     private async call(method: string, path: string, token: string, body?: unknown) {
         const response = await this.request(`${GITHUB_API_ORIGIN}${path}`, {
             method,
-            redirect: 'error',
+            // Never followed, since the token is not for another address.
+            redirect: 'manual',
             signal: AbortSignal.timeout(30_000),
             headers: {
                 authorization: `Bearer ${token}`,
@@ -74,23 +86,33 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         if (text.length > 2 * 1024 * 1024) throw new BackendError('forbidden');
         return JSON.parse(text);
     }
-    /** What keeps the installation from working in the repository, asked with the App's own signature: no token is made for it. */
-    async check({ repository, installationId, permissions }: GitHubCheck): Promise<GitHubChecked> {
+    /**
+     * What keeps the installation from working in the repository, and what it may do there. GitHub tells the ID behind a name only to a token, so one is made that can read nothing
+     * but that, and it is given back at once.
+     */
+    async check({ repository, repositoryId, installationId }: GitHubCheck): Promise<GitHubChecked> {
+        let token: string | undefined;
         try {
             const path = `/repos/${repository.split('/').map(encodeURIComponent).join('/')}/installation`;
             const found = await this.call('GET', path, this.jwt());
             if (found?.id !== installationId) return { problem: 'not_covered' };
             if (found.suspended_at) return { problem: 'not_installed' };
-            const has = (key: string, level: string) =>
-                found.permissions?.[key] === level || (level === 'read' && found.permissions?.[key] === 'write');
-            if (Object.entries(permissions).some(([key, level]) => !has(key, level)))
-                return { problem: 'missing_permission' };
+            const issued = await this.call('POST', `/app/installations/${installationId}/access_tokens`, this.jwt(), {
+                repository_ids: [repositoryId],
+                permissions: { metadata: 'read' },
+            });
+            if (typeof issued?.token === 'string') token = issued.token;
+            if (!isRepository(issued?.repositories?.[0], { repository, repositoryId }))
+                return { problem: 'not_covered' };
             const slug = typeof found.app_slug === 'string' && /^[a-z\d-]{1,100}$/i.test(found.app_slug);
-            return { ...(slug && { login: `${found.app_slug}[bot]` }) };
+            return { permissions: found.permissions ?? {}, ...(slug && { login: `${found.app_slug}[bot]` }) };
         } catch (error) {
             if (!(error instanceof GitHubRefused)) return { problem: 'unavailable' };
             // The App is there, and not for this repository.
             return { problem: error.reason === 'not_installed' ? 'not_covered' : error.reason };
+        } finally {
+            // It ends by itself within the hour, and what was found out holds without it.
+            if (token) await this.call('DELETE', '/installation/token', token).catch(() => undefined);
         }
     }
     async withToken<T>(input: Issuance, use: (token: string) => Promise<T>): Promise<T> {
@@ -119,8 +141,6 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
                 expiry > this.now() + 65 * 60_000 ||
                 !Array.isArray(issued.repositories) ||
                 issued.repositories.length !== 1 ||
-                issued.repositories[0].id !== input.repositoryId ||
-                issued.repositories[0].full_name?.toLowerCase() !== input.repository.toLowerCase() ||
                 !issued.permissions ||
                 Object.entries(issued.permissions).some(([key, value]) =>
                     key === 'metadata' ? value !== 'read' : permissions[key as keyof typeof permissions] !== value
@@ -128,16 +148,13 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
                 Object.entries(permissions).some(([key, value]) => issued.permissions[key] !== value)
             )
                 throw new BackendError('forbidden');
+            if (!isRepository(issued.repositories[0], input)) throw new GitHubRefused('not_covered');
             const repository = await this.call(
                 'GET',
                 `/repos/${input.repository.split('/').map(encodeURIComponent).join('/')}`,
                 token
             );
-            if (
-                repository.id !== input.repositoryId ||
-                repository.full_name?.toLowerCase() !== input.repository.toLowerCase()
-            )
-                throw new BackendError('forbidden');
+            if (!isRepository(repository, input)) throw new GitHubRefused('not_covered');
             await this.store.db.read(tx => this.bound(tx, input));
             if (expiry <= this.now()) throw new BackendError('forbidden');
             return await use(token);

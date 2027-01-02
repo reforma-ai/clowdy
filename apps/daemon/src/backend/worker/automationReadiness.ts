@@ -219,24 +219,28 @@ async function checkRepository(
         organization,
     } = folder;
     const has = root !== undefined && existsSync(join(root, '.git'));
-    if (organization?.broken) {
-        const broken = no('connection_broken', 'admin', name);
-        return { project: has ? YES : broken, git: broken, account: 'none' };
-    }
+    const { broken } = organization ?? {};
+    const isBroken = no('connection_broken', 'admin', name);
     const through = { clone: organization?.clone, push: organization?.push, pullRequests: organization?.pullRequests };
     // All of it is the connection's, so there is nothing of the device to ask about.
     const own =
         (through.clone || has) && through.push && through.pullRequests
             ? undefined
             : await checkOwnGit(services, folder, root, signal);
-    const push = through.push ? yes('organization_git', name) : own!.push;
-    const pullRequests = through.pullRequests ? YES : own!.pullRequests;
+    const push = broken?.push ? isBroken : through.push ? yes('organization_git', name) : own!.push;
+    const pullRequests = broken?.pullRequests
+        ? no('connection_no_pull_requests', 'admin', name)
+        : through.pullRequests
+          ? YES
+          : own!.pullRequests;
     return {
-        project: has ? YES : through.clone ? yes('will_clone', name) : own!.project,
+        project: has ? YES : broken?.clone ? isBroken : through.clone ? yes('will_clone', name) : own!.project,
         git: worst([push, pullRequests]),
-        account: through.pullRequests
-            ? { host: 'github.com', login: shownName(organization?.login ?? 'Clowdy') }
-            : own!.account,
+        account: broken?.pullRequests
+            ? 'none'
+            : through.pullRequests
+              ? { host: 'github.com', login: shownName(organization?.login ?? 'Clowdy') }
+              : own!.account,
     };
 }
 

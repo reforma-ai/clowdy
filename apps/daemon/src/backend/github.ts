@@ -63,16 +63,19 @@ export interface TeamGitHubIssuer {
         },
         use: (token: string) => Promise<T>
     ): Promise<T>;
-    /** Whether the installation can do this in the repository, without making a token. */
+    /** Whether the installation reaches the repository, and with what permissions. */
     check?(input: GitHubCheck): Promise<GitHubChecked>;
 }
 export interface GitHubCheck {
     repository: string;
+    /** A repository made again under the same name is another one. */
+    repositoryId: number;
     installationId: number;
-    permissions: GitHubPermissions;
 }
 export interface GitHubChecked {
     problem?: GitHubRefusalReason;
+    /** What the App may do there, absent when GitHub was not reached or refused. */
+    permissions?: Readonly<Record<string, unknown>>;
     /** The name its pull requests carry. */
     login?: string;
 }

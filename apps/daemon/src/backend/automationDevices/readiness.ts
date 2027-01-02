@@ -132,15 +132,17 @@ export async function readinessOfDevice(
     let kept = organization.answer === 'yes' ? known.kept : undefined;
     if (organization.answer === 'yes' && online.answer === 'yes') {
         // Where the connection of the Organization works, the device has nothing of its own to check.
-        for (const folder of space?.folders ?? []) {
-            const access = await organizationGit.accessTo(known.grants, folder);
-            if (access) folder.organization = access;
-        }
+        await Promise.all(
+            (space?.folders ?? []).map(async folder => {
+                const access = await organizationGit.accessTo(known.grants, folder);
+                if (access) folder.organization = access;
+            })
+        );
         const report = await ask(tunnel, input, space);
         // It was not asked at all, which says nothing about the device.
         if (report === 'no_place') online = unknown('not_checked', 'nobody');
         else if (report) {
-            kept = { report, checkedAt: Date.now() };
+            kept = { report: withConnection(report, space), checkedAt: Date.now() };
             // What was asked about other agents than the device's own says less than the last whole answer.
             if (!agents) await keep(store, input, kept);
         } else online = unknown('no_answer', 'owner');
@@ -182,6 +184,23 @@ function readinessOf(
         ...(kept && { checkedAt: kept.checkedAt }),
     };
 }
+
+/** The answer with what went through the connection when it was given, which says later whether the grants were taken back since. */
+const withConnection = (
+    report: AutomationDeviceReport,
+    space: AutomationReadinessRequest['space']
+): AutomationDeviceReport => ({
+    ...report,
+    ...(report.folders && {
+        folders: report.folders.map(({ organization: _, ...answer }) => {
+            const through = space?.folders.find(({ id }) => id === answer.id)?.organization;
+            return {
+                ...answer,
+                ...(through && { organization: { push: through.push, pullRequests: through.pullRequests } }),
+            };
+        }),
+    }),
+});
 
 /** An answer about all folders of the Space, read for the one the work is in. The device is always asked about all, so one answer serves every automation. */
 function forFolder(
@@ -253,13 +272,13 @@ async function ask(
 
 const keyOf = ({ teamId, machineId, spaceId }: AutomationReadinessInput) => [teamId, machineId, spaceId ?? ''];
 
-/** What a device said last of the Git of one folder. */
+/** What a device said last of one folder. */
 export async function keptForFolder(
     tx: BackendTransaction,
     input: { teamId: string; machineId: string; spaceId: string },
     folderId: string
-): Promise<AutomationCheck | undefined> {
-    return (await readKept(tx, input))?.report.folders?.find(({ id }) => id === folderId)?.git;
+): Promise<NonNullable<AutomationDeviceReport['folders']>[number] | undefined> {
+    return (await readKept(tx, input))?.report.folders?.find(({ id }) => id === folderId);
 }
 
 async function readKept(tx: BackendTransaction, input: AutomationReadinessInput): Promise<Kept | undefined> {

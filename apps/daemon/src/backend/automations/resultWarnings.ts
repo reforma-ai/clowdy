@@ -43,12 +43,22 @@ export async function resultWarnings(
 
     const opens = result !== 'push';
     const isOrganizations = allowed?.includes('push') && (!opens || allowed.includes('create_pull_request'));
-    const git = where.device && (await keptForFolder(tx, { teamId, machineId: where.device, spaceId }, folder.id));
-    if (!git) return [];
+    const kept = where.device && (await keptForFolder(tx, { teamId, machineId: where.device, spaceId }, folder.id));
+    if (!kept) return [];
+    const { git, organization } = kept;
+    // The device was not asked about its own accounts while the connection did this, so what it said then stands for nothing now.
+    if (
+        (organization?.push && !allowed?.includes('push')) ||
+        (opens && organization?.pullRequests && !allowed?.includes('create_pull_request'))
+    )
+        return warn(
+            'result_not_possible',
+            'The GitHub connection of the Organization no longer allows this in this repository'
+        );
     const isInTheWay =
         // What the device said of its own accounts counts for nothing where it does not use them.
         isOrganizations
-            ? git.reason === 'connection_broken'
+            ? git.reason === 'connection_broken' || (opens && git.reason === 'connection_no_pull_requests')
             : git.reason.startsWith('pull_requests_')
               ? opens && (git.answer === 'no' || git.reason === 'pull_requests_unsupported')
               : git.answer === 'no';

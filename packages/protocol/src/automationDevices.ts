@@ -147,6 +147,7 @@ export const AUTOMATION_REASONS = [
     'pull_requests_unsupported',
     'organization_git',
     'connection_broken',
+    'connection_no_pull_requests',
 ] as const;
 export type AutomationReason = (typeof AUTOMATION_REASONS)[number];
 
@@ -192,7 +193,16 @@ export const automationDeviceReportSchema = z.object({
     pullRequestAccounts: z.array(account$).max(20),
     /** The same for each folder of the Space by itself. An automation needs only its own. */
     folders: z
-        .array(z.object({ id: z.string().min(1).max(200), project: check$, git: check$, account: account$.optional() }))
+        .array(
+            z.object({
+                id: z.string().min(1).max(200),
+                project: check$,
+                git: check$,
+                account: account$.optional(),
+                /** What went through the connection of the Organization when it was asked. Cloud's own words, whatever a device says here. */
+                organization: z.object({ push: z.boolean(), pullRequests: z.boolean() }).optional(),
+            })
+        )
         .max(100)
         .optional(),
 });
@@ -208,8 +218,14 @@ const folder$ = z.strictObject({
             clone: z.boolean(),
             push: z.boolean(),
             pullRequests: z.boolean(),
-            /** GitHub refuses it. Nothing else is tried in its place. */
-            broken: z.literal(true).optional(),
+            /** What of it GitHub refuses. Nothing else is tried in its place. */
+            broken: z
+                .strictObject({
+                    clone: z.literal(true).optional(),
+                    push: z.literal(true).optional(),
+                    pullRequests: z.literal(true).optional(),
+                })
+                .optional(),
             /** The name its pull requests carry. */
             login: name$.optional(),
         })
@@ -269,4 +285,5 @@ export const AUTOMATION_REASON_TEXT: Record<AutomationReason, string> = {
     pull_requests_unsupported: 'Pull requests will not be opened on this Git host',
     organization_git: 'Git works through the GitHub connection of the Organization',
     connection_broken: 'The Clowdy GitHub App has no access to the repository or lacks a permission',
+    connection_no_pull_requests: 'The Clowdy GitHub App may not open pull requests in the repository',
 };

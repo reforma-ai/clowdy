@@ -40,7 +40,7 @@ async function fixture(fault = '') {
         const path = new URL(String(url)).pathname;
         calls.push(`${options!.method} ${path}`);
         expect(new URL(String(url)).origin).toBe('https://api.github.com');
-        expect(options!.redirect).toBe('error');
+        expect(options!.redirect).toBe('manual');
         if (path.startsWith('/app/')) {
             const jwt = new Headers(options!.headers).get('authorization')!.slice(7).split('.');
             expect(JSON.parse(Buffer.from(jwt[1], 'base64url').toString())).toEqual({ iat: -60, exp: 540, iss: '7' });

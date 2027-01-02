@@ -66,13 +66,20 @@ export class OrganizationGitHubFake {
         app_id: 7,
         app_slug: 'clowdy-test',
         suspended_at: null as string | null,
-        permissions: { contents: 'write', pull_requests: 'write' } as Record<string, string>,
+        permissions: { metadata: 'read', contents: 'write', pull_requests: 'write' } as Record<string, string>,
     };
     isInstalled = true;
     readonly covered = new Map([
         ['acme/app', 22],
         ['acme/other', 33],
     ]);
+    /** The names repositories have now, by the one they had: GitHub sends whoever asks for the old one on. */
+    readonly renamed = new Map<string, string>();
+    /** GitHub does not take a token back. */
+    keepsTokens = false;
+    /** The longest line of questions about repositories that were asked at once. */
+    atOnce = 0;
+    private asking = 0;
     readonly tokens = new Map<string, Token>();
     readonly pulls: Pull[] = [];
     readonly calls: string[] = [];
@@ -115,6 +122,12 @@ export class OrganizationGitHubFake {
         if (url.origin !== 'https://api.github.com') throw new Error(`Request outside the API: ${url.origin}`);
         const no = (status: number, message = 'No') => Response.json({ message }, { status });
 
+        const asked = /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
+        if (asked && this.renamed.has(asked))
+            return new Response(null, {
+                status: 301,
+                headers: { location: `https://api.github.com/repositories/${this.covered.get(asked)}` },
+            });
         if (path === '/app/installations/11') return this.isInstalled ? Response.json(this.installation) : no(404);
         if (path === '/app/installations/11/access_tokens') {
             if (!this.isInstalled) return no(404);
@@ -129,17 +142,22 @@ export class OrganizationGitHubFake {
             return Response.json({
                 token,
                 expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-                repositories: [{ id: body.repository_ids[0], full_name: name }],
+                repositories: [{ id: body.repository_ids[0], full_name: this.renamed.get(name) ?? name }],
                 permissions: { ...body.permissions, metadata: 'read' },
             });
         }
         const ofInstallation = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(path)?.[1];
-        if (ofInstallation)
+        if (ofInstallation) {
+            this.atOnce = Math.max(this.atOnce, ++this.asking);
+            await Bun.sleep(20);
+            this.asking--;
             return this.isInstalled && this.covered.has(ofInstallation) ? Response.json(this.installation) : no(404);
+        }
 
         const token = this.tokens.get(bearer);
         if (!token || token.isOver) return no(401);
         if (path === '/installation/token') {
+            if (this.keepsTokens) return no(500);
             token.isOver = true;
             return new Response(null, { status: 204 });
         }
@@ -307,20 +325,39 @@ export async function organizationDevice({
         };
         return { sh, path, env, owner: getRunOwner(d.h.store.db, id) };
     };
-    /** A chat of the Automations account on a branch of its own, whose first turn is over. */
+    /** What Cloud has of a run the device reported the chat with. */
+    const reported = async (chatId: string, { machineId = d.machineId, spaceId = d.space.id as string } = {}) => {
+        const [automationId, runId] = [crypto.randomUUID(), crypto.randomUUID()];
+        await d.f.store.db.write(async tx => {
+            await tx.execute(
+                `INSERT INTO automations (id, "spaceId", name, "nameKey", enabled, version, "createdAt", "updatedAt", "updatedBy")
+                 VALUES ($1,$2,'Work',$1,1,1,1,1,'somebody')`,
+                [automationId, spaceId]
+            );
+            await tx.execute(
+                `INSERT INTO automation_runs (id, "spaceId", "automationId", position, name, version, "machineId", state, "triggerType", "plannedAt", "stepsTotal", "deviceSeq", "sentAt", "finishedAt", "createdAt", revision)
+                 VALUES ($1,$2,$3,(SELECT COUNT(*)+1 FROM automation_runs),'Work',1,$4,'succeeded','manual',1,1,1,1,2,1,1)`,
+                [runId, spaceId, automationId, machineId]
+            );
+            await tx.execute('INSERT INTO automation_chats VALUES ($1,$2,$3)', [machineId, chatId, runId]);
+        });
+        return { automationId, runId };
+    };
+    /** A chat of the Automations account on a branch of its own, whose first turn is over, of a run that has ended. */
     const chat = async () => {
         const { chatId } = await d.start();
+        const run = await reported(chatId);
         await waitFor(() => {
             const last = d.h.store.db
                 .query('SELECT status FROM runs WHERE chat_id=? ORDER BY rowid DESC')
                 .get(chatId) as { status: string } | null;
             return last && !['queued', 'running'].includes(last.status) ? true : undefined;
         }, 'the run to end');
-        return { chatId, ...(await shell(chatId)) };
+        return { chatId, run, ...(await shell(chatId)) };
     };
     cleanup.push(() => rmSync(d.h.config.dataDir, { recursive: true, force: true }));
 
-    return { ...d, organization: github, connection, allow, shell, chat, cloudFolderId: folderId };
+    return { ...d, organization: github, connection, allow, shell, chat, reported, cloudFolderId: folderId };
 }
 
 export type OrganizationDevice = Awaited<ReturnType<typeof organizationDevice>>;
