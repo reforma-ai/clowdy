@@ -442,6 +442,17 @@ export function lastUserSeq(db: Database, runId: string): number {
     ).seq;
 }
 
+/** The last `user` item in a chat at a time, whichever of its runs has it. */
+export function lastUserItemOfChat(db: Database, chatId: string, at: number): StreamItem | undefined {
+    const row = db
+        .query(
+            `SELECT s.* FROM stream_items s JOIN runs r ON r.id = s.run_id
+             WHERE r.chat_id = ? AND s.at <= ? AND ${isKind('s.body', 'user')} ORDER BY s.at DESC, s.seq DESC LIMIT 1`
+        )
+        .get(chatId, at) as ItemRow | null;
+    return row ? toItem(row, false) : undefined;
+}
+
 /** The last `user` item of a run's stream, or `undefined` when it has none. */
 export function lastUserItem(db: Database, runId: string): StreamItem | undefined {
     const row = db
