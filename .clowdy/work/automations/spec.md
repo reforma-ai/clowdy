@@ -108,7 +108,7 @@ Everything else is written in words in an agent's instruction: how to choose a p
 - A thread needs no such word. It ends by its report, and the agent that got the report says `done` when it has dealt with it. A review as a thread is therefore a part of its parent's work.
 - An agent with a root chat of its own reports to nobody. Its result goes to the next step, so a step that continues the orchestrator has to follow if it should react.
 - After a failed Script was told to an agent, that agent says `done` as well.
-- An agent that crashed is retried twice in the same chat. A thread that still fails is reported to its parent, and a root agent that still fails stops the run. **Default**
+- An agent that crashed is retried twice in the same chat. A thread that still fails is reported to its parent, and when no later step is told of it the run ends as failed and Retry runs the thread again. The threads it opened are stopped. A root agent that still fails stops the run. **Default**
 - The run ends when the PR is open. What comes later, such as CI or a tag, goes on in the same chat (see After the pull request).
 
 **A run and a task** (49). The run is itself the record that holds the state, the log and the talk: in progress, waits for you, done, failed. It is not one more task on the board, since an hourly schedule would fill the board. When there is real work, there is a real task: the one that fired the run, or one the agent creates and links with today's commands. Then Clowdy keeps its status in step with the run.
