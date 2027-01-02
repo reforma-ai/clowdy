@@ -22,6 +22,7 @@ const HTTP_ONLY: readonly RegExp[] = [
     /^\/v1\/projects\/[^/]+\/icon$/,
     /^\/v1\/git\/avatar$/,
     /^\/v1\/projects\/[^/]+\/path\/(?:image|file)$/,
+    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/outputs\/[^/]+\/file$/,
     /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,
 ];
 

@@ -7,6 +7,7 @@ import { getChat } from '../db/chats';
 import { effectiveAutopilotProfiles } from '../db/projects';
 import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { folderIdForPath } from '../domain/places';
+import { automationDeviceTools } from './automation-device-tools';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatCiTools, chatContactTools, chatOutputTools, chatPullRequestTools, chatReadTool } from './chat-tools';
@@ -211,6 +212,7 @@ function allTools(
                   ...chatCiTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
+                  ...automationDeviceTools(deps, run),
               ]
             : []),
         ...(allowAskUser ? [askUserTool(deps, run)] : []),

@@ -431,6 +431,7 @@ export class Store {
             for (const row of batch) {
                 nextCursor = row.cursor;
                 if (!canAccessProject(actor, row.project_id)) continue;
+                if (actor.chatsOnly && row.owner_scoped !== 1) continue;
                 if (row.owner_scoped === 1) {
                     const rowOwner =
                         row.owner_backend_id !== null && row.owner_user_id !== null
@@ -493,6 +494,15 @@ export class Store {
         } | null;
 
         return row ? (JSON.parse(row.result) as CommandResult) : undefined;
+    }
+
+    /** The other callers that have a result for this request ID, by their key. */
+    otherCommandKeys(requestId: string, actorKey: string): string[] {
+        const rows = this.db
+            .query('SELECT actor_key FROM commands WHERE request_id = ? AND actor_key <> ?')
+            .all(requestId, actorKey) as { actor_key: string }[];
+
+        return rows.map(row => row.actor_key);
     }
 
     saveCommandResult(result: CommandResult, actorKey = 'owner'): void {

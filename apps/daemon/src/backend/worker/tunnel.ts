@@ -1,4 +1,6 @@
 import {
+    AUTOMATION_READINESS_OPERATION,
+    automationReadinessRequestSchema,
     type BackendWorkspaceJsonBodyValidation,
     type BackendWorkspaceOperation,
     type BackendWorkspaceRoute,
@@ -30,11 +32,13 @@ import { failure } from '../../http/responses';
 import { handleTerminalClientMessage, SocketClient } from '../../http/terminals';
 import { openSshRelay, type SshDesktopBinder } from '../../ssh/channel';
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
+import { guardAutomationRequest } from './automationAccess';
 import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from './browserTunnel';
 import { openHostedBrowserStream } from './hostedBrowserStream';
 import { openRemoteBrowserControl, type RemoteBrowserControlBinder } from './remoteBrowserControl';
 
 import type { Services } from '../../commands';
+import type { AutomationReadinessCheck } from './automationReadiness';
 import type { WorkerExecutionGrantChannel } from './executionGrants';
 import type { WorkerMembership, WorkerStore } from './store';
 import type { TunnelActor } from './workspace';
@@ -63,6 +67,11 @@ function actorContextOf(
     ) {
         throw new Error('Worker membership changed');
     }
+    const automation: ActorContext['automation'] = actor.automations && {
+        caller: actor.automations,
+        spaceId: actor.spaceIds[0] ?? '',
+        ...(actor.person && { person: actor.person }),
+    };
     if (actor.owner) {
         const enrollmentId = workerStore.membershipGeneration(membership.backendId);
         if (!actor.userId || !enrollmentId) throw new Error('Worker owner identity is unavailable');
@@ -76,6 +85,7 @@ function actorContextOf(
             ...LOCAL_OWNER_ACTOR,
             backendId,
             userId,
+            ...(automation && { automation }),
             workerScope: { backendId, machineId, enrollmentId, spaceIds: new Set(spaces) },
         };
         const assertCurrent = (projectId: string) => {
@@ -287,7 +297,8 @@ function actorContextOf(
         keys: () => ids()[Symbol.iterator](),
         values: () => ids()[Symbol.iterator](),
     };
-    return memberActor(membership.backendId, actor.userId, visibleProjectIds);
+    const member = memberActor(membership.backendId, actor.userId, visibleProjectIds);
+    return automation ? { ...member, chatsOnly: true, automation } : member;
 }
 
 function bodyValidationFailure(
@@ -646,7 +657,8 @@ export function createWorkerTunnelHandler(
     heartbeatMs?: number,
     browserTunnelOptions?: BrowserTunnelPolicyOptions,
     remoteBrowserControl?: RemoteBrowserControlBinder,
-    sshAgentRelay?: SshDesktopBinder
+    sshAgentRelay?: SshDesktopBinder,
+    automationReadiness?: AutomationReadinessCheck
 ) {
     return async (
         route: BackendWorkspaceRoute,
@@ -690,6 +702,30 @@ export function createWorkerTunnelHandler(
         }
 
         let body = init.body;
+        if (init.actor.automations) {
+            try {
+                route = {
+                    ...route,
+                    target: guardAutomationRequest(
+                        services.store,
+                        init.actor.automations,
+                        actorContext,
+                        route,
+                        init.body
+                    ),
+                };
+            } catch (error) {
+                if (error instanceof CommandError) return failure(error.code, error.message, error.details);
+                throw error;
+            }
+            if (route.operation === AUTOMATION_READINESS_OPERATION) {
+                const request = automationReadinessRequestSchema.safeParse(JSON.parse(String(body)));
+                if (!request.success || !automationReadiness) return failure('invalid', 'The check is not supported');
+                return Response.json(await automationReadiness(request.data, init.membership, actorContext));
+            }
+        } else if (route.operation === AUTOMATION_READINESS_OPERATION) {
+            return failure('unauthorized', 'Only Cloud can check a device for automations', undefined, undefined, 403);
+        }
         if (spec.body === 'json' && typeof body === 'string') {
             const checked = validateBackendWorkspaceJsonBody(route.operation, body, actorContext.owner);
             if (!checked.ok) {

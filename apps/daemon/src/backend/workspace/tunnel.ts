@@ -9,7 +9,7 @@ import {
     workspaceContractRevision,
 } from '@clowdy/protocol';
 
-import { type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
+import { type TunnelCaller, type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
 import { DeviceReturns } from './deviceReturns';
 import { SpaceEnsureCoordinator, type SpaceEnsureInput } from './ensure';
 import { BackendExecutionGrantManager, type ExecutionGrantManagerOptions } from './executionGrants';
@@ -248,8 +248,14 @@ export class BackendDaemonTunnel {
         return this.executionGrants.activeCount();
     }
 
+    /** Whether a device is connected, and the revision of the contract it speaks. */
+    deviceRevision(machineId: string): number | undefined {
+        const peer = this.peers.get(machineId);
+        return peer?.data.ready ? (peer.data.workspaceRevision ?? 0) : undefined;
+    }
+
     ensureSpace(
-        token: string,
+        token: TunnelCaller,
         machineId: string,
         input: SpaceEnsureInput,
         policy: BackendMachines = this.machines
@@ -258,7 +264,7 @@ export class BackendDaemonTunnel {
     }
 
     request(
-        token: string,
+        token: TunnelCaller,
         machineId: string,
         request: Request,
         rest: string,

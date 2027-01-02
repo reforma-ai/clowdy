@@ -2,6 +2,7 @@ import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_
 
 import type {
     AccountUsage,
+    AutomationDevice,
     BackendAccountSession,
     BackendActor,
     BackendMachineView,
@@ -730,6 +731,36 @@ function usageOfRemovedDevice(): AccountUsage['sources'][number] {
     };
 }
 
+/** A device that is ready when it is online, and else what is missing with what it said an hour ago. */
+function automationDevice({ id, name, ownerName = ME.name, online }: BackendMachineView): AutomationDevice {
+    const yes = { answer: 'yes', reason: 'ready', fixedBy: 'nobody' } as const;
+    return {
+        machineId: id,
+        name,
+        ownerName,
+        online,
+        readiness: {
+            ready: online,
+            checks: [
+                { id: 'organization', ...yes },
+                online ? { id: 'online', ...yes } : { id: 'online', answer: 'no', reason: 'offline', fixedBy: 'owner' },
+                online
+                    ? { id: 'agents', ...yes }
+                    : { id: 'agents', answer: 'no', reason: 'agent_signed_out', fixedBy: 'owner', subject: 'Claude' },
+                { id: 'git', ...yes },
+            ],
+            agents: online
+                ? [
+                      { id: 'claude', name: 'Claude', answer: 'yes', reason: 'ready', account: 'subscription' },
+                      { id: 'codex', name: 'Codex', answer: 'yes', reason: 'ready', account: 'api-key' },
+                  ]
+                : [{ id: 'claude', name: 'Claude', answer: 'no', reason: 'agent_signed_out' }],
+            pullRequestAccounts: [{ host: 'github.com', login: 'acme-bot' }],
+            checkedAt: Date.now() - (online ? 0 : 3_600_000),
+        },
+    };
+}
+
 export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
     const mcps = new Map<string, ReturnType<typeof fixtureMcpServers>>();
@@ -840,6 +871,13 @@ export function fixtureBackends(search = ''): BackendsBridge {
                     })
                 )
             );
+        const readinessMatch = /^\/v1\/organizations\/[^/]+\/automation-devices\?machineId=([^&]+)/.exec(path);
+        if (method === 'GET' && readinessMatch) {
+            const target = MACHINES.find(machine => machine.id === decodeURIComponent(readinessMatch[1]!));
+            return target
+                ? answer({ devices: [automationDevice(target)] })
+                : { ok: false, status: 404, error: 'not_found' };
+        }
         const accessMatch = /^\/v1\/organizations\/([^/]+)\/resources\/machine\/([^/]+)\/access$/.exec(path);
         if (accessMatch) {
             const teamId = decodeURIComponent(accessMatch[1]!);

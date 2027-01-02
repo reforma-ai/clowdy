@@ -1905,6 +1905,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'automation_devices',
             'board_list',
             'board_post',
             'chat_ci_follow',

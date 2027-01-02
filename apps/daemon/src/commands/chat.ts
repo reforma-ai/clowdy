@@ -392,6 +392,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
             backendTaskNotes: backendTaskNotes(services, command.chatId),
+            author: services.actor?.automation?.person,
         });
 
         recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });

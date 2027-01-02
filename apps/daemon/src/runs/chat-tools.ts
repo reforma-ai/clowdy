@@ -53,6 +53,7 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
             text: body.text,
             ...(body.handoffs?.length && { handoffs: body.handoffs }),
             ...(body.from && { source: body.from }),
+            ...(body.author && { author: body.author.name }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
         };
     if (body.kind === 'assistant')
@@ -72,6 +73,7 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
                 })),
             }),
             answer: body.answer,
+            ...(body.answeredBy && { answeredBy: body.answeredBy.name }),
             ...(body.answers && { answers: body.answers }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
             ...(body.note && {

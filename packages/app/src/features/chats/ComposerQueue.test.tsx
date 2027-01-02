@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { busyEnter } from './busyEnter';
 import { Composer } from './Composer';
+import { queuedLabel } from './ComposerQueue';
 import { annotationsOf } from './composerAnnotations';
 import { filesOf } from './composerFiles';
 import { replyQuoteOf, setReplyQuote } from './composerQuotes';
@@ -623,6 +624,14 @@ describe('the queue in the composer', () => {
             expect(buttonIn(row, 'Edit')).toBeUndefined();
             expect(buttonIn(row, 'Remove')).toBeDefined();
         });
+    });
+
+    it('names the person who wrote an item, when it is somebody else', () => {
+        const item = queued('q-a', 'Check it on Safari', { author: { userId: 'u-ana', name: 'Ana Petrova' } });
+        const isMe = (userId: string) => userId === 'u-ana';
+
+        expect(queuedLabel(item)).toBe('Ana Petrova: Check it on Safari');
+        expect(queuedLabel(item, { isMe })).toBe('Check it on Safari');
     });
 
     describe('an item a thread sent', () => {

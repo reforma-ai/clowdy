@@ -21,6 +21,7 @@ import type {
     ChatMode,
     MemoryNoteSummary,
     MemoryScope,
+    MessageAuthor,
     Project,
     ProjectFolder,
     Task,
@@ -622,6 +623,10 @@ export function firstMessage(content: string): string {
 }
 
 /** The first assignment of a thread that has a provider session but has not yet received its own instructions or brief. */
+/** Who wrote, in a chat several people write in. The name is the person's own text, so it is quoted. */
+export const authorNote = ({ name }: MessageAuthor, what: 'message' | 'answer'): string =>
+    `[This ${what} is from ${JSON.stringify(name)}]`;
+
 export const FORKED_THREAD_ASSIGNMENT =
     '[Your parent forked its conversation as reference. The assignment for this thread starts here.]';
 

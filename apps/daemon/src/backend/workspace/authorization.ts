@@ -1,9 +1,10 @@
+import { type AutomationConnection, authorizeAutomationConnection } from '../automationDevices/access';
 import { clientIdentity, clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine, usableMachineTeamIds } from '../machines/access';
 
-import type { BackendWorkspaceLiveOperation } from '@clowdy/protocol';
+import type { AutomationCaller, BackendWorkspaceLiveOperation } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
 import type { BackendMachines, BackendWorkspaceAuthorization } from '../machines';
 import type { BackendStore } from '../store';
@@ -28,7 +29,22 @@ export interface TunnelHost {
     opaqueClientId(machineId: string, userId: string, identity: string): string;
 }
 
-/** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always re-validates immediately. */
+/** Who a tunnel request is from: the bearer token of a client, or a connection that acts as the Automations account of one Space. */
+export type TunnelCaller = string | AutomationConnection;
+
+export interface TunnelAuthorization {
+    access: BackendWorkspaceAuthorization;
+    epochs: string;
+    desktopClient: boolean;
+    clientIdentity: string;
+    credentialId: string | null;
+    /** Whose quota the requests are taken from. */
+    countedAs: string;
+    /** Set for a connection that acts as the Automations account: who is behind it, and the one Space it reaches, if any. */
+    automations?: { caller: AutomationCaller; spaceId: string | undefined };
+}
+
+/** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always reads it again. */
 export const TUNNEL_VALIDATION_CACHE_MS = 250;
 
 async function computeWorkspaceEpochs(
@@ -68,16 +84,33 @@ async function computeWorkspaceEpochs(
 export async function authorizeTunnelWorkspace(
     store: BackendStore,
     policy: BackendMachines,
-    token: string,
+    token: TunnelCaller,
     machineId: string
-): Promise<{
-    access: BackendWorkspaceAuthorization;
-    epochs: string;
-    desktopClient: boolean;
-    clientIdentity: string;
-    credentialId: string | null;
-}> {
+): Promise<TunnelAuthorization> {
     return await store.db.write(async tx => {
+        if (typeof token !== 'string') {
+            const { actor, caller, countedAs, epochs } = await authorizeAutomationConnection(
+                tx,
+                store,
+                token,
+                machineId
+            );
+            return {
+                access: {
+                    machineId,
+                    ownerUserId: actor.ownerUserId,
+                    userId: actor.userId,
+                    access: actor.kind === 'member' ? 'owner' : 'member',
+                    usableTeamIds: [actor.teamId],
+                },
+                epochs,
+                desktopClient: false,
+                clientIdentity: 'automations',
+                credentialId: null,
+                countedAs,
+                automations: { caller, spaceId: token.spaceId },
+            };
+        }
         const actor = await store.authenticate(tx, token);
         const credentialId = await store.credentialId(tx, token);
         const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
@@ -88,6 +121,7 @@ export async function authorizeTunnelWorkspace(
             desktopClient: identity.startsWith('desktop:'),
             clientIdentity: identity,
             credentialId,
+            countedAs: access.userId,
         };
     });
 }
@@ -99,21 +133,27 @@ function escapeLike(value: string): string {
 export async function validateTunnelContext(
     tx: BackendTransaction,
     host: TunnelHost,
-    token: string,
+    token: TunnelCaller,
     machineId: string,
     ownerUserId: string,
     epochs: string,
     peer: TunnelPeer,
     policy: BackendMachines
 ): Promise<void> {
-    const actor = await host.store.authenticate(tx, token);
-    const credentialId = await host.store.credentialId(tx, token);
-    const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
-    if (
-        access.ownerUserId !== ownerUserId ||
-        (await computeWorkspaceEpochs(tx, host.store, machineId, access.userId, ownerUserId, credentialId)) !== epochs
-    )
-        throw new BackendError('forbidden');
+    if (typeof token !== 'string') {
+        if ((await authorizeAutomationConnection(tx, host.store, token, machineId)).epochs !== epochs)
+            throw new BackendError('forbidden');
+    } else {
+        const actor = await host.store.authenticate(tx, token);
+        const credentialId = await host.store.credentialId(tx, token);
+        const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
+        if (
+            access.ownerUserId !== ownerUserId ||
+            (await computeWorkspaceEpochs(tx, host.store, machineId, access.userId, ownerUserId, credentialId)) !==
+                epochs
+        )
+            throw new BackendError('forbidden');
+    }
     const worker = await host.store.authenticate(tx, peer.data.workspaceToken!);
     if (
         worker.kind !== 'worker' ||

@@ -1,0 +1,126 @@
+import { queryOne } from '../database';
+import { BackendError } from '../errors';
+import { readSpaceFolders } from '../tasks/folders';
+import { type AutomationActor, type AutomationConnection, automationActor } from './access';
+
+import type { AutopilotPolicy, ChatMode, Command } from '@clowdy/protocol';
+import type { BackendStore } from '../store';
+import type { BackendDaemonTunnel } from '../workspace/tunnel';
+
+type ChatCreate = Extract<Command, { type: 'chat.create' }>;
+
+export interface AutomationStartInput {
+    machineId: string;
+    spaceId: string;
+    /** Names this start. A start repeated with the same ID, after a lost answer for one, makes one chat and sends one message. */
+    startId: string;
+    prompt: string;
+    title?: string;
+    /** The folder of the Space to work in, by its ID in Cloud. The first one when it is not named. */
+    folderId?: string;
+    /** A new worktree, which is the default for a folder with a repository, or the folder itself on a branch: members of the Space then see no changes. */
+    workspace?: Extract<NonNullable<ChatCreate['workspace']>, { mode: 'new' | 'main' }>;
+    mode?: ChatMode;
+    autopilotPolicy?: AutopilotPolicy;
+    engine?: ChatCreate['engine'];
+    model?: ChatCreate['model'];
+    effort?: ChatCreate['effort'];
+    fast?: boolean;
+}
+
+export interface AutomationStarted {
+    actor: AutomationActor;
+    /** The chat on the device, and the device's project for the Space. */
+    chatId: string;
+    projectId: string;
+    /** Absent when the message waits in the queue. */
+    runId?: string;
+}
+
+/**
+ * Prepares the Space on the device (its folders, cloned when they are not there) and starts one chat there as the account `automationActor` names. Access is decided
+ * here and again by every request on the way, so a start that waited for a clone does not outlive it. A start that failed can be repeated with its ID: it goes on in
+ * the chat that was made. An ID belongs to one Space, and the device refuses it for another.
+ */
+export async function startAutomationChat(
+    store: BackendStore,
+    tunnel: BackendDaemonTunnel,
+    withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
+    input: AutomationStartInput
+): Promise<AutomationStarted> {
+    const { machineId, spaceId, startId, prompt, ...chat } = input;
+    const connection: AutomationConnection = { spaceId };
+    const { ensured, spaceFolder } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
+        const { space, folders, personal } = await store.db.read(async tx => {
+            const actor = await automationActor(tx, store, machineId, spaceId);
+            const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [spaceId]);
+            const personal = await tx.one('SELECT 1 FROM personal_spaces WHERE "spaceId"=$1 AND "userId"=$2', [
+                spaceId,
+                actor.userId,
+            ]);
+            return {
+                space: space!,
+                folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => ({ id, name, git })),
+                personal: Boolean(personal),
+            };
+        });
+        const spaceFolder = chat.folderId === undefined ? folders[0] : folders.find(({ id }) => id === chat.folderId);
+        if (chat.folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
+        const ensured = await tunnel.ensureSpace(connection, machineId, {
+            spaceId,
+            spaceName: space.name,
+            folders,
+            personal,
+        });
+        return { ensured, spaceFolder };
+    });
+    const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === spaceFolder?.id);
+    if (spaceFolder && !folder) throw new BackendError('conflict', 'The device has no such folder');
+
+    const { projectId } = ensured;
+    const created = (await command(tunnel, connection, machineId, {
+        ...chat,
+        requestId: `${startId}:create`,
+        type: 'chat.create',
+        projectId,
+        folderId: folder?.id,
+        workspace: chat.workspace ?? (spaceFolder?.git ? { mode: 'new' } : undefined),
+    })) as { chat: { id: string } };
+    const chatId = created.chat.id;
+    const sent = (await command(tunnel, connection, machineId, {
+        requestId: `${startId}:send`,
+        type: 'chat.send',
+        chatId,
+        text: prompt,
+    })) as { runId?: string };
+    const actor = await store.db.read(tx => automationActor(tx, store, machineId, spaceId));
+    return { actor, chatId, projectId, ...(sent.runId && { runId: sent.runId }) };
+}
+
+/** One command of Cloud itself. The device's own words may name its paths, so a refusal carries only the code. */
+async function command(
+    tunnel: BackendDaemonTunnel,
+    connection: AutomationConnection,
+    machineId: string,
+    body: Command
+): Promise<unknown> {
+    const response = await tunnel.request(
+        connection,
+        machineId,
+        new Request('http://cloud/v1/commands', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }),
+        'commands',
+        '',
+        () => {}
+    );
+    const answer = (await response.json().catch(() => undefined)) as
+        | { ok?: boolean; data?: unknown; error?: { code?: unknown } | string }
+        | undefined;
+    if (response.ok && answer?.ok) return answer.data;
+    const code = typeof answer?.error === 'object' ? answer.error?.code : answer?.error;
+    const known = typeof code === 'string' && /^[a-z_]{1,40}$/.test(code) ? code : String(response.status);
+    throw new BackendError('conflict', `The device did not start the chat (${known})`);
+}

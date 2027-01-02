@@ -743,6 +743,8 @@ export interface BackendTaskRoutes {
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
+    /** The picture of a person who reaches the Space, for somebody who reaches it too. A Gravatar is left out, since its address is a digest of their email. */
+    'GET /v1/spaces/:space/members/:user/profile': { response: { avatar: BackendProfileAvatar } };
     'GET /v1/spaces/:space/revision': { response: { revision: number } };
     'GET /v1/spaces/:space/task-retention': { response: BackendTaskRetentionSettings };
     'PUT /v1/spaces/:space/task-retention': {

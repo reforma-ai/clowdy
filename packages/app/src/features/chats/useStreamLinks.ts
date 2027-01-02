@@ -123,6 +123,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             annotationBlob,
             attachmentBlob,
             imagePathBlob,
+            personOf: (userId: string) => project.source?.personOf(userId) ?? { isMe: false },
             hasChat: (chatId: string) => project.chats.has(chatId),
             chatOfId: (chatId: string) => {
                 const target = project.chats.get(chatId);

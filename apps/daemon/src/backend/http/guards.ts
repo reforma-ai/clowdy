@@ -186,7 +186,7 @@ const isIconUploadRoute = (method: string, pathname: string): boolean =>
     method === 'PUT' && /^\/v1\/(?:spaces|organizations)\/[^/]+\/icon$/.test(pathname);
 
 export const isLargeBodyRoute = (method: string, pathname: string): boolean =>
-    /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(pathname) ||
+    /^\/v1\/machines\/[^/]+\/(?:spaces\/[^/]+\/automations\/)?daemon\/v1\//.test(pathname) ||
     (method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(pathname));
 
 export function bodyLimitForRoute(method: string, pathname: string): number {

@@ -187,6 +187,12 @@ async function fullSpace(f: Fixture, name: string) {
              VALUES ($1,$2,$3,$3,'Docs','docs','http',$4,1,1)`,
             [`mcp-${name}`, team.id, space.id, f.user.id]
         );
+        await tx.execute('INSERT INTO automation_device_checks VALUES ($1,$2,$3,$4,1)', [
+            space.teamId,
+            f.machine.machine.id,
+            space.id,
+            '{}',
+        ]);
         await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
             machine.machine.id,
             space.id,

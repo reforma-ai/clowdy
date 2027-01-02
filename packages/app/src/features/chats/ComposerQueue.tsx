@@ -78,6 +78,8 @@ const QUEUED_TOKEN = new RegExp(
 
 export interface QueuedLabelLookups {
     chatOfId?: (chatId: string) => Pick<Chat, 'id' | 'title'> | undefined;
+    /** Whether the person here wrote it, whose own messages need no name. */
+    isMe?: (userId: string) => boolean;
 }
 
 const chatTitle = (chat: Pick<Chat, 'title'> | undefined) => (chat?.title.trim() ? chat.title : undefined);
@@ -195,7 +197,7 @@ function normalizeQueuedText(item: QueuedMessage, lookups: QueuedLabelLookups): 
 
 /**
  * What a row says of its message: the words, or the files when there are none. A message another thread wrote starts with that thread's title, so
- * the person can tell the senders apart (a notice's summary names its threads already).
+ * the person can tell the senders apart, and one of another person with their name (a notice's summary names its threads already).
  */
 export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {}): string {
     const count = item.attachments?.length ?? 0;
@@ -211,6 +213,8 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
+
+    if (item.author && !lookups.isMe?.(item.author.userId)) return `${item.author.name}: ${words}`;
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
@@ -259,6 +263,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
     if (items.length === 0) return null;
 
     const lookups: QueuedLabelLookups = {
+        isMe: userId => project?.source?.personOf(userId).isMe === true,
         chatOfId: project?.chats ? chatId => project.chats.get(chatId) : undefined,
     };
 

@@ -36,6 +36,7 @@ export function sessionHandoffRecord(
             ? [
                   {
                       role: body.kind,
+                      ...(authorOf(body) && { author: authorOf(body) }),
                       text: text.length > 800 ? `${text.slice(0, 600)} […] ${text.slice(-200)}` : text,
                   },
               ]
@@ -48,6 +49,10 @@ export function sessionHandoffRecord(
         `Recent excerpts as JSON: ${JSON.stringify(recent)}`,
     ].join('\n');
 }
+
+/** The name of the person who wrote or answered, in a chat several people write in. */
+const authorOf = (body: StreamItem['body']): string | undefined =>
+    (body.kind === 'user' ? body.author : body.kind === 'question' ? body.answeredBy : undefined)?.name;
 
 const INTRO = [
     'Your earlier session in this conversation could not be opened again, so this session starts empty.',
@@ -88,7 +93,7 @@ function entryOf(item: StreamItem): string | undefined {
         case 'user': {
             const files = body.attachments?.map(file => file.name).join(', ');
 
-            return `User: ${[clip(body.text), files && `[files: ${files}]`].filter(Boolean).join(' ')}`.trimEnd();
+            return `${authorOf(body) ? `User (${JSON.stringify(authorOf(body))})` : 'User'}: ${[clip(body.text), files && `[files: ${files}]`].filter(Boolean).join(' ')}`.trimEnd();
         }
         case 'assistant':
             return body.text.trim() ? `You: ${clip(body.text)}` : undefined;
