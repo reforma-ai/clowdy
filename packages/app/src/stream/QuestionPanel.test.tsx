@@ -1112,20 +1112,32 @@ describe('QuestionPanel', () => {
             expect(container.textContent).not.toContain('Auto-answer in');
         });
 
-        it('labels auto-answered questions in the stream', async () => {
+        it('shows the auto-answer time for each question in a round', async () => {
             await act(async () =>
                 root.render(
                     <AnsweredQuestion
                         question={question({
                             answer: 'Admins only',
+                            questions: [
+                                { id: 'export', prompt: 'Who can export orders?', options: question().options },
+                                {
+                                    id: 'format',
+                                    prompt: 'Which format should exports use?',
+                                    options: [{ id: 'csv', label: 'CSV' }],
+                                },
+                            ],
+                            answers: { export: { answer: 'Admins only' }, format: { answer: 'CSV' } },
                             autoAnswered: true,
                             autoAnsweredAfterMinutes: 5,
                         })}
                     />
                 )
             );
-            expect(container.textContent).toContain('Auto-answered after 5 minutes');
+            const label = m.desktop_question_auto_answered_after({ count: 5 });
+            expect(container.textContent.split(label)).toHaveLength(3);
+        });
 
+        it('labels auto-answers without a recorded timeout', async () => {
             await act(async () =>
                 root.render(
                     <AnsweredQuestion
@@ -1136,7 +1148,7 @@ describe('QuestionPanel', () => {
                     />
                 )
             );
-            expect(container.textContent).toContain('Auto-answered');
+            expect(container.textContent).toContain(m.desktop_question_auto_answered());
         });
     });
 

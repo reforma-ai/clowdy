@@ -224,6 +224,7 @@ function QuestionOptionsCard({
     answeredText = '',
     answeredAttachments = [],
     answeredNote,
+    autoAnswerNote,
 }: {
     question: NormalizedQuestion;
     title: string;
@@ -236,6 +237,7 @@ function QuestionOptionsCard({
     answeredText?: string;
     answeredAttachments?: readonly Attachment[];
     answeredNote?: QuestionNote;
+    autoAnswerNote?: string;
 }) {
     const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
     const multiSelect = question.multiSelect;
@@ -563,7 +565,7 @@ function QuestionOptionsCard({
         />
     );
 
-    if (!hasUnpickedOptions)
+    if (!hasUnpickedOptions && !autoAnswerNote)
         return (
             <>
                 {card}
@@ -575,20 +577,29 @@ function QuestionOptionsCard({
         <div className={styles.answeredStack}>
             {card}
             {previews}
-            <Button
-                type="button"
-                variant="inline"
-                color="secondary"
-                size="sm"
-                className={styles.unpickedToggle}
-                aria-expanded={showUnpicked}
-                onPress={() => setShowUnpicked(value => !value)}
-            >
-                {showUnpicked
-                    ? m.desktop_conversation_hide_not_accepted_options()
-                    : m.desktop_conversation_show_not_accepted_options()}
-                <ChevronDown className="chevron" aria-expanded={showUnpicked} aria-hidden />
-            </Button>
+            <div className={styles.answeredFooter}>
+                {hasUnpickedOptions && (
+                    <Button
+                        type="button"
+                        variant="inline"
+                        color="secondary"
+                        size="sm"
+                        className={styles.unpickedToggle}
+                        aria-expanded={showUnpicked}
+                        onPress={() => setShowUnpicked(value => !value)}
+                    >
+                        {showUnpicked
+                            ? m.desktop_conversation_hide_not_accepted_options()
+                            : m.desktop_conversation_show_not_accepted_options()}
+                        <ChevronDown className="chevron" aria-expanded={showUnpicked} aria-hidden />
+                    </Button>
+                )}
+                {autoAnswerNote && (
+                    <Text variant="xs" color="secondary">
+                        {autoAnswerNote}
+                    </Text>
+                )}
+            </div>
         </div>
     );
 }
@@ -1398,6 +1409,11 @@ export function QuestionPanel({
 export function AnsweredQuestion({ question, itemId }: { question: QuestionBody; itemId?: string }) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
     const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
+    const autoAnswerNote = question.autoAnswered
+        ? question.autoAnsweredAfterMinutes !== undefined
+            ? m.desktop_question_auto_answered_after({ count: question.autoAnsweredAfterMinutes })
+            : m.desktop_question_auto_answered()
+        : undefined;
 
     return (
         <div className={styles.flow} data-slot="question-answered">
@@ -1429,6 +1445,7 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                                 answeredText={customText}
                                 answeredAttachments={attachments}
                                 answeredNote={entry.note}
+                                autoAnswerNote={autoAnswerNote}
                             />
                         </div>
                     );
@@ -1449,13 +1466,6 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                     )}
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
                 </div>
-            )}
-            {question.autoAnswered && (
-                <Text variant="xs" color="secondary" className={styles.prose}>
-                    {question.autoAnsweredAfterMinutes !== undefined
-                        ? m.desktop_question_auto_answered_after({ count: question.autoAnsweredAfterMinutes })
-                        : m.desktop_question_auto_answered()}
-                </Text>
             )}
         </div>
     );

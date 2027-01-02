@@ -445,12 +445,19 @@
     min-width: 0;
 }
 
+.answeredFooter {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    padding-inline: var(--spacing-sm);
+    overflow-wrap: anywhere;
+}
+
 .unpickedToggle {
     @ruleset typography-label-sm;
 
-    align-self: flex-start;
+    flex-shrink: 0;
     gap: var(--spacing-xxs);
-    margin-inline-start: var(--spacing-sm);
 }
 
 .roundNote {
