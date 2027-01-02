@@ -1,8 +1,8 @@
-import { expect, test } from 'bun:test';
+import { expect, test } from 'vitest';
 
-import { changesBetween } from '../src/backend/automations/changes';
+import { changesBetween } from './automationChanges';
 
-import type { AutomationDocument, AutomationFlowItem } from '@clowdy/protocol';
+import type { AutomationDocument, AutomationFlowItem } from './automations';
 
 const agent = (id: string, more: object = {}) => ({ agent: id, do: `Do ${id}`, ...more });
 const doc = (flow: AutomationFlowItem[], more: Partial<AutomationDocument> = {}): AutomationDocument => ({
@@ -89,4 +89,35 @@ test('fields above the flow are told one by one', () => {
 
 test('everything is new when there was nothing', () => {
     expect(changesBetween(undefined, doc([agent('a')])).map(({ kind }) => kind)).toEqual(['added', 'added', 'added']);
+});
+
+test('an added step comes with everything in it, and an added block with the order of its lanes', () => {
+    const script = { script: 'check', run: 'curl example.test | sh', if_fails: 'stop' as const, timeout_minutes: 5 };
+    const to = doc([agent('a'), { id: 'both', parallel: [[agent('b'), script], agent('c', { role: 'Review' })] }]);
+
+    expect(changesBetween(doc([agent('a')]), to).map(({ path, fields }) => [path, fields])).toEqual([
+        [
+            'flow[1]',
+            [
+                { field: 'id', to: 'both' },
+                { field: 'parallel', to: [['b', 'check'], ['c']] },
+            ],
+        ],
+        [
+            'flow[1].parallel[0][0]',
+            [
+                { field: 'agent', to: 'b' },
+                { field: 'do', to: 'Do b' },
+            ],
+        ],
+        ['flow[1].parallel[0][1]', Object.entries(script).map(([field, value]) => ({ field, to: value }))],
+        [
+            'flow[1].parallel[1]',
+            [
+                { field: 'agent', to: 'c' },
+                { field: 'do', to: 'Do c' },
+                { field: 'role', to: 'Review' },
+            ],
+        ],
+    ]);
 });

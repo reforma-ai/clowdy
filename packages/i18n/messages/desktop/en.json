@@ -5081,7 +5081,7 @@
     "automation_checkout_new_hint": "Each run gets its own copy and branch",
     "automation_cloud_away": "Cloud does not answer",
     "automation_cloud_away_description": "Check the connection and try again",
-    "automation_command_hint": "Runs in the folder of the run. A failed command stops the run.",
+    "automation_command_hint": "Runs in the folder of the run",
     "automation_confirm": "Confirm",
     "automation_confirm_failed": "Couldn't confirm the version",
     "automation_confirm_first": "An admin has to confirm the latest version first",
@@ -5436,5 +5436,29 @@
     "automation_who_reads": "Everyone with access to the Space can read its chats and logs",
     "automation_failure_starter_lost_access": "The person who started it no longer has access to the Space",
     "automation_note_may_still_run": "It may still be running on {device}",
-    "automation_note_report_unreadable": "Couldn't read the latest news from {device}, so this may be out of date"
+    "automation_note_report_unreadable": "Couldn't read the latest news from {device}, so this may be out of date",
+    "automation_if_fails_nearest": "Tell the nearest agent before it",
+    "automation_if_fails_nearest_hint": "Without an agent before it the run stops",
+    "automation_remove_tells": "If a script that tells it fails, the nearest agent before that script is told, and without one the run stops",
+    "automation_change_moved_too": "Changed and moved",
+    "automation_what_it_does": "What it does",
+    "automation_field_files": "Files",
+    "automation_side_by_side": "At the same time",
+    "automation_stranded_title": "You can no longer save these edits",
+    "automation_stranded_role": "Only an organization admin can change this. Copy the edits to hand them over, or discard them.",
+    "automation_stranded_gone": "The automation was deleted, or you no longer have access to the Space. Copy the edits to keep them, or discard them.",
+    "automation_copy_edits": "Copy as YAML",
+    "automation_edits_copied": "Copied",
+    "automation_copy_failed": "Couldn't copy",
+    "automation_offset_zone": "UTC{offset}",
+    "automation_show_lines": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Show {count} more line",
+                "category=*": "Show {count} more lines"
+            }
+        }
+    ]
 }

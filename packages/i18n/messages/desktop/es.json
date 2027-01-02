@@ -5084,7 +5084,7 @@
     "automation_checkout_new_hint": "Cada ejecución tiene su propia copia y rama",
     "automation_cloud_away": "Cloud no responde",
     "automation_cloud_away_description": "Comprueba la conexión e inténtalo de nuevo",
-    "automation_command_hint": "Se ejecuta en la carpeta de la ejecución. Si falla, la ejecución se detiene.",
+    "automation_command_hint": "Se ejecuta en la carpeta de la ejecución",
     "automation_confirm": "Confirmar",
     "automation_confirm_failed": "No se pudo confirmar la versión",
     "automation_confirm_first": "Primero un administrador debe confirmar la última versión",
@@ -5439,5 +5439,29 @@
     "automation_who_reads": "Quien tenga acceso al Space puede leer sus chats y registros",
     "automation_failure_starter_lost_access": "Quien la inició ya no tiene acceso al Space",
     "automation_note_may_still_run": "Puede que siga en marcha en {device}",
-    "automation_note_report_unreadable": "No se pudieron leer las últimas novedades de {device}, esto puede estar desactualizado"
+    "automation_note_report_unreadable": "No se pudieron leer las últimas novedades de {device}, esto puede estar desactualizado",
+    "automation_if_fails_nearest": "Avisar al agente anterior más cercano",
+    "automation_if_fails_nearest_hint": "Si no hay un agente antes, la ejecución se detiene",
+    "automation_remove_tells": "Si falla un script que le avisa, se avisa al agente anterior más cercano, y si no hay ninguno la ejecución se detiene",
+    "automation_change_moved_too": "Cambiado y movido",
+    "automation_what_it_does": "Qué hace",
+    "automation_field_files": "Archivos",
+    "automation_side_by_side": "Al mismo tiempo",
+    "automation_stranded_title": "Ya no puedes guardar estos cambios",
+    "automation_stranded_role": "Solo un administrador de la organización puede cambiar esto. Copia los cambios para entregarlos o descártalos.",
+    "automation_stranded_gone": "La automatización se eliminó o ya no tienes acceso al Space. Copia los cambios para conservarlos o descártalos.",
+    "automation_copy_edits": "Copiar como YAML",
+    "automation_edits_copied": "Copiado",
+    "automation_copy_failed": "No se pudo copiar",
+    "automation_offset_zone": "UTC{offset}",
+    "automation_show_lines": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Mostrar {count} línea más",
+                "category=*": "Mostrar {count} líneas más"
+            }
+        }
+    ]
 }

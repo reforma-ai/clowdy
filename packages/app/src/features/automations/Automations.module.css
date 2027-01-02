@@ -242,6 +242,14 @@
     border-inline-start: 1px solid var(--color-secondary-muted-border);
 }
 
+/* The name of a field over its value, as in the forms. */
+.changeRow {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
 .values ins {
     text-decoration: none;
 }

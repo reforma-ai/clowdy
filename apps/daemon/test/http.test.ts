@@ -659,6 +659,7 @@ describe('items endpoints', () => {
         expect(await (await h.fetch(`/v1/runs/${runId}/items?after=${items.length - 1}`)).json()).toEqual(
             items.slice(-1)
         );
+        expect(await (await h.fetch(`/v1/chats/${chat.id}/items?latest=1`)).json()).toEqual(items.slice(-1));
         expect((await h.fetch(`/v1/runs/${runId}/items?after=-1`)).status).toBe(400);
         expect((await h.fetch('/v1/runs/run_nope/items')).status).toBe(404);
         expect((await h.fetch('/v1/chats/cht_nope/items')).status).toBe(404);

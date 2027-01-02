@@ -10,6 +10,7 @@ import {
     type AutomationRunListItem,
     type AutomationRunNote,
     type AutomationRunState,
+    type AutomationScheduleEvery,
     type AutomationScheduleTrigger,
     type AutomationStep,
     type AutomationStepState,
@@ -17,11 +18,12 @@ import {
     type AutomationUsage,
     type AutomationValidationIssue,
     type AutomationWorkResult,
+    type AutomationWorkReview,
     isAgentStep,
     isTerminalAutomationRunState,
 } from '@clowdy/protocol';
 
-import { formatMessageTime, formatTime } from '../../shared/time';
+import { formatDuration, formatMessageTime, formatTime } from '../../shared/time';
 import { formatTokens } from '../../shared/tokens';
 
 import type { ChipTone } from '@clowdy/components/Chip';
@@ -39,15 +41,46 @@ export const dayName = (day: AutomationDay, weekday: 'short' | 'long' = 'short')
 export const ownTimezone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** The time of a schedule is in its own zone, which is named only when it is not the person's. */
-const withZone = (text: string, timezone: string | undefined) =>
-    timezone && timezone !== ownTimezone() ? m.automation_trigger_in_zone({ text, zone: timezone }) : text;
+const withZone = (text: string, timezone: string | undefined, isAlways = false) =>
+    timezone && (isAlways || timezone !== ownTimezone())
+        ? m.automation_trigger_in_zone({ text, zone: timezone })
+        : text;
 
-/** When a one-time start happens, as it is written: `2027-01-12T10:00` is the time of its own zone. */
-function onceText(once: string): string {
-    const at = new Date(once.replace(/(Z|[+-]\d\d:?\d\d)$/, ''));
-    return Number.isNaN(at.getTime())
-        ? once
-        : formatDateTime(at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const OFFSET = /(?:Z|([+-])(\d\d):?(\d\d))$/;
+
+/** The offset a one-time start is written with: `+05:00`, and `Z` is `+00:00`. Such a start has no zone by name. */
+export function offsetOf(once: string): string | undefined {
+    const [found, sign = '+', hours = '00', minutes = '00'] = OFFSET.exec(once) ?? [];
+    return found === undefined ? undefined : `${sign}${hours}:${minutes}`;
+}
+
+export const offsetName = (offset: string): string =>
+    m.automation_offset_zone({ offset: offset.endsWith('00:00') ? '' : offset });
+
+/** The same minute on the clock of this person, so there is no zone to name. */
+function isOwnOffset(once: string, offset: string): boolean {
+    const own = -new Date(once).getTimezoneOffset();
+    const [hours, minutes] = offset.slice(1).split(':').map(Number);
+    return own === (offset.startsWith('-') ? -1 : 1) * (hours! * 60 + minutes!);
+}
+
+/** When a one-time start happens, as it is written: `2027-01-12T10:00` is the time of its own zone. An offset is named when it is not the person's. */
+function onceText(once: string, isAlways = false): string {
+    const at = new Date(once.replace(OFFSET, ''));
+    if (Number.isNaN(at.getTime())) return once;
+    const text = formatDateTime(at, {
+        day: 'numeric',
+        month: 'short',
+        // A start in another year would read as one that is near.
+        ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    });
+    const offset = offsetOf(once);
+    return offset && (isAlways || !isOwnOffset(once, offset))
+        ? m.automation_trigger_in_zone({ text, zone: offsetName(offset) })
+        : text;
 }
 
 const HOURS_OF_DAY = 24;
@@ -64,11 +97,16 @@ function everyHours(count: number): string {
     return count === 1 ? m.automation_trigger_each_hour() : m.automation_trigger_every_hours({ count });
 }
 
-function scheduleText(trigger: AutomationScheduleTrigger): string {
+function scheduleText(trigger: AutomationScheduleTrigger, isZoneNamed = false): string {
     if ('every' in trigger)
         return 'hours' in trigger.every ? everyHours(trigger.every.hours) : everyMinutes(trigger.every.minutes);
     if ('once' in trigger)
-        return withZone(m.automation_trigger_once_at({ time: onceText(trigger.once) }), trigger.timezone);
+        return withZone(
+            m.automation_trigger_once_at({ time: onceText(trigger.once, isZoneNamed) }),
+            // With an offset the zone says nothing.
+            offsetOf(trigger.once) ? undefined : trigger.timezone,
+            isZoneNamed
+        );
     const days = AUTOMATION_DAYS.filter(day => trigger.days.includes(day));
     const time = trigger.at;
     const text =
@@ -77,11 +115,12 @@ function scheduleText(trigger: AutomationScheduleTrigger): string {
             : days.join() === 'mon,tue,wed,thu,fri'
               ? m.automation_trigger_weekdays({ time })
               : m.automation_trigger_days({ days: days.map(day => dayName(day)).join(', '), time });
-    return withZone(text, trigger.timezone);
+    return withZone(text, trigger.timezone, isZoneNamed);
 }
 
-export const triggerText = (trigger: AutomationTrigger): string =>
-    trigger.type === 'manual' ? m.automation_trigger_manual() : scheduleText(trigger);
+/** `isZoneNamed`: with the zone also when it is the person's own. */
+export const triggerText = (trigger: AutomationTrigger, isZoneNamed = false): string =>
+    trigger.type === 'manual' ? m.automation_trigger_manual() : scheduleText(trigger, isZoneNamed);
 
 /** What starts an automation, in one line: the first schedule, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
 export function triggersText(triggers: readonly AutomationTrigger[]): string {
@@ -316,15 +355,17 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
 
 /* ---------------------------------- Changes --------------------------------- */
 
+/** Every field of the document by name. The type of a start is in its value. */
 const CHANGE_FIELDS: Record<string, () => string> = {
     do: m.automation_field_instruction,
     run: m.automation_field_command,
     name: m.automation_field_name,
+    description: m.automation_field_description,
     role: m.automation_field_role,
     thread_of: m.automation_field_chat,
     continue: m.automation_field_chat,
     if_fails: m.automation_field_if_fails,
-    timeout_minutes: m.automation_field_time_limit,
+    timeout_minutes: m.automation_field_script_limit,
     script_minutes: m.automation_field_script_limit,
     run_minutes: m.automation_field_run_limit,
     device: m.automation_field_device,
@@ -332,10 +373,17 @@ const CHANGE_FIELDS: Record<string, () => string> = {
     checkout: m.automation_field_checkout,
     chat: m.automation_field_chat,
     overlap: m.automation_field_overlap,
-    ask: m.automation_field_ask,
-    tests: m.automation_field_tests,
+    ask: m.automation_work_ask,
+    tests: m.automation_work_tests,
     review: m.automation_field_review,
     result: m.automation_field_result,
+    type: m.automation_starts,
+    every: m.automation_schedule_repeat,
+    days: m.automation_schedule_weekdays,
+    at: m.automation_schedule_time,
+    once: m.automation_schedule_date,
+    timezone: m.automation_schedule_timezone,
+    parallel: m.automation_side_by_side,
 };
 
 const CHANGE_PARTS: Record<Exclude<AutomationChange['part'], 'step'>, () => string> = {
@@ -349,8 +397,10 @@ const CHANGE_PARTS: Record<Exclude<AutomationChange['part'], 'step'>, () => stri
 };
 
 /** What a change is about: the step by its name, or the part of the settings. */
-export const changeTitle = (change: AutomationChange): string =>
-    change.part === 'step' ? (change.name ?? titleOfId(change.stepId ?? '')) : CHANGE_PARTS[change.part]();
+export function changeTitle({ part, name, stepId = '' }: AutomationChange): string {
+    if (part === 'step') return name ?? titleOfId(stepId);
+    return (part === 'parallel' && name) || CHANGE_PARTS[part]();
+}
 
 const CHANGE_KINDS: Record<AutomationChange['kind'], () => string> = {
     added: m.automation_change_added,
@@ -359,23 +409,98 @@ const CHANGE_KINDS: Record<AutomationChange['kind'], () => string> = {
     moved: m.automation_change_moved,
 };
 
-export const changeWord = (change: AutomationChange): string => CHANGE_KINDS[change.kind]();
+export const changeWord = (change: AutomationChange): string =>
+    change.kind === 'changed' && change.moved ? m.automation_change_moved_too() : CHANGE_KINDS[change.kind]();
 
-/** The fields that changed, by name. Nothing for something added or removed whole. */
-export const changeFields = (change: AutomationChange): string =>
-    change.kind === 'changed' && ['step', 'where', 'work', 'limits'].includes(change.part)
-        ? [...new Set((change.fields ?? []).map(({ field }) => CHANGE_FIELDS[field]?.() ?? field))].join(', ')
-        : '';
+/** One line of a change: a field with its values before and after. */
+export interface ChangeRow {
+    field: string;
+    /** Nothing when the name of the change says it already. */
+    label?: string;
+    from?: string;
+    to?: string;
+    /** A long text for an agent or a person, which may be folded. What runs, when and with which rights is always in sight. */
+    canFold: boolean;
+}
 
-/** A value of a changed field as a person reads it. */
-export function changeValue(value: unknown): string {
+const FOLDS = new Set(['do', 'description']);
+
+/** Everything a change holds, in words. `names` are the names of the steps by ID. */
+export function changeRows(change: AutomationChange, names: ReadonlyMap<string, string>): ChangeRow[] {
+    const { part, kind, fields = [] } = change;
+    // A start that came or went is said whole. One that changed is said by its fields.
+    if (part === 'trigger' && kind !== 'changed') {
+        const side = kind === 'removed' ? 'from' : 'to';
+        const trigger = Object.fromEntries(
+            fields.map(each => [each.field, each[side]])
+        ) as unknown as AutomationTrigger;
+        return [{ field: 'type', [side]: triggerText(trigger, true), canFold: false }];
+    }
+    // The name of a step is the title of its change, and so is an ID without a name.
+    const isTitle = (field: string) =>
+        field === 'agent' ||
+        field === 'script' ||
+        field === 'id' ||
+        (field === 'name' && kind === 'added' && part !== 'name');
+    return fields
+        .filter(({ field }) => !isTitle(field))
+        .map(({ field, from, to }) => ({
+            field,
+            ...(part !== field && { label: CHANGE_FIELDS[field]?.() ?? field }),
+            ...((from !== undefined || kind === 'changed') && { from: fieldValue(field, from, names) }),
+            ...((to !== undefined || kind === 'changed') && { to: fieldValue(field, to, names) }),
+            canFold: FOLDS.has(field),
+        }));
+}
+
+const WHERE_VALUES: Record<string, Record<string, () => string>> = {
+    checkout: { 'new worktree': m.automation_checkout_new, existing: m.automation_checkout_existing },
+    chat: { new: m.automation_chat_new, same: m.automation_chat_same },
+    overlap: { alongside: m.automation_overlap_alongside, cancel: m.automation_overlap_cancel },
+    folder: { 'own copy': m.automation_own_copy },
+    if_fails: { stop: m.automation_if_fails_stop },
+    type: { manual: m.automation_trigger_manual, schedule: m.automation_trigger_schedule },
+    result: RESULT_LABELS,
+};
+
+/** A value of a field of the document as a person reads it. A value this app does not know is shown as it is written. */
+function fieldValue(field: string, value: unknown, names: ReadonlyMap<string, string>): string {
+    const name = (id: unknown) => names.get(String(id)) ?? titleOfId(String(id));
     if (value === undefined) return m.automation_value_none();
+    if (typeof value === 'string') {
+        if (field === 'thread_of') return m.automation_thread_of({ name: name(value) });
+        if (field === 'continue') return m.automation_continues({ name: name(value) });
+        if (field === 'once') return onceText(value);
+        return WHERE_VALUES[field]?.[value]?.() ?? inPlainSight(value);
+    }
+    if (typeof value === 'number') return field.endsWith('_minutes') ? formatDuration(value * 60_000) : String(value);
+    if (field === 'days' && Array.isArray(value)) return value.map(day => dayName(day)).join(', ');
+    if (field === 'parallel' && Array.isArray(value))
+        return value.map(lane => (lane as unknown[]).map(name).join(', ')).join('\n');
+    if (field === 'every') return scheduleText({ type: 'schedule', every: value as AutomationScheduleEvery });
+    if (field === 'if_fails' && typeof value === 'object' && value && 'tell' in value)
+        return m.automation_if_fails_tell({ name: name(value.tell) });
+    if (field === 'review' && typeof value === 'object' && value) {
+        const { code, visual } = value as AutomationWorkReview;
+        return (
+            [code && m.automation_work_review_code(), visual && m.automation_work_review_visual()]
+                .filter(Boolean)
+                .join(', ') || m.automation_value_off()
+        );
+    }
+    return changeValue(value);
+}
+
+/** Characters that turn a line around or show nothing could hide a part of a command, so they are spelled out. */
+const inPlainSight = (text: string): string =>
+    text.replace(/[\p{Cc}\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069]/gu, char =>
+        char === '\n' || char === '\t'
+            ? char
+            : `\u2039U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}\u203a`
+    );
+
+function changeValue(value: unknown): string {
     if (value === true) return m.automation_value_on();
     if (value === false) return m.automation_value_off();
-    if (typeof value === 'number') return new Intl.NumberFormat(getLocale()).format(value);
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value)) return value.map(changeValue).join(', ');
-    return Object.entries(value as object)
-        .map(([name, field]) => `${name}: ${changeValue(field)}`)
-        .join(', ');
+    return inPlainSight(typeof value === 'string' ? value : JSON.stringify(value));
 }

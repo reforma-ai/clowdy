@@ -1,16 +1,16 @@
-import { isAgentStep, isParallelBlock, isScriptStep, laneItems } from '@clowdy/protocol';
+import { flattenAutomationSteps, isAgentStep, isParallelBlock, isScriptStep, laneItems } from './automations';
 
-import { canonicalJson } from '../idempotency';
+import type { AutomationChange, AutomationFieldChange } from './automationStore';
+import type { AutomationDocument, AutomationFlowItem, AutomationParallelBlock, AutomationTrigger } from './automations';
 
-import type {
-    AutomationChange,
-    AutomationDocument,
-    AutomationFieldChange,
-    AutomationFlowItem,
-    AutomationTrigger,
-} from '@clowdy/protocol';
-
-const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
+/** Whether two values say the same, whatever the order of their fields. */
+function same(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b))
+        return false;
+    const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(key => same(left[key], right[key]));
+}
 
 /** The fields of two objects that differ, in the order they are written. */
 function fieldsOf(from: object, to: object, without: readonly string[] = []): AutomationFieldChange[] {
@@ -68,6 +68,10 @@ function nodesOf(items: readonly AutomationFlowItem[], path: string, list: strin
     });
 }
 
+/** The IDs of the steps in each lane, in their order. */
+const lanesOf = (block: AutomationParallelBlock): string[][] =>
+    block.parallel.map(lane => flattenAutomationSteps(laneItems(lane)).map(({ id }) => id));
+
 /** The keys that kept their order, as many as can be: the others are the ones that moved. */
 function kept(before: readonly string[], after: readonly string[]): Set<string> {
     const lengths = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
@@ -110,7 +114,10 @@ function flowChanges(from: readonly AutomationFlowItem[], to: readonly Automatio
     for (const node of after.values()) {
         const old = before.get(node.key);
         if (!old) {
-            changes.push({ ...about(node), kind: 'added' });
+            // Whoever confirms it has to see all of it, and a chat shows no graph.
+            const fields = fieldsOf({}, node.item, ['parallel']);
+            if (isParallelBlock(node.item)) fields.push({ field: 'parallel', to: lanesOf(node.item) });
+            changes.push({ ...about(node), kind: 'added', fields });
             continue;
         }
         const fields = fieldsOf(old.item, node.item, ['parallel']);

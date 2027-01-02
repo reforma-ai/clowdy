@@ -173,7 +173,7 @@ export function addBeside(document: AutomationDocument, path: string, kind: Step
     return { document: withItem(document, path, block), stepId };
 }
 
-/** Takes a step out. The steps that named it work in chats of their own, and a script that told it stops the run when it fails. */
+/** Takes a step out. The steps that named it work in chats of their own, and a script that told it tells the nearest agent before it, or stops the run without one. */
 export function removeStep(document: AutomationDocument, path: string): AutomationDocument {
     const removed = itemAt(document, path);
     let next = document;

@@ -38,6 +38,9 @@ export class AutomationDraft {
     #timer: ReturnType<typeof setTimeout> | undefined;
     /** The same Save tried again makes no second version. */
     #attempt: { document: AutomationDocument; key: string } | undefined;
+    /** A save that got no answer. Cloud may have it. */
+    #lost: { document: AutomationDocument; key: string } | undefined;
+    #saving: Promise<AutomationDetail | undefined> | undefined;
 
     constructor(
         private readonly store: AutomationsStore,
@@ -148,22 +151,38 @@ export class AutomationDraft {
     }
 
     /** Saves the document as the next version, and answers with it. Nothing is kept when something is wrong or somebody saved first. */
-    async save(): Promise<AutomationDetail | undefined> {
-        if (this.isSaving) return undefined;
+    save(): Promise<AutomationDetail | undefined> {
+        this.#saving ??= this.#save().finally(() => (this.#saving = undefined));
+        return this.#saving;
+    }
+
+    /** When the save that is on its way is over. */
+    async settled(): Promise<void> {
+        await this.#saving;
+    }
+
+    async #save(): Promise<AutomationDetail | undefined> {
         this.failure = undefined;
         if (this.allProblems.length > 0) {
             this.showsUnfinished = true;
             return undefined;
         }
-        const { document, base } = this;
+        const { document } = this;
         this.isSaving = true;
+        let { base } = this;
         try {
+            // A new automation whose answer was lost may be in Cloud under this name. The same request again tells, and then the rest is a change of it.
+            if (!base && this.#lost && this.#lost.document !== document) {
+                base = await this.#findLost(this.#lost);
+                this.#lost = undefined;
+            }
             if (this.#attempt?.document !== document) this.#attempt = { document, key: crypto.randomUUID() };
             const { key } = this.#attempt;
             const saved = base
                 ? await this.store.api.save(base.id, { document }, base.version, key)
                 : await this.store.api.create(document, key);
             runInAction(() => {
+                this.#attempt = this.#lost = undefined;
                 this.store.putAutomation(saved);
                 this.base = saved;
                 // What was typed while Cloud answered is the next edit.
@@ -171,12 +190,20 @@ export class AutomationDraft {
                 this.showsUnfinished = false;
                 this.newer = undefined;
                 this.checked = undefined;
+                // Somebody may have saved again before this answer came.
+                const current = this.store.details.get(saved.id)?.value;
+                if (current) this.#take(current);
             });
             return saved;
         } catch (error) {
             const refusal = error as AutomationError;
-            if (base && refusal.status === 409 && (await this.#findNewer(base, refusal))) return undefined;
+            if (base && refusal.status === 409 && (await this.#findNewer(base, refusal))) {
+                if (this.newer) return undefined;
+                // The newer version was this person's own, whose answer was lost. What they typed since is saved over it.
+                return this.isChanged ? this.#save() : this.base;
+            }
             runInAction(() => {
+                if (failureOf(error).kind === 'away') this.#lost ??= this.#attempt;
                 if (refusal.problems.length > 0) {
                     this.checked = { document, problems: [...refusal.problems] };
                     this.showsUnfinished = true;
@@ -188,6 +215,18 @@ export class AutomationDraft {
         }
     }
 
+    /** What became of a new automation whose answer was lost. Nothing when Cloud does not have it and refuses it now. */
+    async #findLost({ document, key }: { document: AutomationDocument; key: string }) {
+        try {
+            const found = await this.store.api.create(document, key);
+            runInAction(() => (this.base = found));
+            return found;
+        } catch (error) {
+            if (failureOf(error).kind === 'away') throw error;
+            return undefined;
+        }
+    }
+
     /** Somebody saved first. An older app does not pass the reason on, so the version itself tells. */
     async #findNewer(base: AutomationDetail, refusal: AutomationError): Promise<boolean> {
         if (refusal.reason && refusal.reason !== 'newer_version') return false;
@@ -196,7 +235,7 @@ export class AutomationDraft {
             if (current.version <= base.version) return false;
             runInAction(() => {
                 this.store.putAutomation(current);
-                this.newer = current;
+                this.#take(current);
             });
             return true;
         } catch {
@@ -206,9 +245,22 @@ export class AutomationDraft {
 
     /** Takes what Cloud has now while there is nothing of the person's to lose, and else says that somebody saved. */
     follow(current: AutomationDetail): void {
-        if (!this.base || this.isSaving || current.id !== this.base.id) return;
-        if (current.version < this.base.version) return;
-        if (!this.isChanged || current.version === this.base.version) {
+        if (!this.isSaving) this.#take(current);
+    }
+
+    #take(current: AutomationDetail): void {
+        if (!this.base || current.id !== this.base.id || current.version < this.base.version) return;
+        // The person's own save, whose answer never came.
+        const isOwn = [this.document, this.#lost?.document].some(
+            document => document && compareStructural(document, current.document)
+        );
+        if (isOwn && current.version > this.base.version) {
+            if (compareStructural(this.document, current.document)) this.document = current.document;
+            this.base = current;
+            this.newer = undefined;
+            this.failure = undefined;
+            this.#attempt = this.#lost = undefined;
+        } else if (!this.isChanged || current.version === this.base.version) {
             const isSame = !this.isChanged;
             this.base = current;
             if (isSame) this.document = current.document;

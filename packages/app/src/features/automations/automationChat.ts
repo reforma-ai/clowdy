@@ -106,7 +106,7 @@ export class AutomationChat {
     async #find(): Promise<void> {
         const { machineId, chatId } = this.place;
         const { api } = this.store;
-        const items = await api.device<StreamItem[]>(machineId, 'GET', `chats/${id(chatId)}/items?after=0`);
+        const items = await api.device<StreamItem[]>(machineId, 'GET', `chats/${id(chatId)}/items?latest=1`);
         const runId = items.at(-1)?.runId;
         if (!runId) return;
         const route = `runs/${id(runId)}/items`;

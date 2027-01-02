@@ -2,7 +2,7 @@ import { validateAutomationDocument } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { addBeside, addLane, addLanes, addStep, moveStep, removeStep } from './flowEdit';
-import { flowNodes } from './flowGraph';
+import { flowNodes } from './flowNodes';
 
 import type { AutomationDocument, AutomationFlowItem } from '@clowdy/protocol';
 

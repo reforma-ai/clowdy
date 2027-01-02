@@ -326,6 +326,8 @@ export interface AutomationsRevision {
     /** For the number on the Automations button. */
     waitingRuns: number;
     notVerified: number;
+    /** The time in Cloud. The clock of a person's computer may be wrong. */
+    now: number;
 }
 
 /* --------------------------------- Errors --------------------------------- */

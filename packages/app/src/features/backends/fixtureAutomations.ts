@@ -14,6 +14,7 @@ import {
     type AutomationValidationIssue,
     type AutomationVersionDetail,
     type BackendMachineView,
+    changesBetween,
     flattenAutomationSteps,
     isAgentStep,
     isScriptStep,
@@ -206,60 +207,6 @@ const usage = (output: number): AutomationUsage => ({
     costUsd: output * 0.00009,
 });
 
-/** What changed between two documents, as Cloud tells it. Enough for the fixtures: fields at the top, and steps by ID. */
-export function fixtureChanges(
-    before: AutomationDocument | undefined,
-    after: AutomationDocument
-): AutomationDetail['changes'] {
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-    const changes: AutomationDetail['changes'] = [];
-    const fieldsOf = (a: object = {}, b: object = {}) =>
-        [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap(field => {
-            const from = (a as Record<string, unknown>)[field];
-            const to = (b as Record<string, unknown>)[field];
-            return same(from, to)
-                ? []
-                : [{ field, ...(from !== undefined && { from }), ...(to !== undefined && { to }) }];
-        });
-    for (const part of ['name', 'description'] as const)
-        if (before?.[part] !== after[part])
-            changes.push({
-                part,
-                kind: before?.[part] === undefined ? 'added' : after[part] === undefined ? 'removed' : 'changed',
-                path: part,
-                fields: fieldsOf({ [part]: before?.[part] }, { [part]: after[part] }),
-            });
-    after.triggers.forEach((trigger, index) => {
-        const old = before?.triggers[index];
-        if (!same(old, trigger))
-            changes.push({
-                part: 'trigger',
-                kind: old ? 'changed' : 'added',
-                path: `triggers[${index}]`,
-                fields: fieldsOf(old, trigger),
-            });
-    });
-    for (const part of ['where', 'work', 'limits'] as const)
-        if (!same(before?.[part], after[part]))
-            changes.push({
-                part,
-                kind: before?.[part] === undefined ? 'added' : after[part] === undefined ? 'removed' : 'changed',
-                path: part,
-                fields: fieldsOf(before?.[part], after[part]),
-            });
-    const old = before ? flattenAutomationSteps(before.flow) : [];
-    const now = flattenAutomationSteps(after.flow);
-    for (const { id, name, path, step } of now) {
-        const known = old.find(item => item.id === id);
-        if (!known) changes.push({ part: 'step', kind: 'added', path, stepId: id, name, fields: fieldsOf({}, step) });
-        else if (!same(known.step, step))
-            changes.push({ part: 'step', kind: 'changed', path, stepId: id, name, fields: fieldsOf(known.step, step) });
-    }
-    for (const { id, name, path } of old)
-        if (!now.some(item => item.id === id)) changes.push({ part: 'step', kind: 'removed', path, stepId: id, name });
-    return changes;
-}
-
 export function fixtureAutomations({
     spaceId,
     machines,
@@ -353,7 +300,7 @@ export function fixtureAutomations({
             updatedBy: savedBy,
             document,
             versions: stored.versions.map(({ document: _, ...info }) => info).reverse(),
-            changes: verified?.version === version ? [] : fixtureChanges(verified?.document, document),
+            changes: verified?.version === version ? [] : changesBetween(verified?.document, document),
             problems: problemsOf(document),
             warnings: [],
         };
@@ -805,6 +752,7 @@ export function fixtureAutomations({
                 waitingRuns: runs.filter(run => run.state === 'waiting_user').length,
                 notVerified: automations.filter(item => verifiedOf(item)?.version !== item.versions.at(-1)!.version)
                     .length,
+                now: Date.now(),
             } satisfies AutomationsRevision);
         if (parts[0] === 'check') {
             if (!isAdmin) return forbidden();
@@ -815,7 +763,7 @@ export function fixtureAutomations({
                 ok: problems.length === 0,
                 problems,
                 warnings: [],
-                changes: fixtureChanges(current, document),
+                changes: changesBetween(current, document),
             });
         }
         if (parts.length === 0) {
@@ -852,7 +800,7 @@ export function fixtureAutomations({
             if (parts[1] === 'changes') {
                 const at = (name: string) =>
                     stored.versions.find(({ version }) => version === Number(url.searchParams.get(name)))?.document;
-                return answer({ changes: fixtureChanges(at('from'), at('to') ?? newest.document) });
+                return answer({ changes: changesBetween(at('from'), at('to') ?? newest.document) });
             }
             if (parts[1] === 'versions' && parts[2])
                 return answer(stored.versions.find(({ version }) => version === Number(parts[2])));

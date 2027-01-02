@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { triggersText } from './text';
+import { offsetOf, triggersText } from './text';
 
 import type { AutomationScheduleEvery } from '@clowdy/protocol';
 
@@ -16,5 +16,22 @@ describe('an interval in words', () => {
         [{ hours: 168 }, 'Once a week'],
     ])('should say %o as %s', (every, text) => {
         expect(triggersText([{ type: 'schedule', every }])).toBe(text);
+    });
+});
+
+describe('a one-time start', () => {
+    const own = -new Date('2031-02-03T04:05Z').getTimezoneOffset() / 60;
+    const ownOffset = `${own < 0 ? '-' : '+'}${String(Math.abs(Math.trunc(own))).padStart(2, '0')}:00`;
+
+    it.each([
+        ['2031-02-03T04:05+13:00', 'Once, Feb 3, 2031, 04:05 (UTC+13:00)'],
+        [`2031-02-03T04:05${ownOffset}`, 'Once, Feb 3, 2031, 04:05'],
+    ])('should name the offset of %s when it is not the own one', (once, text) => {
+        expect(triggersText([{ type: 'schedule', once }])).toBe(text);
+    });
+
+    it('should know every way an offset is written', () => {
+        const ends = ['Z', '+0530', '-07:00', ''];
+        expect(ends.map(end => offsetOf(`2031-02-03T04:05${end}`))).toEqual(['+00:00', '+05:30', '-07:00', undefined]);
     });
 });

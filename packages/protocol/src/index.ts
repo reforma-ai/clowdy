@@ -1,6 +1,7 @@
 export * from './agents';
 export * from './api';
 export * from './archiveRetention';
+export * from './automationChanges';
 export * from './automationDelivery';
 export * from './automationDevices';
 export * from './automationStore';
