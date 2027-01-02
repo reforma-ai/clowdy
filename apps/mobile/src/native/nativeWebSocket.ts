@@ -10,8 +10,41 @@ function closeEvent(code: number, reason: string, wasClean: boolean): CloseEvent
     return Object.assign(new Event('close'), { code, reason, wasClean }) as CloseEvent;
 }
 
-/** Each instance owns and removes its native listeners at its single terminal close. */
+/** Multiplexes native socket events through one listener per event name to avoid listener churn and O(N) bridge fan-out. */
 export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSocket {
+    interface SocketHandlers {
+        onOpen(event: NativeEvents['wsOpen']): void;
+        onMessage(event: NativeEvents['wsMessage']): void;
+        onBuffered(event: NativeEvents['wsBuffered']): void;
+        onError(): void;
+        onClose(event: NativeEvents['wsClose']): void;
+    }
+
+    const active = new Map<string, SocketHandlers>();
+    let listening: Promise<void> | undefined;
+
+    const ensureListening = (): Promise<void> => {
+        listening ??= (async () => {
+            const handles: PluginListenerHandle[] = [];
+            try {
+                handles.push(await plugin.addListener('wsOpen', event => active.get(event.socketId)?.onOpen(event)));
+                handles.push(
+                    await plugin.addListener('wsMessage', event => active.get(event.socketId)?.onMessage(event))
+                );
+                handles.push(
+                    await plugin.addListener('wsBuffered', event => active.get(event.socketId)?.onBuffered(event))
+                );
+                handles.push(await plugin.addListener('wsError', event => active.get(event.socketId)?.onError()));
+                handles.push(await plugin.addListener('wsClose', event => active.get(event.socketId)?.onClose(event)));
+            } catch (error) {
+                listening = undefined;
+                for (const handle of handles) void handle.remove().catch(() => undefined);
+                throw error;
+            }
+        })();
+        return listening;
+    };
+
     class NativeSocket extends EventTarget {
         static readonly CONNECTING = 0;
         static readonly OPEN = 1;
@@ -31,7 +64,6 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
         onclose: ((this: WebSocket, event: CloseEvent) => unknown) | null = null;
         onerror: ((this: WebSocket, event: Event) => unknown) | null = null;
         readonly #socketId = crypto.randomUUID();
-        readonly #handles: PluginListenerHandle[] = [];
         readonly #early: NativeEvents['wsMessage'][] = [];
         #queuedBytes = 0;
         #nativeBytes = 0;
@@ -75,36 +107,34 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
             else if (event.type === 'error') this.onerror?.call(socket, event);
         }
 
-        async #listen<K extends keyof NativeEvents>(
-            name: K,
-            callback: (event: NativeEvents[K]) => void
-        ): Promise<void> {
-            const handle = await plugin.addListener(name, event => {
-                if ('socketId' in event && event.socketId === this.#socketId && !this.#terminal) callback(event);
-            });
-            if (this.#terminal) await handle.remove();
-            else this.#handles.push(handle);
-        }
-
         async #connect(headers: Record<string, string>, protocols: string[]): Promise<void> {
-            try {
-                await this.#listen('wsOpen', event => {
-                    if (this.readyState !== this.CONNECTING) return;
+            active.set(this.#socketId, {
+                onOpen: event => {
+                    if (this.#terminal || this.readyState !== this.CONNECTING) return;
                     this.protocol = event.protocol;
                     this.readyState = this.OPEN;
                     this.#emit(new Event('open'));
                     for (const message of this.#early.splice(0)) this.#message(message);
-                });
-                await this.#listen('wsMessage', event => {
+                },
+                onMessage: event => {
+                    if (this.#terminal) return;
                     if (this.readyState === this.CONNECTING) this.#early.push(event);
                     else if (this.readyState === this.OPEN) this.#message(event);
-                });
-                await this.#listen('wsBuffered', event => {
+                },
+                onBuffered: event => {
+                    if (this.#terminal) return;
                     this.#bufferEventVersion++;
                     this.#nativeBytes = Math.max(0, event.bufferedAmount);
-                });
-                await this.#listen('wsError', () => this.#fail());
-                await this.#listen('wsClose', event => this.#finish(event.code, event.reason, event.wasClean));
+                },
+                onError: () => {
+                    if (!this.#terminal) this.#fail();
+                },
+                onClose: event => {
+                    if (!this.#terminal) this.#finish(event.code, event.reason, event.wasClean);
+                },
+            });
+            try {
+                await ensureListening();
                 if (this.#terminal) return;
                 await plugin.wsConnect({ socketId: this.#socketId, url: this.url, headers, protocols });
                 // A native connect can finish after the caller closed during CONNECTING.
@@ -133,7 +163,7 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
             this.readyState = this.CLOSED;
             this.#nativeBytes = 0;
             this.#early.length = 0;
-            for (const handle of this.#handles.splice(0)) void handle.remove().catch(() => undefined);
+            active.delete(this.#socketId);
             this.#emit(closeEvent(code, reason, wasClean));
         }
 

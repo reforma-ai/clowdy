@@ -259,7 +259,8 @@ export function attachHorizontalSwipe(
 
     const touchStart = (event: TouchEvent) => {
         const count = event.touches.length;
-        if (source === 'touch' && count !== held) abort();
+        const fresh = event.changedTouches?.length === count;
+        if (source === 'touch' && (count !== held || fresh)) abort();
         if (source || (count !== fingers && !(alone && count === 1)) || overlayOpen()) return;
         tracker = new SwipeTracker(0, touchSlop);
         source = 'touch';
@@ -290,6 +291,9 @@ export function attachHorizontalSwipe(
         wheelTail = false;
         abort();
     };
+    const visibilityChange = () => {
+        if (document.visibilityState === 'hidden') blur();
+    };
 
     const unsubscribe = native && bridge ? bridge.subscribe(receive) : undefined;
     if (native) window.addEventListener('wheel', captureWheel, { capture: true, passive: false });
@@ -299,6 +303,7 @@ export function attachHorizontalSwipe(
     node.addEventListener('touchend', touchEnd);
     node.addEventListener('touchcancel', touchCancel);
     window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', visibilityChange);
 
     return {
         /** Interrupts a running gesture, as a resize of the area does. */
@@ -315,6 +320,7 @@ export function attachHorizontalSwipe(
             node.removeEventListener('touchend', touchEnd);
             node.removeEventListener('touchcancel', touchCancel);
             window.removeEventListener('blur', blur);
+            document.removeEventListener('visibilitychange', visibilityChange);
         },
     };
 }

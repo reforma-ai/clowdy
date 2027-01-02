@@ -218,4 +218,84 @@ describe('explicit native WebSocket', () => {
         await vi.waitFor(() => expect(socket.bufferedAmount).toBe(0));
         socket.close();
     });
+
+    it('shares one native listener per event across multiple sockets and routes events by socketId', async () => {
+        const listeners = new Map<string, Set<(event: never) => void>>();
+        const plugin = {
+            wsConnect: vi.fn(async (_options: Parameters<ClowdyNativePlugin['wsConnect']>[0]) => undefined),
+            wsSend: vi.fn(async () => ({ bufferedAmount: 0 })),
+            wsClose: vi.fn(async () => undefined),
+            addListener: vi.fn(async (name: string, listener: (event: never) => void) => {
+                const set = listeners.get(name) ?? new Set();
+                set.add(listener);
+                listeners.set(name, set);
+                return { remove: async () => void set.delete(listener) };
+            }),
+        };
+        const NativeSocket = createNativeWebSocket(plugin as unknown as ClowdyNativePlugin);
+        const first = new NativeSocket('wss://server.test/v1/one');
+        const second = new NativeSocket('wss://server.test/v1/two');
+        const firstMessages: unknown[] = [];
+        const secondMessages: unknown[] = [];
+        first.onmessage = event => firstMessages.push(event.data);
+        second.onmessage = event => secondMessages.push(event.data);
+        await vi.waitFor(() => expect(plugin.wsConnect).toHaveBeenCalledTimes(2));
+
+        expect(plugin.addListener).toHaveBeenCalledTimes(5);
+        const [firstId, secondId] = plugin.wsConnect.mock.calls.map(([options]) => options.socketId);
+        const emit = <K extends keyof NativeEvents>(name: K, event: NativeEvents[K]) => {
+            for (const listener of listeners.get(name) ?? []) listener(event as never);
+        };
+        emit('wsOpen', { socketId: firstId!, protocol: '' });
+        emit('wsOpen', { socketId: secondId!, protocol: '' });
+        emit('wsMessage', { socketId: firstId!, data: 'a', isBinary: false });
+        emit('wsMessage', { socketId: secondId!, data: 'b', isBinary: false });
+        emit('wsClose', { socketId: firstId!, code: 1000, reason: '', wasClean: true });
+        emit('wsMessage', { socketId: secondId!, data: 'c', isBinary: false });
+
+        expect({ firstMessages, secondMessages, secondState: second.readyState }).toEqual({
+            firstMessages: ['a'],
+            secondMessages: ['b', 'c'],
+            secondState: second.OPEN,
+        });
+        second.close();
+    });
+
+    it('cleans up partial listeners on setup failure so a retry does not duplicate events', async () => {
+        const listeners = new Map<string, Set<(event: never) => void>>();
+        let failOnce = true;
+        const plugin = {
+            wsConnect: vi.fn(async (_options: Parameters<ClowdyNativePlugin['wsConnect']>[0]) => undefined),
+            wsSend: vi.fn(async () => ({ bufferedAmount: 0 })),
+            wsClose: vi.fn(async () => undefined),
+            addListener: vi.fn(async (name: string, listener: (event: never) => void) => {
+                if (name === 'wsBuffered' && failOnce) {
+                    failOnce = false;
+                    throw new Error('Bridge temporarily unavailable');
+                }
+                const set = listeners.get(name) ?? new Set();
+                set.add(listener);
+                listeners.set(name, set);
+                return { remove: async () => void set.delete(listener) };
+            }),
+        };
+        const NativeSocket = createNativeWebSocket(plugin as unknown as ClowdyNativePlugin);
+        const failed = new NativeSocket('wss://server.test/v1/fail');
+        const failedClose = vi.fn();
+        failed.onclose = failedClose;
+        await vi.waitFor(() => expect(failedClose).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(listeners.get('wsOpen')?.size ?? 0).toBe(0));
+        expect(listeners.get('wsMessage')?.size ?? 0).toBe(0);
+
+        const retried = new NativeSocket('wss://server.test/v1/ok');
+        const messages: unknown[] = [];
+        retried.onmessage = event => messages.push(event.data);
+        await vi.waitFor(() => expect(plugin.wsConnect).toHaveBeenCalledTimes(1));
+        const socketId = plugin.wsConnect.mock.calls[0]![0].socketId;
+        for (const listener of listeners.get('wsOpen') ?? []) listener({ socketId, protocol: '' } as never);
+        for (const listener of listeners.get('wsMessage') ?? [])
+            listener({ socketId, data: 'once', isBinary: false } as never);
+        expect(messages).toEqual(['once']);
+        retried.close();
+    });
 });

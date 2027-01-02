@@ -100,4 +100,34 @@ describe('a swipe with two fingers', () => {
         touch('touchstart', 160, 260, 300);
         expect(handlers.cancel).toHaveBeenCalledOnce();
     });
+
+    it('cancels an active swipe when the page hides or a fresh touch starts after a dropped end', () => {
+        touch('touchstart', 100, 200);
+        touch('touchmove', 160, 260);
+        expect(handlers.start).toHaveBeenCalledOnce();
+
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(handlers.cancel).toHaveBeenCalledTimes(1);
+
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        swipe.dispose();
+        swipe = attachHorizontalSwipe(node, handlers, { fingers: 1 });
+        const freshTouch = (type: string, x: number) => {
+            const point = { clientX: x, clientY: 100 };
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperty(event, 'touches', { value: [point] });
+            Object.defineProperty(event, 'changedTouches', { value: [point] });
+            node.dispatchEvent(event);
+            return event;
+        };
+        freshTouch('touchstart', 100);
+        freshTouch('touchmove', 160);
+        expect(handlers.start).toHaveBeenCalledTimes(2);
+        // No touchend/touchcancel fired (e.g. OS screen lock): a fresh single-finger touch must reset the stale swipe.
+        freshTouch('touchstart', 200);
+        expect(handlers.cancel).toHaveBeenCalledTimes(2);
+        freshTouch('touchmove', 250);
+        expect(handlers.start).toHaveBeenCalledTimes(3);
+    });
 });
