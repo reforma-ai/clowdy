@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -312,8 +312,14 @@ describe('scripts/install.sh switching to non-root user', () => {
             expect(statSync(tmp).mode & 0o777).toBe(0o755);
             expect(statSync(join(pkgDir, 'install.sh')).mode & 0o555).toBe(0o555);
 
-            // Next-step instruction printed
+            // Root CLI wrapper created with mode 0700 and next-step instruction printed
+            const wrapper = join(work, '.local', 'bin', 'clowdy-server');
+            expect(existsSync(wrapper)).toBe(true);
+            expect(statSync(wrapper).mode & 0o777).toBe(0o700);
             expect(result.out).toContain("Clowdy server is installed for user 'clowdy'.");
+            expect(result.out).toContain(
+                "run ~/.local/bin/clowdy-server commands directly from here (they run as 'clowdy')"
+            );
             expect(result.out).toContain('  su - clowdy');
         } finally {
             await new Promise<void>(resolveClosed => busServer.close(() => resolveClosed()));
@@ -528,5 +534,99 @@ sys.exit(proc.returncode)
         expect(py.exitCode).toBe(0);
         expect(output).toContain("Create a non-root user 'clowdy' and install Clowdy under it? [Y/n]");
         expect(output).toContain('RESULT=clowdy');
+    });
+});
+
+describe('scripts/install.sh root CLI wrapper', () => {
+    test('forwards commands as target user, switches out of root HOME, and cleans up after uninstall', async () => {
+        const targetHome = join(work, 'home-clowdy');
+        const targetBin = join(targetHome, '.local', 'bin', 'clowdy-server');
+        const runtimeBase = join(work, 'run-user');
+        const runtimeUserDir = join(runtimeBase, '1050');
+        const busSocket = join(runtimeUserDir, 'bus');
+        const fakeBin = join(work, 'fake-bin');
+        const logFile = join(work, 'wrapper.log');
+
+        mkdirSync(join(targetHome, '.local', 'bin'), { recursive: true });
+        mkdirSync(runtimeUserDir, { recursive: true });
+        mkdirSync(fakeBin, { recursive: true });
+        writeFileSync(targetBin, '#!/bin/sh\necho target\n', { mode: 0o755 });
+        writeFileSync(join(fakeBin, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
+        writeFileSync(
+            join(fakeBin, 'getent'),
+            `#!/bin/sh\nprintf 'clowdy:x:1050:1050::%s:/bin/bash\\n' '${targetHome}'\n`,
+            { mode: 0o755 }
+        );
+        writeFileSync(
+            join(fakeBin, 'runuser'),
+            `#!/bin/sh\nprintf 'pwd=%s\\nargs=%s\\n' "$PWD" "$*" >>'${logFile}'\nif printf '%s' "$*" | grep -q ' uninstall$'; then rm -f '${targetBin}'; fi\n`,
+            { mode: 0o755 }
+        );
+
+        const created = runBash('install_root_cli_wrapper clowdy');
+        expect(created.code).toBe(0);
+        const wrapper = join(work, '.local', 'bin', 'clowdy-server');
+        expect(Bun.spawnSync(['bash', '-n', wrapper]).exitCode).toBe(0);
+
+        const busServer = createServer();
+        await new Promise<void>(resolveReady => busServer.listen(busSocket, resolveReady));
+
+        try {
+            const pair = Bun.spawnSync([wrapper, 'pair', '--code', 'ABCD-1234'], {
+                cwd: work,
+                env: {
+                    PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+                    CLOWDY_SERVER_RUNTIME_BASE: runtimeBase,
+                    XDG_RUNTIME_DIR: '/run/user/0',
+                },
+            });
+            expect(pair.exitCode).toBe(0);
+            const pairLog = readFileSync(logFile, 'utf8');
+            expect(pairLog).toContain(`pwd=${targetHome}`);
+            expect(pairLog).toContain(`HOME=${targetHome}`);
+            expect(pairLog).toContain(`XDG_RUNTIME_DIR=${runtimeUserDir}`);
+            expect(pairLog).toContain(`DBUS_SESSION_BUS_ADDRESS=unix:path=${busSocket}`);
+            expect(pairLog).not.toContain('/run/user/0');
+            expect(pairLog).toContain(`${targetBin} pair --code ABCD-1234`);
+
+            const uninstall = Bun.spawnSync([wrapper, 'uninstall'], {
+                cwd: work,
+                env: {
+                    PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+                    CLOWDY_SERVER_RUNTIME_BASE: runtimeBase,
+                },
+            });
+            expect(uninstall.exitCode).toBe(0);
+            expect(existsSync(targetBin)).toBe(false);
+            expect(existsSync(wrapper)).toBe(false);
+        } finally {
+            await new Promise<void>(resolveClosed => busServer.close(() => resolveClosed()));
+        }
+    });
+
+    test('does not overwrite an existing non-wrapper clowdy-server binary', () => {
+        const binDir = join(work, '.local', 'bin');
+        const existing = join(binDir, 'clowdy-server');
+        mkdirSync(binDir, { recursive: true });
+        writeFileSync(existing, '#!/bin/sh\necho custom\n', { mode: 0o755 });
+
+        const result = runBash('install_root_cli_wrapper clowdy');
+        expect(result.code).toBe(1);
+        expect(result.out).toContain('already exists and was not replaced');
+        expect(readFileSync(existing, 'utf8')).toBe('#!/bin/sh\necho custom\n');
+    });
+
+    test('refuses to run as a non-root user', () => {
+        const fakeBin = join(work, 'fake-nonroot-bin');
+        mkdirSync(fakeBin, { recursive: true });
+        writeFileSync(join(fakeBin, 'id'), '#!/bin/sh\necho 1000\n', { mode: 0o755 });
+
+        expect(runBash('install_root_cli_wrapper clowdy').code).toBe(0);
+        const wrapper = join(work, '.local', 'bin', 'clowdy-server');
+        const result = Bun.spawnSync([wrapper, 'status'], {
+            env: { PATH: `${fakeBin}:${process.env.PATH ?? ''}` },
+        });
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr.toString()).toContain('must be run as root');
     });
 });
