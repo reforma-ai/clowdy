@@ -90,8 +90,8 @@ export interface IntegrationRequest {
 export type IntegrationReading =
     /** Nothing that starts anything. */
     | { kind: 'ignore' }
-    /** The service wants these words back, as when it makes sure of the address. */
-    | { kind: 'answer'; body: string; contentType?: string }
+    /** The service wants these words back as plain text, as when it makes sure of the address. */
+    | { kind: 'answer'; body: string }
     | { kind: 'event'; event: IntegrationEvent };
 
 /** What an event is about, such as a pull request or a thread. */

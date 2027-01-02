@@ -24,6 +24,8 @@ export interface Courier {
     isWorking: boolean;
     disconnected: string[];
     addresses: string[];
+    /** What `verify` waits for before it looks. */
+    verify?: () => Promise<void>;
 }
 
 /** A service that exists only here. It uses every part of the contract, and the automations know nothing of it. */
@@ -50,14 +52,7 @@ export function courierModule(): { module: IntegrationModule; courier: Courier }
                     label: words('A parcel changes'),
                     conditions: [
                         { id: 'label', label: words('Label'), values: 'text' },
-                        {
-                            id: 'size',
-                            label: words('Size'),
-                            values: [
-                                { id: 's', label: words('Small') },
-                                { id: 'l', label: words('Large') },
-                            ],
-                        },
+                        { id: 'size', label: words('Size'), values: 'text' },
                     ],
                 },
                 { id: 'ready', label: words('A parcel is ready'), once: true, conditions: [] },
@@ -86,13 +81,14 @@ export function courierModule(): { module: IntegrationModule; courier: Courier }
             if (!courier.isWorking) throw new Error('away');
             courier.disconnected.push(values.token!);
         },
-        verify({ headers, body }, { values }) {
+        async verify({ headers, body }, { values }) {
+            await courier.verify?.();
             const given = Buffer.from(headers.get('x-courier-seal')!, 'hex');
             return timingSafeEqual(given, createHmac('sha256', values.seal!).update(body).digest());
         },
         read({ headers, body }) {
             const text = Buffer.from(body).toString();
-            if (text.startsWith('hello:')) return { kind: 'answer', body: text.slice(6), contentType: 'text/html' };
+            if (text.startsWith('hello:')) return { kind: 'answer', body: text.slice(6) };
             const event = JSON.parse(text) as Omit<IntegrationEvent, 'id'>;
             if ((event.on as string) === 'nothing') return { kind: 'ignore' };
             return { kind: 'event', event: { id: headers.get('x-courier-delivery')!, ...event } };

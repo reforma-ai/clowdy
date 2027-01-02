@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { MAX_TASK_RUNS_IN_LINE } from '@clowdy/protocol';
 
 import { playDevice, ready, reportOf } from './automation-played-device';
@@ -8,10 +8,14 @@ import { waitFor } from './helpers';
 import { withCourier } from './test-integration';
 
 import type { AutomationRunReport } from '@clowdy/protocol';
+import type { AutomationEventStarts } from '../src/backend/automations/eventStarts';
 
 afterEach(closeFixtures);
 
 type Fixture = Awaited<ReturnType<typeof withCourier>>;
+interface Loop {
+    services: { eventStarts: AutomationEventStarts };
+}
 type PullRequests = AutomationRunReport['pullRequests'];
 
 const PAGE = 'https://courier.test/parcels/7';
@@ -91,7 +95,6 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
         expect(await codes({ connection: 'South depot' })).toEqual(['unknown_connection']);
         expect(await codes({ on: 'lost' })).toEqual(['unknown_event']);
         expect(await codes({ when: { colour: ['red'] } })).toEqual(['unknown_field']);
-        expect(await codes({ when: { size: ['xl'] } })).toEqual(['invalid_value']);
         expect(await codes({ on: 'message' })).toEqual(['required']);
         expect(await codes({ on: 'message', when: { room: [{ id: 'r1', name: 'Bay' }] } })).toEqual([]);
         expect(await check({ who_can_start: 'anyone' })).toMatchObject({
@@ -247,6 +250,74 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
         expect(long).toMatchObject([{ failure: 'line_full' }]);
     });
 
+    test('events about one subject wait for the first one and keep nobody busy meanwhile', async () => {
+        const d = await withCourier(dialect);
+        const made = await d.create({ name: 'By hand' });
+        await d.automate({ on: 'ready' }, { name: 'Next' });
+        const first = await d.startRun(made.id);
+        await d.take(first.id);
+        await d.send(opened);
+        await d.send({ ...opened, text: 'Second' });
+        const { eventStarts } = (d.server.automationRunner as unknown as Loop).services;
+        expect(await d.store.db.read(tx => eventStarts.due(tx))).toEqual({
+            connections: [],
+            nextAt: d.clock.now + 5_000,
+        });
+        await d.pass(MINUTE);
+        expect(await d.rows('SELECT 1 FROM integration_events WHERE "tryAt" IS NOT NULL')).toEqual([]);
+    });
+
+    test('events that are due and that nobody can work on do not turn into a loop without a pause', async () => {
+        const d = await withCourier(dialect);
+        const { eventStarts } = (d.server.automationRunner as unknown as Loop).services;
+        const work = spyOn(eventStarts, 'work');
+        spyOn(eventStarts, 'due').mockImplementation(async () => ({
+            connections: [d.connection.id],
+            nextAt: undefined,
+        }));
+        d.server.automationRunner.wake();
+        await Bun.sleep(300);
+        expect(work.mock.calls.length).toBeGreaterThan(0);
+        expect(work.mock.calls.length).toBeLessThan(4);
+    });
+
+    test('another connection with the name of one that is gone is a change, with the account it is of', async () => {
+        const d = await withCourier(dialect);
+        const made = await d.automate();
+        d.ok(await d.call(d.people.alice.token, 'DELETE', `/${d.connection.id}`));
+        const swap = async (fields: object) => {
+            const next = await d.connect({ name: 'North depot', fields: { token: 'other', ...fields } });
+            const { version, document } = await d.get(made.id);
+            document.triggers = [{ type: 'event', connection: 'North depot', on: 'parcel' }];
+            return {
+                next,
+                saved: d.ok(await d.agent('PUT', `automations/${made.id}`, { baseVersion: version, document })),
+            };
+        };
+        const { next, saved } = await swap({ depot: 'Thieves' });
+        expect(saved.verifiedVersion).toBe(1);
+        const connectionOf = ({ changes }: { changes: { fields: object[] }[] }) => changes.map(({ fields }) => fields);
+        expect(connectionOf(saved)).toEqual([
+            [{ field: 'connection', from: 'North depot', to: 'North depot (Thieves)' }],
+        ]);
+        expect(
+            connectionOf(d.ok(await d.alice('GET', `automations/${made.id}/changes?from=1&to=${saved.version}`)))
+        ).toEqual(connectionOf(saved));
+
+        // The account can have the same name too. Then only the ID tells them apart.
+        d.ok(await d.call(d.people.alice.token, 'DELETE', `/${next.id}`));
+        const again = await swap({ depot: 'North depot' });
+        expect(connectionOf(again.saved)).toEqual([
+            [
+                {
+                    field: 'connection',
+                    from: `North depot ${d.connection.id}`,
+                    to: `North depot ${again.next.id}`,
+                },
+            ],
+        ]);
+    });
+
     test('a connection that is gone starts nothing, is said at the automation, and a start by hand works', async () => {
         const d = await withCourier(dialect);
         const made = await d.automate();
@@ -378,6 +449,114 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             expect(own.trigger.outsider).toBeUndefined();
         });
 
+        test('what an outsider’s run opened keeps its mark when somebody of the team writes about it', async () => {
+            const d = await withCourier(dialect);
+            await d.automate({ who_can_start: 'anyone' });
+            await d.automate({ on: 'ready' }, { name: 'Team' });
+            await d.send({ by: { id: 'eve', name: 'Eve' } });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            const label = { ...opened, by: { id: 'ann', name: 'Ann' } };
+            // The event can be faster than the report of the run.
+            await d.send(label);
+            expect(await d.started()).toHaveLength(1);
+            await d.report(run!.id, { pullRequests: pull(PAGE) });
+            await d.pass(6_000);
+            expect((await d.started()).at(-1)).toMatchObject({
+                automation: { name: 'Team' },
+                state: 'waiting_device',
+                trigger: { outsider: true, causedBy: run!.id },
+            });
+        });
+
+        test('events about what a run opened go on with its chain, and a person begins a new one', async () => {
+            const d = await withCourier(dialect);
+            const made = await d.create({ name: 'By hand' });
+            await d.automate({}, { name: 'Next' });
+            const first = await d.startRun(made.id);
+            await d.take(first.id);
+            await d.report(first.id, { pullRequests: pull(PAGE) });
+            const about = { subject: opened.subject };
+            for (let at = 0; at < 8; at++) {
+                d.clock.now += 1000;
+                await d.send({ ...about, text: `Comment ${at}` });
+            }
+            const next = (await d.started()).filter(({ automation }) => automation.name === 'Next');
+            expect(next.map(({ state, failure }) => failure ?? state)).toEqual([
+                'waiting_device',
+                'waiting_device',
+                'waiting_device',
+                'queued',
+                'chain_limit',
+                'chain_limit',
+                'chain_limit',
+                'chain_limit',
+            ]);
+            d.clock.now += 1000;
+            d.ok(await d.alice('POST', `automation-runs/${next.at(-1)!.id}/again`, {}));
+            d.clock.now += 1000;
+            await d.send({ ...about, text: 'One more' });
+            expect((await d.started()).at(-1)!.failure).toBeUndefined();
+        });
+
+        test('a question of an outsider’s run does not stop the team', async () => {
+            const d = await withCourier(dialect);
+            await d.automate({ who_can_start: 'anyone' });
+            await d.automate({ on: 'ready' }, { name: 'Team' });
+            await d.send({ by: { id: 'eve', name: 'Eve' } });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            await d.report(run!.id, {
+                state: 'waiting_user',
+                wait: { questionId: 'q1', question: 'Which?', since: d.clock.now } as never,
+            });
+            await d.send(opened);
+            const own = (await d.started()).at(-1)!;
+            expect(own).toMatchObject({ automation: { name: 'Team' }, state: 'waiting_device' });
+            expect(own.trigger.outsider).toBeUndefined();
+        });
+
+        test('a run in the chat of an outsider’s run is an outsider’s too', async () => {
+            const d = await withCourier(dialect);
+            const device = await playDevice(d.c, (rest, body) => {
+                if (rest.endsWith('/readiness')) return ready;
+                if (rest.endsWith('/start')) return { taken: true, report: reportOf(body.runId) };
+                return { reports: [], unreadable: [], unknown: [], stopped: [] };
+            });
+            const where = { device: 'Laptop', chat: 'same' as const };
+            await d.automate({ who_can_start: 'anyone' }, { where });
+            const starts = () => device.asked('/start');
+            const send = async (id: string, by: string, count: number) => {
+                await d.deliver(
+                    JSON.stringify(
+                        d.eventOf({ by: { id: by, name: by }, subject: { id, title: id }, text: `${by} ${count}` })
+                    )
+                );
+                await waitFor(() => starts().length === count, `start ${count}`);
+                // It ends, so the next one finds a place.
+                await d.report(starts()[count - 1]!.body.runId, { seq: 9, state: 'succeeded' });
+            };
+            await send('P-1', 'ann', 1);
+            await send('P-1', 'eve', 2);
+            await send('P-1', 'ann', 3);
+            await send('P-1', 'ann', 4);
+            await send('P-2', 'ann', 5);
+            expect(starts().map(({ body }) => body.trigger.event.outsider)).toEqual([
+                undefined,
+                true,
+                true,
+                true,
+                undefined,
+            ]);
+            expect((await d.started()).map(({ trigger }) => trigger.outsider)).toEqual([
+                undefined,
+                true,
+                true,
+                true,
+                undefined,
+            ]);
+        });
+
         test('while an outsider’s run works, something opened by nobody known is not the team’s', async () => {
             const d = await withCourier(dialect);
             await d.automate({ who_can_start: 'anyone' });
@@ -439,6 +618,58 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             });
             d.ok(await d.call(d.people.alice.token, 'DELETE', `/${d.connection.id}`));
             expect((await reply(d, run!.id)).body.reason).toBe('connection_missing');
+        });
+
+        test('words that may have been posted are not posted again for the same run', async () => {
+            const d = await withCourier(dialect, { callMs: 50 });
+            await d.automate();
+            await d.send();
+            await d.send({ subject: { id: 'P-2', title: 'Parcel 2' } });
+            const [run, other] = await d.started();
+            await d.take(run!.id);
+            await d.take(other!.id);
+            d.courier.reply = () => new Promise(() => undefined);
+            expect((await reply(d, run!.id)).body).toMatchObject({
+                reason: 'service_refused',
+                message: expect.stringContaining('may have been posted'),
+            });
+            d.courier.reply = undefined;
+            expect((await reply(d, run!.id, ' Packed ')).body).toMatchObject({
+                reason: 'service_refused',
+                message: expect.stringContaining('sent before'),
+            });
+            expect(d.courier.replies).toHaveLength(1);
+            expect((await reply(d, run!.id, 'Packed, once more')).status).toBe(200);
+            expect((await reply(d, other!.id)).status).toBe(200);
+            // A service that said no has posted nothing, so the same words can go again.
+            d.courier.reply = async () => {
+                throw new Error('503');
+            };
+            expect((await reply(d, run!.id, 'Later')).status).toBe(409);
+            d.courier.reply = undefined;
+            expect((await reply(d, run!.id, 'Later')).status).toBe(200);
+        });
+
+        test('a run that was stopped replies no more, and one that came to its end still does', async () => {
+            const d = await withCourier(dialect);
+            await d.automate();
+            await d.send();
+            await d.send({ subject: { id: 'P-2', title: 'Parcel 2' } });
+            await d.send({ subject: { id: 'P-3', title: 'Parcel 3' } });
+            const [run, lost, ended] = await d.started();
+            for (const { id } of [run!, lost!, ended!]) await d.take(id);
+            d.ok(await d.alice('POST', `automation-runs/${run!.id}/cancel`, {}));
+            expect((await reply(d, run!.id)).body.reason).toBe('run_state');
+            await d.store.db.write(tx =>
+                tx.execute(
+                    `UPDATE automation_runs SET state='failed', failure='access_lost', "finishedAt"=1 WHERE id=$1`,
+                    [lost!.id]
+                )
+            );
+            expect((await reply(d, lost!.id)).body.reason).toBe('run_state');
+            await d.report(ended!.id, { state: 'succeeded' });
+            expect((await reply(d, ended!.id)).status).toBe(200);
+            expect(d.courier.replies).toHaveLength(1);
         });
 
         test('the reply of a run about a task is a comment there, and a run about nothing has nowhere to reply', async () => {

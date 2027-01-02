@@ -1,6 +1,6 @@
 import { queryAll, queryOne } from '../database';
 import { connectedOf, connectionById } from '../integrations/connections';
-import { chainOf, ORIGIN_FIELDS, type OriginRun, pageKey } from './origin';
+import { type Chain, chainOf, ORIGIN_FIELDS, type OriginRun, pageKey } from './origin';
 import { placesOf } from './places';
 import {
     aside,
@@ -29,7 +29,12 @@ const AGAIN_MS = 60_000;
 const GIVE_UP_MS = 60 * 60_000;
 /** No event waits longer than this for its next try, unless the clock went back. */
 const LONGEST_WAIT_MS = 2 * AGAIN_MS;
+/** Times the same event may be looked at in one pass. What needs it more often waits for the next one. */
+const LOOKS = 3;
 const DUE = '("tryAt"<=$1 OR "tryAt">$2)';
+/** Events about one subject go one after the other, so those behind another one are nobody's turn yet. */
+const IS_FIRST = `NOT EXISTS (SELECT 1 FROM integration_events o WHERE o."connectionId"=e."connectionId" AND o."subjectId"=e."subjectId"
+    AND o."tryAt" IS NOT NULL AND o.position<e.position)`;
 
 const UNKNOWN: NoStart = {
     failure: 'starter_unknown',
@@ -53,7 +58,7 @@ interface Starter {
     onTeam: boolean | undefined;
     /** A run that is not the team's did it, or could have, with the account of somebody who is. So the name says nothing. */
     isRun: boolean;
-    origin: OriginRun[];
+    chain: Chain;
 }
 
 /** Whether `who can start` lets them: nothing when it cannot be known. */
@@ -90,7 +95,8 @@ export class AutomationEventStarts {
         const now = this.now();
         const rows = await queryAll<{ connectionId: string; at: number }>(
             tx,
-            `SELECT "connectionId", MIN(CASE WHEN ${DUE} THEN 0 ELSE "tryAt" END) AS at FROM integration_events WHERE "tryAt" IS NOT NULL
+            `SELECT "connectionId", MIN(CASE WHEN ${DUE} THEN 0 ELSE "tryAt" END) AS at FROM integration_events e
+             WHERE "tryAt" IS NOT NULL AND ${IS_FIRST}
              GROUP BY "connectionId" ORDER BY MIN("receivedAt")`,
             [now, now + LONGEST_WAIT_MS]
         );
@@ -101,13 +107,18 @@ export class AutomationEventStarts {
         };
     }
 
-    /** Works on the events of one connection, in the order they came. */
-    async work(connectionId: string, isStopped: () => boolean): Promise<void> {
+    /** Works on the events of one connection, in the order they came. Answers whether there was any to work on. */
+    async work(connectionId: string, isStopped: () => boolean): Promise<boolean> {
+        let last: number | undefined;
+        let looks = 0;
         while (!isStopped()) {
             const row = await this.store.db.read(tx => this.next(tx, connectionId));
-            if (!row) return;
+            if (!row) break;
+            looks = row.position === last ? looks + 1 : 1;
+            last = row.position;
             try {
-                await this.settle(row);
+                if (looks > LOOKS) await this.store.db.write(tx => this.postpone(tx, row, HOLD_STEP_MS));
+                else await this.settle(row);
             } catch (error) {
                 console.error('An event could not be worked on', error instanceof Error ? error.name : 'unknown');
                 const isOver = Math.abs(this.now() - row.receivedAt) > GIVE_UP_MS;
@@ -117,6 +128,7 @@ export class AutomationEventStarts {
                 });
             }
         }
+        return last !== undefined;
     }
 
     /** The first event that is due and has none about the same subject in front of it. */
@@ -124,9 +136,7 @@ export class AutomationEventStarts {
         const now = this.now();
         return queryOne<EventRow>(
             tx,
-            `SELECT * FROM integration_events e WHERE "connectionId"=$3 AND "tryAt" IS NOT NULL AND ${DUE}
-                AND NOT EXISTS (SELECT 1 FROM integration_events o WHERE o."connectionId"=e."connectionId" AND o."subjectId"=e."subjectId"
-                    AND o."tryAt" IS NOT NULL AND o.position<e.position)
+            `SELECT * FROM integration_events e WHERE "connectionId"=$3 AND "tryAt" IS NOT NULL AND ${DUE} AND ${IS_FIRST}
              ORDER BY position LIMIT 1`,
             [now, now + LONGEST_WAIT_MS, connectionId]
         );
@@ -178,35 +188,51 @@ export class AutomationEventStarts {
         return { some: fired.length > 0, fired, unreadable, known: { connection, service, described } };
     }
 
-    /** The run that opened what the event is about, since it did that with the account of a person. */
+    /**
+     * The runs behind what the event is about, since they work with the account of a person. What they made keeps their trust and goes on with their chain, whoever writes
+     * about it. Only who opened it is the run itself and not that person.
+     */
     private async originOf(
         tx: BackendTransaction,
         { connectionId, receivedAt }: EventRow,
         { by, subject }: IntegrationEvent
     ): Promise<Starter | 'wait'> {
-        const page = by?.opened && subject.url ? pageKey(subject.url) : undefined;
-        if (page === undefined) return { onTeam: true, isRun: false, origin: [] };
+        const page = subject.url ? pageKey(subject.url) : undefined;
+        if (page === undefined) return { onTeam: true, isRun: false, chain: chainOf([]) };
+        const isOpened = Boolean(by?.opened);
         const { teamId } = (await connectionById(tx, connectionId))!;
-        const origin = await queryAll<OriginRun>(
+        const makers = await queryAll<OriginRun>(
             tx,
             `SELECT ${ORIGIN_FIELDS} FROM automation_run_links l JOIN automation_runs r ON r.id=l."runId" JOIN spaces s ON s.id=r."spaceId"
-             WHERE l.url=$1 AND s."teamId"=$2 ORDER BY r."createdAt" DESC`,
+             WHERE l.url=$1 AND s."teamId"=$2`,
             [page, teamId]
         );
-        if (origin.length > 0) {
-            const isOutsiders = chainOf(origin).outsider;
-            return { onTeam: !isOutsiders, isRun: isOutsiders, origin };
+        if (makers.length > 0) {
+            const { outsider } = chainOf(makers);
+            // The chain goes on from the newest run about it, so a start by a person begins a new one.
+            const newest = (await queryOne<OriginRun>(
+                tx,
+                `SELECT ${ORIGIN_FIELDS} FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+                 WHERE s."teamId"=$1 AND (r."subjectKey"=$2 OR r.id IN (SELECT "runId" FROM automation_run_links WHERE url=$3))
+                 ORDER BY r."createdAt" DESC, r.depth DESC LIMIT 1`,
+                [teamId, `${connectionId}:${subject.id}`, page]
+            ))!;
+            const isOutsiders = isOpened && outsider;
+            return { onTeam: !isOutsiders, isRun: isOutsiders, chain: { ...chainOf([newest]), outsider } };
         }
-        const working = await queryAll<Pick<RunRow, 'outsider'>>(
-            tx,
-            `SELECT DISTINCT r.outsider FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
-             WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
-            [teamId, receivedAt - HOLD_MS]
-        );
+        // A run that waits for a person opens nothing meanwhile, and nobody may keep the team waiting with a question.
+        const working = (
+            await queryAll<Pick<RunRow, 'outsider'>>(
+                tx,
+                `SELECT DISTINCT r.outsider FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+                 WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND r.state<>'waiting_user' AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
+                [teamId, receivedAt - HOLD_MS]
+            )
+        ).filter(({ outsider }) => isOpened || outsider);
         if (working.length > 0 && Math.abs(this.now() - receivedAt) < HOLD_MS) return 'wait';
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
-        const isUnsure = working.some(({ outsider }) => Boolean(outsider));
-        return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, origin: [] };
+        const isUnsure = isOpened && working.some(({ outsider }) => Boolean(outsider));
+        return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, chain: chainOf([]) };
     }
 
     private async isOnTeam(connectionId: string, { by, subject }: IntegrationEvent): Promise<boolean | undefined> {
@@ -265,7 +291,7 @@ export class AutomationEventStarts {
             if (isAdmitted === false || (earlier && !(earlier.no && isAdmitted))) continue;
             chosen.set(trigger.automationId, { trigger, ...(isAdmitted === undefined && { no: UNKNOWN }) });
         }
-        const chain = chainOf(starter.origin);
+        const { chain } = starter;
         const isOutsider = chain.outsider || starter.onTeam !== true;
         for (const { trigger: row, no } of chosen.values()) {
             if (described.once && (await this.hasRun(tx, row.automationId, connection, event))) continue;

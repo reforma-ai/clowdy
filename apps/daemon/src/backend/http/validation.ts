@@ -28,8 +28,19 @@ export async function readBytes(
     limit: number,
     overflowCode: 'too_large' | 'invalid' = 'too_large'
 ): Promise<Uint8Array> {
-    if (Number(request.headers.get('content-length')) > limit) throw new BackendError(overflowCode);
     const chunks: Uint8Array[] = [];
+    await passBytes(request, limit, overflowCode, chunk => chunks.push(chunk));
+    return Buffer.concat(chunks);
+}
+
+/** Goes through the body up to the limit, and keeps nothing of it by itself. */
+export async function passBytes(
+    request: Request,
+    limit: number,
+    overflowCode: 'too_large' | 'invalid' = 'too_large',
+    take?: (chunk: Uint8Array) => void
+): Promise<void> {
+    if (Number(request.headers.get('content-length')) > limit) throw new BackendError(overflowCode);
     let total = 0;
     const reader = request.body?.getReader();
     if (reader) {
@@ -41,10 +52,9 @@ export async function readBytes(
                 await reader.cancel();
                 throw new BackendError(overflowCode);
             }
-            chunks.push(next.value);
+            take?.(next.value);
         }
     }
-    return Buffer.concat(chunks);
 }
 
 /** The body as text, refused at the limit while it streams in rather than after it is all in memory. */

@@ -31,6 +31,7 @@ import {
     type BackendAutomationRuns,
     changeRun,
     failRun,
+    isInChatOfOutsider,
     type RunEvent,
     type RunRow,
     runById,
@@ -84,7 +85,10 @@ const subjectOf = ({ automationId, subjectKey }: Pick<RunRow, 'automationId' | '
         : `${automationId}:${createHash('sha256').update(subjectKey).digest('base64url').slice(0, 22)}`;
 
 /** What an agent reads of an event. The place of the subject stays here, where the reply is posted. */
-const eventForDevice = ({ shown: { service, on, by, text, subject } }: RunEvent, { outsider }: RunRow) => ({
+const eventForDevice = (
+    { shown: { service, on, by, text, subject } }: RunEvent,
+    { outsider }: Pick<RunRow, 'outsider'>
+) => ({
     service,
     on,
     ...(by && { by }),
@@ -148,6 +152,8 @@ export class BackendAutomationRunner {
     private readonly answerAgain = new Map<string, { at: number; failures: number }>();
     /** Connections whose events are being worked on. */
     private readonly eventing = new Set<string>();
+    /** How many times in a row a connection had events that were due and none that could be worked on. */
+    private readonly idleEvents = new Map<string, number>();
     private isPushing = false;
     private readonly work = new Set<Promise<unknown>>();
 
@@ -318,6 +324,13 @@ export class BackendAutomationRunner {
         this.keepWorking(
             this.services.eventStarts
                 .work(connectionId, () => this.stopped)
+                .then(async hasWorked => {
+                    if (hasWorked) return void this.idleEvents.delete(connectionId);
+                    // One look can come too late for what another has done. More of them in a row must not become a loop without a pause.
+                    const idle = (this.idleEvents.get(connectionId) ?? 0) + 1;
+                    this.idleEvents.set(connectionId, idle);
+                    if (idle > 1) await this.pause(this.growing(idle - 1));
+                })
                 .catch(async error => {
                     await this.pause(this.times.noAnswerMs);
                     throw error;
@@ -546,13 +559,19 @@ export class BackendAutomationRunner {
             if (!current || validMs <= 0) return undefined;
             // Saved while the device was being asked: that version may need another device, so everything is asked again.
             if (current.version !== run.version) return 'changed' as const;
-            await changeRun(tx, current, { sentAt: current.sentAt ?? this.now() }, this.now());
+            const isOutsiders = Boolean(current.outsider) || (await isInChatOfOutsider(tx, current, document));
+            await changeRun(
+                tx,
+                current,
+                { sentAt: current.sentAt ?? this.now(), outsider: Number(isOutsiders) },
+                this.now()
+            );
             const places = await placesOf(tx, store, spaceId);
             // Says it again in the words the tunnel will ask for, so a start never leaves for an access that is not there.
             await automationActor(tx, store, machineId, spaceId);
             const task =
                 current.taskId === null ? undefined : await this.services.runs.taskOf(tx, current, current.taskId);
-            return { validMs, document: shown(document, places, names), task };
+            return { validMs, document: shown(document, places, names), task, outsider: Number(isOutsiders) };
         });
         if (sent === 'changed') return;
         if (!sent) return this.postpone(id, { text: 'The device needed too long to prepare the Space' });
@@ -570,7 +589,7 @@ export class BackendAutomationRunner {
                     firedAt: run.plannedAt,
                     ...(run.startedBy && { actor: (JSON.parse(run.startedBy) as AutomationAuthor).name }),
                     ...(sent.task && { task: { key: sent.task.key, title: sent.task.title } }),
-                    ...(run.event && { event: eventForDevice(JSON.parse(run.event) as RunEvent, run) }),
+                    ...(run.event && { event: eventForDevice(JSON.parse(run.event) as RunEvent, sent) }),
                     ...(run.triggerWhen && { when: JSON.parse(run.triggerWhen) as AutomationTaskConditions }),
                 },
                 validMs: sent.validMs,

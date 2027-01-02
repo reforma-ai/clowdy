@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { MAX_INTEGRATION_REPLY_TEXT } from '@clowdy/protocol';
 
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { BackendAuthRateLimiter } from '../http/rateLimit';
-import { connectedOf, connectionById } from '../integrations/connections';
+import { connectedOf, connectionById, IntegrationTimeout } from '../integrations/connections';
 import { withUrl } from '../integrations/events';
 import { refusal } from './refusal';
 
@@ -20,10 +21,14 @@ export interface AutomationReply {
 }
 
 const MAX_REPLIES_PER_MINUTE = 20;
+/** Replies nobody knows the end of, kept in memory. The oldest go first. */
+const MAX_UNSURE = 10_000;
 
 /** Posts the words of a run's agent where the run came from. Nobody names the place: it is the run's own subject and no other. */
 export class AutomationReplies {
     private readonly limiter = new BackendAuthRateLimiter();
+    /** Words that are on their way to a service, or that it took without an answer, by run. */
+    private readonly unsure = new Set<string>();
 
     constructor(
         private readonly tasks: BackendTasks,
@@ -44,6 +49,9 @@ export class AutomationReplies {
             run.sentAt !== null &&
             execution.automationRunId === run.id;
         if (!isOwn) throw new BackendError('forbidden', 'Only an agent of this run can reply for it');
+        // One that Cloud gave up is stopped on its device as a cancelled one is. After any other end a person can go on in its chat, and its agent still answers there.
+        if (run.cancelRequestedAt !== null || run.state === 'cancelled' || run.failure !== null)
+            throw refusal('run_state', 'The run was stopped, so it cannot reply any more');
         const words = text.trim();
         if (words === '') throw new BackendError('invalid', 'The reply is empty');
         if (words.length > MAX_INTEGRATION_REPLY_TEXT)
@@ -74,13 +82,30 @@ export class AutomationReplies {
         return async () => {
             const connection = this.integrations.open(row);
             if (typeof connection === 'string') throw refusal('service_refused', connection);
+            const key = `${run.id}:${createHash('sha256').update(text).digest('hex')}`;
+            if (this.unsure.has(key))
+                throw refusal(
+                    'service_refused',
+                    'The same words were sent before, and the service did not say whether it posted them. Look there first, and use other words when they are missing'
+                );
+            if (this.unsure.size >= MAX_UNSURE) this.unsure.delete(this.unsure.values().next().value!);
+            this.unsure.add(key);
+            let isUnsure = false;
             try {
                 const { url } = await this.integrations.call(context =>
                     connection.module.reply(text, subject, connectedOf(connection), context)
                 );
                 return { to: subject.title, ...withUrl(url) };
             } catch (error) {
+                isUnsure = error instanceof IntegrationTimeout;
+                if (isUnsure)
+                    throw refusal(
+                        'service_refused',
+                        'The service did not answer in time, so the reply may have been posted. Look there before you write again'
+                    );
                 throw refusal('service_refused', this.integrations.wordsOf(error, Object.values(connection.values)));
+            } finally {
+                if (!isUnsure) this.unsure.delete(key);
             }
         };
     }

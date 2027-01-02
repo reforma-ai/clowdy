@@ -311,6 +311,23 @@ export const IS_TRIGGERED = `"triggerType" IN ('task','event')`;
 /** Whether a new run takes the place of the one before about the same subject, as the engine does for everything with one subject. */
 export const replaces = ({ where }: AutomationDocument) => where?.chat === 'same' || where?.overlap === 'cancel';
 
+/**
+ * Whether the run goes on in a chat where a run of an outsider was. The words of strangers are in it still, so every later run there has their trust. The device picks the
+ * chat of the last run about the same, and Cloud counts every earlier one.
+ */
+export const isInChatOfOutsider = async (
+    tx: BackendTransaction,
+    { id, automationId, subjectKey, machineId }: RunRow,
+    { where }: AutomationDocument
+): Promise<boolean> =>
+    where?.chat === 'same' &&
+    (await queryOne(
+        tx,
+        `SELECT 1 FROM automation_runs WHERE "automationId"=$1 AND "machineId"=$2 AND COALESCE("subjectKey",'')=$3 AND id<>$4
+            AND "sentAt" IS NOT NULL AND outsider=1 LIMIT 1`,
+        [automationId, machineId, subjectKey ?? '', id]
+    )) !== null;
+
 /** Makes a run and puts it in line. With `no` it is kept as one that failed at once, so people see that it did not start. */
 export async function createRun(
     tx: BackendTransaction,

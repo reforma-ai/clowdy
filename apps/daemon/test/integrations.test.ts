@@ -8,7 +8,9 @@ import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { BackendIntegrations, connectionById } from '../src/backend/integrations/connections';
+import { IntegrationEvents, MAX_REQUESTS_PER_SENDER } from '../src/backend/integrations/events';
 import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
+import { BackendSecretBox } from '../src/backend/secretBox';
 import { BackendStore } from '../src/backend/store';
 import { DAY, DIALECTS, HOUR, MINUTE } from './automation-store-fixture';
 import { cleanup, closeFixtures } from './backend-workspace-fixture';
@@ -247,6 +249,76 @@ describe.each(DIALECTS)('connected services on %s', dialect => {
         const flood = { ...(await many(600, { id: 'int_flood' })) };
         expect(flood).toEqual({ 401: 600 });
         expect((await d.deliver('{}', { id: 'int_flood' })).status).toBe(429);
+    });
+
+    test('one sender has a limit of its own, also with a new address each time', async () => {
+        const d = await withCourier(dialect);
+        const { module } = courierModule();
+        const integrations = new BackendIntegrations(d.store, { modules: [module] });
+        const events = new IntegrationEvents(d.store, integrations, () => undefined);
+        const ask = (peer: string, id: string) =>
+            events
+                .receive(new Request('http://cloud.test', { method: 'POST', body: '{}' }), id, peer)
+                .then(() => 'ok')
+                .catch(({ code }) => code);
+        for (let sent = 0; sent < MAX_REQUESTS_PER_SENDER; sent += 500)
+            expect(
+                new Set(await Promise.all(Array.from({ length: 500 }, (_, at) => ask('a', `int_${sent + at}`))))
+            ).toEqual(new Set(['unauthorized']));
+        expect(await ask('a', 'int_new')).toBe('rate_limited');
+        expect(await ask('b', 'int_new')).toBe('unauthorized');
+    });
+
+    test('a body for nobody is not kept, and is not looked at when there is no service', async () => {
+        const d = await withCourier(dialect);
+        const concat = spyOn(Buffer, 'concat');
+        try {
+            const events = (modules: Parameters<typeof BackendIntegrations.prototype.describe>[0][] | object[]) =>
+                new IntegrationEvents(
+                    d.store,
+                    new BackendIntegrations(d.store, { modules: modules as never }),
+                    () => undefined
+                );
+            const request = () =>
+                new Request('http://cloud.test', { method: 'POST', body: new Uint8Array(900_000).fill(32) });
+            const nobody = request();
+            await expect(events([courierModule().module]).receive(nobody, 'int_nobody', 'a')).rejects.toMatchObject({
+                code: 'unauthorized',
+            });
+            expect(concat).not.toHaveBeenCalled();
+            expect(nobody.bodyUsed).toBe(true);
+            const unheard = request();
+            await expect(events([]).receive(unheard, d.connection.id, 'a')).rejects.toMatchObject({
+                code: 'unauthorized',
+            });
+            expect(unheard.bodyUsed).toBe(false);
+        } finally {
+            concat.mockRestore();
+        }
+    });
+
+    test('a signature that takes too long to check is a wrong one', async () => {
+        const d = await withCourier(dialect, { callMs: 50 });
+        d.courier.verify = () => new Promise(() => undefined);
+        expect((await d.deliver('{"on":"nothing"}')).status).toBe(401);
+    });
+
+    test('what was set up in the service is taken back when the secrets cannot be encrypted', async () => {
+        const d = await withCourier(dialect);
+        const seal = spyOn(BackendSecretBox.prototype, 'sealJson').mockImplementation(() => {
+            throw new Error('no key');
+        });
+        try {
+            const { status } = await d.call(d.people.alice.token, 'POST', '', {
+                service: 'courier',
+                name: 'Second',
+                fields: { token: 'second' },
+            });
+            expect(status).toBeGreaterThanOrEqual(400);
+            expect(d.courier.disconnected).toEqual(['second']);
+        } finally {
+            seal.mockRestore();
+        }
     });
 
     test('the service gets back the words it asks for, never as a page', async () => {

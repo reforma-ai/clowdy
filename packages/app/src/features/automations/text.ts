@@ -25,6 +25,7 @@ import {
     type AutomationWhoCanStart,
     type AutomationWorkResult,
     type AutomationWorkReview,
+    type IntegrationFound,
     isAgentStep,
     isTerminalAutomationRunState,
 } from '@clowdy/protocol';
@@ -158,18 +159,23 @@ function taskText(when: AutomationTaskConditions, nameOf?: NameOf): string {
     return conditions ? m.automation_trigger_task_when({ conditions }) : m.automation_trigger_task();
 }
 
-/** The conditions of an event, in the words of the document. What a service calls them is known where its description is. */
-const eventConditions = (when: AutomationEventConditions | undefined): string[] =>
+/** Something found in a service as whoever confirms it has to see it: the name is only what somebody wrote beside the ID, and the ID decides. */
+const exactly = ({ id, name }: IntegrationFound): string => `${inPlainSight(name)} (${inPlainSight(id)})`;
+
+/** The conditions of an event, in the words of the document. What a service calls them is known where its description is. `isExact`: with the IDs that decide. */
+const eventConditions = (when: AutomationEventConditions | undefined, isExact = false): string[] =>
     Object.entries(when ?? {})
         .filter(([, values]) => values.length > 0)
         .map(([field, values]) => {
-            const names = values.map(value => inPlainSight(typeof value === 'string' ? value : value.name));
+            const names = values.map(value =>
+                typeof value === 'string' ? inPlainSight(value) : isExact ? exactly(value) : inPlainSight(value.name)
+            );
             return `${titleOfId(field)}: ${new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(names)}`;
         });
 
-function eventText({ connection, on, when }: AutomationEventTrigger): string {
+function eventText({ connection, on, when }: AutomationEventTrigger, isExact = false): string {
     const what = { connection: inPlainSight(connection), event: titleOfId(inPlainSight(on)) };
-    const conditions = eventConditions(when).join(', ');
+    const conditions = eventConditions(when, isExact).join(', ');
     return conditions ? m.automation_trigger_event_when({ ...what, conditions }) : m.automation_trigger_event(what);
 }
 
@@ -192,7 +198,7 @@ const whoText = (who: AutomationWhoCanStart = 'team'): string =>
         ? m.automation_who_team()
         : who === 'anyone'
           ? m.automation_who_anyone()
-          : who.people.map(({ name }) => inPlainSight(name)).join(', ');
+          : who.people.map(exactly).join(', ');
 
 /** What starts an automation, in one line: the first trigger that does it by itself, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
 export function triggersText(triggers: readonly AutomationTrigger[], nameOf?: NameOf): string {
@@ -635,7 +641,7 @@ export function changeRows(change: AutomationChange, names: ReadonlyMap<string, 
             ];
         if (trigger.type === 'event')
             return [
-                { field: 'type', [side]: triggerText(trigger), canFold: false },
+                { field: 'type', [side]: eventText(trigger, true), canFold: false },
                 {
                     field: 'who_can_start',
                     label: m.automation_field_who_can_start(),
@@ -696,7 +702,8 @@ function fieldValue(field: string, value: unknown, names: ReadonlyMap<string, st
     if (field === 'who_can_start') return whoText(value as AutomationWhoCanStart | undefined);
     if (field === 'when')
         return (
-            eventConditions(value as AutomationEventConditions | undefined).join('\n') || m.automation_condition_any()
+            eventConditions(value as AutomationEventConditions | undefined, true).join('\n') ||
+            m.automation_condition_any()
         );
     if (value === undefined) return m.automation_value_none();
     if (typeof value === 'string') {

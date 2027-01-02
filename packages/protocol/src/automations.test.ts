@@ -448,7 +448,6 @@ describe('an event trigger', () => {
                 id: 'opened',
                 label: words('Opened'),
                 conditions: [
-                    { id: 'kind', label: words('Kind'), values: [{ id: 'bug', label: words('Bug') }] },
                     { id: 'queue', label: words('Queue'), values: 'text' },
                     { id: 'room', label: words('Room'), values: 'find', required: true },
                 ],
@@ -477,7 +476,7 @@ describe('an event trigger', () => {
     };
 
     it('takes what its service describes', () => {
-        const when = { kind: ['bug'], queue: ['a', 'b'], room: [room] };
+        const when = { queue: ['a', 'b'], room: [room] };
         for (const who_can_start of [undefined, 'team', { people: [{ id: '7', name: 'ann' }] }])
             expect(checked({ when, who_can_start })).toEqual({ errors: [], warnings: [] });
     });
@@ -497,7 +496,6 @@ describe('an event trigger', () => {
         [{ when: {} }, ['when.room required']],
         [{ when: { room: [] } }, ['when.room required']],
         [{ when: { room: ['Support'] } }, ['when.room[0] invalid_value']],
-        [{ when: { room: [room], kind: ['idea'] } }, ['when.kind[0] invalid_value']],
         [{ when: { room: [room], queue: [room] } }, ['when.queue[0] invalid_value']],
         [{ when: { room: [room, { ...room, name: 'Help' }] } }, ['when.room[1] duplicate_value']],
         [{ when: { room: [room], queue: 'a' } }, ['when.queue invalid_type']],

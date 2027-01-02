@@ -29,9 +29,5 @@ function assertWhole({ id, name, fields, triggers }: IntegrationDescription): vo
     if (!ID.test(id) || !name.trim()) throw new Error(`"${id}" is not a valid integration`);
     named(`The fields of ${id}`, fields);
     named(`The triggers of ${id}`, triggers);
-    for (const trigger of triggers) {
-        named(`The conditions of ${id} ${trigger.id}`, trigger.conditions);
-        for (const { id: field, values } of trigger.conditions)
-            if (Array.isArray(values)) named(`The values of ${id} ${trigger.id} ${field}`, values);
-    }
+    for (const trigger of triggers) named(`The conditions of ${id} ${trigger.id}`, trigger.conditions);
 }

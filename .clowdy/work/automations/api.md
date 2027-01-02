@@ -48,7 +48,7 @@ The types and the routes are in `packages/protocol/src/integrations.ts` (`Integr
 
 **Connections, in the settings of the Organization**
 
-- `GET .../integrations` has `services` and `connections`. Show the page when one of the two has something in it. Every member gets the ID, the service and the name of a connection. `account`, `address` and `lastEventAt` are there for administrators only.
+- `GET .../integrations` has `services` and `connections`. Show the page when one of the two has something in it. Every member gets the ID, the service and the name of a connection. `account`, `address` and `lastEventAt` are there for administrators only. The list of changes of an automation is the exception: it names the account of a connection that was replaced, to everyone who sees the automation.
 - The form to connect is drawn from `services[n].fields`: `label`, `hint`, `optional`, and `secret` for a field that is typed hidden. The words come in the three languages of the app. Send `POST` with `{ service, name?, fields }`. Without `name` the connection is called as the account is. Cloud asks the service first and keeps nothing when it refuses. Its words are in the error.
 - What was typed never comes back, secret or not. To change a token, disconnect and connect again.
 - After connecting show `address`, since some services need it pasted into their own settings. It is the public address of Cloud (`CLOWDY_BACKEND_PUBLIC_URL`, otherwise the address the request came to).
@@ -63,7 +63,7 @@ A trigger is `{ type: 'event', connection, on, when?, who_can_start? }`.
 
 1. Choose the connection. Send its ID or name. The document comes back with the name.
 2. Choose the event from `triggers` of its service, by `label`. Send its `id` as `on`. With `once: true` say that it starts once for each subject.
-3. Draw a row for each of `conditions`. `values` is a list to choose from, `text` for any words, or `find` for a search: `GET .../find?for=<trigger>.<condition>&text=<part of the name>`. Keep what was found as `{ id, name }`, so a rename in the service changes nothing. Any value of a field is enough, and every field that has values must fit. Leave out a field without values. One with `required` has to have some.
+3. Draw a row for each of `conditions`. `values` is `text` for any words, or `find` for a search: `GET .../find?for=<trigger>.<condition>&text=<part of the name>`. Keep what was found as `{ id, name }`, so a rename in the service changes nothing. The ID decides and the name is only what somebody wrote beside it, so the list of changes shows both, for people too. Any value of a field is enough, and every field that has values must fit. Leave out a field without values. One with `required` has to have some.
 4. **Who can start**: `team` (also when it is left out), `{ people: [{ id, name }] }` found with `for=people`, or `anyone`. With `anyone` keep this warning next to the choice, and not only while saving: "Anyone can start it, so the text and the code of strangers reach an agent with full access to the device" (`automation_who_anyone_warning`). `check` gives it too, as the warning `anyone_can_start`, and the list of changes shows who can start on its own row.
 
 Cloud checks the trigger by the same description, so errors come at the paths of the fields. `unknown_connection` and `ambiguous_connection` are at `connection`, and `unknown_service` means that this Cloud is built without it.
@@ -76,8 +76,11 @@ Cloud checks the trigger by the same description, so errors come at the paths of
 - `trigger.outsider: true`: whoever started it is not known to be on the team. Everything the run makes counts the same.
 - `failure: 'starter_unknown'`: the service did not say whether the person is on the team, or did not say who it was. The run is kept as failed, and Run again by a person starts it.
 - Somebody who is known and may not start it leaves no run. Otherwise strangers could fill the list.
+- `trigger.outsider` and the depth of the chain also come from what the event is about. Whatever somebody writes about a pull request that a run reported, the new run keeps the mark of that run and is one deeper than the newest run about it. Somebody of the team can still start it. After five in a row the next one is kept with `chain_limit`. Run again by a person begins a new chain. An event with an address waits up to a minute while a run of an outsider works, since the run may have made what the event is about and not have said so yet.
+- With `chat: same` every run after one of an outsider in that chat has the mark too.
+- A connection with the name of one that is gone is another connection. The list of changes has it as a change of `connection` with the account in brackets, and with the ID when the account has the same name as well.
 - Loops, the line, the chain of starts, `chat: same` and replacing are those of a start from a task, with the subject (a pull request, a thread) in the place of the task.
-- **Reply.** An agent of the run posts with `clowdy automation reply` to where the run came from: to the subject of the event, or as a comment to the task. A run by hand or by a schedule has nowhere, and the command says so (`no_subject`).
+- **Reply.** An agent of the run posts with `clowdy automation reply` to where the run came from: to the subject of the event, or as a comment to the task. A run by hand or by a schedule has nowhere, and the command says so (`no_subject`). A run that was cancelled, or that Cloud gave up, is refused with `run_state`. One that succeeded or failed by itself can still reply, since people go on in its chat. When the service did not answer in time the reply may be there: the message says so, and the same words are refused for this run until Cloud restarts.
 
 ## Chats, logs and answers
 

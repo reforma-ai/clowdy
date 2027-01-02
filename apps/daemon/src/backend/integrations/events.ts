@@ -8,7 +8,7 @@ import {
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { BackendAuthRateLimiter } from '../http/rateLimit';
-import { readBytes } from '../http/validation';
+import { passBytes, readBytes } from '../http/validation';
 import { type BackendIntegrations, connectedOf, connectionById, type OpenConnection, plain } from './connections';
 
 import type { IntegrationEvent, IntegrationReading, IntegrationSubject } from '@clowdy/integrations';
@@ -18,6 +18,8 @@ import type { BackendStore } from '../store';
 
 /** How many requests one sender may make to one address in a minute, before anything is known of them. */
 const MAX_REQUESTS_PER_MINUTE = MAX_INTEGRATION_EVENTS_PER_MINUTE * 2;
+/** The same for one sender and all addresses together. A service sends the events of many Organizations from a few computers. */
+export const MAX_REQUESTS_PER_SENDER = MAX_INTEGRATION_EVENTS_PER_MINUTE * 10;
 /** The clock of a service can be a little ahead. */
 const MAX_AHEAD_MS = 5 * 60_000;
 /** How long Cloud knows that an event was here, far longer than it takes an old one. */
@@ -29,8 +31,6 @@ const MAX_TEXT = 4000;
 const MAX_URL = 2048;
 const MAX_FACTS = 1000;
 const MAX_PLACE = 2000;
-/** What a module may have sent back. Nothing that a browser would run. */
-const ANSWER_TYPES: readonly string[] = ['text/plain', 'application/json'];
 
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -40,6 +40,8 @@ const isText = (value: unknown): value is string => typeof value === 'string';
  * accepted is written down before the service hears of it, and the work comes after the answer.
  */
 export class IntegrationEvents {
+    /** Apart from the addresses, since a sender who makes up new ones would push itself out of it. */
+    private readonly senders = new BackendAuthRateLimiter();
     private readonly requests = new BackendAuthRateLimiter();
     private readonly events = new BackendAuthRateLimiter();
 
@@ -52,11 +54,18 @@ export class IntegrationEvents {
     ) {}
 
     async receive(request: Request, id: string, peer: string): Promise<Response> {
+        // Without a service there is nobody to hear, so nothing of it is looked at.
+        if (this.integrations.modules.size === 0) throw new BackendError('unauthorized');
+        this.senders.consume(peer, MAX_REQUESTS_PER_SENDER);
         this.requests.consume(digest(`${peer}\0${id}`), MAX_REQUESTS_PER_MINUTE);
+        const connection = await this.opened(id);
+        // Whoever asks learns nothing about which of the two it was, also by the size. What is for nobody is not kept in memory for that.
+        if (!connection) {
+            await passBytes(request, MAX_INTEGRATION_EVENT_BYTES);
+            throw new BackendError('unauthorized');
+        }
         const body = await readBytes(request, MAX_INTEGRATION_EVENT_BYTES);
-        const connection = await this.verified(id, request.headers, body);
-        // Whoever asks learns nothing about which of the two it was.
-        if (!connection) throw new BackendError('unauthorized');
+        if (!(await this.isGenuine(connection, request.headers, body))) throw new BackendError('unauthorized');
         this.events.consume(id, MAX_INTEGRATION_EVENTS_PER_MINUTE);
 
         const { module } = connection;
@@ -72,16 +81,20 @@ export class IntegrationEvents {
         return Response.json({ ok: true });
     }
 
-    private async verified(id: string, headers: Headers, body: Uint8Array): Promise<OpenConnection | undefined> {
+    private async opened(id: string): Promise<OpenConnection | undefined> {
         const row = await this.store.db.read(tx => connectionById(tx, id));
         const connection = row && this.integrations.open(row);
-        if (!connection || isText(connection)) return undefined;
+        return !connection || isText(connection) ? undefined : connection;
+    }
+
+    private async isGenuine(connection: OpenConnection, headers: Headers, body: Uint8Array): Promise<boolean> {
         try {
-            return (await connection.module.verify({ headers, body }, connectedOf(connection))) === true
-                ? connection
-                : undefined;
+            const answer: unknown = await this.integrations.call(async () =>
+                connection.module.verify({ headers, body }, connectedOf(connection))
+            );
+            return answer === true;
         } catch {
-            return undefined;
+            return false;
         }
     }
 
@@ -131,10 +144,11 @@ const isAwaited = async (tx: BackendTransaction, id: string, on: string) =>
         on,
     ])) !== null;
 
-function answerOf({ body, contentType = 'text/plain' }: Extract<IntegrationReading, { kind: 'answer' }>): Response {
+/** What a module may have sent back is plain text, so a browser runs nothing of it. */
+function answerOf({ body }: Extract<IntegrationReading, { kind: 'answer' }>): Response {
     return new Response(body, {
         headers: {
-            'content-type': ANSWER_TYPES.includes(contentType) ? contentType : 'text/plain',
+            'content-type': 'text/plain',
             'x-content-type-options': 'nosniff',
             'cache-control': 'no-store',
         },

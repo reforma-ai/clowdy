@@ -82,6 +82,10 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 76 | Chosen people and anyone start also without a word about the team, and their run then counts as one of an outsider | The choice was the administrator's. The trust is still not that of the team |
 | 77 | An event that opens something waits up to a minute while runs are at work, for the link that a run reports | A pull request that an outsider's run opened would otherwise pass as one of the team |
 | 78 | Secrets of connections are encrypted with the key Cloud already has for its other secrets. Moving Cloud means moving the key too | A second key would be one more thing to lose |
+| 79 | What a run made keeps the trust of that run, whoever writes about it later. So does a chat that held a run of an outsider | The code and the words of the outsider are in it still |
+| 80 | Events about what a run made go on with the chain of the newest run about it. Run again by a person begins a new chain | The service cannot tell a person from an agent that uses their account, so a loop would have no end. The price is that the sixth start in a row about one pull request needs a person |
+| 81 | A run that waits for a person holds back no events | An outsider could stop the team with a question nobody answers |
+| 82 | A run that was cancelled or that Cloud gave up does not reply. One that came to its own end does | Its chat goes on when a person writes there |
 
 Nothing is open.
 

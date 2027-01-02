@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-    changesBetween,
     flattenAutomationSteps,
     integrationValueId,
     MAX_AUTOMATION_YAML_BYTES,
@@ -13,6 +12,8 @@ import { BackendError } from '../errors';
 import { canonicalJson } from '../idempotency';
 import { ensureSpace } from '../tasks/context';
 import {
+    accountKey,
+    changesOf,
     hasDeadCondition,
     type KnownNames,
     missingPlace,
@@ -215,6 +216,8 @@ function check(input: unknown, places: SpacePlaces, describe: DescribeService, n
     const stored = renamed(document, (kind, text) => {
         const found = resolvers[kind]!(text) as { id: string; label: string };
         known[found.id] = found.label;
+        const account = kind === 'connection' && places.connections.find(({ id }) => id === found.id)?.account;
+        if (account) known[accountKey(found.id)] = account;
         return found.id;
     });
     stored.name = stored.name.trim();
@@ -324,9 +327,7 @@ export class BackendAutomationStore {
             ...this.item(row, stored, places, clock, (await lastRunsOf(tx, [id])).get(id)),
             document,
             versions: versions.map(infoOf),
-            changes: isVerified(row)
-                ? []
-                : changesBetween(verified && shown(verified.document, places, verified.names), document),
+            changes: isVerified(row) ? [] : changesOf(verified, current, places),
             problems,
             warnings,
         };
@@ -372,10 +373,7 @@ export class BackendAutomationStore {
         const before = await versionToShow(tx, automation, from);
         const after = await versionToShow(tx, automation, to);
         return {
-            changes: changesBetween(
-                shown(before.document, places, before.names),
-                shown(after.document, places, after.names)
-            ),
+            changes: changesOf(before, after, places),
         };
     }
 
@@ -409,10 +407,7 @@ export class BackendAutomationStore {
             problems,
             warnings,
             ...(place && { place }),
-            changes: changesBetween(
-                current && shown(current.document, places, current.names),
-                shown(stored.document, places, stored.names)
-            ),
+            changes: changesOf(current, stored, places),
         };
     }
 

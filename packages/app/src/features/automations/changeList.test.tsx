@@ -111,7 +111,7 @@ const TRIGGERS: [AutomationTrigger, string][] = [
             when: { depot: ['North', { id: 'd2', name: 'South' }] },
             who_can_start: 'anyone',
         },
-        'From Courier desk: Arrived, Depot: North or SouthWho can startAnyone',
+        'From Courier desk: Arrived, Depot: North or South (d2)Who can startAnyone',
     ],
 ];
 const DOCUMENT: Required<AutomationDocument> = {
@@ -251,7 +251,7 @@ describe('what an administrator confirms', () => {
         expect(sides).toEqual(
             expect.arrayContaining([
                 ['when', 'Depot: North', 'Any'],
-                ['who_can_start', 'Ana', 'Anyone'],
+                ['who_can_start', 'Ana (p1)', 'Anyone'],
             ])
         );
     });
@@ -266,5 +266,29 @@ describe('what an administrator confirms', () => {
         show(at(), at('anyone'));
 
         expect(container.querySelector('[data-field="who_can_start"] del')?.textContent).toBe('The team');
+    });
+
+    it('should show that another person or place stands behind the same name', () => {
+        const at = (id: string): AutomationDocument => ({
+            ...DOCUMENT,
+            triggers: [
+                {
+                    type: 'event',
+                    connection: 'Courier desk',
+                    on: 'arrived',
+                    when: { depot: [{ id: `d${id}`, name: 'South' }] },
+                    who_can_start: { people: [{ id: `p${id}`, name: 'Ana' }] },
+                },
+            ],
+        });
+        show(at('1'), at('2'));
+
+        const words = ['when', 'who_can_start'].map(field =>
+            ['del', 'ins'].map(side => container.querySelector(`[data-field="${field}"] ${side}`)?.textContent)
+        );
+        expect(words).toEqual([
+            ['Depot: South (d1)', 'Depot: South (d2)'],
+            ['Ana (p1)', 'Ana (p2)'],
+        ]);
     });
 });

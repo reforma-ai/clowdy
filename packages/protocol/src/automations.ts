@@ -1670,12 +1670,6 @@ function validateEventConditions(
                 continue;
             }
             const id = integrationValueId(value as IntegrationValue);
-            if (Array.isArray(kind) && !kind.some(each => each.id === id))
-                addError(
-                    valuePath,
-                    'invalid_value',
-                    `${field} must be one of: ${kind.map(each => each.id).join(', ')}`
-                );
             if (seen.has(id)) addError(valuePath, 'duplicate_value', `"${id}" is there twice`);
             seen.add(id);
         }

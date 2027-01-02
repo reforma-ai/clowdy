@@ -21,10 +21,10 @@ export interface IntegrationCondition {
     id: string;
     label: IntegrationText;
     /**
-     * A list to choose from, `text`: any words, compared as they are, or `find`: things of the service such as channels, found by name through the connection and kept as
+     * `text`: any words, compared as they are. `find`: things of the service such as channels, found by name through the connection and kept as
      * `{ id, name }`, so a rename there changes nothing.
      */
-    values: { id: string; label: IntegrationText }[] | 'text' | 'find';
+    values: 'text' | 'find';
     /** The trigger makes no sense without it, such as the channel for every message in a channel. */
     required?: true;
 }

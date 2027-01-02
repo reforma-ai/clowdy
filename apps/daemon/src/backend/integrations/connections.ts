@@ -67,6 +67,13 @@ const NO_SERVICE = 'This Cloud does not have the service of the connection any m
 const NO_VALUES = 'The keys of this connection cannot be read, so connect the service again';
 const NO_ANSWER = 'The service could not be reached';
 
+/** The service may have done what it was asked and only its answer is missing. */
+export class IntegrationTimeout extends IntegrationError {
+    constructor() {
+        super('The service did not answer in time');
+    }
+}
+
 const invalid = (message: string) => new BackendError('invalid', message);
 const keyOf = (name: string) => name.trim().normalize('NFKC').toLowerCase();
 /** One line of plain text. Words from outside go through it before anybody reads them. */
@@ -146,18 +153,19 @@ export class BackendIntegrations {
                     throw refusal('service_refused', this.wordsOf(error, secret));
                 }
             );
-            const row: ConnectionRow = {
-                id,
-                teamId,
-                service,
-                name: wanted ?? (plain(account.name, MAX_NAME) || module.description.name),
-                account: plain(account.name, MAX_NAME),
-                address,
-                values: this.secrets.sealJson(account.values, { teamId, serverId: id, field: 'connection' }),
-                createdAt: this.now(),
-                lastEventAt: null,
-            };
+            // The service has something set up from here on, so whatever fails takes it back.
             try {
+                const row: ConnectionRow = {
+                    id,
+                    teamId,
+                    service,
+                    name: wanted ?? (plain(account.name, MAX_NAME) || module.description.name),
+                    account: plain(account.name, MAX_NAME),
+                    address,
+                    values: this.secrets.sealJson(account.values, { teamId, serverId: id, field: 'connection' }),
+                    createdAt: this.now(),
+                    lastEventAt: null,
+                };
                 await this.store.db.write(async later => {
                     const asker = await again(later);
                     await this.requireAdmin(later, asker, teamId);
@@ -184,11 +192,11 @@ export class BackendIntegrations {
                         name: row.name,
                     });
                 });
+                return forAdmin(row);
             } catch (error) {
                 await this.tell(module, { id, values: account.values });
                 throw error;
             }
-            return forAdmin(row);
         };
     }
 
@@ -292,7 +300,7 @@ export class BackendIntegrations {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
-                reject(new IntegrationError('The service did not answer in time'));
+                reject(new IntegrationTimeout());
                 ending.abort();
             }, this.callMs);
         });

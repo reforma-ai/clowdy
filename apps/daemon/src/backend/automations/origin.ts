@@ -56,10 +56,14 @@ export async function originOf(
     );
 }
 
+export interface Chain {
+    depth: number;
+    causedBy: string | null;
+    outsider: boolean;
+}
+
 /** How deep a run is that these runs cause, the one that caused it when that is known, and whether it has the trust of an outsider through them. */
-export const chainOf = (
-    origin: readonly OriginRun[]
-): { depth: number; causedBy: string | null; outsider: boolean } => ({
+export const chainOf = (origin: readonly OriginRun[]): Chain => ({
     depth: 1 + Math.max(0, ...origin.map(({ depth }) => depth)),
     causedBy: origin.length === 1 ? origin[0]!.id : null,
     outsider: origin.some(({ outsider }) => Boolean(outsider)),
