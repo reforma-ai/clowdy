@@ -53,6 +53,14 @@ A change made by a run never starts the same automation on the same task. Any ot
 
 Cloud finds the run of a change by the device that asks and the chat it names. The device also names the run of the chat, or of the nearest chat above it that has one (`x-clowdy-automation-run`), which counts when Cloud sent that run to this device. So a thread that opens after the run ended is still part of it. Without that word Cloud looks for the chat in the reports of the runs, threads included, and a chat stays the run's after the run ended. When it does not know the chat and the owner of the chat is the Automations account, the change counts as made by every run that works on that device for the Organization.
 
+**A chat after its run.** A chat stays part of its run when the run has ended and a person goes on working in it. What its agent changes counts as the run's:
+
+- The same automation does not start again on the same task.
+- On another task, or for another automation, it starts one step deeper.
+- From a chat of the fifth run in a chain nothing starts. The start is kept as a `failed` run with `chain_limit`.
+
+A change that a person makes on the board starts the automation as always, and so does Run again.
+
 **Where this ends.** The chat, its owner, its run and its rights (`x-clowdy-chat-rights: full`) are headers written by the device. Cloud checks that the run belongs to the device, and nothing else of them. A device that lies can leave the run out, and then the chain begins anew, or say that a limited agent has full rights. An agent cannot do that through its commands, and one that can read the credential of the device has more than a task trigger gives. A token for each run would close this. A device that does not know the two newer headers sends none: its agents count as limited.
 
 ## Devices
