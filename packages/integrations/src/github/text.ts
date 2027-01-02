@@ -6,12 +6,24 @@
 /** The code of a list item can begin on the line of its marker. */
 const FENCE = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})*)(?:(`{3,})[^`]*|(~{3,}).*)$/s;
 const FENCE_END = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const QUOTE = /^ {0,3}>/;
+/** Also one in a list item. Further in it would be code, which speaks to nobody either. */
+const QUOTE = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*>/;
+/** What is further in after one of these begins code, since no words go on. */
+const HEADING = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*#{1,6}(?:[ \t]|$)/;
+const RULE = /^[ \t]*([-_*])(?:[ \t]*\1){2,}[ \t]*$/;
+const EMPTY_ITEM = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(?:[-+*]|\d{1,9}[.)])[ \t]*$/;
+const UNDERLINE = /^[ \t]*(?:-+|=+)[ \t]*$/;
+const MARKER = /(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/y;
 const SPACES = /^[ \t]*/;
 
 const linesOf = (text: string) => text.split(/(?<=\n|\r(?!\n))/);
 const bare = (line: string) => line.replace(/[\r\n]+$/, '');
-const widthOf = (spaces: string) => [...spaces].reduce((width, each) => width + (each === '\t' ? 4 : 1), 0);
+/** Lists that go further in than this are taken for no deeper, which bounds the time for each line. */
+const MAX_DEPTH = 100;
+
+/** The column after these spaces, which begin at column `from`. A tab goes to the next multiple of four. */
+const widthOf = (spaces: string, from = 0) =>
+    [...spaces].reduce((width, each) => width + (each === '\t' ? 4 - (width % 4) : 1), from);
 const closes = (line: string, fence: string) => FENCE_END.exec(line)?.[1]?.startsWith(fence) === true;
 
 /** Code between backticks: for each run of them, the next one of the same length closes it. */
@@ -55,6 +67,8 @@ function withoutComments(text: string): string {
     let from = 0;
     let fence: ReturnType<typeof fenceOf>;
     const ends = /\r\n|\n|\r/g;
+    /** No comment closes any more from here on, so none is looked for again. */
+    let isLastOpen = false;
     for (let at = 0; at < text.length; ) {
         ends.lastIndex = at;
         const next = ends.exec(text) ? ends.lastIndex : text.length;
@@ -72,15 +86,18 @@ function withoutComments(text: string): string {
         let span = 0;
         let look = at;
         while (look < next) {
-            const open = text.indexOf('<!--', look);
-            if (open === -1 || open >= next) break;
+            // Only in this line: a search through all that follows, for every line, would take the square of the length.
+            const found = line.indexOf('<!--', look - at);
+            if (found === -1) break;
+            const open = at + found;
             while (span < spans.length && at + spans[span]!.to <= open) span++;
             if (span < spans.length && at + spans[span]!.from <= open) {
                 look = at + spans[span]!.to;
                 continue;
             }
-            const close = text.indexOf('-->', open + 4);
+            const close = isLastOpen ? -1 : text.indexOf('-->', open + 4);
             if (close === -1) {
+                isLastOpen = true;
                 // At the start of a line it hides all that follows. Inside one it is four characters.
                 if (/^ {0,3}$/.test(line.slice(0, open - at))) return kept + text.slice(from, at);
                 break;
@@ -109,6 +126,48 @@ function afterLine(fence: { mark: string; indent: number }, line: string) {
     return closes(inside, fence.mark) ? undefined : fence;
 }
 
+/**
+ * Follows the list items that lines are in, since how far in a line is code depends on them. Answers for each line that is not blank whether it begins an item and whether it is code.
+ * `goesOn` says that it can belong to the words before it, and those cannot become code.
+ */
+function indentation() {
+    /** Where the words of each open item begin, the outermost first. */
+    const items: number[] = [];
+    const open = (width: number) => {
+        if (items.length < MAX_DEPTH) items.push(width);
+    };
+    return (line: string, goesOn: boolean, isRule: boolean): { isItem: boolean; isCode: boolean } => {
+        let at = SPACES.exec(line)![0].length;
+        let column = widthOf(line.slice(0, at));
+        const isIn = (width: number) => width <= column;
+        const base = items.findLast(isIn) ?? 0;
+        MARKER.lastIndex = at;
+        let marker = column - base < 4 && !isRule ? MARKER.exec(line) : null;
+        // In the middle of words only a bullet or the number one begins a list.
+        if (goesOn && items.length === 0 && marker?.[1] !== undefined && Number(marker[1]) !== 1) marker = null;
+        if (goesOn && !marker) return { isItem: false, isCode: false };
+        while (items.length > 0 && !isIn(items.at(-1)!)) items.pop();
+        if (!marker) return { isItem: false, isCode: column - base >= 4 };
+        for (; marker; marker = MARKER.exec(line)) {
+            const end = column + marker[0].length;
+            at += marker[0].length;
+            const spaces = /[ \t]*/y;
+            spaces.lastIndex = at;
+            const gap = spaces.exec(line)![0];
+            at += gap.length;
+            column = widthOf(gap, end);
+            const isEmpty = at === line.length;
+            if (isEmpty || column - end > 4) {
+                open(end + 1);
+                return { isItem: true, isCode: !isEmpty };
+            }
+            open(column);
+            MARKER.lastIndex = at;
+        }
+        return { isItem: true, isCode: false };
+    };
+}
+
 /** The words of a comment that speak to somebody: without code, quotes and HTML comments. A space stands for what was taken out, so the words around it do not grow together. */
 function spokenOf(text: string): string {
     let spoken = '';
@@ -117,14 +176,24 @@ function spokenOf(text: string): string {
         spoken += `${withoutSpans(prose)} `;
         prose = '';
     };
+    const indentationOf = indentation();
     let fence: ReturnType<typeof fenceOf>;
     for (const whole of linesOf(withoutComments(text))) {
         const line = bare(whole);
         const before = fence;
         fence = fence ? afterLine(fence, line) : fenceOf(line);
         const isLeft = before && !fence && !closes(line.trimStart(), before.mark);
-        if ((before && !isLeft) || fence || QUOTE.test(line) || line.trim() === '') end();
-        else prose += whole;
+        if ((before && !isLeft) || line.trim() === '') {
+            end();
+            continue;
+        }
+        const isRule = RULE.test(line) || (prose !== '' && UNDERLINE.test(line));
+        const isBreak = isRule || HEADING.test(line) || EMPTY_ITEM.test(line);
+        const isSkipped = fence !== undefined || QUOTE.test(line);
+        const { isItem, isCode } = indentationOf(line, prose !== '' && !isBreak && !isSkipped, isRule);
+        if (isItem || isSkipped || isCode) end();
+        if (!isSkipped && !isCode) prose += whole;
+        if (isBreak) end();
     }
     end();
     return spoken;

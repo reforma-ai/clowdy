@@ -20,6 +20,12 @@ describe('a tag in a comment', () => {
         '`<!--` @clowdy',
         'a <!-- b\n\n@clowdy look',
         '```\n<!--\n```\n@clowdy look',
+        '- a\n\n  @clowdy look',
+        '10. a\n\n    @clowdy look',
+        '- a\n  - b\n\n    @clowdy look',
+        'a\n    @clowdy look',
+        '-\n  @clowdy look',
+        '- > quoted\n\n@clowdy look',
     ])('counts in %j', text => expect(isTagged(text, 'clowdy')).toBe(true));
 
     it.each([
@@ -43,32 +49,42 @@ describe('a tag in a comment', () => {
         '<!--\n> quoted\n@clowdy\n-->',
         '<!--\n```\n-->\n<!--\n@clowdy\n-->',
         'a `b\n@clowdy` c',
+        '    @clowdy',
+        'a\n\n\t@clowdy\n\n    @clowdy',
+        '# a\n    @clowdy',
+        'a\n---\n    @clowdy',
+        '- - -\n    @clowdy',
+        '-     @clowdy',
+        '- a\n\n      @clowdy',
+        '1. a\n\n\t   @clowdy',
+        '- a\n\nb\n\n    @clowdy',
+        '- > @clowdy wrote',
+        '1. a\n   > @clowdy wrote',
+        '- a\n  - b\n\n    > @clowdy wrote',
+        '- `a\n- `@clowdy`',
     ])('does not count in %j', text => expect(isTagged(text, 'clowdy')).toBe(false));
 
     it('and a reply are read in no more time than the length of the text asks for', () => {
+        const size = 64_000;
         const hard = [
-            '`'.repeat(65_000),
-            '` `` '.repeat(13_000),
-            '<!-- '.repeat(13_000),
-            '@'.repeat(65_000),
-            '>\n'.repeat(32_000),
-            '\n'.repeat(65_000),
-            '\u2028'.repeat(65_000),
-            ' '.repeat(65_000),
-            'a <!--\n'.repeat(9000),
-            '`<!-- -->'.repeat(7000),
-            '- '.repeat(32_000),
-            '```\n'.repeat(16_000),
-            '~~~a\n'.repeat(13_000),
-            '&#0'.repeat(20_000),
-        ];
+            ...['`', '` `` ', '`<!-- -->', 'a `<!--`\n', '```\n', '~~~a\n', '- ```\na\n'],
+            ...['<!-- ', 'a <!--\n', 'a <!-- -->\n', '<!--\n-->\n', '-->\n'],
+            ...['@', '&#0', '/a\n', '\n', 'a\n', '\r', '\u2028', ' ', '\t', '    a\n'],
+            ...['- ', '- a\n', '1. ', '- - -\n', '-', '===\n', '# a\n', '>\n', '- > a\n', '<a>\n', '[a](`) '],
+        ].map(each => each.repeat(size / each.length));
         const sizes = Array.from({ length: 360 }, (_, at) => '`'.repeat(at + 1)).join(' ');
-        const started = performance.now();
-        for (const text of [...hard, sizes]) {
-            isTagged(text, 'clowdy');
-            quiet(text);
-        }
-        expect(performance.now() - started).toBeLessThan(2000);
+        const deep = `${'- '.repeat(size / 4)}a\n${'a\n'.repeat(size / 4)}`;
+        const slow = [...hard, sizes, deep].filter(text => {
+            // The best of three, since the computer can be busy with something else.
+            const times = [1, 2, 3].map(() => {
+                const started = performance.now();
+                isTagged(text, 'clowdy');
+                quiet(text);
+                return performance.now() - started;
+            });
+            return Math.min(...times) > 250;
+        });
+        expect(slow.map(text => text.slice(0, 10))).toEqual([]);
     });
 });
 
