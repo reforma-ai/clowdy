@@ -256,6 +256,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'automation_off',
             'automation_delete',
             'automation_again',
+            'automation_reply',
         ],
     },
     {

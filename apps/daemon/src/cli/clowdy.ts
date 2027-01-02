@@ -202,6 +202,9 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     automation_retry: [
         'clowdy automation retry <run>              # retries a failed automation run from its failed step',
     ],
+    automation_reply: [
+        'clowdy automation reply "Fixed, see the last commit"   # posts where the run came from: the pull request, the thread or the task',
+    ],
     automation_done: [
         'clowdy automation done "Fixed the bug and verified tests"   # closes the open step of this automation chat',
     ],
