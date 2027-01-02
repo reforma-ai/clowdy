@@ -51,6 +51,22 @@ Set once for the automation: device, folder, existing checkout or new worktree, 
 - At most 3 runs of one automation work at once, and the rest wait in line. Device and provider limits still apply. **Default**
 - A device that is offline when a run should start is retried for up to 1 hour, then the run fails with the reason. This does not apply to a run that already waited for a person. Several missed times of one schedule produce one run. **Default**
 
+### Is the device ready
+
+When a device is chosen, its form shows either "Ready" or what is missing and who can fix it (51). The same check runs before every run, and a failed one names the reason.
+
+| Needed | Today | Who fixes it |
+| --- | --- | --- |
+| It belongs to the Organization and is open to automations | Exists: Organization settings, Devices. New devices start in this mode | An admin |
+| It is online and allows remote access | Exists | The owner of the device |
+| The agents of the flow are installed and signed in | Known to the device. Cloud and an admin who is not the owner cannot see it | The owner of the device |
+| The project is there | Cloned by itself on the first use. The way in for the account is missing | Nobody, or the owner when a repository asks for access |
+| Git can push and open a PR | Not checked anywhere | The owner of the device |
+
+- Runs use the device as it is: its AI subscriptions and its GitHub account. The form names both, since PRs come from that account. Commits carry the name Automations.
+- The check changes nothing on the device and sends no secrets to Cloud, only yes, no or unknown with a reason.
+- In a Personal organization the device is the person's own, and the same check applies.
+
 ## Flow
 
 Clowdy gives simple blocks, and agents do the thinking (45). There are four:
@@ -109,7 +125,7 @@ A run has no comments, references or attachments of its own. Its page gathers wh
 
 The automation has the settings a chat has today: ask about important decisions, run tests, review, and what to do with the result (commit, push, pull request, merge, nothing). They are shown open in its form (18) and given to every agent of the run. Permissions are full by default (16). Questions never answer themselves on a timer.
 
-**Result.** The agent commits, pushes, opens the pull request or comments by itself, as in a chat. The chosen result is added to its instructions, and the last step usually says it in words. `clowdy automation reply "<text>"` answers where the run came from: the Slack thread, the PR or the task. Runs act as the Automations account, so these commands must work in its chats through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy says if the chosen result is not possible there. Merge happens only when an admin chose it for that automation (28). That is an instruction and not a barrier: only branch protection blocks a merge, and the form says so when a repository has none.
+**Result.** The agent commits, pushes, opens the pull request or comments by itself, as in a chat. The chosen result is added to its instructions, and the last step usually says it in words. `clowdy automation reply "<text>"` answers where the run came from: the Slack thread, the PR or the task. In the chats of the Automations account these commands use the Git and GitHub sign-in of the device, as the chats of members on a shared device do now. The Organization's own connection can replace it later. When an automation is saved, Clowdy says if the chosen result is not possible there. Merge happens only when an admin chose it for that automation (28). That is an instruction and not a barrier: only branch protection blocks a merge, and the form says so when a repository has none.
 
 **After the pull request** (31). The chat that opened it goes on with it. Clowdy already wakes a chat when its CI ends. A tag from someone who can start the automation is delivered to that chat as a message, and does not start the flow again.
 

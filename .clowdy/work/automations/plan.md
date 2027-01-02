@@ -4,6 +4,50 @@ Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions
 
 Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 47, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
+## Split into parts
+
+**Proposed on 2027-01-02, waits for the user.** They find the whole too large and asked for independent parts, with the timer as the only trigger at first. Once confirmed, the stages below are regrouped and the tasks follow. Until then the tables below show the earlier order.
+
+**Devices of the Organization are in the first version** (51). An admin picks one of them, and runs act there as the Automations account. We had proposed to start with the person's own device only, and the user refused.
+
+**What becomes smaller instead.** Git works with what the device has. A member's chat on a shared device already pushes and opens PRs with the Git, `gh` or GitHub App of that device (`daemon.ts:312-317`, `536-540`), and repositories are cloned the same way (`git/cloneEngine.ts:501-548`). So the Organization's own GitHub connection (`CLO-1350`) is not needed for the first version. The PR then comes from the GitHub account of the device, and the setup says which one.
+
+**The run lives on the device.** The device keeps the state of a run and goes on without Cloud, as agent-written workflows do. Cloud keeps the automations and the timer, sends "start this run", and gets a short copy for the list. A start that is sent twice runs once already today (`backend/worker/worker.ts:264-292`). This replaces the state machine in Cloud of stage 3.
+
+The first version. Each part can be tried by itself:
+
+| Part | What can be tried | Needs | Tasks |
+| --- | --- | --- | --- |
+| 1. Engine | `clowdy automation run --file flow.yaml`: agents and scripts, in order and at the same time, threads, done and stop, the reminder, stop and restart. No Cloud and no screens | | `CLO-1352`, `CLO-1354` |
+| 2. Devices of the Organization | Pick a device and see whether it is ready. Start one chat there as the Automations account, which everyone in the Space can open | | `CLO-1348` |
+| 3. Storage and timer | A saved automation starts by itself every N minutes on the chosen device. Versions, on and off, not verified | 1, 2 | `CLO-1351`, `CLO-282` |
+| 4. Screens | List, graph with settings, run page | 3 | `CLO-1353` |
+| 5. Editing by an agent | "Make an automation that…" in a chat, with the skill | 3 | `CLO-1368` |
+
+Each part brings its own commands, so nothing waits for a later "commands" part:
+
+| Part | Commands of `clowdy automation` |
+| --- | --- |
+| 1 | `check`, `run --file`, `runs`, `run-get`, `log`, `cancel`, `retry`, and inside a run `done` and `stop` |
+| 2 | `devices`: the devices of the Organization and whether each is ready |
+| 3 | `list`, `get`, `new`, `save`, `history`, `on`, `off`, `delete`, `run <name>`, `again` |
+| 5 | None. The skill, the confirmation in the chat and "Change by chat" beside the graph |
+| Integrations | `reply` |
+
+Parts 1 and 2 go at the same time, and so do 4 and 5. The format of the document is fixed in part 1. Part 2 gets a security review.
+
+After that, in any order, each without the others:
+
+| Part | Tasks |
+| --- | --- |
+| Waiting for a person everywhere: one list, the phone, push. Before it a question shows where chats that wait show today | `CLO-1356` |
+| Git and PRs through the Organization's own GitHub connection instead of the device's | `CLO-1350` |
+| Roles of the Organization, several assignees | `CLO-1141`, `CLO-1349` |
+| Start from a task | `CLO-285` |
+| Integrations: the common part, then GitHub, GitLab and Slack one by one | `CLO-1355`, `CLO-1357`, `CLO-1358`, `CLO-1359` |
+
+The final check `CLO-1360` then covers the first version, and each later part has its own.
+
 ## Rules for every stage
 
 - Work stays on `kachurun/automations-software-factories` and its sub-branches until the user asks to bring it to `next`.
@@ -42,7 +86,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
-6. - [ ] `mockup-graph.html` accepted by the user before the code
+6. - [ ] Screens from the app's own components by `DESIGN.md`. `mockup-graph.html` is accepted as a concept, not for its sizes
    - [ ] One graph view shared with CI (`features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`)
    - [ ] Graph with settings at the side for an automation, the same graph with states and cost for a run
    - [ ] Entry button, runs list, phone layout
@@ -111,7 +155,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 ## Needed from the user
 
 - Before the code: the open points at the end of `decisions.md`
-- Before the code of stage 6: a look at `mockup-graph.html`
 - Before stage 13: new permissions and event delivery for the Clowdy GitHub App, and a test repository
 - Before stage 14: a GitLab test project
 - Before stage 15: a Slack app and a test workspace
