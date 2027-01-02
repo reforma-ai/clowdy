@@ -34,6 +34,7 @@ const EPS = 1;
 const RELOCK_GROWTH_PX = 8;
 /** Cover multi-frame layout (phase peek collapse + React commit) before scroll unlock. */
 const RESIZE_IGNORE_MS = 120;
+const TOUCH_MOMENTUM_MS = 400;
 const SMOOTH_MS = 800;
 const UNLOCK_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 const LOCK_KEYS = new Set(['ArrowDown', 'PageDown', 'End']);
@@ -49,6 +50,10 @@ type StickRuntime = {
     lastScrollTop: number;
     lastScrollHeight: number;
     lastTouchY: number | null;
+    touching: boolean;
+    touchDirection: 'up' | 'down' | null;
+    touchScrolledDown: boolean;
+    touchScrollUntil: number;
     ignoreScrollUntil: number;
     releaseTimer: ReturnType<typeof setTimeout> | null;
     resizeObserver: ResizeObserver | null;
@@ -88,6 +93,7 @@ function unlock(rt: StickRuntime) {
     }
 
     clearProgrammatic(rt);
+    rt.ignoreScrollUntil = 0;
     rt.stuck = false;
     syncUi(rt, rt.scroll ? distanceFromBottom(rt.scroll) <= thresholdOf(rt) : false);
 }
@@ -165,7 +171,19 @@ function bindResizeObserver(rt: StickRuntime) {
             return;
         }
 
+        const touchActive = rt.touching || performance.now() < rt.touchScrollUntil;
+
         if (rt.stuck) {
+            if (touchActive) {
+                if (!atBottom) {
+                    rt.stuck = false;
+                }
+
+                syncUi(rt, atBottom);
+
+                return;
+            }
+
             rt.ignoreScrollUntil = performance.now() + RESIZE_IGNORE_MS;
             pin(rt, el, rt.options.resize ?? 'instant');
 
@@ -174,7 +192,7 @@ function bindResizeObserver(rt: StickRuntime) {
 
         // Soft unlock can leave us within threshold. Follow real growth (stream),
         // not same-size ResizeObserver noise that used to yank a 20px scroll-up.
-        if (atBottom && grew) {
+        if (atBottom && grew && !touchActive) {
             rt.stuck = true;
             rt.ignoreScrollUntil = performance.now() + RESIZE_IGNORE_MS;
             pin(rt, el, rt.options.resize ?? 'instant');
@@ -197,6 +215,10 @@ function bindResizeObserver(rt: StickRuntime) {
 function detachListeners(rt: StickRuntime) {
     rt.listeners?.abort();
     rt.listeners = null;
+    rt.touching = false;
+    rt.touchDirection = null;
+    rt.touchScrolledDown = false;
+    rt.lastTouchY = null;
 }
 
 /** Composer sits beside the chat port, not inside it. Collapsed-caret delete still
@@ -230,11 +252,27 @@ function attachListeners(rt: StickRuntime, node: HTMLElement) {
             // layout settles below the viewport).
             const contentShrunk = scrollHeight < rt.lastScrollHeight - EPS;
 
-            rt.lastScrollTop = scrollTop;
+            if (scrollingUp || scrollingDown || contentShrunk) {
+                rt.lastScrollTop = scrollTop;
+            }
             rt.lastScrollHeight = scrollHeight;
 
+            const now = performance.now();
             const atBottom = distanceFromBottom(el) <= thresholdOf(rt);
-            const settling = performance.now() < rt.ignoreScrollUntil;
+            const settling = now < rt.ignoreScrollUntil;
+            const fromTouch = rt.touching || now < rt.touchScrollUntil;
+
+            if (fromTouch && (scrollingUp || scrollingDown)) {
+                rt.touchScrollUntil = now + TOUCH_MOMENTUM_MS;
+            }
+
+            if (rt.touching) {
+                if (scrollingUp) {
+                    rt.touchScrolledDown = false;
+                } else if (scrollingDown) {
+                    rt.touchScrolledDown = true;
+                }
+            }
 
             syncUi(rt, atBottom);
 
@@ -245,8 +283,8 @@ function attachListeners(rt: StickRuntime, node: HTMLElement) {
             }
 
             if (contentShrunk) {
-                if (rt.stuck) {
-                    rt.ignoreScrollUntil = performance.now() + RESIZE_IGNORE_MS;
+                if (rt.stuck && !fromTouch) {
+                    rt.ignoreScrollUntil = now + RESIZE_IGNORE_MS;
                     pin(rt, el, rt.options.resize ?? 'instant');
                 }
 
@@ -255,14 +293,14 @@ function attachListeners(rt: StickRuntime, node: HTMLElement) {
 
             // Soft trackpad unlock must not re-lock just because still within threshold.
             if (rt.stuck && scrollingUp && !settling) {
-                if (isForeignContentEditable(el)) {
+                if (!fromTouch && isForeignContentEditable(el)) {
                     pin(rt, el, rt.options.resize ?? 'instant');
 
                     return;
                 }
 
                 rt.stuck = false;
-            } else if (!rt.stuck && scrollingDown && atBottom && !settling) {
+            } else if (!rt.stuck && !rt.touching && scrollingDown && atBottom && !settling) {
                 rt.stuck = true;
             }
         },
@@ -284,7 +322,13 @@ function attachListeners(rt: StickRuntime, node: HTMLElement) {
     node.addEventListener(
         'touchstart',
         event => {
+            clearProgrammatic(rt);
+            rt.ignoreScrollUntil = 0;
+            rt.touching = true;
+            rt.touchDirection = null;
+            rt.touchScrolledDown = false;
             rt.lastTouchY = event.touches[0]?.clientY ?? null;
+            rt.touchScrollUntil = performance.now() + TOUCH_MOMENTUM_MS;
         },
         passive
     );
@@ -292,27 +336,55 @@ function attachListeners(rt: StickRuntime, node: HTMLElement) {
     node.addEventListener(
         'touchmove',
         event => {
+            rt.touchScrollUntil = performance.now() + TOUCH_MOMENTUM_MS;
             const y = event.touches[0]?.clientY;
 
-            if (y == null || rt.lastTouchY == null) {
+            if (y == null) {
+                return;
+            }
+
+            if (rt.lastTouchY == null) {
+                rt.lastTouchY = y;
+
                 return;
             }
 
             const dy = y - rt.lastTouchY;
 
             if (dy > EPS) {
+                rt.touchDirection = 'up';
+                rt.touchScrolledDown = false;
+                rt.lastTouchY = y;
                 unlock(rt);
             } else if (dy < -EPS) {
-                lock(rt);
+                rt.touchDirection = 'down';
+                rt.lastTouchY = y;
             }
-
-            rt.lastTouchY = y;
         },
         passive
     );
 
-    const clearTouch = () => {
+    const clearTouch = (event: TouchEvent) => {
+        if (event.touches?.length) {
+            rt.lastTouchY = event.touches[0]?.clientY ?? null;
+
+            return;
+        }
+
+        const shouldLock = event.type === 'touchend' && rt.touchDirection === 'down' && rt.touchScrolledDown;
+
+        rt.touching = false;
+        rt.touchDirection = null;
+        rt.touchScrolledDown = false;
         rt.lastTouchY = null;
+        rt.touchScrollUntil = performance.now() + TOUCH_MOMENTUM_MS;
+
+        if (shouldLock) {
+            lock(rt);
+        } else if (rt.scroll && distanceFromBottom(rt.scroll) > thresholdOf(rt)) {
+            rt.stuck = false;
+            syncUi(rt, false);
+        }
     };
 
     node.addEventListener('touchend', clearTouch, passive);
@@ -357,6 +429,10 @@ export function useStickToBottom(options: StickToBottomOptions = {}): StickToBot
             lastScrollTop: 0,
             lastScrollHeight: 0,
             lastTouchY: null,
+            touching: false,
+            touchDirection: null,
+            touchScrolledDown: false,
+            touchScrollUntil: 0,
             ignoreScrollUntil: 0,
             releaseTimer: null,
             resizeObserver: null,

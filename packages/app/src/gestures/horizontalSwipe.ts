@@ -272,10 +272,11 @@ export function attachHorizontalSwipe(
     const touchMove = (event: TouchEvent) => {
         if (source !== 'touch') return;
         if (event.touches.length !== held) return abort();
+        if (!started && (event.defaultPrevented || !event.cancelable)) return abort();
         const { x, y } = middleOf(event.touches);
         const owned = step(x - touch.x, y - touch.y, event.timeStamp);
         touch = { x, y };
-        if (owned) event.preventDefault();
+        if (owned && event.cancelable) event.preventDefault();
     };
     const touchEnd = (event: TouchEvent) => {
         if (source !== 'touch') return;
