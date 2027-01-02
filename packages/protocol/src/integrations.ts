@@ -36,6 +36,10 @@ export interface IntegrationTrigger {
     /** Starts an automation once for each subject, such as a review that is not repeated for every new commit. */
     once?: true;
     conditions: IntegrationCondition[];
+    /** It hears only of the repository of the automation's folder. */
+    repository?: true;
+    /** What people write in the service to cause it, such as the name of the agent, to show and to copy. */
+    write?: string;
 }
 
 export interface IntegrationDescription {
@@ -44,6 +48,8 @@ export interface IntegrationDescription {
     /** The name of the service, which is not translated. */
     name: string;
     fields: IntegrationField[];
+    /** It is connected on a page of Cloud in the browser, by a walk through the service, and has no fields. */
+    signIn?: true;
     triggers: IntegrationTrigger[];
 }
 

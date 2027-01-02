@@ -50,7 +50,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 57;
+export const SCHEMA_VERSION = 58;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -1079,6 +1079,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 57) {
+        const backup = join(directory, `backend.v57-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 57) return;
+            addSharedAccounts(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 57, to: 58, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=58');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -1168,6 +1185,16 @@ function addEventRuns(db: Database): void {
             UPDATE automation_runs SET "subjectKey"="taskId";
         `);
     db.exec(AUTOMATIONS_SCHEMA);
+    db.exec(INTEGRATIONS_SCHEMA);
+}
+
+/** Accounts of a service can share one address for their events, and a run keeps the commit it is about. */
+function addSharedAccounts(db: Database): void {
+    const has = (table: string, column: string) =>
+        (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(({ name }) => name === column);
+    if (!has('integration_connections', 'accountKey'))
+        db.exec('ALTER TABLE integration_connections ADD COLUMN "accountKey" TEXT');
+    if (!has('automation_runs', 'checkout')) db.exec('ALTER TABLE automation_runs ADD COLUMN checkout TEXT');
     db.exec(INTEGRATIONS_SCHEMA);
 }
 

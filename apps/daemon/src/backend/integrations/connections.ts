@@ -36,6 +36,8 @@ export interface ConnectionRow {
     values: string;
     createdAt: number;
     lastEventAt: number | null;
+    /** The account whose events come to the shared address of its service. */
+    accountKey: string | null;
 }
 
 /** A connection that can be worked with: its module is a part of this Cloud, and its secrets could be read. */
@@ -137,6 +139,8 @@ export class BackendIntegrations {
             throw invalid('A personal organization cannot connect services');
         const module = this.modules.get(service);
         if (!module) throw invalid('This Cloud does not have this service');
+        const { connect } = module;
+        if (!connect) throw invalid('This service is connected in the browser');
         const given = fieldsOf(module.description, fields);
         const wanted = name === undefined ? undefined : plain(name, MAX_NAME);
         if (wanted === '') throw invalid('The name is empty');
@@ -148,11 +152,9 @@ export class BackendIntegrations {
         );
 
         return async () => {
-            const account = await this.call(context => module.connect({ fields: given, address }, context)).catch(
-                error => {
-                    throw refusal('service_refused', this.wordsOf(error, secret));
-                }
-            );
+            const account = await this.call(context => connect({ fields: given, address }, context)).catch(error => {
+                throw refusal('service_refused', this.wordsOf(error, secret));
+            });
             // The service has something set up from here on, so whatever fails takes it back.
             try {
                 const row: ConnectionRow = {
@@ -165,6 +167,7 @@ export class BackendIntegrations {
                     values: this.secrets.sealJson(account.values, { teamId, serverId: id, field: 'connection' }),
                     createdAt: this.now(),
                     lastEventAt: null,
+                    accountKey: null,
                 };
                 await this.store.db.write(async later => {
                     const asker = await again(later);
@@ -388,6 +391,12 @@ export class BackendIntegrations {
 
 export const connectionById = (tx: BackendTransaction, id: string) =>
     queryOne<ConnectionRow>(tx, 'SELECT * FROM integration_connections WHERE id=$1', [id]);
+
+export const connectionOfAccount = (tx: BackendTransaction, service: string, key: string) =>
+    queryOne<ConnectionRow>(tx, 'SELECT * FROM integration_connections WHERE service=$1 AND "accountKey"=$2', [
+        service,
+        key,
+    ]);
 
 export const connectedOf = ({ row, values }: OpenConnection) => ({ id: row.id, values });
 

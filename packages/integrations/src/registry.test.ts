@@ -6,8 +6,11 @@ import type { IntegrationDescription } from '@clowdy/protocol';
 import type { IntegrationModule } from './module';
 
 const words = (text: string) => ({ en: text, es: text, ru: text });
-const moduleOf = (more: Partial<IntegrationDescription> = {}) =>
+const moduleOf = (more: Partial<IntegrationDescription> = {}, parts: Partial<IntegrationModule> = {}) =>
     ({
+        connect: async () => ({ name: 'Tickets', values: {} }),
+        verify: () => true,
+        ...parts,
         description: {
             id: 'tickets',
             name: 'Tickets',
@@ -48,6 +51,9 @@ describe('the registry of integrations', () => {
             ],
             'not a valid ID',
         ],
+        [[moduleOf({}, { verify: undefined })], 'either its own address'],
+        [[moduleOf({ signIn: true })], 'either its own address'],
+        [[moduleOf({}, { shared: {} as IntegrationModule['shared'] })], 'either its own address'],
     ])('refuses a description that is not whole', (modules, message) => {
         expect(() => integrationRegistry(modules)).toThrow(message);
     });

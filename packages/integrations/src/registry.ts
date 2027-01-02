@@ -9,6 +9,12 @@ export function integrationRegistry(modules: readonly IntegrationModule[]): Read
     const registry = new Map<string, IntegrationModule>();
     for (const module of modules) {
         assertWhole(module.description);
+        const { connect, verify, signIn, shared, description } = module;
+        const isWalked = Boolean(signIn && shared && description.signIn);
+        if (isWalked ? connect || verify : !connect || !verify || signIn || shared || description.signIn)
+            throw new Error(
+                `${description.id} has to have either its own address and fields, or a sign-in and a shared address`
+            );
         if (registry.has(module.description.id))
             throw new Error(`Two integrations are called ${module.description.id}`);
         registry.set(module.description.id, module);

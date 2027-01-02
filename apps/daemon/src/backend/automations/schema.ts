@@ -11,6 +11,7 @@
  * `automation_event_triggers` is the same for the events of connected services: `connectionId` has no reference, since the trigger outlives the connection. `automation_runs."subjectKey"` is what
  * the run is about, a task or something in a service, and `event` what came with it. `outsider` says that it does not come from the team for certain, and `automation_run_links` has the
  * addresses of the pull requests that a run reported, so what it opened in a service is known as its own.
+ * v58: `automation_runs.checkout` is the commit that the run is about, as Cloud asked for it just before the start.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
  */
 export const AUTOMATIONS_SCHEMA = `
@@ -113,7 +114,8 @@ export const AUTOMATIONS_SCHEMA = `
         "causedBy" TEXT,
         "subjectKey" TEXT,
         event TEXT,
-        outsider INTEGER NOT NULL DEFAULT 0
+        outsider INTEGER NOT NULL DEFAULT 0,
+        checkout TEXT
     );
     CREATE TABLE IF NOT EXISTS automation_answers (
         id TEXT PRIMARY KEY,
@@ -278,7 +280,8 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "causedBy" TEXT COLLATE "C",
     "subjectKey" TEXT COLLATE "C",
     "event" TEXT COLLATE "C",
-    "outsider" BIGINT NOT NULL DEFAULT 0
+    "outsider" BIGINT NOT NULL DEFAULT 0,
+    "checkout" TEXT COLLATE "C"
 );
 CREATE TABLE IF NOT EXISTS "automation_answers" (
     "id" TEXT COLLATE "C" PRIMARY KEY,

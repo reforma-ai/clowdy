@@ -1,6 +1,7 @@
 /**
  * v57: the services an Organization has connected, and the events that came from them. `"values"` has everything that was given to connect, encrypted by `BackendSecretBox`. `event` is what
  * the module read, until its work is done, and then the row only says that this delivery and this body were here. `"tryAt"` is when that work goes on, and empty once it is done.
+ * v58: `"accountKey"` is the account in a service whose events all come to one address. It finds the connection of an event, and keeps an account to one Organization.
  */
 export const INTEGRATIONS_SCHEMA = `
     CREATE TABLE IF NOT EXISTS integration_connections (
@@ -13,7 +14,8 @@ export const INTEGRATIONS_SCHEMA = `
         address TEXT NOT NULL,
         "values" TEXT NOT NULL,
         "createdAt" INTEGER NOT NULL,
-        "lastEventAt" INTEGER
+        "lastEventAt" INTEGER,
+        "accountKey" TEXT
     );
     CREATE TABLE IF NOT EXISTS integration_events (
         "connectionId" TEXT NOT NULL REFERENCES integration_connections(id),
@@ -27,6 +29,7 @@ export const INTEGRATIONS_SCHEMA = `
         PRIMARY KEY("connectionId", position)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS integration_connections_name ON integration_connections ("teamId", "nameKey");
+    CREATE UNIQUE INDEX IF NOT EXISTS integration_connections_account ON integration_connections (service, "accountKey") WHERE "accountKey" IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS integration_events_delivery ON integration_events ("connectionId", "deliveryId");
     CREATE UNIQUE INDEX IF NOT EXISTS integration_events_body ON integration_events ("connectionId", "bodyHash");
     CREATE INDEX IF NOT EXISTS integration_events_open ON integration_events ("connectionId", "subjectId", position) WHERE "tryAt" IS NOT NULL;
@@ -44,7 +47,8 @@ CREATE TABLE IF NOT EXISTS "integration_connections" (
     "address" TEXT COLLATE "C" NOT NULL,
     "values" TEXT COLLATE "C" NOT NULL,
     "createdAt" BIGINT NOT NULL,
-    "lastEventAt" BIGINT
+    "lastEventAt" BIGINT,
+    "accountKey" TEXT COLLATE "C"
 );
 CREATE TABLE IF NOT EXISTS "integration_events" (
     "connectionId" TEXT COLLATE "C" NOT NULL REFERENCES "integration_connections"("id") DEFERRABLE INITIALLY IMMEDIATE,
@@ -58,6 +62,7 @@ CREATE TABLE IF NOT EXISTS "integration_events" (
     PRIMARY KEY("connectionId", position)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS integration_connections_name ON integration_connections ("teamId", "nameKey");
+CREATE UNIQUE INDEX IF NOT EXISTS integration_connections_account ON integration_connections (service, "accountKey") WHERE "accountKey" IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS integration_events_delivery ON integration_events ("connectionId", "deliveryId");
 CREATE UNIQUE INDEX IF NOT EXISTS integration_events_body ON integration_events ("connectionId", "bodyHash");
 CREATE INDEX IF NOT EXISTS integration_events_open ON integration_events ("connectionId", "subjectId", position) WHERE "tryAt" IS NOT NULL;

@@ -253,7 +253,7 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 
 `GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator. `folder` names the one an automation works in (empty for the first), and the others then count for nothing.
 
-### Automations, schedules and runs (v54, tasks that start them in v56, connected services in v57)
+### Automations, schedules and runs (v54, tasks that start them in v56, connected services in v57, shared addresses in v58)
 
 `packages/protocol/src/automationStore.ts` is the contract with the app and the commands, and `.clowdy/work/automations/api.md` says how to use it. `automations/` holds Cloud's half:
 
@@ -284,12 +284,13 @@ Cloud itself has no credential for this. Its connection is an object of the proc
 
 Finished runs, at most 1000 of each automation, and the history of deleted automations stay for 90 days, and the logs of scripts stay on the device for 30. The copies of runs do not count in the text quota of an account, and the versions of documents do.
 
-### Connected services (v57)
+### Connected services (v57, v58)
 
 `packages/integrations` has the contract of a service and the registry, `packages/protocol/src/integrations.ts` the routes and limits. Cloud is built with the modules in `INTEGRATIONS` of that package, which is empty today. The tests bring one of their own through an option of `startBackend` (`test/test-integration.ts`). `integrations/` keeps connections and takes events:
 
 - **Connections** (`connections.ts`, `integration_connections`). What was given to connect is encrypted with the key of Cloud's other secrets (`CLOWDY_BACKEND_SECRET_KEY`, or `backend-secrets.key` in its folder) and bound to its row. It is in no answer, log or error. The import into Postgres copies it as it is, so **the key has to move along**. Without the key the service has to be connected again.
 - **Intake** (`events.ts`, `POST /v1/integrations/:connection/events`). Without a module everything is refused unread. Otherwise, in this order: 600 requests a minute for each sender and address, the connection, 1 MB, the signature over the raw body, 300 genuine events a minute for each connection, and only then reading. An event older than an hour or more than five minutes ahead is refused. An unknown connection, one whose secrets cannot be read and a wrong signature get the same 401. The body for an unknown connection is counted and not kept. After 3000 of these answers in a minute a sender gets 429 in their place, and genuine events from the same address are still heard.
+- **One address for all** (`receiveShared`). A service with one app for the whole Cloud, such as GitHub, sends everything to `POST /v1/integrations/:service/events`. Without a signature the body is not read. The signature is that of the service, so it is checked first, and then the event finds its connection by `"accountKey"`, which one Organization at a time can have. Each account has its own 300 events a minute, and the limit of requests for a sender is 20 times higher, since a service sends from few addresses. What belongs to an account that nobody connected is answered with success and leaves nothing.
 - **Once.** An event is written down before the service gets its answer, once by the ID of the delivery and once by the hash of its body, since not every service signs the ID. Both are known for 24 hours. What nobody waits for and what the connection's own account wrote is not kept.
 - **Starts** (`automations/eventStarts.ts`). The runner takes accepted events after the answer and after a restart. It asks the module about the team outside a transaction, and makes the run and closes the event in one. The content of an event is erased when its work is done. The run keeps what people see of it.
 - **Public address.** Services need `CLOWDY_BACKEND_PUBLIC_URL`. Without it a connection gets the address the administrator's request came to, which a service may not reach.

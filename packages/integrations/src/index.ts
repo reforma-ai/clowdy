@@ -1,7 +1,8 @@
 import type { IntegrationModule } from './module';
 
+export * from './github';
 export * from './module';
 export * from './registry';
 
-/** The services Cloud is built with. A new one is a module of this package and a line here, and nothing else changes. */
+/** The services Cloud always has. One that needs something of the server, as GitHub needs its App, is added where the server starts. */
 export const INTEGRATIONS: readonly IntegrationModule[] = [];

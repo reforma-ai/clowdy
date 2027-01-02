@@ -10,8 +10,13 @@ export interface IntegrationModule {
 
     /* Connection */
 
-    /** Proves that the administrator controls the account, sets up what the service needs to send events to `address`, and answers what to keep. */
-    connect(setup: IntegrationSetup, context: IntegrationContext): Promise<IntegrationAccount>;
+    /**
+     * Proves that the administrator controls the account, sets up what the service needs to send events to `address`, and answers what to keep. Absent where the proof is a
+     * walk through the service (`signIn`).
+     */
+    connect?(setup: IntegrationSetup, context: IntegrationContext): Promise<IntegrationAccount>;
+    /** The walk through the service and back that proves whose an account is. It is there in place of `connect`, and always with `shared`. */
+    signIn?: IntegrationSignIn;
     /** Whether the connection still works, asked when an administrator wants to know. */
     check(connection: ConnectedIntegration, context: IntegrationContext): Promise<IntegrationCheck>;
     /** Takes back what `connect` set up in the service. Cloud has forgotten the connection by then. */
@@ -19,10 +24,15 @@ export interface IntegrationModule {
 
     /* Events */
 
+    /** One address for the events of every connection. It is there in place of `verify`. */
+    shared?: IntegrationShared;
     /** Whether the service itself sent this, from its signature over the body as it came. Nothing of the body may be read before. */
-    verify(request: IntegrationRequest, connection: ConnectedIntegration): boolean | Promise<boolean>;
+    verify?(request: IntegrationRequest, connection: ConnectedIntegration): boolean | Promise<boolean>;
     /** Reads a verified event. Here the conditions get their values and the event its subject. */
     read(request: IntegrationRequest, connection: ConnectedIntegration): IntegrationReading;
+
+    /** Whether the repository at this address is one of the connection's account. Asked only for a trigger that follows the folder. */
+    hasRepository?(address: string, connection: ConnectedIntegration): boolean;
 
     /* Conditions */
 
@@ -69,7 +79,32 @@ export interface IntegrationSetup {
     address: string;
 }
 
+/** A sign-in at the service. Cloud makes the one-time words of it, keeps them and checks that whoever returns is the one who began. */
+export interface IntegrationSignIn {
+    /** Where the service asks the person. `challenge` is that of PKCE, S256. */
+    address(begin: { state: string; challenge: string; returnTo: string }): string;
+    /** The accounts that this person controls, each with its `key`, and nothing that they only have access to. What the service gave for asking is given back before this ends. */
+    accounts(
+        back: { code: string; verifier: string; returnTo: string },
+        context: IntegrationContext
+    ): Promise<(IntegrationAccount & { key: string })[]>;
+    /** Where a person adds the account when there is none yet. */
+    addAddress: string;
+}
+
+/** Events of every connection that come to one address, signed with one secret. */
+export interface IntegrationShared {
+    /** Whether it has a signature at all. Without one the body is not even taken. */
+    isSigned(headers: Headers): boolean;
+    /** As `verify` of a module, before anybody knows whose event it is. */
+    verify(request: IntegrationRequest): boolean | Promise<boolean>;
+    /** The `key` of the account that a verified event is for. Nothing when it is for none, as when the service tries the address. */
+    accountOf(request: IntegrationRequest): string | undefined;
+}
+
 export interface IntegrationAccount {
+    /** The same for ever, for an account whose events come to the shared address. One Organization at a time can have it. */
+    key?: string;
     /** Whose it is, for people: the workspace, the organization, the project. */
     name: string;
     /** Everything a later call needs: tokens, the secret of the signature, IDs. All of it is kept encrypted. */
@@ -112,6 +147,8 @@ export interface IntegrationEvent {
     /** The `id` of a trigger of the description. */
     on: string;
     subject: IntegrationSubject;
+    /** The address of the repository it happened in, for a trigger that follows the folder of the automation. */
+    repository?: string;
     /** What the conditions look at now, by field: the words or the IDs of what it has. */
     facts: Record<string, string[]>;
     /** The same before this event, when it is a change. It starts only what begins to fit. */

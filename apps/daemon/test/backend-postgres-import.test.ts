@@ -415,6 +415,32 @@ postgres('PostgreSQL snapshot import', () => {
         );
     });
 
+    test('upgrades PostgreSQL v57: accounts can share an address, and the connections there are stay', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe(`
+            ALTER TABLE integration_connections DROP COLUMN "accountKey";
+            ALTER TABLE automation_runs DROP COLUMN checkout;
+            UPDATE clowdy_postgres_schema SET version=57;
+            INSERT INTO teams VALUES ('team', 'Team');
+            INSERT INTO integration_connections VALUES ('int_1','team','courier','North','north','North','https://cloud.test/1','sealed',1,2);`);
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(Array.from(await sql`SELECT id, "accountKey" FROM integration_connections`)).toEqual([
+            { id: 'int_1', accountKey: null },
+        ]);
+        expect(Array.from(await sql`SELECT checkout FROM automation_runs`)).toEqual([]);
+        await sql`UPDATE integration_connections SET "accountKey"='11'`;
+        expect(
+            await sql`INSERT INTO integration_connections SELECT 'int_2', "teamId", service, 'South', 'south', account, address, "values", 1, 2, '11' FROM integration_connections`.catch(
+                ({ errno }) => errno
+            )
+        ).toBe('23505');
+    });
+
     test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {
         await migratePostgres(sql);
         await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');

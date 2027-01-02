@@ -3,21 +3,31 @@ import {
     MAX_INTEGRATION_EVENT_AGE_MS,
     MAX_INTEGRATION_EVENT_BYTES,
     MAX_INTEGRATION_EVENTS_PER_MINUTE,
+    repositoryIdentityOf,
 } from '@clowdy/protocol';
 
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { BackendAuthRateLimiter } from '../http/rateLimit';
 import { passBytes, readBytes } from '../http/validation';
-import { type BackendIntegrations, connectedOf, connectionById, type OpenConnection, plain } from './connections';
+import {
+    type BackendIntegrations,
+    connectedOf,
+    connectionById,
+    connectionOfAccount,
+    type OpenConnection,
+    plain,
+} from './connections';
 
-import type { IntegrationEvent, IntegrationReading, IntegrationSubject } from '@clowdy/integrations';
+import type { IntegrationEvent, IntegrationReading, IntegrationShared, IntegrationSubject } from '@clowdy/integrations';
 import type { IntegrationDescription } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
 
 /** How many requests one sender may make to one address in a minute, before anything is known of them. */
 const MAX_REQUESTS_PER_MINUTE = MAX_INTEGRATION_EVENTS_PER_MINUTE * 2;
+/** The same for an address that all accounts of a service share: everything of that service comes from a few senders. */
+const MAX_SHARED_REQUESTS_PER_MINUTE = MAX_REQUESTS_PER_MINUTE * 20;
 /** Refused requests of one sender to all addresses together. Genuine ones do not count, since a service can share its address with strangers. */
 export const MAX_REFUSED_PER_SENDER = MAX_INTEGRATION_EVENTS_PER_MINUTE * 10;
 /** The clock of a service can be a little ahead. */
@@ -56,6 +66,8 @@ export class IntegrationEvents {
     async receive(request: Request, id: string, peer: string): Promise<Response> {
         // Without a service there is nobody to hear, so nothing of it is looked at.
         if (this.integrations.modules.size === 0) throw new BackendError('unauthorized');
+        const common = this.integrations.modules.get(id)?.shared;
+        if (common) return this.receiveShared(request, id, common, peer);
         this.requests.consume(digest(`${peer}\0${id}`), MAX_REQUESTS_PER_MINUTE);
         const connection = await this.opened(id);
         // Whoever asks learns nothing about which of the two it was, also by the size. What is for nobody is not kept in memory for that.
@@ -70,17 +82,51 @@ export class IntegrationEvents {
             throw new BackendError('unauthorized');
         }
         this.events.consume(id, MAX_INTEGRATION_EVENTS_PER_MINUTE);
+        return this.take(connection, request.headers, body);
+    }
 
-        const { module } = connection;
-        let reading: IntegrationReading;
+    /**
+     * One address for every account of a service. The signature is that of the service, so it comes first, and only then is it asked whose event this is. Each account has its own
+     * limit, whether somebody connected it or not.
+     */
+    private async receiveShared(
+        request: Request,
+        service: string,
+        shared: IntegrationShared,
+        peer: string
+    ): Promise<Response> {
+        this.requests.consume(digest(`${peer}\0${service}`), MAX_SHARED_REQUESTS_PER_MINUTE);
+        const { headers } = request;
+        const body = shared.isSigned(headers) ? await readBytes(request, MAX_INTEGRATION_EVENT_BYTES) : undefined;
+        if (!body || !(await this.isTrue(() => shared.verify({ headers, body })))) {
+            this.refused.consume(peer, MAX_REFUSED_PER_SENDER);
+            throw new BackendError('unauthorized');
+        }
+        const account = this.read(() => shared.accountOf({ headers, body }));
+        if (account === undefined) return Response.json({ ok: true });
+        this.events.consume(`${service}\0${account}`, MAX_INTEGRATION_EVENTS_PER_MINUTE);
+        const row = await this.store.db.read(tx => connectionOfAccount(tx, service, account));
+        const connection = row && this.integrations.open(row);
+        // Nobody connected it, which is no fault of the service.
+        if (!connection || isText(connection)) return Response.json({ ok: true });
+        return this.take(connection, headers, body);
+    }
+
+    private read<T>(work: () => T): T {
         try {
-            reading = module.read({ headers: request.headers, body }, connectedOf(connection));
+            return work();
         } catch (error) {
             console.error('An event could not be read', error instanceof Error ? error.name : 'unknown');
             throw new BackendError('invalid', 'The event cannot be read');
         }
+    }
+
+    /** Reads a genuine event and writes it down. */
+    private async take(connection: OpenConnection, headers: Headers, body: Uint8Array): Promise<Response> {
+        const { module, row } = connection;
+        const reading = this.read(() => module.read({ headers, body }, connectedOf(connection)));
         if (reading.kind === 'answer') return answerOf(reading);
-        if (reading.kind === 'event') await this.accept(id, readable(reading.event, module.description), body);
+        if (reading.kind === 'event') await this.accept(row.id, readable(reading.event, module.description), body);
         return Response.json({ ok: true });
     }
 
@@ -90,12 +136,13 @@ export class IntegrationEvents {
         return !connection || isText(connection) ? undefined : connection;
     }
 
-    private async isGenuine(connection: OpenConnection, headers: Headers, body: Uint8Array): Promise<boolean> {
+    private isGenuine(connection: OpenConnection, headers: Headers, body: Uint8Array): Promise<boolean> {
+        return this.isTrue(() => connection.module.verify?.({ headers, body }, connectedOf(connection)));
+    }
+
+    private async isTrue(verify: () => unknown): Promise<boolean> {
         try {
-            const answer: unknown = await this.integrations.call(async () =>
-                connection.module.verify({ headers, body }, connectedOf(connection))
-            );
-            return answer === true;
+            return (await this.integrations.call(async () => verify())) === true;
         } catch {
             return false;
         }
@@ -184,6 +231,7 @@ function readable(event: IntegrationEvent, { triggers }: IntegrationDescription)
             ...withUrl(subject.url),
             ...withPlace(subject),
         },
+        ...(isText(event.repository) && withRepository(event.repository)),
         facts: facts(event.facts),
         ...(event.before && { before: facts(event.before) }),
         ...(by && {
@@ -204,6 +252,9 @@ export function withUrl(text: string | undefined): { url?: string } {
     const url = new URL(text);
     return url.protocol === 'https:' && url.username === '' && url.password === '' ? { url: url.href } : {};
 }
+
+const withRepository = (address: string): Pick<IntegrationEvent, 'repository'> =>
+    address.length <= MAX_URL && repositoryIdentityOf(address) !== undefined ? { repository: address } : {};
 
 function withPlace({ place }: IntegrationSubject): Pick<IntegrationSubject, 'place'> {
     if (!place) return {};
