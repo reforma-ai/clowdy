@@ -1,6 +1,6 @@
 import { confirmDiscardChanges } from '@clowdy/components/modals';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { AutomationPage, NewAutomationPage } from './AutomationPage';
 import styles from './Automations.module.css';
@@ -42,9 +42,18 @@ export const AutomationsScreen = observer(function AutomationsScreen({
         [store, place, onGo, onComeBack]
     );
 
+    // The row or the button that opened a page is gone with the page before, and the keyboard goes on from the start of this one.
+    const screen = useRef<HTMLDivElement>(null);
+    const shown = useRef(place);
+    useEffect(() => {
+        if (shown.current === place) return;
+        shown.current = place;
+        if (document.activeElement === document.body) screen.current?.focus({ preventScroll: true });
+    }, [place]);
+
     return (
         <AutomationsContext value={value}>
-            <div className={styles.screen} data-automations-page={place.page}>
+            <div ref={screen} tabIndex={-1} className={styles.screen} data-automations-page={place.page}>
                 {place.page === 'runs' && <RunsPage automationId={place.automationId} />}
                 {place.page === 'list' && <AutomationsList />}
                 {place.page === 'automation' && <AutomationPage key={place.automationId} id={place.automationId} />}

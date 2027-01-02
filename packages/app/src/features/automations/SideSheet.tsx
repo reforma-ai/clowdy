@@ -9,7 +9,7 @@ import { useRef } from 'react';
 import { titleWhenCut } from '../../shared/titleWhenCut';
 import styles from './Automations.module.css';
 
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
 /**
  * What belongs to the chosen part of the graph: a column beside it, over the graph where there is no room for both, and a drawer on a phone.
@@ -87,9 +87,25 @@ export function SideSheet({
             </Dialog>
         );
     if (!isOpen && !isPinned) return null;
+    /** Escape goes back to the card the part belongs to. */
+    const leave = (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || isRest) return;
+        event.preventDefault();
+        event.currentTarget.parentElement
+            ?.querySelector<HTMLElement>('[data-node][data-selected]')
+            ?.focus({ preventScroll: true });
+        onClose();
+    };
 
     return (
-        <aside className={styles.sheet} aria-label={label} data-open={isOpen || undefined}>
+        <aside
+            className={styles.sheet}
+            tabIndex={-1}
+            aria-label={label}
+            data-side-sheet
+            onKeyDown={leave}
+            data-open={isOpen || undefined}
+        >
             {body}
         </aside>
     );

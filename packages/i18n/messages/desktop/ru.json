@@ -5431,7 +5431,7 @@
     "automation_show_runs": "Показать запуски",
     "automation_started_by": "Запуск: {name}",
     "automation_started_by_schedule": "По расписанию",
-    "automation_starts": "Запускается",
+    "automation_starts": "Старт",
     "automation_state_cancelled": "Отменён",
     "automation_state_failed": "Ошибка",
     "automation_state_preparing": "Подготовка",

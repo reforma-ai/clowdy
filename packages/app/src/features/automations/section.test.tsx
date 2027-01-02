@@ -100,6 +100,22 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
+describe('the keyboard in the section', () => {
+    it('should go on from the page that opened when the row that opened it is gone', async () => {
+        await open('full', { page: 'list' });
+        const row = [...container.querySelectorAll<HTMLElement>('[role="row"]')].find(element =>
+            element.textContent?.includes('Nightly upkeep')
+        )!;
+        row.focus();
+
+        await press(row);
+        await settle(50);
+
+        expect(place).toEqual({ page: 'automation', automationId: UPKEEP });
+        expect(document.activeElement).toBe(container.querySelector('[data-automations-page]'));
+    });
+});
+
 describe('rights in the section', () => {
     it('should let an administrator edit, confirm and put back', async () => {
         await open('full', { page: 'automation', automationId: NOT_VERIFIED });

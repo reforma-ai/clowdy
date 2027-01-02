@@ -109,7 +109,13 @@ export function FlowGraph({
                 data-problem={problem ? true : undefined}
                 aria-pressed={node.id === selected}
                 aria-label={[title, own, note?.label, problem].filter(Boolean).join(', ')}
-                onClick={() => onSelect(node.id)}
+                onClick={event => {
+                    onSelect(node.id);
+                    // Pressed with the keyboard: on to what has opened, past the rest of the cards.
+                    const page = event.currentTarget.closest('[data-automations-page]');
+                    if (event.detail === 0)
+                        requestAnimationFrame(() => page?.querySelector<HTMLElement>('[data-side-sheet]')?.focus());
+                }}
                 after={
                     edits &&
                     node.kind === 'step' && (

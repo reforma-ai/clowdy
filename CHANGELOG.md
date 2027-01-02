@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
+- **Automations** in a Cloud Space: set up work that agents do on a shared device by hand or on a schedule. Start from Scheduled upkeep or an empty one, edit the steps and lanes as a graph, and see every run with its states, chats, logs, cost and pull requests. Runs that wait for a person are counted on the Automations button under the chat list, and their chats stay out of the chat list. An automation an agent has changed starts only after an administrator confirms it (awaiting integration with the Cloud routes).
 - Organization administrators see whether a shared device is ready for automations in Settings → Organization → Devices: its agents, Git access and pull request account, what is missing and who can fix it. Agents read the same with `clowdy automation devices`. Everyone with access to a Space can open and answer the chats Cloud will start there as the Automations account (awaiting integration).
 - Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.
 
