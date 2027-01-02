@@ -112,7 +112,7 @@ export class AutomationsApi {
     verify = (automationId: string, version: number): Promise<AutomationDetail> =>
         this.#space('POST', `automations/${id(automationId)}/verify`, { version });
 
-    setEnabled = (automationId: string, enabled: boolean): Promise<AutomationDetail> =>
+    setEnabled = (automationId: string, enabled: boolean): Promise<AutomationDetail & { endedRuns?: number }> =>
         this.#space('PUT', `automations/${id(automationId)}/enabled`, { enabled });
 
     remove = (automationId: string): Promise<{ automationId: string }> =>

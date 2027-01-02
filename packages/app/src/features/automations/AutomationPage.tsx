@@ -30,7 +30,7 @@ import { StepForm } from './StepForm';
 import { TriggerForm } from './TriggerForm';
 import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { templateOf } from './templates';
-import { changeWord, issueText, stepTitle } from './text';
+import { changeWord, isStopped, issueText, problemText, stepTitle } from './text';
 import { useSpaceChoices } from './useSpaceChoices';
 
 import type { AutomationChange } from '@clowdy/protocol';
@@ -132,7 +132,8 @@ const Editor = observer(function Editor({
         const [first] = draft.problems;
         if (first && !draft.failure && !draft.newer) openProblem(draft, first.path);
     };
-    const cannotStart = !isVerified || (base?.problem !== undefined && base.problem !== 'condition_missing');
+    const cannotStart = !isVerified || (base !== undefined && isStopped(base));
+    const brokenTrigger = base?.problem === 'trigger_broken' ? problemText(base) : undefined;
     const start = async (taskId?: string) => {
         if (!base) return;
         setStarting(true);
@@ -370,7 +371,11 @@ const Editor = observer(function Editor({
                                 )[0];
                                 const change = node.kind === 'step' ? changes.get(node.id) : undefined;
                                 return {
-                                    problem: problem && issueText(problem),
+                                    problem: problem
+                                        ? issueText(problem)
+                                        : node.kind === 'triggers'
+                                          ? brokenTrigger
+                                          : undefined,
                                     note: change && {
                                         text: changeWord(change),
                                         label: changeWord(change),
@@ -399,7 +404,7 @@ const Editor = observer(function Editor({
                             </Text>
                         )}
                         {selection?.on === 'triggers' ? (
-                            <TriggerForm draft={draft} isReadOnly={isReadOnly} />
+                            <TriggerForm draft={draft} isReadOnly={isReadOnly} warning={brokenTrigger} />
                         ) : step ? (
                             <StepForm
                                 draft={draft}

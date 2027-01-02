@@ -263,9 +263,11 @@ const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => stri
 /** The reasons that nothing on the device adds to. */
 const OWN_REASONS: ReadonlySet<AutomationRunFailure> = new Set([
     'chain_limit',
+    'limited_agent',
     'line_full',
     'place_missing',
     'replaced',
+    'switched_off',
     'task_missing',
 ]);
 
@@ -383,7 +385,14 @@ const PROBLEMS: Record<AutomationProblem, () => string> = {
     trigger_broken: m.automation_problem_trigger_broken,
 };
 
-/** Why an automation does not start, when it does not. */
+/** A problem that leaves the other starts and Run at work. */
+const PARTIAL_PROBLEMS: ReadonlySet<AutomationProblem | undefined> = new Set(['condition_missing', 'trigger_broken']);
+
+/** Whether nothing can start the automation, not even a person. */
+export const isStopped = ({ problem }: Pick<AutomationListItem, 'problem'>) =>
+    problem !== undefined && !PARTIAL_PROBLEMS.has(problem);
+
+/** What is wrong with an automation, when something is. */
 export const problemText = (automation: Pick<AutomationListItem, 'problem' | 'version' | 'verifiedVersion'>) =>
     automation.verifiedVersion !== automation.version
         ? PROBLEMS.not_verified()

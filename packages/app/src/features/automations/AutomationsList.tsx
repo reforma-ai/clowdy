@@ -20,7 +20,7 @@ import { useAutomations } from './context';
 import { FailedState, PageNote, SectionHead, StateIcon } from './parts';
 import { SectionTabs } from './SectionTabs';
 import { AUTOMATION_TEMPLATES } from './templates';
-import { problemText, RUN_STATES, triggersText } from './text';
+import { isStopped, problemText, RUN_STATES, triggersText } from './text';
 
 import type { AutomationListItem } from '@clowdy/protocol';
 
@@ -198,8 +198,8 @@ export const AutomationSwitch = observer(function AutomationSwitch({ automation 
         : automation.enabled
           ? undefined
           : isVerified
-            ? // The other starts go on when a condition names nothing.
-              automation.problem !== 'condition_missing' && automation.problem
+            ? // The other starts go on when one of them is broken.
+              isStopped(automation)
                 ? problemText(automation)
                 : undefined
             : m.automation_confirm_first();

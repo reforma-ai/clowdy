@@ -68,9 +68,11 @@ const KINDS: readonly { id: AutomationTrigger['type']; label: () => string; make
 export const TriggerForm = observer(function TriggerForm({
     draft,
     isReadOnly,
+    warning,
 }: {
     draft: AutomationDraft;
     isReadOnly: boolean;
+    warning?: string;
 }) {
     const { document } = draft;
     const { triggers } = document;
@@ -89,6 +91,11 @@ export const TriggerForm = observer(function TriggerForm({
             <Text variant="sm" color="secondary">
                 {m.automation_triggers_hint()}
             </Text>
+            {warning && (
+                <Text variant="sm" color="warning">
+                    {warning}
+                </Text>
+            )}
             {triggers.map((trigger, index) => (
                 // A start has no ID of its own, and its place is its name in the document too.
                 <div key={index} className={styles.trigger}>

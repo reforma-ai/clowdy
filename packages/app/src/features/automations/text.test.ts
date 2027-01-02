@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { costText, offsetOf, triggersText } from './text';
+import { costText, failureText, offsetOf, triggersText } from './text';
 
-import type { AutomationScheduleEvery } from '@clowdy/protocol';
+import type { AutomationRunListItem, AutomationScheduleEvery } from '@clowdy/protocol';
 
 describe('an interval in words', () => {
     it.each<[AutomationScheduleEvery, string]>([
@@ -33,6 +33,20 @@ describe('a one-time start', () => {
     it('should know every way an offset is written', () => {
         const ends = ['Z', '+0530', '-07:00', ''];
         expect(ends.map(end => offsetOf(`2031-02-03T04:05${end}`))).toEqual(['+00:00', '+05:30', '-07:00', undefined]);
+    });
+});
+
+describe('why a run did not start', () => {
+    it('should say the own reasons of Cloud once, and what a device adds beside its own', () => {
+        const device = { machineId: 'm', name: 'Studio', online: true };
+        const text = (failure: AutomationRunListItem['failure']) =>
+            failureText({ failure, error: 'Told in English', device } as AutomationRunListItem);
+
+        expect([text('limited_agent'), text('switched_off'), text('start_refused')]).toEqual([
+            'An agent with limited permissions changed the task, so a person has to start this run',
+            'The automation was switched off before the run began',
+            expect.stringContaining('Told in English'),
+        ]);
     });
 });
 

@@ -47,7 +47,10 @@ export async function switchAutomation(
     const saved = await attempt(enabled ? m.automation_turn_on_failed() : m.automation_turn_off_failed(), () =>
         store.api.setEnabled(id, enabled)
     );
-    if (saved) store.putAutomation(saved);
+    if (!saved) return;
+    const { endedRuns, ...automation } = saved;
+    store.putAutomation(automation);
+    if (endedRuns) toast.success({ title: m.automation_ended_runs({ count: endedRuns }) });
 }
 
 export async function runAutomation(

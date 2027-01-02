@@ -201,8 +201,12 @@ export const ActivityMenuBody = observer(function ActivityMenuBody({
                 id={`run:${run.id}`}
                 className={cn(styles.row, styles.run)}
                 stacked
-                // Rows about different tasks would look the same.
-                text={run.task ? `${run.automation.name}, ${run.task.key}` : run.automation.name}
+                // Rows about different tasks would look the same. Starts that failed before any work are one row for many tasks.
+                text={
+                    run.task && !(failures && run.startedAt === undefined)
+                        ? `${run.automation.name}, ${run.task.key}`
+                        : run.automation.name
+                }
                 description={
                     <>
                         <span className={styles.narrowTime}>{time}</span>

@@ -624,6 +624,28 @@ describe('starting from a task', () => {
         ]);
     });
 
+    it('should warn of a start that broke and still run by hand, and say what switching off cancelled', async () => {
+        await open('full', { page: 'automation', automationId: FROM_TASKS });
+        await act(async () =>
+            store.putAutomation({ ...(await store.api.read(FROM_TASKS)), enabled: true, problem: 'trigger_broken' })
+        );
+        await press(node('@triggers'));
+        const isWarned = container.textContent!.includes(m.automation_problem_trigger_broken());
+        const canRun = !isOff(button(m.automation_run()));
+        const setEnabled = store.api.setEnabled;
+        store.api.setEnabled = async (id, enabled) => ({ ...(await setEnabled(id, enabled)), endedRuns: 3 });
+
+        await press(container.querySelector<HTMLElement>('[role="switch"]')!);
+        await settle(50);
+
+        expect({ isWarned, canRun, isOn: (await store.api.read(FROM_TASKS)).enabled }).toEqual({
+            isWarned: true,
+            canRun: true,
+            isOn: false,
+        });
+        expect(document.body.textContent).toContain(m.automation_ended_runs({ count: 3 }));
+    });
+
     it('should run one with other starts without a task, or with one from its menu', async () => {
         await open('full', { page: 'automation', automationId: UPKEEP });
 
