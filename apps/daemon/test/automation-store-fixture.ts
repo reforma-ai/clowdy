@@ -29,7 +29,8 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
-async function scratch(): Promise<string> {
+/** The address of a new database on that server. */
+export async function scratch(): Promise<string> {
     const administrator = new SQL({ url: postgresUrl!, max: 1 });
     const name = `clowdy_automations_${crypto.randomUUID().replaceAll('-', '')}`;
     await administrator.unsafe(`CREATE DATABASE "${name}" TEMPLATE template0`);

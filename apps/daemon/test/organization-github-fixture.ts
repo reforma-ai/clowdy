@@ -3,18 +3,22 @@ import { readFileSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 import { getRunOwner } from '../src/actor';
+import { PostgresBackendDatabase } from '../src/backend/database';
 import { BackendGitHub } from '../src/backend/github';
 import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
+import { BackendStore } from '../src/backend/store';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { toolsFor } from '../src/runs/tools';
 import { QUICK_RUNS } from './automation-cloud-fixture';
 import { automationDevice, repository } from './automation-devices-fixture';
+import { scratch } from './automation-store-fixture';
 import { cleanup } from './backend-workspace-fixture';
 import { startGitHubGit } from './gitHubGitServer';
 import { git, tempDir, toolDeps, waitFor } from './helpers';
 
 import type { BackendGitHubOperation } from '@clowdy/protocol';
 import type { TeamGitHubIssuer } from '../src/backend/github';
+import type { Dialect } from './automation-store-fixture';
 import type { Script } from './helpers';
 
 /** What every token of the connection begins with. */
@@ -233,10 +237,12 @@ export async function organizationDevice({
     } as Script,
     operations = EVERYTHING,
     here = true,
+    dialect = 'sqlite',
 }: {
     script?: Script;
     operations?: BackendGitHubOperation[];
     here?: boolean;
+    dialect?: Dialect;
 } = {}) {
     const github = new OrganizationGitHubFake();
     cleanup.push(() => github.git.stop());
@@ -260,6 +266,10 @@ export async function organizationDevice({
         backend,
         gitServer: github.git,
         automations: QUICK_RUNS,
+        ...(dialect === 'postgres' && {
+            openStore: async (directory: string) =>
+                BackendStore.open(new PostgresBackendDatabase(await scratch()), { directory }),
+        }),
     });
     d.github.signedIn = false;
     issuer = new GitHubInstallationIssuer(d.f.store, '7', pem.toString(), github.fetch);
@@ -287,11 +297,13 @@ export async function organizationDevice({
     /**
      * The shell of the agent of a chat: what the daemon itself gave its process, with the device's own Git configuration beneath.
      */
-    const shell = async (chatId: string) => {
-        const { path } = d.h.store.db
-            .query('SELECT w.path FROM chats c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?')
-            .get(chatId) as { path: string };
-        const turn = d.engine.turns.find(({ cwd }) => cwd === path)!;
+    const shell = async (chatId: string, cwd?: string) => {
+        const { path } = cwd
+            ? { path: cwd }
+            : (d.h.store.db
+                  .query('SELECT w.path FROM chats c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?')
+                  .get(chatId) as { path: string });
+        const turn = d.engine.turns.find(each => each.cwd === path)!;
         const { services } = d.h.daemon;
         const { id } = d.h.store.db.query('SELECT id FROM runs WHERE chat_id=? ORDER BY rowid DESC').get(chatId) as {
             id: string;

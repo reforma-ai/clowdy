@@ -12,6 +12,7 @@ import { command, git, makeRepo, tempDir } from './helpers';
 
 import type { ActorContext } from '../src/actor';
 import type { BackendServeOptions } from '../src/backend/server';
+import type { BackendStore } from '../src/backend/store';
 import type { DaemonOptions } from '../src/daemon';
 import type { GitHubAppAuth } from '../src/github/appAuth';
 
@@ -54,6 +55,7 @@ export async function sharedDevice(
         gitDir,
         backend: serve,
         gitServer,
+        openStore,
         ...options
     }: DaemonOptions & {
         signing?: boolean;
@@ -67,6 +69,8 @@ export async function sharedDevice(
         backend?: BackendServeOptions;
         /** Stands in for GitHub.com in place of the server of this fixture. */
         gitServer?: GitHubGitServer;
+        /** Where Cloud keeps its data, SQLite without it. */
+        openStore?: (directory: string) => Promise<BackendStore>;
     } = {}
 ) {
     const github = new FakeGitHub();
@@ -87,7 +91,8 @@ export async function sharedDevice(
             githubGitServer: server.url,
             ...options,
         },
-        serve
+        serve,
+        openStore
     );
     const { store: backend } = f;
     const bob = await backend.db.write(tx => backend.createUser(tx, f.admin.principal, 'Bob Member'));

@@ -20,9 +20,13 @@ export async function closeFixtures(): Promise<void> {
 }
 
 /** A disposable backend and a disposable native daemon enrolled in it as a machine. */
-export async function fixture(daemon: DaemonOptions = {}, backend: BackendServeOptions = {}) {
+export async function fixture(
+    daemon: DaemonOptions = {},
+    backend: BackendServeOptions = {},
+    open = BackendStore.openSqlite
+) {
     const dir = mkdtempSync(join(tmpdir(), 'workspace-tunnel-'));
-    const store = await BackendStore.openSqlite(dir);
+    const store = await open(dir);
     const { admin, client, user, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const space = await store.db.write(tx => store.createSpace(tx, client.principal, team.id, 'Main'));
     const server = startBackend(store, backend);
