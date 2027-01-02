@@ -24,6 +24,16 @@ The first version. Each part can be tried by itself:
 | 4. Screens | List, graph with settings, run page | 3 | `CLO-1353` |
 | 5. Editing by an agent | "Make an automation that…" in a chat, with the skill | 3 | `CLO-1368` |
 
+Each part brings its own commands, so nothing waits for a later "commands" part:
+
+| Part | Commands of `clowdy automation` |
+| --- | --- |
+| 1 | `check`, `run --file`, `runs`, `run-get`, `log`, `cancel`, `retry`, and inside a run `done` and `stop` |
+| 2 | `devices`: the devices of the Organization and whether each is ready |
+| 3 | `list`, `get`, `new`, `save`, `history`, `on`, `off`, `delete`, `run <name>`, `again` |
+| 5 | None. The skill, the confirmation in the chat and "Change by chat" beside the graph |
+| Integrations | `reply` |
+
 Parts 1 and 2 go at the same time, and so do 4 and 5. The format of the document is fixed in part 1. Part 2 gets a security review.
 
 After that, in any order, each without the others:
