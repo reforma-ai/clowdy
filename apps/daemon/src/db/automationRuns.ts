@@ -1,4 +1,8 @@
+import { isTerminalAutomationRunState } from '@clowdy/protocol';
+
 import { type ActorContext, actorChatOwner, type ChatOwner } from '../actor';
+import { getChat } from './chats';
+import { lastUserItem } from './items';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -14,6 +18,7 @@ import type {
     AutomationStepState,
     AutomationTriggerData,
     AutomationUsage,
+    Chat,
 } from '@clowdy/protocol';
 import type { RunProcess } from './runs';
 
@@ -54,8 +59,10 @@ export interface AutomationActiveStepState {
     scriptOutcome?: AutomationScriptFailureOutcome;
     /** True once a script command ended and its failure was handed off to an agent chat (survives waiting/retrying). */
     scriptHandedOff?: boolean;
-    /** Per-step waiting reason when this step is in `waiting_user` (used to derive run-level waiting fields). */
+    /** Per-step waiting reason (used to derive run-level waiting fields without one lane clobbering another). */
     waitingReason?: string;
+    /** Epoch ms when this step first entered `waiting_background` (so background commands expire after `script_minutes`). */
+    backgroundSince?: number;
     /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */
     process?: RunProcess;
 }
@@ -84,6 +91,8 @@ export interface AutomationRuntimeState {
     abandonedOnForceCancel?: boolean;
     /** Thread step IDs whose failure was actually delivered to their parent chat (not skipped on retry unless present here). */
     reportedFailedThreads?: string[];
+    /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
+    ownedWorkflowRunIds?: string[];
 }
 
 export interface StoredAutomationRun {
@@ -717,4 +726,84 @@ export function latestSubjectRootChat(
         ...(row.workspace_id && { workspaceId: row.workspace_id }),
         ...(row.worktree_path && { worktreePath: row.worktree_path }),
     };
+}
+
+/**
+ * Single ownership rule for threads (spawned or messaged via `thread_tell`) and workflows started from `chat`:
+ * - While a step of an active automation run is open in `chat`, everything its agent starts or writes to belongs
+ *   to that run, whatever woke the agent (automation prompt, CI, workflow, thread notice, or person message).
+ * - For a thread already owned by an active automation run, nested threads and workflows inherit that run.
+ * - Between steps (no step open in `chat`), only work woken by the run itself belongs to it; work a person's own
+ *   message asked for stays outside the run.
+ */
+export function activeAutomationRunForChat(db: Database, chat: Chat): AutomationRunId | undefined {
+    const rid = chat.automationRunId;
+    if (!rid) return undefined;
+    const stored = getStoredAutomationRun(db, rid);
+    if (!stored || isTerminalAutomationRunState(stored.run.state)) return undefined;
+
+    if (chat.parentChatId !== undefined) return rid;
+
+    const hasOpenStepHere = Object.values(stored.runtimeState.activeSteps).some(
+        step => step.chatId === chat.id && step.phase !== 'starting'
+    );
+    if (hasOpenStepHere) return rid;
+
+    if (chat.orchestratorRunId) {
+        const lastUser = lastUserItem(db, chat.orchestratorRunId);
+        if (lastUser?.body.kind === 'user') {
+            const from = lastUser.body.from;
+            if (from === undefined) return undefined;
+            if (from.kind === 'automation' && from.runId === rid) return rid;
+            if (from.kind === 'threadNotice') {
+                return from.threads.some(entry => getChat(db, entry.chatId)?.automationRunId === rid) ? rid : undefined;
+            }
+            if (from.kind === 'workflow') {
+                return stored.runtimeState.ownedWorkflowRunIds?.includes(from.runId) ? rid : undefined;
+            }
+        }
+    }
+    return undefined;
+}
+
+/** Records that `workflowRunId` was started by automation run `runId`. */
+export function recordAutomationWorkflow(db: Database, runId: AutomationRunId, workflowRunId: string): void {
+    const stored = getStoredAutomationRun(db, runId);
+    if (!stored) return;
+    const existing = stored.runtimeState.ownedWorkflowRunIds ?? [];
+    if (existing.includes(workflowRunId)) return;
+    stored.runtimeState.ownedWorkflowRunIds = [...existing, workflowRunId];
+    updateAutomationRun(db, stored);
+}
+
+/** Returns the active automation run that owns `workflowRunId`, if any. */
+export function automationRunOfWorkflow(db: Database, workflowRunId: string): AutomationRunId | undefined {
+    const rows = db
+        .query('SELECT id, runtime_state FROM automation_runs WHERE runtime_state LIKE ?')
+        .all(`%${workflowRunId}%`) as { id: string; runtime_state: string | null }[];
+    for (const row of rows) {
+        const state = parseJson<AutomationRuntimeState>(row.runtime_state);
+        if (state?.ownedWorkflowRunIds?.includes(workflowRunId)) return row.id;
+    }
+    return undefined;
+}
+
+/** Returns whether `chatId` was abandoned by any force-cancelled automation run (so retry must not reuse it). */
+export function isChatAbandonedByForceCancel(db: Database, chatId: string): boolean {
+    const rows = db
+        .query(
+            'SELECT id, root_chat_id, runtime_state FROM automation_runs WHERE runtime_state LIKE \'%"abandonedOnForceCancel":true%\''
+        )
+        .all() as { id: string; root_chat_id: string | null; runtime_state: string | null }[];
+    for (const row of rows) {
+        const state = parseJson<AutomationRuntimeState>(row.runtime_state);
+        if (!state?.abandonedOnForceCancel) continue;
+        if (row.root_chat_id === chatId) return true;
+        if (Object.values(state.agentChats ?? {}).some(ref => ref.chatId === chatId)) return true;
+        const hasStep = db
+            .query('SELECT 1 FROM automation_steps WHERE run_id = ? AND chat_id = ? LIMIT 1')
+            .get(row.id, chatId);
+        if (hasStep) return true;
+    }
+    return false;
 }

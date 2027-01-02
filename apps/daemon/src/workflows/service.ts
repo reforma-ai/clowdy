@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { type ActorContext, getChatOwner, sameChatOwner } from '../actor';
 import { readClowdyWorkflowsEnabled } from '../db/appSettings';
+import { activeAutomationRunForChat, recordAutomationWorkflow } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import {
     appendWorkflowLog,
@@ -254,7 +255,11 @@ export class WorkflowService {
             ...(place && { startedAt: at }),
         };
 
-        this.store.tx(() => saveWorkflowRun(this.store, run, source));
+        this.store.tx(() => {
+            saveWorkflowRun(this.store, run, source);
+            const autoRunId = activeAutomationRunForChat(this.store.db, origin);
+            if (autoRunId) recordAutomationWorkflow(this.store.db, autoRunId, run.id);
+        });
 
         if (place) {
             this.begin(run.id);
@@ -849,9 +854,11 @@ export class WorkflowService {
         return { runId, state: 'cancelled', changed: true, message: 'The run was cancelled' };
     }
 
-    /** Cancels every run the chat started that is not over, because the chat is archived or deleted: nobody is left to be told. */
-    cancelForChat(chatId: string, reason: string): number {
-        const runs = listWorkflowRuns(this.store.db, { originChatId: chatId, states: ['queued', 'running'] });
+    /** Cancels every run the chat started that is not over (or only those in `onlyRunIds` when given). */
+    cancelForChat(chatId: string, reason: string, onlyRunIds?: ReadonlySet<string>): number {
+        const runs = listWorkflowRuns(this.store.db, { originChatId: chatId, states: ['queued', 'running'] }).filter(
+            run => onlyRunIds === undefined || onlyRunIds.has(run.id)
+        );
 
         for (const run of runs) {
             this.cancel(run, reason, 'abandoned');

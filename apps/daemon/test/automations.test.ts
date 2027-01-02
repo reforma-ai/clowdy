@@ -2578,4 +2578,339 @@ flow:
         expect(seen).toEqual([{ word: 'THIRD', alpha: false, beta: true, def: false, git: true }]);
         expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('beta');
     });
+
+    test('enforces background command limits with named reminders and thread completion, counts child background as work, isolates per-lane waiting reasons, preserves post-run live sessions, and applies unified thread/workflow ownership', async () => {
+        // 1. Root step in waiting_background sets waitingReason, then reminds naming the command past scriptTimeoutMs;
+        //    thread step in waiting_background finishes with its report past scriptTimeoutMs.
+        const remindersGot: string[] = [];
+        const bgEng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Root bg')) {
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-1', kind: 'command', title: 'dev server' }],
+                };
+                yield { type: 'text', delta: 'server started', done: true };
+                yield { type: 'done', result: 'server started' };
+                for (;;) {
+                    const next = await turn.received();
+                    if (next === undefined) return;
+                    remindersGot.push(next);
+                    if (next.includes('dev server')) {
+                        yield* turn.call('automation_done', { result: 'closed after reminder' });
+                        yield { type: 'background', items: [] };
+                        yield { type: 'done', result: 'closed after reminder' };
+                        return;
+                    }
+                    yield { type: 'done', result: 'ack' };
+                }
+            }
+            if (prompt.includes('Thread bg')) {
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-2', kind: 'command', title: 'bg watcher' }],
+                };
+                yield { type: 'text', delta: 'thread partial report', done: true };
+                yield { type: 'done', result: 'thread partial report' };
+                await turn.hold(latch());
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        bgEng.sendAnswer = () => true;
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(bgEng),
+                automations: { retryDelayMs: 10, reminderSettleMs: 10, scriptTimeoutMs: 150 },
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_bg_expiry',
+            projectId: p1.id,
+            document: {
+                name: 'Background Expiry',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Root bg' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Thread bg' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_bg_expiry')?.state === 'succeeded',
+            'background expiry run to succeed'
+        );
+        expect(remindersGot.some(text => text.includes('dev server'))).toBe(true);
+        expect(h1.daemon.services.automations.getRun('atr_bg_expiry')!.steps[1]!.result).toBe('thread partial report');
+
+        // 2. Child thread in waiting_background counts as work blocking done; parallel lane never clobbers another lane's waitingReason.
+        const wakeChild = latch();
+        const holdLaneB = latch();
+        let earlyDoneError = '';
+        const h2Eng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Child tests')) {
+                yield { type: 'background', items: [{ id: 'c1', kind: 'command', title: 'tests' }] };
+                yield { type: 'text', delta: 'running tests', done: true };
+                yield { type: 'done', result: 'running tests' };
+                await wakeChild.wait(turn.options.signal);
+                yield { type: 'background', items: [] };
+                yield { type: 'text', delta: 'tests passed', done: true };
+                yield { type: 'done', result: 'tests passed' };
+                return;
+            }
+            if (prompt.includes('Parent spawns')) {
+                yield* turn.call('thread_spawn', { title: 'Child', prompt: 'Child tests' });
+                await waitFor(() => {
+                    const row = h2.store.db.query("SELECT id FROM chats WHERE title = 'Child'").get() as {
+                        id: string;
+                    } | null;
+                    return Boolean(
+                        row &&
+                            getRun(h2.store.db, getChat(h2.store.db, row.id)!.orchestratorRunId!)?.status ===
+                                'waiting_background'
+                    );
+                }, 'child waiting_background');
+                try {
+                    yield* turn.call('automation_done', { result: 'early' });
+                } catch (err) {
+                    earlyDoneError = (err as Error).message;
+                }
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('tests passed')) {
+                yield* turn.call('automation_done', { result: 'after child' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Lane limit')) {
+                yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+                return;
+            }
+            if (prompt.includes('Lane work')) {
+                await holdLaneB.wait(turn.options.signal);
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h2Eng.sendAnswer = () => true;
+        const h2 = await startHarness(
+            {},
+            { engines: scriptEngines(h2Eng), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_child_bg',
+            projectId: p2.id,
+            document: {
+                name: 'Child Bg Work',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Parent spawns' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => earlyDoneError.includes('Child'), 'done refused while child in waiting_background');
+        wakeChild.release();
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_child_bg')?.state === 'succeeded',
+            'child bg run finishes'
+        );
+
+        await h2.daemon.services.automations.start({
+            runId: 'atr_lane_reason',
+            projectId: p2.id,
+            document: {
+                name: 'Lane Reason Isolation',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        parallel: [
+                            { agent: 'b', do: 'Lane work' },
+                            { agent: 'a', do: 'Lane limit' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_lane_reason')?.waitingReason),
+            'lane a usage limit reason visible'
+        );
+        await Bun.sleep(100);
+        expect(h2.daemon.services.automations.getRun('atr_lane_reason')!.waitingReason).toContain('usage limit');
+        await h2.daemon.services.automations.cancel('atr_lane_reason', 'done');
+
+        // 3. Person message after run ends keeps live background session; thread_tell adopts thread; person workflow survives cancel.
+        let liveServers = 0;
+        const liveGot: string[] = [];
+        const h3Eng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Serve and finish')) {
+                liveServers++;
+                yield* turn.call('automation_done', { result: 'served' });
+                yield { type: 'background', items: [{ id: 's1', kind: 'command', title: 'dev server' }] };
+                yield { type: 'text', delta: 'up', done: true };
+                yield { type: 'done', result: 'up' };
+                for (;;) {
+                    const msg = await turn.received();
+                    if (msg === undefined) {
+                        liveServers--;
+                        return;
+                    }
+                    liveGot.push(msg);
+                    yield { type: 'text', delta: 'answered', done: true };
+                    yield { type: 'done', result: 'answered' };
+                }
+            }
+            if (prompt.includes('Adopt helper 1')) {
+                yield* turn.call('thread_spawn', { title: 'Adopted', prompt: 'Helper init' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Helper init')) {
+                yield { type: 'text', delta: 'helper ready', done: true };
+                yield { type: 'done', result: 'helper ready' };
+                return;
+            }
+            if (prompt.includes('helper ready')) {
+                yield* turn.call('automation_done', { result: 'r1' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Adopt helper 2')) {
+                const helperId = (
+                    h3.store.db.query("SELECT id FROM chats WHERE title = 'Adopted'").get() as { id: string }
+                ).id;
+                yield* turn.call('thread_tell', { thread: helperId, message: 'More work' });
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            if (prompt.includes('More work')) {
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            if (prompt.includes('Person workflow')) {
+                yield* turn.call('workflow_run', {
+                    script: "export const meta = { name: 'solo', description: 'solo' };\nreturn await agent('Hold wf');",
+                });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Hold wf')) {
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h3Eng.sendAnswer = () => true;
+        const h3 = await startHarness(
+            {},
+            { engines: scriptEngines(h3Eng), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+
+        // 20c: person message after run ends keeps live session.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_20c_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Keep Live Server',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Serve and finish' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_20c_reg')?.state === 'succeeded', '20c done');
+        const srvChat = h3.daemon.services.automations.getRun('atr_20c_reg')!.rootChatId!;
+        h3.ok('chat.send', { chatId: srvChat, text: 'Person checks server' });
+        await waitFor(() => liveGot.length === 1, 'live session received person message');
+        expect(liveServers).toBe(1);
+
+        // 21a: thread_tell from run 2 adopts run 1's thread so cancel stops it.
+        const sameAdopt = { checkout: 'existing' as const, chat: 'same' as const };
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21a_reg1',
+            projectId: p3.id,
+            subject: 'adopt-sub',
+            document: {
+                name: 'Adopt',
+                triggers: [{ type: 'manual' }],
+                where: sameAdopt,
+                flow: [{ agent: 'lead', do: 'Adopt helper 1' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_21a_reg1')?.state === 'succeeded', '21a1');
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21a_reg2',
+            projectId: p3.id,
+            subject: 'adopt-sub',
+            document: {
+                name: 'Adopt',
+                triggers: [{ type: 'manual' }],
+                where: sameAdopt,
+                flow: [{ agent: 'lead', do: 'Adopt helper 2' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        const adoptedId = (h3.store.db.query("SELECT id FROM chats WHERE title = 'Adopted'").get() as { id: string })
+            .id;
+        await waitFor(
+            () => getRun(h3.store.db, getChat(h3.store.db, adoptedId)!.orchestratorRunId!)?.status === 'running',
+            'adopted thread running'
+        );
+        await h3.daemon.services.automations.cancel('atr_21a_reg2', 'stop');
+        expect(getRun(h3.store.db, getChat(h3.store.db, adoptedId)!.orchestratorRunId!)?.status).toBe('cancelled');
+
+        // 21f: person-started workflow between two steps stays running on cancel.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21f_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Person Workflow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead ok' },
+                    { script: 'slow', run: 'sleep 20', if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_21f_reg')?.steps[1]?.state === 'running',
+            'slow script running'
+        );
+        h3.ok('chat.send', {
+            chatId: h3.daemon.services.automations.getRun('atr_21f_reg')!.rootChatId!,
+            text: 'Person workflow',
+        });
+        await waitFor(
+            () =>
+                (h3.store.db.query('SELECT state FROM workflow_runs').get() as { state: string } | null)?.state ===
+                'running',
+            'person workflow running'
+        );
+        await h3.daemon.services.automations.cancel('atr_21f_reg', 'stop');
+        expect((h3.store.db.query('SELECT state FROM workflow_runs').get() as { state: string } | null)?.state).toBe(
+            'running'
+        );
+    });
 });
