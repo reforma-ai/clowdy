@@ -9,7 +9,7 @@ import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hook
 import { StreamPlate } from '../../stream/StreamCard';
 import styles from './AutomationCard.module.css';
 import { type AutomationsStore, automationsOf } from './AutomationsStore';
-import { ChangeList, VerifyButtons, WhoConfirms } from './NotVerified';
+import { ChangeList, isLeftOff, TurnOnButton, VerifyButtons, WhoConfirms } from './NotVerified';
 
 import type { AutomationDetail } from '@clowdy/protocol';
 
@@ -112,6 +112,14 @@ const Card = observer(function Card({
                         <VerifyButtons store={store} automation={automation} />
                     </div>
                 </>
+            )}
+            {automation && isLeftOff(automation) && (
+                <div className={styles.foot}>
+                    <Text variant="sm" color="secondary" className={styles.note}>
+                        {m.automation_is_off()}
+                    </Text>
+                    <TurnOnButton store={store} automation={automation} />
+                </div>
             )}
         </StreamPlate>
     );

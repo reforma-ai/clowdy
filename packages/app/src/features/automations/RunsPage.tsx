@@ -172,6 +172,7 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
     const state = shownState(run);
     const line = runLine(run);
     const at = run.finishedAt ?? run.createdAt;
+    const fact = run.workMs > 0 ? m.automation_run_took({ time: formatDuration(run.workMs) }) : runTriggerText(run);
     return (
         <GridListItem
             id={run.id}
@@ -219,10 +220,8 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
                     <Text variant="sm" color="secondary" title={formatFullTime(at)} whitespace="nowrap">
                         {formatAgo(at, now)}
                     </Text>
-                    <Text variant="sm" color="secondary" truncate>
-                        {run.workMs > 0
-                            ? m.automation_run_took({ time: formatDuration(run.workMs) })
-                            : runTriggerText(run)}
+                    <Text variant="sm" color="secondary" truncate onPointerEnter={titleWhenCut(fact)}>
+                        {fact}
                     </Text>
                 </span>
             </span>

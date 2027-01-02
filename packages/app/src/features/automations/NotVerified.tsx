@@ -10,10 +10,10 @@ import { useEffect, useState } from 'react';
 
 import { Clamp } from '../../stream/Clamp';
 import styles from './Automations.module.css';
-import { confirmAutomation, putBackAutomation } from './actions';
+import { confirmAutomation, putBackAutomation, switchAutomation } from './actions';
 import { useAutomations } from './context';
 import { nameOfChoice, useTaskChoices } from './taskChoices';
-import { type ChangeRow, changeRows, changeTitle, changeWord, stepTitle } from './text';
+import { type ChangeRow, changeRows, changeTitle, changeWord, isStopped, problemText, stepTitle } from './text';
 
 import type { AutomationChange, AutomationDetail, AutomationDocument, AutomationListItem } from '@clowdy/protocol';
 import type { AutomationsStore } from './AutomationsStore';
@@ -150,6 +150,39 @@ export const VerifyButtons = observer(function VerifyButtons({
                 {m.automation_confirm()}
             </Button>
         </>
+    );
+});
+
+/** A confirmed automation that is off and has a start of its own: Confirm alone does not make it start. */
+export const isLeftOff = ({ enabled, version, verifiedVersion, triggers }: AutomationListItem) =>
+    !enabled && version === verifiedVersion && triggers.some(({ type }) => type !== 'manual');
+
+/** Turns on what was just confirmed. Only administrators have it. */
+export const TurnOnButton = observer(function TurnOnButton({
+    store,
+    automation,
+}: {
+    store: AutomationsStore;
+    automation: AutomationListItem;
+}) {
+    const [isPending, setPending] = useState(false);
+    if (!store.isAdmin) return null;
+    const turnOn = async () => {
+        setPending(true);
+        await switchAutomation(store, automation, true);
+        setPending(false);
+    };
+    return (
+        <Button
+            size="sm"
+            color="primary"
+            isPending={isPending}
+            isDisabled={isStopped(automation)}
+            disabledReason={problemText(automation)}
+            onPress={() => void turnOn()}
+        >
+            {m.automation_turn_on()}
+        </Button>
     );
 });
 

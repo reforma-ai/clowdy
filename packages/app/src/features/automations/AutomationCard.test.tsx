@@ -106,6 +106,20 @@ describe('the card of an automation in a chat', () => {
         }).toEqual({ when: true, confirm: true, back: undefined });
     });
 
+    it('should say that a confirmed one is off, and turn it on', async () => {
+        await open('full', NEW);
+        await shows('Read new issues');
+        const before = text().includes(m.automation_is_off());
+        await press(button(m.automation_confirm())!);
+        await shows(m.automation_is_off());
+
+        await press(button(m.automation_turn_on())!);
+        await act(async () => void (await vi.waitFor(() => expect(text()).not.toContain(m.automation_is_off()))));
+
+        const { enabled } = await backends.request<{ enabled: boolean }>('team', 'GET', `${PATH}/${NEW}`);
+        expect({ before, enabled }).toEqual({ before: false, enabled: true });
+    });
+
     it('should tell a member who can confirm, without the buttons', async () => {
         await open('member', CHANGED);
         await shows(m.automation_can_confirm({ names: 'Max' }));
