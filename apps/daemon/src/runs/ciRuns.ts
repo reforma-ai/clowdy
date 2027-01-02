@@ -668,6 +668,22 @@ export class CiRuns {
         );
     }
 
+    /**
+     * Whether the agent of a chat hears of the checks of a pull request from here: they could be read since the start, still can be, and the chat has not rested for too long. What is
+     * kept of an earlier reading says none of that.
+     */
+    isFollowing(chat: Chat, url: string): boolean {
+        const { store } = this.deps;
+        const root = rootChatOf(store, chat);
+        const wanted = parsePullRequestUrl(url)?.url.toLowerCase();
+        const link = listChatPullRequestLinks(store.db, root.id).find(each => each.url.toLowerCase() === wanted);
+
+        if (!link || this.#stopped || root.archivedAt !== undefined || !readLocalWork(store.db)) return false;
+        if (!this.#readAt.has(link.id) || this.#paces.get(link.id)?.fails) return false;
+
+        return this.#wakingPaceOf(root, link, this.#recordOfLink(link)) !== undefined;
+    }
+
     /** The person wrote: what has ended is no longer shown, and failed checks may wake the agent again. */
     personWrote(chatId: string): void {
         const { store } = this.deps;

@@ -9,8 +9,6 @@ import {
 import { getStoredAutomationRun } from '../db/automationRuns';
 import { listChatPullRequestLinks } from '../db/chatPullRequests';
 import { getChat } from '../db/chats';
-import { listCiRuns } from '../db/ciRuns';
-import { rootChatOf } from '../domain/chats';
 import { MAX_CI_WAKES } from '../runs/ciRuns';
 import { sendMessage } from '../runs/messages';
 import { eventMessagePrompt } from './prompts';
@@ -23,7 +21,7 @@ import type { Store } from '../store';
 /** An agent that writes the tag itself, with the account of a person, would go on for ever. */
 const MAX_TAGS = 30;
 
-const samePage = (one: string, other: string) => {
+const isSamePage = (one: string, other: string) => {
     const [a, b] = [one, other].map(url => parsePullRequestUrl(url));
     return a && b ? a.repo.toLowerCase() === b.repo.toLowerCase() && a.number === b.number : one === other;
 };
@@ -31,23 +29,17 @@ const samePage = (one: string, other: string) => {
 /** The chat that a message is for: the one that made the subject, or else the one the run works in. */
 function chatFor(store: Store, { rootChatId, steps }: AutomationRun, url: string): Chat | undefined {
     const chats = [...chatIdsOfSteps(store.db, steps)];
-    const maker = chats.find(id => listChatPullRequestLinks(store.db, id).some(link => samePage(link.url, url)));
+    const maker = chats.find(id => listChatPullRequestLinks(store.db, id).some(link => isSamePage(link.url, url)));
     const id = maker ?? rootChatId ?? steps.findLast(({ chatId }) => chatId)?.chatId;
     return id === undefined ? undefined : getChat(store.db, id);
 }
-
-/** Whether this device reads the checks of the pull request itself, and then tells the chat itself. */
-const readsChecks = (store: Store, chat: Chat, url: string) =>
-    listCiRuns(store.db, rootChatOf(store, chat).id).some(
-        ({ target, snapshot }) => snapshot !== undefined && samePage(target, url)
-    );
 
 /**
  * Gives a message from a connected service to the chat that is responsible, as the next turn. It is written down with the message itself, so one that Cloud sends again is
  * known. Whoever asks has checked that the run is Cloud's own.
  */
 export function takeMessage(services: Services, message: AutomationRunMessage): AutomationRunMessaged {
-    const { store, automations } = services;
+    const { store, automations, ciRuns } = services;
     const { messageId, runId, kind, isForOpenRun, by, outsider, title, url, text = '', commit } = message;
     return store.tx((): AutomationRunMessaged => {
         if (hasAutomationMessage(store.db, runId, messageId)) return { taken: true };
@@ -63,7 +55,8 @@ export function takeMessage(services: Services, message: AutomationRunMessage): 
         if (kind === 'checks') {
             const isHeard = commit !== undefined && hasHeardOfCommit(store.db, chat.id, commit);
             const isEnough = countAutomationMessages(store.db, chat.id, kind) >= MAX_CI_WAKES;
-            if (isHeard || isEnough || readsChecks(store, chat, url)) return { taken: true };
+            // A device that reads the checks itself also tells the chat itself.
+            if (isHeard || isEnough || ciRuns.isFollowing(chat, url)) return { taken: true };
         } else if (countAutomationMessages(store.db, chat.id, kind) >= MAX_TAGS)
             return { taken: false, reason: 'limit' };
 
