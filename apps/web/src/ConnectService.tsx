@@ -84,6 +84,8 @@ export function ConnectService({ entry, csrf }: { entry: ConnectEntry; csrf: str
                     token.current
                 );
                 if ('problem' in answer) return answer.problem;
+                // Another walk in the same tab can have changed the Organization that the address stands for. This one is what gets connected.
+                setPage(answer);
                 setFound(answer);
                 setChosen(answer.accounts.find(({ taken }) => !taken)?.key);
             } else if (isAdded) {

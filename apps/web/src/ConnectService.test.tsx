@@ -102,6 +102,15 @@ describe('the page that connects a service', () => {
         expect(host.textContent).toContain('acme is connected to Acme');
     });
 
+    it('names the Organization of this walk, also when another one began in the same tab', async () => {
+        const { host } = await open(
+            { returned: { state: 's', code: 'c' } },
+            { finish: { ...found([{ key: '11', name: 'acme' }]), organization: 'Globex' } }
+        );
+        expect(host.textContent).toContain('Connect GitHub to Globex');
+        expect(host.textContent).not.toContain('Acme');
+    });
+
     it('leads to the app of the service when no account is theirs', async () => {
         const { host } = await open({ returned: { state: 's', code: 'c' } }, { finish: found([]) });
         expect(host.textContent).toContain('You own no GitHub account');
