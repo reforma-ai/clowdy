@@ -37,7 +37,7 @@ import { conflict, invalid } from '../errors';
 import { waitsForCi } from '../runs/ciRuns';
 import { sendMessage } from '../runs/messages';
 import { isAtRest } from '../runs/queue';
-import { projectRoles, roleSnapshot } from '../runs/roles';
+import { projectRoles, requireReceivedRoles, roleSnapshot } from '../runs/roles';
 import { lastTurnText } from '../runs/threads';
 import { STOPPED_TO_SEND_REASON } from '../runs/transitions';
 import {
@@ -115,6 +115,7 @@ function resolveRoleProfile(
     projectId: string,
     roleId: string | undefined
 ): { delegationRole: NonNullable<Chat['delegationRole']>; profile?: DelegationSnapshot } {
+    if (roleId !== undefined) requireReceivedRoles(deps, projectId);
     const profile = projectRoles(deps, projectId).find(candidate => candidate.id === (roleId ?? 'default'));
     if (!profile) throw invalid(`Unknown delegation role: ${roleId}`);
     const snapshot = roleSnapshot(profile);

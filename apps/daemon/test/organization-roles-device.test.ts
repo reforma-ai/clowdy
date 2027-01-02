@@ -11,6 +11,7 @@ import { DeviceRoles } from '../src/backend/worker/roles';
 import { refreshSpaceSettings } from '../src/backend/worker/settings';
 import { getDelegationSnapshot, readDelegation, writeDelegation } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
+import { getProject } from '../src/db/projects';
 import { projectRoles, roleCatalog, roleSnapshot } from '../src/runs/roles';
 import { cleanTempDirs, GateEngine, startHarness, waitFor } from './helpers';
 
@@ -251,4 +252,39 @@ test('what a role is denied on a device stays denied there, whatever its Organiz
         deny: { categories: ['git', 'tasks'], claude: ['shell'] },
         contextPolicy: { mcpServers: false },
     });
+});
+
+test('a new credential for the same device keeps the roles received before, while Cloud is away', async () => {
+    const d = await setup();
+    await d.pair();
+    d.link(await d.space(d.team.id, 'Team'));
+    await d.save(d.team.id, withRoles(writer));
+    await d.connect();
+    await d.stop();
+    const worker = workerStoreFor(d.h.config.dataDir);
+    const membership = worker.membership(d.store.backendId)!;
+    worker.saveMembership({ ...membership, token: 'replaced' });
+    expect(d.roleIds()).toContain('writer');
+    worker.saveMembership({ ...membership, machineId: 'another' });
+    expect(d.roleIds()).not.toContain('writer');
+});
+
+test('a role asked by name waits for the first list of its Organization instead of running without its limits', async () => {
+    const d = await setup();
+    writeDelegation(d.h.store.db, { profiles: [{ ...writer, deny: undefined }] });
+    await d.pair();
+    await d.save(d.team.id, withRoles(writer));
+    const projectId = d.h.personal.id;
+    const { chat } = (await d.h.okAsync('chat.create', { projectId })) as { chat: Chat };
+    d.h.ok('chat.send', { chatId: chat.id, text: 'Lead' });
+    await waitFor(() => d.engine.isStarted('Lead'), 'the lead to start');
+    const lead = d.h.run(getChat(d.h.store.db, chat.id)!.orchestratorRunId!);
+    d.link(await d.space(d.team.id, 'Team'));
+    const { threads } = d.h.daemon.services;
+    const project = getProject(d.h.store.db, projectId)!;
+    expect(() => threads.resolveSelection(lead, project, { role: 'writer' })).toThrow('have not arrived');
+    // Nobody named a role, so there is nothing to get wrong.
+    expect(threads.resolveSelection(lead, project, {}).delegationRole.id).toBe('default');
+    await refreshSpaceSettings(d.h.config.dataDir, projectId);
+    expect(threads.resolveSelection(lead, project, { role: 'writer' }).profile?.deny).toEqual({ categories: ['git'] });
 });

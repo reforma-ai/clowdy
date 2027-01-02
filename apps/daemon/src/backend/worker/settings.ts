@@ -64,6 +64,10 @@ export function cachedOrganizationRoles(dataDir: string, projectId: string): Del
         : [...builtinRoles().filter(({ id }) => id === 'default'), ...list.roles];
 }
 
+/** Whether the Space of the project is on a backend whose answer about its settings, with the roles of the Organization, never came. */
+export const awaitsOrganizationRoles = (dataDir: string, projectId: string): boolean =>
+    backendLinkOf(dataDir, projectId) !== undefined && persistedSettings(dataDir, projectId) === undefined;
+
 function persistedSettings(dataDir: string, projectId: string): BackendResolvedSettings | undefined {
     const link = workerStoreFor(dataDir).linkOf(projectId);
     return link ? workerStoreFor(dataDir).settingsOf(link.membership.backendId, link.spaceId) : undefined;

@@ -389,7 +389,7 @@ export class WorkerStore {
                     existing.ca !== membership.ca;
                 if (existing && changed) {
                     this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
-                    for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
+                    for (const table of ['task_board_cache', 'memory_cache'])
                         this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
                     // Keep pending outbox mutations when re-authenticating or re-pairing against the same server URL.
                     if (existing.url !== membership.url) {
@@ -403,6 +403,9 @@ export class WorkerStore {
             ca=excluded.ca, machineName=COALESCE(excluded.machineName, memberships.machineName)`,
                     [
                         membership.backendId,
+                    // The same device with a new credential keeps the roles and rules it received: without them it would work with fewer limits until Cloud answers.
+                    if (existing.machineId !== membership.machineId)
+                        this.db.run('DELETE FROM settings_cache WHERE backendId=?', [membership.backendId]);
                         membership.url,
                         membership.machineId,
                         membership.token,

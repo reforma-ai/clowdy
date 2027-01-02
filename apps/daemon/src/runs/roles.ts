@@ -8,8 +8,9 @@ import {
     wholeRoles,
 } from '@clowdy/protocol';
 
-import { cachedOrganizationRoles } from '../backend/worker/settings';
+import { awaitsOrganizationRoles, cachedOrganizationRoles } from '../backend/worker/settings';
 import { type DelegationSnapshot, readDelegation } from '../db/appSettings';
+import { unavailable } from '../errors';
 
 import type { Database } from 'bun:sqlite';
 
@@ -32,6 +33,14 @@ export function projectRoles({ store, config }: RoleSource, projectId: string): 
             )
         ) ?? own
     );
+}
+
+/** A role asked for by name can be limited by its Organization in ways this device was not told of yet, so it is refused until the first list is here. */
+export function requireReceivedRoles({ config }: RoleSource, projectId: string): void {
+    if (awaitsOrganizationRoles(config.dataDir, projectId))
+        throw unavailable(
+            'The roles of the Organization have not arrived on this device yet. Try again when it is connected to Cloud, or leave the role out.'
+        );
 }
 
 /** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */

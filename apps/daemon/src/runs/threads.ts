@@ -46,7 +46,7 @@ import { prepareFork } from './fork';
 import { sendMessage } from './messages';
 import { FORKED_THREAD_ASSIGNMENT } from './prompts';
 import { isAtRest } from './queue';
-import { projectRoles, roleCatalog, roleSnapshot } from './roles';
+import { projectRoles, requireReceivedRoles, roleCatalog, roleSnapshot } from './roles';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -632,6 +632,7 @@ export class ThreadService {
         inheritCaller = false
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
+        if (input.role !== undefined) requireReceivedRoles(this.deps, project.id);
         const profiles = projectRoles(this.deps, project.id);
         const profile = profiles.find(profile => profile.id === (input.role ?? 'default'));
         if (!profile) throw invalid(`Unknown delegation role: ${input.role}`);
@@ -675,7 +676,7 @@ export class ThreadService {
             const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
             if (!total)
                 throw unavailable(
-                    `No configured model is available for this role on this device: ${pool.map(({ engine, model }) => `${engine} ${model}`).join(', ')}. Check the provider and its limits, or change the models of the role in Settings`
+                    `No configured model is available for this role on this device: ${pool.map(({ engine, model }) => `${engine} ${model}`).join(', ')}. Check the provider and its limits, or change the models of the role in Settings.`
                 );
             let draw = Math.random() * total;
             configured =
