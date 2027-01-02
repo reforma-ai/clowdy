@@ -129,3 +129,19 @@ export function fire(
     const past = timesAround(schedule, now).filter(at => at <= now);
     return { plannedAt: Math.max(nextAt, ...past), next: firstTime(schedule, now) };
 }
+
+/** A clock that is put right by less than this never fires a time again that it has fired already. */
+const SMALL_CHANGE = 10 * MINUTE;
+
+/**
+ * The next time of a schedule, no later than it can be from now. After the clock of Cloud went back a time can lie further away than the schedule ever waits, by as much as
+ * the clock had been ahead.
+ */
+export function bounded(schedule: AutomationScheduleTrigger, nextAt: number, now: number): number {
+    if ('once' in schedule) return nextAt;
+    if ('every' in schedule) {
+        const last = now + stepOf(schedule.every);
+        return nextAt > last + MINUTE ? last : nextAt;
+    }
+    return Math.min(nextAt, firstTime(schedule, now + SMALL_CHANGE) ?? nextAt);
+}

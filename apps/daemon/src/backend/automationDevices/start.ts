@@ -1,7 +1,10 @@
+import { MAX_AUTOMATION_ANSWER_BYTES } from '@clowdy/protocol';
+
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { readSpaceFolders } from '../tasks/folders';
 import { type AutomationActor, type AutomationConnection, automationActor } from './access';
+import { readAnswer } from './answer';
 
 import type { AutopilotPolicy, ChatMode, Command } from '@clowdy/protocol';
 import type { BackendStore } from '../store';
@@ -139,7 +142,7 @@ async function command(
         '',
         () => {}
     );
-    const answer = (await response.json().catch(() => undefined)) as
+    const answer = (await readAnswer(response, MAX_AUTOMATION_ANSWER_BYTES.command)) as
         | { ok?: boolean; data?: unknown; error?: { code?: unknown } | string }
         | undefined;
     if (response.ok && answer?.ok) return answer.data;

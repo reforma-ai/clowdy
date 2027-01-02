@@ -172,7 +172,7 @@ const name$ = z
     .max(200)
     .regex(/^[^\p{Cc}]+$/u);
 
-const check$ = z.strictObject({
+const check$ = z.object({
     answer: answer$,
     reason: reason$,
     fixedBy: fixer$,
@@ -181,7 +181,7 @@ const check$ = z.strictObject({
 });
 export type AutomationCheck = z.infer<typeof check$>;
 
-const agent$ = z.strictObject({
+const agent$ = z.object({
     id: name$,
     name: name$,
     answer: answer$,
@@ -191,15 +191,15 @@ const agent$ = z.strictObject({
 });
 export type AutomationAgentReadiness = z.infer<typeof agent$>;
 
-/** What a device says of itself. Strict, so a field nobody decided to send is refused by Cloud. */
-export const automationDeviceReportSchema = z.strictObject({
+/** What a device says of itself. Cloud drops a field it does not know, so a newer device may add one and nothing nobody decided to send is kept. */
+export const automationDeviceReportSchema = z.object({
     agents: check$,
     /** Absent when no Space was named. */
     project: check$.optional(),
     git: check$,
     agentList: z.array(agent$).max(50),
     /** The account whose name pull requests carry, by host. */
-    pullRequestAccounts: z.array(z.strictObject({ host: name$, login: name$ })).max(20),
+    pullRequestAccounts: z.array(z.object({ host: name$, login: name$ })).max(20),
 });
 export type AutomationDeviceReport = z.infer<typeof automationDeviceReportSchema>;
 

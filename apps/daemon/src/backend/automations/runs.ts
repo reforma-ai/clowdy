@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import {
+    AUTOMATION_CLOSE_AFTER_MS,
     AUTOMATION_RUN_RETENTION_DAYS,
     AUTOMATION_START_WINDOW_MS,
     flattenAutomationSteps,
     isTerminalAutomationRunState,
+    MAX_FINISHED_AUTOMATION_RUNS,
     MAX_PARALLEL_AUTOMATION_RUNS,
 } from '@clowdy/protocol';
 
 import { type DatabaseBinding, queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { readSpaceFolders } from '../tasks/folders';
 import {
     automationOf,
     type BackendAutomationStore,
@@ -17,9 +20,10 @@ import {
     type StoredVersion,
     versionOf,
 } from './automations';
+import { hostOfFolder, pullRequestLink } from './links';
 import { missingPlace, placesOf, shown } from './places';
 import { refusal } from './refusal';
-import { fire } from './schedule';
+import { bounded, fire } from './schedule';
 import { requestStop } from './stops';
 
 import type {
@@ -29,6 +33,7 @@ import type {
     AutomationRunFailure,
     AutomationRunFilter,
     AutomationRunListItem,
+    AutomationRunNote,
     AutomationRunReport,
     AutomationRunState,
     AutomationRunsList,
@@ -70,6 +75,7 @@ export interface RunRow {
     reportedAt: number | null;
     error: string | null;
     failure: AutomationRunFailure | null;
+    note: AutomationRunNote | null;
     retryKey: string | null;
     cancelRequestedAt: number | null;
     cancelledBy: string | null;
@@ -84,6 +90,9 @@ const DAY = 24 * 60 * 60_000;
 const MAX_RUNS_IN_LINE = 50;
 /** A run that could not be tried before, because Cloud was away or others were in front, gets at least this long. Devices need a moment to come back after Cloud does. */
 const SHORTEST_WINDOW_MS = 5 * 60_000;
+
+/** Rows one step of the cleanup removes, so none of them holds up the writes of others. */
+const CLEAN_UP_STEP = 200;
 
 type Changes = Partial<Omit<RunRow, 'id' | 'spaceId' | 'automationId' | 'position' | 'revision'>>;
 
@@ -105,9 +114,10 @@ export async function failRun(
     run: RunRow,
     failure: AutomationRunFailure,
     error: string,
-    now: number
+    now: number,
+    state: 'failed' | 'cancelled' = 'failed'
 ): Promise<void> {
-    await changeRun(tx, run, { ...ENDED, state: 'failed', failure, error, finishedAt: now });
+    await changeRun(tx, run, { ...ENDED, state, failure, error, finishedAt: now });
     if (run.sentAt !== null && failure !== 'run_lost') await requestStop(tx, run, error, now);
     await nextInLine(tx, run.automationId, now);
 }
@@ -148,15 +158,40 @@ export async function endWaitingRuns(tx: BackendTransaction, automationId: strin
         await failRun(tx, run, 'automation_changed', error, now);
 }
 
+/** What a run takes from the version it works by. */
+const fromVersion = (automation: AutomationRow, { document }: StoredVersion) => ({
+    name: automation.name,
+    version: automation.version,
+    machineId: document.where!.device!,
+    folderId: document.where!.folder ?? null,
+    stepsTotal: flattenAutomationSteps(document.flow).length,
+});
+
+/**
+ * Gives a run the newest version, which the caller knows to be verified. One that has left for its device keeps its version: the device may have it already, and an ID
+ * never stands for two documents.
+ */
+export async function takeNewestVersion(
+    tx: BackendTransaction,
+    run: RunRow,
+    automation: AutomationRow
+): Promise<RunRow> {
+    if (run.version === automation.version || run.sentAt !== null) return run;
+    const changes = fromVersion(automation, await versionOf(tx, automation.id, automation.version));
+    await changeRun(tx, run, changes);
+    return { ...run, ...changes };
+}
+
 async function createRun(
     tx: BackendTransaction,
     automation: AutomationRow,
-    { document }: StoredVersion,
+    version: StoredVersion,
     trigger: AutomationRunTrigger,
     now: number
 ): Promise<string> {
     const id = `atr_${randomUUID()}`;
     const position = await grow(tx, automation.spaceId, 'runs');
+    const made = fromVersion(automation, version);
     await tx.execute(
         `INSERT INTO automation_runs (id, "spaceId", "automationId", position, name, version, "machineId", "folderId", state, "triggerType",
             "plannedAt", "startedBy", "againOf", "stepsTotal", "deviceSeq", "createdAt", revision)
@@ -166,15 +201,15 @@ async function createRun(
             automation.spaceId,
             automation.id,
             position,
-            automation.name,
-            automation.version,
-            document.where!.device!,
-            document.where!.folder ?? null,
+            made.name,
+            made.version,
+            made.machineId,
+            made.folderId,
             trigger.type,
             trigger.at,
             trigger.by ? JSON.stringify(trigger.by) : null,
             trigger.againOf ?? null,
-            flattenAutomationSteps(document.flow).length,
+            made.stepsTotal,
             now,
         ]
     );
@@ -312,9 +347,10 @@ export class BackendAutomationRuns {
             ...(report?.result && run.state === 'succeeded' && { result: report.result }),
             ...(error && run.finishedAt !== null && { error }),
             ...(run.failure && { failure: run.failure }),
+            ...(run.note && { note: run.note }),
             ...(run.cancelRequestedAt !== null && { cancelRequestedAt: run.cancelRequestedAt }),
             ...(run.cancelledBy !== null && { cancelledBy: JSON.parse(run.cancelledBy) as AutomationAuthor }),
-            pullRequests: report?.pullRequests ?? [],
+            pullRequests: await this.pullRequestsOf(tx, run, report),
             ...(report?.usage && { usage: report.usage }),
             workMs: report?.workMs ?? 0,
             createdAt: run.createdAt,
@@ -323,6 +359,18 @@ export class BackendAutomationRuns {
             ...(run.reportedAt !== null && { reportedAt: run.reportedAt }),
             revision: run.revision,
         };
+    }
+
+    private async pullRequestsOf(
+        tx: BackendTransaction,
+        run: RunRow,
+        report: AutomationRunReport | undefined
+    ): Promise<AutomationRunListItem['pullRequests']> {
+        if (!report || report.pullRequests.length === 0) return [];
+        const folders = await readSpaceFolders(tx, run.spaceId);
+        const folder = run.folderId === null ? folders[0] : folders.find(({ id }) => id === run.folderId);
+        const host = folder?.git ? hostOfFolder(folder.git.url) : undefined;
+        return report.pullRequests.map(each => pullRequestLink(each, host));
     }
 
     private async waitOf(
@@ -397,7 +445,10 @@ export class BackendAutomationRuns {
         return this.start(tx, by, spaceId, run.automationId, run.id);
     }
 
-    /** What no device was sent ends now. Otherwise the device is told, now or when it is back, and it says when the run has stopped. */
+    /**
+     * What no device has ends now. Otherwise the device is told, now or when it is back, and it says when the run has stopped. Asked again after a minute, Cloud stops waiting
+     * for that: the run is closed here, and the device is still told.
+     */
     async cancel(
         tx: BackendTransaction,
         by: AutomationAuthor,
@@ -416,10 +467,48 @@ export class BackendAutomationRuns {
             await changeRun(tx, run, { ...ENDED, ...cancelled, state: 'cancelled', finishedAt: now });
             await nextInLine(tx, run.automationId, now);
         } else if (run.cancelRequestedAt === null) await changeRun(tx, run, cancelled);
+        else if (Math.abs(now - run.cancelRequestedAt) > AUTOMATION_CLOSE_AFTER_MS) {
+            await changeRun(tx, run, { ...ENDED, state: 'cancelled', note: 'may_still_run', finishedAt: now });
+            await nextInLine(tx, run.automationId, now);
+        }
         return this.item(tx, (await runById(tx, id))!);
     }
 
     /* ------------------------------- Schedules ------------------------------ */
+
+    /** After the clock of Cloud went back: nothing is planned, tried or given up later than it can be from now. */
+    async boundTimes(tx: BackendTransaction): Promise<void> {
+        const now = this.now();
+        for (const { automationId, position, schedule, nextAt } of await queryAll<{
+            automationId: string;
+            position: number;
+            schedule: string;
+            nextAt: number;
+        }>(tx, 'SELECT "automationId", position, schedule, "nextAt" FROM automation_schedules WHERE "nextAt">$1', [
+            now,
+        ])) {
+            const at = bounded(JSON.parse(schedule) as AutomationScheduleTrigger, nextAt, now);
+            if (at === nextAt) continue;
+            await tx.execute('UPDATE automation_schedules SET "nextAt"=$3 WHERE "automationId"=$1 AND position=$2', [
+                automationId,
+                position,
+                at,
+            ]);
+            const automation = await queryOne<{ spaceId: string }>(
+                tx,
+                'SELECT "spaceId" FROM automations WHERE id=$1',
+                [automationId]
+            );
+            await grow(tx, automation!.spaceId, 'automations');
+        }
+        const last = now + AUTOMATION_START_WINDOW_MS;
+        for (const run of await queryAll<RunRow>(
+            tx,
+            `SELECT * FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' AND ("startUntil">$1 OR "nextTryAt">$1)`,
+            [last]
+        ))
+            await changeRun(tx, run, { startUntil: Math.min(run.startUntil ?? last, last), nextTryAt: now });
+    }
 
     async dueAutomations(tx: BackendTransaction): Promise<string[]> {
         return (
@@ -497,6 +586,7 @@ export class BackendAutomationRuns {
             deviceSeq: report.seq,
             report: JSON.stringify(report),
             reportedAt: now,
+            note: null,
             startedAt: within(report.startedAt ?? run.startedAt ?? run.takenAt),
             finishedAt: ended ? within(report.finishedAt ?? now) : null,
         });
@@ -504,18 +594,49 @@ export class BackendAutomationRuns {
         return true;
     }
 
+    /** The device said something about the run that cannot be read. What is known stays, and the run says that there is more. */
+    async unreadable(tx: BackendTransaction, machineId: string, id: string): Promise<void> {
+        const run = await runById(tx, id);
+        if (!run || run.machineId !== machineId || run.takenAt === null || run.finishedAt !== null || run.note) return;
+        await changeRun(tx, run, { note: 'report_unreadable' });
+    }
+
     /* -------------------------------- Cleanup ------------------------------- */
 
-    /** Removes what is past its time: finished runs, then deleted automations without any. */
-    async cleanUp(tx: BackendTransaction): Promise<void> {
-        const before = this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY;
-        const spaces = await queryAll<{ spaceId: string }>(
+    /** Removes some finished runs that are past their time or too many, the oldest first. Answers whether there may be more. */
+    async removeOldRuns(tx: BackendTransaction): Promise<boolean> {
+        const old = await queryAll<{ id: string; spaceId: string }>(
             tx,
-            'SELECT DISTINCT "spaceId" FROM automation_runs WHERE "finishedAt"<$1',
-            [before]
+            `SELECT id, "spaceId" FROM automation_runs WHERE "finishedAt"<$1 ORDER BY "finishedAt" LIMIT ${CLEAN_UP_STEP}`,
+            [this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY]
         );
-        await tx.execute('DELETE FROM automation_runs WHERE "finishedAt"<$1', [before]);
-        for (const { spaceId } of spaces) await grow(tx, spaceId, 'runs');
+        if (old.length === 0) {
+            const full = await queryOne<{ automationId: string; n: number }>(
+                tx,
+                `SELECT "automationId", COUNT(*) AS n FROM automation_runs WHERE "finishedAt" IS NOT NULL
+                 GROUP BY "automationId" HAVING COUNT(*)>${MAX_FINISHED_AUTOMATION_RUNS} LIMIT 1`
+            );
+            if (!full) return false;
+            old.push(
+                ...(await queryAll<{ id: string; spaceId: string }>(
+                    tx,
+                    `SELECT id, "spaceId" FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NOT NULL
+                     ORDER BY position LIMIT ${Math.min(CLEAN_UP_STEP, full.n - MAX_FINISHED_AUTOMATION_RUNS)}`,
+                    [full.automationId]
+                ))
+            );
+        }
+        await tx.execute(
+            `DELETE FROM automation_runs WHERE id IN (${old.map((_, index) => `$${index + 1}`).join(',')})`,
+            old.map(({ id }) => id)
+        );
+        for (const spaceId of new Set(old.map(each => each.spaceId))) await grow(tx, spaceId, 'runs');
+        return true;
+    }
+
+    /** Removes deleted automations without any run left, and stops that nobody will ever hear. */
+    async removeTheRest(tx: BackendTransaction): Promise<void> {
+        const before = this.now() - AUTOMATION_RUN_RETENTION_DAYS * DAY;
         const gone = `SELECT a.id FROM automations a WHERE a."deletedAt"<$1 AND NOT EXISTS (SELECT 1 FROM automation_runs r WHERE r."automationId"=a.id)`;
         await tx.execute(`DELETE FROM automation_versions WHERE "automationId" IN (${gone})`, [before]);
         await tx.execute(`DELETE FROM automations WHERE id IN (${gone})`, [before]);

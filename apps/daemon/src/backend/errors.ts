@@ -21,3 +21,10 @@ export class BackendError extends Error {
         super(detail ?? code);
     }
 }
+
+/** The tunnel is full, or this caller already asks a device as much as it may. The request never left. */
+export class TooManyTunnelRequests extends BackendError {
+    constructor() {
+        super('conflict', 'Too many tunnel requests');
+    }
+}
