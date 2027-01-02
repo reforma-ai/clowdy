@@ -689,23 +689,136 @@ export function QuestionPanel({
     }, [activeAutoAnswerAt, onCancelTimeout, contextOwn?.cancelTimeout]);
 
     useLayoutEffect(() => {
-        const field = noteField.current;
+        if (!focusNote) return;
         const scroller = findScrollContainer(flowRef.current);
-        if (!field || !scroller) return;
+        if (!scroller) return;
+        // All the way down on initial open, so the note keeps the form's gap above the sticky footer instead of touching its border.
+        scroller.scrollTop = scroller.scrollHeight;
+    }, [showNote, focusNote]);
 
-        // All the way down, so the note keeps the form's gap above the sticky footer instead of touching its border.
-        const reveal = () => {
-            scroller.scrollTop = scroller.scrollHeight;
+    useEffect(() => {
+        const flow = flowRef.current;
+        const scroller = findScrollContainer(flow);
+        if (!flow || !scroller) return;
+
+        const doc = flow.ownerDocument;
+        const win = doc.defaultView ?? window;
+        let raf = 0;
+        let recentFocusUntil = 0;
+        let lastScrollerHeight = scroller.clientHeight;
+        let lastViewportHeight = win.visualViewport?.height ?? win.innerHeight;
+        let lastSelectionNode: Node | null = null;
+        let lastSelectionOffset = -1;
+
+        const reveal = () => revealFocusedField(flow, scroller);
+        const scheduleReveal = () => {
+            win.cancelAnimationFrame(raf);
+            raf = win.requestAnimationFrame(() => {
+                raf = 0;
+                reveal();
+            });
         };
 
-        if (focusNote) reveal();
-        // The editor may mount after the note opens, and grows while the user types.
-        const observer = new ResizeObserver(() => {
-            if (field.contains(field.ownerDocument.activeElement)) reveal();
-        });
-        observer.observe(field);
-        return () => observer.disconnect();
-    }, [showNote, focusNote]);
+        const fieldObserver =
+            typeof ResizeObserver !== 'undefined'
+                ? new ResizeObserver(() => {
+                      if (focusedEditableIn(flow)) scheduleReveal();
+                  })
+                : null;
+
+        const syncObservedField = () => {
+            fieldObserver?.disconnect();
+            const editable = focusedEditableIn(flow);
+            if (!editable || !fieldObserver) return;
+            fieldObserver.observe(editable);
+            const container = editable.closest<HTMLElement>(FIELD_CONTAINER_SELECTOR);
+            if (container && container !== editable) fieldObserver.observe(container);
+        };
+
+        const onFocusIn = () => {
+            if (!focusedEditableIn(flow)) return;
+            recentFocusUntil = Date.now() + 600;
+            syncObservedField();
+            reveal();
+            scheduleReveal();
+        };
+
+        const onFocusOut = (event: FocusEvent) => {
+            const next = event.relatedTarget;
+            if (next instanceof HTMLElement && flow.contains(next) && next.closest(EDITABLE_SELECTOR)) return;
+            fieldObserver?.disconnect();
+        };
+
+        const onInput = (event: Event) => {
+            if (event.target instanceof HTMLElement && event.target.closest(EDITABLE_SELECTOR)) {
+                scheduleReveal();
+            }
+        };
+
+        const onSelectionChange = () => {
+            const editable = focusedEditableIn(flow);
+            if (!editable) return;
+            if (editable instanceof HTMLTextAreaElement) {
+                const start = editable.selectionStart ?? -1;
+                const end = editable.selectionEnd ?? -1;
+                if (start !== end) return;
+                if (lastSelectionNode === editable && lastSelectionOffset === end) return;
+                lastSelectionNode = editable;
+                lastSelectionOffset = end;
+                scheduleReveal();
+                return;
+            }
+            const selection = doc.getSelection();
+            if (!selection || !selection.isCollapsed || selection.rangeCount === 0) return;
+            if (!selection.anchorNode || !editable.contains(selection.anchorNode)) return;
+            if (lastSelectionNode === selection.anchorNode && lastSelectionOffset === selection.anchorOffset) return;
+            lastSelectionNode = selection.anchorNode;
+            lastSelectionOffset = selection.anchorOffset;
+            scheduleReveal();
+        };
+
+        const scrollerObserver =
+            typeof ResizeObserver !== 'undefined'
+                ? new ResizeObserver(() => {
+                      const nextHeight = scroller.clientHeight;
+                      const shrunk = nextHeight < lastScrollerHeight - 1;
+                      lastScrollerHeight = nextHeight;
+                      if ((shrunk || Date.now() < recentFocusUntil) && focusedEditableIn(flow)) {
+                          scheduleReveal();
+                      }
+                  })
+                : null;
+        scrollerObserver?.observe(scroller);
+
+        const onViewportResize = () => {
+            const nextHeight = win.visualViewport?.height ?? win.innerHeight;
+            const shrunk = nextHeight < lastViewportHeight - 1;
+            lastViewportHeight = nextHeight;
+            if ((shrunk || Date.now() < recentFocusUntil) && focusedEditableIn(flow)) {
+                scheduleReveal();
+            }
+        };
+
+        flow.addEventListener('focusin', onFocusIn);
+        flow.addEventListener('focusout', onFocusOut);
+        flow.addEventListener('input', onInput);
+        doc.addEventListener('selectionchange', onSelectionChange);
+        win.visualViewport?.addEventListener('resize', onViewportResize);
+        win.addEventListener('resize', onViewportResize);
+        syncObservedField();
+
+        return () => {
+            win.cancelAnimationFrame(raf);
+            fieldObserver?.disconnect();
+            scrollerObserver?.disconnect();
+            flow.removeEventListener('focusin', onFocusIn);
+            flow.removeEventListener('focusout', onFocusOut);
+            flow.removeEventListener('input', onInput);
+            doc.removeEventListener('selectionchange', onSelectionChange);
+            win.visualViewport?.removeEventListener('resize', onViewportResize);
+            win.removeEventListener('resize', onViewportResize);
+        };
+    }, [question.questionId]);
 
     useEffect(() => {
         setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
@@ -1152,7 +1265,7 @@ export function QuestionPanel({
             </For>
 
             {showNote && note && (
-                <div ref={noteField} className={styles.roundNote} inert={isPending}>
+                <div ref={noteField} className={styles.roundNote} data-round-note="" inert={isPending}>
                     {note.render({
                         selected: true,
                         variant: 'note',
@@ -1441,6 +1554,140 @@ export function CancelledQuestionOptions({
 
 /** Whole minutes, and seconds only in the last one. */
 function noop() {}
+
+const EDITABLE_SELECTOR = '[contenteditable="true"], textarea';
+const FIELD_CONTAINER_SELECTOR = '[data-own-answer], [data-question-note-tray], [data-round-note]';
+
+function focusedEditableIn(flow: HTMLElement): HTMLElement | null {
+    const active = flow.ownerDocument.activeElement;
+    if (!(active instanceof HTMLElement) || !flow.contains(active)) return null;
+    const editable = active.closest<HTMLElement>(EDITABLE_SELECTOR);
+    return editable && flow.contains(editable) ? editable : null;
+}
+
+function isNonZeroRect(rect: DOMRect | null | undefined): rect is DOMRect {
+    return Boolean(rect && (rect.height > 0 || rect.top !== 0 || rect.bottom !== 0));
+}
+
+function activeCaretRect(editable: HTMLElement): DOMRect | null {
+    if (editable instanceof HTMLTextAreaElement) return null;
+    const selection = editable.ownerDocument.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!editable.contains(range.startContainer)) return null;
+
+    const rects = range.getClientRects();
+    if (rects.length > 0) {
+        const last = rects[rects.length - 1];
+        if (isNonZeroRect(last)) return last;
+    }
+    const bounds = range.getBoundingClientRect();
+    if (isNonZeroRect(bounds)) return bounds;
+
+    // Empty paragraphs in ProseMirror (e.g. `<p><br></p>`) can return a zero range rect: measure the block itself.
+    const node = range.startContainer;
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    if (element && element !== editable && editable.contains(element)) {
+        const rect = element.getBoundingClientRect();
+        if (rect.height > 0) return rect;
+    }
+    return null;
+}
+
+/**
+ * Keeps the focused `Other`, per-question comment, or round note caret above the sticky footer as the field grows
+ * or as a mobile virtual keyboard shrinks the stream scrollport.
+ */
+function revealFocusedField(flow: HTMLElement, scroller: HTMLElement): void {
+    const editable = focusedEditableIn(flow);
+    if (!editable) return;
+
+    const container = editable.closest<HTMLElement>(FIELD_CONTAINER_SELECTOR) ?? editable;
+
+    // First keep the caret visible inside a maxed-out scrollable editor.
+    if (editable.clientHeight > 0 && editable.scrollHeight > editable.clientHeight) {
+        const innerCaret = activeCaretRect(editable);
+        const editRect = editable.getBoundingClientRect();
+        if (innerCaret && editRect.height > 0) {
+            if (innerCaret.bottom > editRect.bottom) {
+                editable.scrollTop += Math.ceil(innerCaret.bottom - editRect.bottom);
+            } else if (innerCaret.top < editRect.top) {
+                editable.scrollTop -= Math.ceil(editRect.top - innerCaret.top);
+            }
+        }
+    }
+
+    const scrollRect = scroller.getBoundingClientRect();
+    if (scrollRect.height <= 0) return;
+
+    const footer = flow.querySelector<HTMLElement>('[data-question-footer]');
+    const footerRect = footer?.getBoundingClientRect();
+    // Reserve the sticky footer's band whenever the footer is stuck at the bottom edge or sits below the fold
+    // (where it will stick as soon as we scroll down to reveal the field), but not when unstuck above the bottom.
+    const footerHeight =
+        footerRect && footerRect.height > 0 && footerRect.bottom >= scrollRect.bottom - 1 ? footerRect.height : 0;
+    const unobstructedBottom = Math.max(scrollRect.top, scrollRect.bottom - footerHeight);
+    const visibleHeight = unobstructedBottom - scrollRect.top;
+    if (visibleHeight <= 0) return;
+
+    const caret = activeCaretRect(editable);
+    const boxRect = container.getBoundingClientRect();
+
+    let targetTop: number;
+    let targetBottom: number;
+    if (caret) {
+        const nearBoxBottom = boxRect.height > 0 && caret.bottom >= boxRect.bottom - 40;
+        targetTop = caret.top;
+        targetBottom =
+            nearBoxBottom && boxRect.bottom - caret.top <= visibleHeight - 24
+                ? Math.max(caret.bottom, boxRect.bottom)
+                : caret.bottom;
+    } else {
+        if (!isNonZeroRect(boxRect)) return;
+        if (boxRect.height <= visibleHeight - 16) {
+            targetTop = boxRect.top;
+            targetBottom = boxRect.bottom;
+        } else if (editable instanceof HTMLTextAreaElement) {
+            const length = editable.value.length;
+            const pos = editable.selectionEnd ?? length;
+            if (pos >= length - 1) {
+                targetBottom = boxRect.bottom;
+                targetTop = Math.max(boxRect.top, boxRect.bottom - 32);
+            } else if (pos === 0) {
+                targetTop = boxRect.top;
+                targetBottom = Math.min(boxRect.bottom, boxRect.top + 32);
+            } else {
+                const lines = editable.value.split('\n').length;
+                const currentLine = editable.value.slice(0, pos).split('\n').length;
+                const ratio = lines > 1 ? (currentLine - 1) / (lines - 1) : pos / Math.max(1, length);
+                const approxY = boxRect.top + ratio * Math.max(0, boxRect.height - 24);
+                targetTop = approxY;
+                targetBottom = Math.min(boxRect.bottom, approxY + 24);
+            }
+        } else {
+            targetBottom = boxRect.bottom;
+            targetTop = Math.max(boxRect.top, boxRect.bottom - 32);
+        }
+    }
+
+    const targetHeight = Math.max(0, targetBottom - targetTop);
+    const room = Math.max(0, visibleHeight - targetHeight);
+    const bottomClearance = Math.min(24, room / 2);
+    const topClearance = Math.min(16, room / 2);
+    const safeBottom = unobstructedBottom - bottomClearance;
+    const safeTop = scrollRect.top + topClearance;
+
+    let delta = 0;
+    if (targetBottom > safeBottom) delta = targetBottom - safeBottom;
+    else if (targetTop < safeTop) delta = targetTop - safeTop;
+    if (Math.abs(delta) <= 1) return;
+
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const nextTop = Math.max(0, Math.min(scroller.scrollTop + delta, maxTop));
+    if (Math.abs(nextTop - scroller.scrollTop) > 1) {
+        scroller.scrollTop = nextTop;
+    }
+}
 
 function findScrollContainer(element: HTMLElement | null): HTMLElement | null {
     let current = element?.parentElement ?? null;
