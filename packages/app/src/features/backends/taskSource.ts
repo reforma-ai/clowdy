@@ -1279,6 +1279,10 @@ export class BackendTaskSource {
 
         if (input.title !== undefined) body.title = input.title;
 
+        if (input.priority !== undefined) body.priority = input.priority;
+
+        if (input.estimate !== undefined) body.estimate = input.estimate;
+
         return body;
     }
 
@@ -1528,6 +1532,8 @@ export class BackendTaskSource {
                             dependsOn: input.dependsOn ?? [],
                             labelIds: input.labelIds ?? [],
                             references: input.references ?? [],
+                            ...(input.priority && { priority: input.priority }),
+                            ...(input.estimate && { estimate: input.estimate }),
                             assignees: input.assignees ?? [],
                             assigneeUserId: null,
                             createdBy: author,
@@ -1549,7 +1555,18 @@ export class BackendTaskSource {
                 return done({ task: this.host?.tasks.get(id) });
             }
             case 'task.update': {
-                const { taskId, title, description, statusId, dependsOn, references, labelIds, parentId } = input;
+                const {
+                    taskId,
+                    title,
+                    description,
+                    statusId,
+                    dependsOn,
+                    references,
+                    labelIds,
+                    parentId,
+                    priority,
+                    estimate,
+                } = input;
                 const assignees = this.#assigneeChange(taskId, input.assignees);
                 const fields = this.#fieldsOf(input) as Record<string, unknown>;
                 // Who to add and take off holds over what others changed, so it asks for no revision.
@@ -1578,6 +1595,8 @@ export class BackendTaskSource {
                             ...(references !== undefined && { references }),
                             ...(labelIds !== undefined && { labelIds }),
                             ...(parentId !== undefined && { parentId }),
+                            ...(priority !== undefined && { priority: priority ?? undefined }),
+                            ...(estimate !== undefined && { estimate: estimate ?? undefined }),
                             updatedAt: now,
                         },
                         ...(assignees && { assignees }),

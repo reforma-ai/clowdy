@@ -693,6 +693,27 @@ describe('BackendTaskSource writes', () => {
         ]);
     });
 
+    it('shows, sends and clears the priority and the estimate', async () => {
+        await setup();
+        tasks[0] = { ...tasks[0], priority: 'low', estimate: 's' };
+        expect(mapTask(tasks[0], 'p')).toMatchObject({ priority: 'low', estimate: 's' });
+        await source.command({ type: 'task.update', taskId: 'task_2', priority: 'high', estimate: 'm' });
+        expect(state.tasks.get('task_2')).toMatchObject({ priority: 'high', estimate: 'm' });
+        await source.command({ type: 'task.update', taskId: 'task_2', priority: null });
+        expect(state.tasks.get('task_2')).not.toHaveProperty('priority');
+        const created = await source.command({
+            type: 'task.create',
+            projectId: 'p-car',
+            title: 'Urgent',
+            priority: 'urgent',
+            estimate: 'xl',
+        });
+        expect(created).toMatchObject({ data: { task: { priority: 'urgent', estimate: 'xl' } } });
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/tasks/task_2`)[0]).toMatchObject({ priority: 'high', estimate: 'm' });
+        expect(bodies('POST', `${SPACE}/tasks`)[0]).toMatchObject({ priority: 'urgent', estimate: 'xl' });
+    });
+
     it('sends a list that changes with other fields with the revision, and as what was added', async () => {
         await setup();
         await source.command({ type: 'task.update', taskId: 'task_1', title: 'Both', assignees: [REVIEW] });

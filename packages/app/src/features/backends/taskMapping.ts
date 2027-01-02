@@ -63,6 +63,8 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
             ),
         }),
         ...(task.labelIds.length > 0 && { labelIds: task.labelIds }),
+        ...(task.priority && { priority: task.priority }),
+        ...(task.estimate && { estimate: task.estimate }),
         ...(assignees.length > 0 && { assignees: [...assignees] }),
         createdBy: mapActor(task.createdBy),
         createdAt: task.createdAt,
