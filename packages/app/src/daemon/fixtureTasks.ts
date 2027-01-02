@@ -1,5 +1,6 @@
 import {
     ACTIVE_RUN_STATUSES,
+    assigneeKey,
     BLOCKED_LABEL,
     BLOCKED_LABEL_COLOR,
     isBlockedLabel,
@@ -24,6 +25,7 @@ import type {
     ProjectId,
     Task,
     TaskArchivePage,
+    TaskAssignee,
     TaskComment,
     TaskCommentsPage,
     TaskId,
@@ -52,6 +54,13 @@ class Refusal extends Error {
 }
 
 const invalid = (message: string) => new Refusal('invalid', message);
+
+const checkAssignees = (assignees: TaskAssignee[]): TaskAssignee[] => {
+    const known = localTaskAssignees().map(assigneeKey);
+    if (!assignees.every(item => known.includes(assigneeKey(item))))
+        throw invalid('The assignee must be a member of this Space');
+    return assignees;
+};
 const conflict = (message: string) => new Refusal('conflict', message);
 const notFound = (what: string, id: string) => new Refusal('not_found', `${what} ${id} does not exist`);
 
@@ -452,11 +461,7 @@ export class FixtureTasks {
 
             if (labelIds.length > 0) task.labelIds = labelIds;
 
-            if (command.assigneeUserId != null) {
-                if (!localTaskAssignees().some(member => member.id === command.assigneeUserId))
-                    throw invalid('The assignee must be a member of this Space');
-                task.assigneeUserId = command.assigneeUserId;
-            }
+            if (command.assignees?.length) task.assignees = checkAssignees(command.assignees);
 
             if (command.priority) task.priority = command.priority;
             if (command.estimate) task.estimate = command.estimate;
@@ -513,12 +518,9 @@ export class FixtureTasks {
                 else delete next.labelIds;
             }
 
-            if (command.assigneeUserId === null) delete next.assigneeUserId;
-            else if (command.assigneeUserId !== undefined) {
-                this.#requireProject(task.projectId);
-                if (!localTaskAssignees().some(member => member.id === command.assigneeUserId))
-                    throw invalid('The assignee must be a member of this Space');
-                next.assigneeUserId = command.assigneeUserId;
+            if (command.assignees !== undefined) {
+                if (command.assignees.length > 0) next.assignees = checkAssignees(command.assignees);
+                else delete next.assignees;
             }
 
             if (command.priority === null) delete next.priority;
@@ -533,7 +535,7 @@ export class FixtureTasks {
                 next.statusId === task.statusId &&
                 next.dependsOn.join() === task.dependsOn.join() &&
                 next.parentId === task.parentId &&
-                next.assigneeUserId === task.assigneeUserId &&
+                (next.assignees ?? []).map(assigneeKey).join() === (task.assignees ?? []).map(assigneeKey).join() &&
                 next.priority === task.priority &&
                 next.estimate === task.estimate &&
                 JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? []) &&

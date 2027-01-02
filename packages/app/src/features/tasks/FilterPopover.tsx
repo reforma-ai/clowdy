@@ -3,17 +3,20 @@ import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/com
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Check, Sliders, User } from '@clowdy/icons/14';
+import { assigneeKey } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
 import { useMemo } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
 import { useProjectState } from '../../stores';
+import { AssigneeMark } from './AssigneeMarks';
 import styles from './FilterPopover.module.css';
 import { LabelDot } from './LabelChips';
 import { StatusIcon } from './status';
-import { assigneeOptions, currentAssigneeId, UNASSIGNED_ID } from './taskAssignees';
+import { assignableTo, assigneeName, byKind, goneAssignees, isMe, UNASSIGNED_ID } from './taskAssignees';
 import { facetCount, facetCounts, NO_FILTER, type TaskFilter } from './taskView';
 
-import type { TaskStatus } from '@clowdy/protocol';
+import type { TaskAssignee, TaskStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Key, Selection } from 'react-aria-components';
 
@@ -59,11 +62,11 @@ interface Option {
 }
 
 /**
- * "Filter": the project's statuses, the people a task can be assigned to and its labels, as one list of options in a popover, each with the number of tasks it
+ * "Filter": the project's statuses, the people and AI roles tasks are or can be assigned to and its labels, as one list of options in a popover, each with the number of tasks it
  * matches. Options of one facet are alternatives (a task in Todo or In progress); the facets narrow together (in Todo and assigned to me). Nothing chosen in a
  * facet means no narrowing by it. The trigger counts the facets that narrow, and "Clear filters" takes them all off, the search staying as it is.
  */
-export function FilterPopover({
+export const FilterPopover = observer(function FilterPopover({
     filter,
     onChange,
     statuses,
@@ -85,20 +88,25 @@ export function FilterPopover({
         [filter]
     );
 
-    // Me first, then nobody, then the Space's other members: a local project has only the first two.
-    const people = assigneeOptions(source);
-    const me = currentAssigneeId(source);
-    const isMe = (person: (typeof people)[number]) => person.id === me;
+    // Me first, then nobody, then the other people and the roles, and with them who is on a task and cannot be added any more.
+    const known = assignableTo(source);
+    const others = byKind([...known.filter(item => !isMe(item, source)), ...goneAssignees(taskList, source)]);
+    const optionOf = (item: TaskAssignee): Option => ({
+        key: keyOf('assignee', assigneeKey(item)),
+        name: assigneeName(item, source),
+        icon: <AssigneeMark assignee={item} source={source} />,
+        count: counts.assignees.get(assigneeKey(item)) ?? 0,
+    });
     const assignees: Option[] = [
-        ...people.filter(isMe),
-        ...people.filter(person => person.id === UNASSIGNED_ID),
-        ...people.filter(person => person.id !== UNASSIGNED_ID && !isMe(person)),
-    ].map(person => ({
-        key: keyOf('assignee', person.id),
-        name: person.label,
-        icon: <User className={person.id === UNASSIGNED_ID ? styles.nobody : undefined} />,
-        count: counts.assignees.get(person.id) ?? 0,
-    }));
+        ...known.filter(item => isMe(item, source)).map(optionOf),
+        {
+            key: keyOf('assignee', UNASSIGNED_ID),
+            name: m.desktop_workspace_unassigned_text(),
+            icon: <User className={styles.nobody} />,
+            count: counts.assignees.get(UNASSIGNED_ID) ?? 0,
+        },
+        ...others.map(optionOf),
+    ];
 
     const groups: { id: Facet; title: string; options: Option[] }[] = [
         {
@@ -202,4 +210,4 @@ export function FilterPopover({
             </Popover>
         </PopoverTrigger>
     );
-}
+});

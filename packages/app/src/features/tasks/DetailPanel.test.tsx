@@ -216,23 +216,22 @@ const closePicker = () =>
                 ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     );
 
-describe('human assignee', () => {
+describe('assignees', () => {
     it('assigns a local task to Me and clears it through the same picker', async () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
-        const pill = () => pillOf('Assignee', panel('CAR-28'))!;
-        expect(pill().getAttribute('aria-label')).toBe('Assignee, Unassigned');
-        expect(pill().textContent).toBe('Assignee');
+        const pill = () => pillOf('Assignees', panel('CAR-28'))!;
+        expect(pill().getAttribute('aria-label')).toBe('Assignees, Unassigned');
+        expect(pill().textContent).toBe('Assignees');
         await click(pill());
         await wait(100);
         await pick('Me');
-        expect(updates().at(-1)).toMatchObject({ assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
-        expect(task('t-28').assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
-        expect(pill().textContent).toBe('Me');
-        await click(pill());
-        await wait(100);
+        expect(updates().at(-1)).toMatchObject({ assignees: [{ kind: 'user', id: LOCAL_TASK_ASSIGNEE_ID }] });
+        expect(task('t-28').assignees).toMatchObject([{ id: LOCAL_TASK_ASSIGNEE_ID }]);
+        expect(pill().getAttribute('aria-label')).toBe('Assignees, Me');
+        // The list stays open for the next one.
         await pick('Unassigned');
-        expect(updates().at(-1)).toMatchObject({ assigneeUserId: null });
-        expect(task('t-28').assigneeUserId).toBeUndefined();
+        expect(updates().at(-1)).toMatchObject({ assignees: [] });
+        expect(task('t-28').assignees).toBeUndefined();
     });
 });
 

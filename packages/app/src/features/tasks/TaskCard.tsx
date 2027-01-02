@@ -78,7 +78,7 @@ export const TaskCard = memo(function TaskCard({
             <button type="button" className={styles.title} aria-pressed={isSelected} aria-current={isOpen || undefined}>
                 {task.title}
             </button>
-            {(checklist || rollUp || labels.length > 0 || task.assigneeUserId) && (
+            {(checklist || rollUp || labels.length > 0 || task.assignees?.length) && (
                 <div className={styles.chips}>
                     {checklist && <ChecklistChip checklist={checklist} />}
                     {rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} onPress={() => onOpenScope(task.id)} />}

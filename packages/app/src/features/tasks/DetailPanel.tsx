@@ -72,7 +72,7 @@ type TaskChanges = Partial<
         | 'parentId'
         | 'references'
         | 'labelIds'
-        | 'assigneeUserId'
+        | 'assignees'
         | 'priority'
         | 'estimate'
     >
@@ -215,7 +215,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         <AssigneeProperty
                             task={task}
                             source={source}
-                            onChange={assigneeUserId => update({ assigneeUserId })}
+                            onChange={assignees => void update({ assignees })}
                         />
                         <EstimateProperty estimate={task.estimate} onChange={estimate => void update({ estimate })} />
                         <LabelsProperty

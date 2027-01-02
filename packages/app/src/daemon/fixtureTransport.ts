@@ -3184,9 +3184,8 @@ export class FixtureTransport implements Transport {
         }
         if (before.priority !== after.priority) push('priority', before.priority, after.priority);
         if (before.estimate !== after.estimate) push('estimate', before.estimate, after.estimate);
-        if (before.assigneeUserId !== after.assigneeUserId) {
-            push('assignee', before.assigneeUserId, after.assigneeUserId);
-        }
+        const names = ({ assignees }: Task) => assignees?.map(({ name }) => name).join(', ');
+        if (names(before) !== names(after)) push('assignee', names(before), names(after));
         if (before.parentId !== after.parentId) {
             const parentKey = (id: string | undefined) =>
                 id ? this.#data.tasks.find(candidate => candidate.id === id)?.key : undefined;

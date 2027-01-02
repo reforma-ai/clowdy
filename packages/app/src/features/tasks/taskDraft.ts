@@ -1,4 +1,6 @@
-import type { TaskEstimate, TaskId, TaskLabelId, TaskPriority, TaskStatus } from '@clowdy/protocol';
+import { assigneeKey } from '@clowdy/protocol';
+
+import type { TaskAssignee, TaskEstimate, TaskId, TaskLabelId, TaskPriority, TaskStatus } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 /** A task being written and not made yet: what the composer's fields and pills hold. */
@@ -9,7 +11,7 @@ export interface TaskDraft {
     statusId: string | undefined;
     priority: TaskPriority | undefined;
     estimate: TaskEstimate | undefined;
-    assigneeUserId: string | null;
+    assignees: TaskAssignee[];
     labelIds: TaskLabelId[];
     /** The task it goes inside; `null` for a task of the roots. A sub-task drafted under a task not made yet has none until that one is. */
     parentId: TaskId | null;
@@ -29,7 +31,7 @@ export function emptyDraft(statuses: readonly TaskStatus[], parentId: TaskId | n
         statusId: firstOpenStatus(statuses),
         priority: undefined,
         estimate: undefined,
-        assigneeUserId: null,
+        assignees: [],
         labelIds: [],
         parentId,
         dependsOn: [],
@@ -49,7 +51,7 @@ export function sameDraft(a: TaskDraft, b: TaskDraft): boolean {
         a.statusId === b.statusId &&
         a.priority === b.priority &&
         a.estimate === b.estimate &&
-        a.assigneeUserId === b.assigneeUserId &&
+        a.assignees.map(assigneeKey).join() === b.assignees.map(assigneeKey).join() &&
         a.parentId === b.parentId &&
         a.labelIds.join() === b.labelIds.join() &&
         a.dependsOn.join() === b.dependsOn.join()
@@ -75,7 +77,7 @@ export function createCommand(
         ...(draft.statusId !== undefined && { statusId: draft.statusId }),
         ...(draft.priority !== undefined && { priority: draft.priority }),
         ...(draft.estimate !== undefined && { estimate: draft.estimate }),
-        ...(draft.assigneeUserId !== null && { assigneeUserId: draft.assigneeUserId }),
+        ...(draft.assignees.length > 0 && { assignees: draft.assignees }),
         ...(draft.labelIds.length > 0 && { labelIds: draft.labelIds }),
         ...(parentId !== null && { parentId }),
         ...(draft.dependsOn.length > 0 && { dependsOn: draft.dependsOn }),

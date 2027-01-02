@@ -190,13 +190,9 @@ function DraftPills({
                 return (
                     <AssigneeProperty
                         key={field}
-                        task={{ assigneeUserId: draft.assigneeUserId ?? undefined }}
+                        task={{ assignees: draft.assignees }}
                         source={source}
-                        onChange={async assigneeUserId => {
-                            onChange({ assigneeUserId });
-
-                            return true;
-                        }}
+                        onChange={assignees => onChange({ assignees })}
                     />
                 );
             case 'estimate':

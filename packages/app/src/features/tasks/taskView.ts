@@ -1,6 +1,6 @@
 import { formatDateTime, formatRelativeTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { isClosedCategory, isTerminalRunStatus } from '@clowdy/protocol';
+import { assigneeKey, isClosedCategory, isTerminalRunStatus } from '@clowdy/protocol';
 
 import { UNASSIGNED_ID } from './taskAssignees';
 
@@ -68,7 +68,7 @@ export function startBlockedReason(taskRuns: readonly Run[] | undefined, nameOf:
 export interface TaskFilter {
     query: string;
     statusIds: readonly string[];
-    /** Member ids, and `UNASSIGNED_ID` for a task nobody is assigned to. */
+    /** People and AI roles by `assigneeKey`, any of them, and `UNASSIGNED_ID` for a task nobody is assigned to. */
     assigneeIds: readonly string[];
     /** A task needs one of these labels. */
     labelIds: readonly string[];
@@ -87,6 +87,9 @@ export function isFiltering(filter: TaskFilter): boolean {
     return facetCount(filter) > 0 || filter.query.trim() !== '';
 }
 
+const assigneeIdsOf = ({ assignees }: Task): string[] =>
+    assignees?.length ? assignees.map(assigneeKey) : [UNASSIGNED_ID];
+
 /** The tasks the filter lets through, in the order given. */
 export function filterTasks(tasks: readonly Task[], filter: TaskFilter): Task[] {
     const query = filter.query.trim().toLowerCase();
@@ -98,7 +101,7 @@ export function filterTasks(tasks: readonly Task[], filter: TaskFilter): Task[] 
         task =>
             (!query || `${task.key} ${task.title} ${task.description}`.toLowerCase().includes(query)) &&
             (statusIds.size === 0 || statusIds.has(task.statusId)) &&
-            (assigneeIds.size === 0 || assigneeIds.has(task.assigneeUserId ?? UNASSIGNED_ID)) &&
+            (assigneeIds.size === 0 || assigneeIdsOf(task).some(id => assigneeIds.has(id))) &&
             (labelIds.size === 0 || (task.labelIds ?? []).some(id => labelIds.has(id)))
     );
 }
@@ -116,7 +119,7 @@ export function facetCounts(tasks: readonly Task[]): {
 
     for (const task of tasks) {
         add(statuses, task.statusId);
-        add(assignees, task.assigneeUserId ?? UNASSIGNED_ID);
+        for (const id of assigneeIdsOf(task)) add(assignees, id);
 
         for (const labelId of new Set(task.labelIds)) add(labels, labelId);
     }

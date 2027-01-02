@@ -315,15 +315,18 @@ describe('the Parent pill of the New task dialog', () => {
 
     it('creates a task assigned to Me from the new task form', async () => {
         await open();
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Assignee,"]')!);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Assignees,"]')!);
         await settle();
         await press(option('Me'));
         await settle();
         await submit('Owned by me');
-        expect(sent[0]).toMatchObject({ type: 'task.create', assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
-        expect(root.selectedProject!.taskList.find(task => task.title === 'Owned by me')?.assigneeUserId).toBe(
-            LOCAL_TASK_ASSIGNEE_ID
-        );
+        expect(sent[0]).toMatchObject({
+            type: 'task.create',
+            assignees: [{ kind: 'user', id: LOCAL_TASK_ASSIGNEE_ID }],
+        });
+        expect(root.selectedProject!.taskList.find(task => task.title === 'Owned by me')?.assignees).toMatchObject([
+            { id: LOCAL_TASK_ASSIGNEE_ID },
+        ]);
     });
 
     it('lists "No parent" first and then every task that has room for another level, whichever level it is on', async () => {

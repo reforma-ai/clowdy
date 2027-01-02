@@ -1,5 +1,7 @@
 import {
+    assigneeKey,
     builtinRoles,
+    changedAssignees,
     MEMORY_LIMITS,
     MEMORY_NAME_PATTERN,
     MEMORY_NOTE_TYPES,
@@ -33,6 +35,7 @@ import type {
     MemoryNote,
     MemoryNoteInput,
     OrganizationRoles,
+    TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../bridge/backends';
 
@@ -151,6 +154,18 @@ const STATUSES = [
     { id: 'st_done', name: 'Done', category: 'done' },
 ] as const;
 
+const MAX: TaskAssignee = { kind: 'user', id: 'user_max', name: 'Max' };
+const ANA: TaskAssignee = { kind: 'user', id: 'user_ana', name: 'Ana' };
+const REVIEW: TaskAssignee = { kind: 'role', id: 'review', name: 'Review' };
+const SECURITY: TaskAssignee = { kind: 'role', id: 'security', name: 'Security check' };
+/** Who tasks of the Space can be assigned to. */
+const ASSIGNEES = [MAX, ANA, REVIEW, SECURITY];
+/** Who left and a role that was removed: still on their tasks. */
+const GONE: TaskAssignee[] = [
+    { kind: 'user', id: 'user_dana', name: 'Dana' },
+    { kind: 'role', id: 'copywriter', name: 'Copywriter' },
+];
+
 function fixtureTask(number: number, title: string, statusId: string, patch: Partial<BackendTask> = {}): BackendTask {
     return {
         id: `task_${number}`,
@@ -165,6 +180,7 @@ function fixtureTask(number: number, title: string, statusId: string, patch: Par
         dependsOn: [],
         labelIds: [],
         references: [],
+        assignees: [],
         assigneeUserId: null,
         createdBy: ME_ACTOR,
         createdAt: NOW,
@@ -185,7 +201,7 @@ function fixtureBoard() {
     const tasks: BackendTask[] = [
         fixtureTask(1, 'Redesign the landing page', 'st_doing', {
             labelIds: ['label_design'],
-            assigneeUserId: 'user_max',
+            assignees: [MAX, REVIEW],
         }),
         fixtureTask(2, 'Write the release notes', 'st_todo'),
         fixtureTask(3, 'Fix the footer links', 'st_todo', {
@@ -199,7 +215,9 @@ function fixtureBoard() {
                 machineId: 'machine_mac',
                 chatId: 'chat_1',
             } as unknown as BackendTask['claim'],
+            assignees: [SECURITY],
         }),
+        fixtureTask(4, 'Translate the help pages', 'st_done', { assignees: [ANA, REVIEW, ...GONE] }),
     ];
     const comments: BackendTaskComment[] = [
         {
@@ -224,7 +242,13 @@ function fixtureBoard() {
 
         if (body.dependsOn !== undefined) task.dependsOn = body.dependsOn;
 
-        if (body.assigneeUserId !== undefined) task.assigneeUserId = body.assigneeUserId;
+        if (body.assignees || body.addAssignees || body.removeAssignees)
+            task.assignees = changedAssignees(body.assignees ? [] : task.assignees, {
+                add: (body.assignees ?? body.addAssignees ?? []).map(
+                    item => ASSIGNEES.find(known => assigneeKey(known) === assigneeKey(item))!
+                ),
+                remove: body.removeAssignees,
+            });
 
         if (body.labels !== undefined) {
             task.labelIds = body.labels.map(name => {
@@ -261,11 +285,7 @@ function fixtureBoard() {
         if (method === 'GET' && path === `${base}/folders`)
             return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
 
-        if (method === 'GET' && path === `${base}/assignees`)
-            return [
-                { id: 'user_max', name: 'Max' },
-                { id: 'user_ana', name: 'Ana' },
-            ];
+        if (method === 'GET' && path === `${base}/assignees`) return ASSIGNEES;
 
         if (method === 'POST' && path === `${base}/tasks`) {
             const input = body as BackendTaskInput & { title: string };

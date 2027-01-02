@@ -365,6 +365,8 @@ function roleFieldNow(
             };
         case 'models':
             return { name: m.desktop_settings_delegation_pool(), value: roleModelSummary(role, providers) };
+        case 'assignable':
+            return { name: m.desktop_settings_delegation_assignable(), value: '' };
         case 'deny': {
             const labels = toolLabels();
             const allowed = DELEGATION_TOOL_CATEGORIES.filter(({ id }) => !role.deny?.categories?.includes(id));
@@ -393,6 +395,8 @@ interface RoleListProps {
     actions?: ReactNode;
     /** Said under the models of a role. */
     modelsNote?: string;
+    /** Tasks can be assigned to the roles of this list, those that allow it. */
+    canBeAssigned?: boolean;
 }
 
 /** The rows of a list of roles with their editor: those of a device, and those of an Organization. */
@@ -403,6 +407,7 @@ export const RoleList = observer(function RoleList({
     onRestore,
     actions,
     modelsNote,
+    canBeAssigned,
 }: RoleListProps) {
     const { providers } = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [editing, setEditing] = useState<DelegationRoleProfile>();
@@ -485,6 +490,7 @@ export const RoleList = observer(function RoleList({
                         now={roles?.find(({ id }) => id === editing.id)}
                         providers={providers}
                         modelsNote={modelsNote}
+                        canBeAssigned={canBeAssigned}
                         onSave={onSave}
                         onRemove={onRemove}
                         onClose={close}
@@ -500,10 +506,11 @@ const RoleEditor = observer(function RoleEditor({
     now,
     providers,
     modelsNote,
+    canBeAssigned,
     onSave,
     onRemove,
     onClose,
-}: Pick<RoleListProps, 'modelsNote' | 'onSave' | 'onRemove'> & {
+}: Pick<RoleListProps, 'modelsNote' | 'canBeAssigned' | 'onSave' | 'onRemove'> & {
     role: DelegationRoleProfile;
     /** The role as the list has it now: others can change it while it is edited. Absent for a new one, and for one that was removed. */
     now: DelegationRoleProfile | undefined;
@@ -684,6 +691,24 @@ const RoleEditor = observer(function RoleEditor({
                         </Text>
                     )}
             </FormField>
+            {canBeAssigned && draft.id !== 'default' && (
+                <Box gap="xs">
+                    <Switch
+                        size="sm"
+                        isDisabled={isReadOnly}
+                        isSelected={draft.assignable === true}
+                        onChange={allowed => {
+                            const { assignable: _previous, ...rest } = draft;
+                            setDraft({ ...rest, ...(allowed && { assignable: true }) });
+                        }}
+                    >
+                        <Text variant="sm">{m.desktop_settings_delegation_assignable()}</Text>
+                    </Switch>
+                    <Text variant="xs" color="secondary" className={styles.partialNote}>
+                        {m.desktop_settings_delegation_assignable_desc()}
+                    </Text>
+                </Box>
+            )}
             <RoleToolDeny
                 deny={draft.deny}
                 isReadOnly={isReadOnly}

@@ -1,15 +1,24 @@
+import { assigneesOf, changedAssignees } from '@clowdy/protocol';
+
 import type {
     BackendTask,
     BackendTaskBoard,
     BackendTaskComment,
     BackendTaskLabel,
     BackendTaskStatus,
+    TaskAssignee,
 } from '@clowdy/protocol';
+
+/** Who a change puts on a task and takes off it: others may change the same list meanwhile. */
+export interface AssigneeChange {
+    add: TaskAssignee[];
+    remove: TaskAssignee[];
+}
 
 /** What a change does to the board and the comments, before the backend has said so. Plain data: it is saved with the change. */
 export type TaskEffect =
     | { type: 'task.put'; task: BackendTask }
-    | { type: 'task.patch'; taskId: string; fields: Partial<BackendTask> }
+    | { type: 'task.patch'; taskId: string; fields: Partial<BackendTask>; assignees?: AssigneeChange }
     | { type: 'task.archive'; taskIds: string[]; archivedAt: number }
     /** `task` is the archived task as the window read it: without it the task shows again only with the backend's answer. */
     | { type: 'task.restore'; taskId: string; task?: BackendTask }
@@ -93,6 +102,7 @@ export function projectBoard(base: BackendTaskBoard, changes: readonly Projected
                 put({
                     ...task,
                     ...effect.fields,
+                    ...(effect.assignees && { assignees: changedAssignees(assigneesOf(task), effect.assignees) }),
                     ...(statusId !== undefined &&
                         statusId !== task.statusId && {
                             closedAt: isClosed(base.statuses, statusId) ? (effect.fields.updatedAt ?? null) : null,

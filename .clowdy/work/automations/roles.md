@@ -1,6 +1,6 @@
 # Roles of the Organization
 
-Task `CLO-1141`. Decisions 6, 12 and 59 in [decisions](decisions.md). Roles as task assignees are `CLO-1349` and not here.
+Task `CLO-1141`. Decisions 6, 12 and 59 in [decisions](decisions.md). Roles as task assignees are `CLO-1349`, in [assignees](assignees.md).
 
 ## Data
 
@@ -43,10 +43,10 @@ Threads, workflow workers, steps of automations, the catalog in the prompt and t
 ## Screens
 
 - Settings, Organizations, an Organization: a Roles section with the existing rows and the existing editor. It says whose roles these are. Members see the same rows and open a role to read it. Administrators also have Add role, Restore and Copy from an Organization.
+- The editor saves only what the person changed, over the role as it is now. A field that somebody else changed meanwhile is shown with its current value before it is replaced.
 - Delegation keeps limits, model usage and the roles of the device, and says which Spaces use those and where the others are.
 
 ## Older versions
 
 - An older device ignores `roles` in the answer and works with its own list.
-- The editor saves only what the person changed, over the role as it is now. A field that somebody else changed meanwhile is shown with its current value before it is replaced.
 - An older Cloud answers `404` to the move and sends no `roles`: the device works with its own list, and the section is not shown.

@@ -6,6 +6,7 @@ const FIELDS = [
     'description',
     'instructions',
     'models',
+    'assignable',
     'deny',
     'context',
     'contextPolicy',

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { changedAssignees } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
@@ -15,7 +16,7 @@ import { Backends } from './backendsStore';
 import { BackendTaskSource } from './taskSource';
 import { ME, type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
-import type { BackendTask, BackendTaskBoard, Project } from '@clowdy/protocol';
+import type { BackendTask, BackendTaskBoard, Project, TaskAssigneeRef } from '@clowdy/protocol';
 import type { BackendRequest, BackendResponse } from '../../bridge/backends';
 import type { Transport } from '../../daemon/transport';
 
@@ -36,6 +37,7 @@ const task = (number: number, patch: Partial<BackendTask> = {}): BackendTask => 
     dependsOn: [],
     labelIds: [],
     references: [],
+    assignees: [],
     assigneeUserId: null,
     createdBy: { kind: 'user', userId: ME.id },
     createdAt: 1,
@@ -139,6 +141,10 @@ function serve(request: BackendRequest): BackendResponse {
         ...held,
         ...(body.title !== undefined && { title: body.title }),
         ...(body.status !== undefined && { statusId: body.status }),
+        assignees: changedAssignees(held.assignees, {
+            add: (body.addAssignees ?? []).map((item: TaskAssigneeRef) => ({ ...item, name: item.id })),
+            remove: body.removeAssignees,
+        }),
         revision: held.revision + 1,
     };
     server.tasks = server.tasks.map(item => (item.id === id ? next : item));
@@ -369,6 +375,26 @@ describe('sending', () => {
         expect(titles()).toEqual(['Theirs', 'Two']);
         expect(state.tasks.get('task_1')?.statusId).toBe('st_todo');
         expect(source.waitingChanges).toBe(0);
+    });
+
+    it('puts assignees over what others changed, and still drops a change made over the old task', async () => {
+        await open();
+        backends.apply([AWAY]);
+        const [ada, writer] = [
+            { kind: 'user' as const, id: 'ada', name: 'Ada' },
+            { kind: 'role' as const, id: 'writer', name: 'Writer' },
+        ];
+        await source.command({ type: 'task.update', taskId: 'task_1', assignees: [writer] });
+        await source.command({ type: 'task.update', taskId: 'task_1', title: 'Mine' });
+        server.tasks = server.tasks.map(item =>
+            item.id === 'task_1' ? { ...item, title: 'Theirs', assignees: [ada], revision: 5 } : item
+        );
+        backends.apply([TEAM_BACKEND]);
+        await flush();
+
+        expect(failures).toMatchObject([{ message: CHANGED_MEANWHILE, op: { text: 'Mine' } }]);
+        expect(titles()).toEqual(['Theirs', 'Task 2']);
+        expect(state.tasks.get('task_1')?.assignees?.map(({ id }) => id)).toEqual(['ada', 'writer']);
     });
 
     it('drops what was made inside a task the backend refuses to make', async () => {

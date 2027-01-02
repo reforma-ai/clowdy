@@ -72,6 +72,7 @@ export const OrganizationRoles = observer(function OrganizationRoles({
                 <RoleList
                     roles={list.roles}
                     modelsNote={m.org_roles_models_note()}
+                    canBeAssigned
                     {...(canEdit && {
                         onSave: saveRole,
                         onRemove: id => change(roles => roles.filter(role => role.id !== id)),
