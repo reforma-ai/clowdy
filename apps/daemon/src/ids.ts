@@ -21,6 +21,7 @@ export type IdPrefix =
     | 'apv'
     | 'wks'
     | 'wfr'
+    | 'atr'
     | 'cpr'
     | 'cho'
     | 'cci';

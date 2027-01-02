@@ -162,9 +162,11 @@ export function describeItem({ body }: StreamItem): string {
                   ? 'autopilot'
                   : from.kind === 'workflow'
                     ? `workflow "${from.name}" (${from.runId}) ${from.state}`
-                    : from.kind === 'ci'
-                      ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
-                      : `${from.kind} "${from.title}" (${from.chatId})`;
+                    : from.kind === 'automation'
+                      ? `automation "${from.automationName}" (${from.runId}, step ${from.stepId})`
+                      : from.kind === 'ci'
+                        ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
+                        : `${from.kind} "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`
                 : '';

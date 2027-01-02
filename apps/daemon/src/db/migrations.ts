@@ -1575,4 +1575,81 @@ export const MIGRATIONS: Migration[] = [
             }
         },
     },
+    {
+        version: 89,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN automation_run_id TEXT;
+                ALTER TABLE chats ADD COLUMN automation_step_id TEXT;
+                CREATE INDEX chats_automation_run ON chats(automation_run_id) WHERE automation_run_id IS NOT NULL;
+
+                CREATE TABLE automation_runs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    automation_name TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    trigger_data TEXT NOT NULL,
+                    folder_id TEXT NOT NULL,
+                    folder_path TEXT NOT NULL,
+                    workspace_id TEXT,
+                    worktree_path TEXT,
+                    root_chat_id TEXT,
+                    actor_backend_id TEXT,
+                    actor_user_id TEXT,
+                    work_ms INTEGER NOT NULL DEFAULT 0,
+                    work_started_at INTEGER,
+                    waiting_reason TEXT,
+                    waiting_chat_id TEXT,
+                    waiting_step_id TEXT,
+                    result TEXT,
+                    error TEXT,
+                    cancel_requested_at INTEGER,
+                    replaces_run_id TEXT,
+                    runtime_state TEXT,
+                    seq INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    started_at INTEGER,
+                    finished_at INTEGER
+                );
+                CREATE INDEX automation_runs_project ON automation_runs(project_id, created_at DESC, id DESC);
+                CREATE INDEX automation_runs_subject ON automation_runs(project_id, subject, created_at DESC, id DESC);
+                CREATE INDEX automation_runs_state ON automation_runs(state);
+
+                CREATE TABLE automation_steps (
+                    run_id TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+                    step_id TEXT NOT NULL,
+                    idx INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT,
+                    state TEXT NOT NULL,
+                    chat_id TEXT,
+                    target_agent_id TEXT,
+                    folder_path TEXT,
+                    workspace_id TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    reminders INTEGER NOT NULL DEFAULT 0,
+                    exit_code INTEGER,
+                    result TEXT,
+                    error TEXT,
+                    log_path TEXT,
+                    output_tail TEXT,
+                    started_at INTEGER,
+                    finished_at INTEGER,
+                    PRIMARY KEY (run_id, step_id)
+                );
+                CREATE INDEX automation_steps_run_idx ON automation_steps(run_id, idx);
+
+                CREATE TABLE automation_run_events (
+                    run_id TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+                    seq INTEGER NOT NULL,
+                    type TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, seq)
+                );
+            `);
+        },
+    },
 ];

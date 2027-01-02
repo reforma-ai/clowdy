@@ -51,6 +51,8 @@ export interface MessageDeps {
     prTriage?: Pick<PrTriageService, 'personWrote'>;
     /** Told when the person writes, so CI that has ended leaves the chat. */
     ciRuns?: Pick<CiRuns, 'personWrote'>;
+    /** Told when the person writes, so an automation step waiting on "stopped without a result" resumes. */
+    automations?: { personWrote(chatId: string): void };
 }
 
 export interface MessageInput {
@@ -278,6 +280,7 @@ export function sendMessage(
         autopilot?.personWrote(chatId);
         prTriage?.personWrote(chatId);
         deps.ciRuns?.personWrote(chatId);
+        deps.automations?.personWrote(chatId);
     }
 
     const chatOwner = getChatOwner(store.db, chat.id);

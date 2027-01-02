@@ -212,7 +212,12 @@ export class Autopilot {
             if (!turn) return;
             const policy = this.deps.runs.policyOf(turn.run);
             const continueEnabled = policy.continueTasks ?? defaultAutopilotContinueTasks(policy.level);
-            if (!continueEnabled || turn.chat.parentChatId || turn.chat.archivedAt !== undefined) {
+            if (
+                !continueEnabled ||
+                turn.chat.parentChatId ||
+                turn.chat.automationRunId !== undefined ||
+                turn.chat.archivedAt !== undefined
+            ) {
                 this.finishWithoutContinuation(chatId, ended);
                 return;
             }
