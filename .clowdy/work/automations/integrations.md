@@ -30,8 +30,17 @@ How GitHub, GitLab and Slack would fill each part of `IntegrationModule` (`packa
 | GitLab on its own server | The address comes from a person, so Cloud would call any host, including its own network | The GitLab module has to refuse private addresses, also after a redirect. CLO-1358 decides this before a field for an address exists |
 | The old token of GitLab | `X-Gitlab-Token` proves who sends and not what was sent | It fits `verify`. The time is then from the payload, as with GitHub |
 | A comment of an agent through `gh` | It is posted by the person's account, so Cloud cannot tell it from the person | Only `clowdy automation reply` uses the account of the connection, whose messages start nothing. The skill tells agents to reply with it |
-| A pull request of a run | The event can arrive before the device reports the link of the pull request | Cloud waits up to a minute for the link while runs are open, so the chain of starts and the trust are not lost. While a run of an outsider works, other events about something with an address wait in the same way. Runs that wait for a person do not count |
+| A pull request of a run | The event can arrive before the device reports the link of the pull request | Cloud waits up to a minute for the link while runs are open, so the chain of starts and the trust are not lost. While a run of an outsider works, other events about something with an address wait up to ten seconds. What a run reported counts as opened by it only until a minute after its end, so made-up links stop the team no longer than that. Runs that wait for a person do not count |
 | Slack counts refusals | It switches an app off when most of its requests fail for an hour | A genuine event that starts nothing is answered with success. Only forged, late, oversized and flooding ones are refused |
 | Buttons and answers in the service | Answering a question of a run from Slack is a second kind of inbound message | It is not in the contract. A question is answered in Clowdy |
+
+## Rules for the GitHub module
+
+They hold for GitLab as well, and are to be built with the first trigger of this kind (`CLO-1357`).
+
+- **A trigger that no person causes**, such as failed checks, is marked as such by its module. The checks run on what an agent pushed, so it can loop with nobody in between.
+- **Its chain is counted by the subject**, also when no run reported the link of the pull request.
+- **Its chain never begins anew with time.** The quiet hour is for people who write about a pull request all day, and a slow check is not one of them. Only Run again by a person begins a new chain.
+- **The form warns about Anyone.** While a run of an automation for anyone works, what the team opens can end as `starter_unknown`, and a person has to run it again. The form says so next to the choice as soon as it offers such triggers.
 
 To check again with a real account: how Slack treats `<!channel>` in a reply, how long GitLab waits for an answer, and which merge request fields GitLab puts into `changes`.

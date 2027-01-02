@@ -217,7 +217,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         automationRuns,
         automationWaiting,
         automationRunner,
-        automationReplies: new AutomationReplies(tasks, connected),
+        automationReplies: new AutomationReplies(tasks, connected, automations?.now),
         integrations: connected,
         automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
         auth,

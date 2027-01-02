@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { MAX_TASK_RUNS_IN_LINE } from '@clowdy/protocol';
 
 import { playDevice, ready, reportOf } from './automation-played-device';
-import { DIALECTS, MINUTE } from './automation-store-fixture';
+import { DIALECTS, HOUR, MINUTE } from './automation-store-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 import { waitFor } from './helpers';
 import { withCourier } from './test-integration';
@@ -396,14 +396,18 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             // It opens one with the account of Ann, who is on the team.
             await d.report(run!.id, { pullRequests: pull(PAGE) });
             await d.send(opened);
-            expect((await d.started()).filter(({ automation }) => automation.name === 'Team')).toEqual([]);
+            expect((await d.started()).filter(({ automation }) => automation.name === 'Team')).toMatchObject([
+                { failure: 'starter_unknown', trigger: { outsider: true } },
+            ]);
             expect(d.courier.asked).toEqual(['eve']);
             await d.automate(
                 { on: 'ready', who_can_start: { people: [{ id: 'ann', name: 'Ann' }] } },
                 { name: 'Ann only' }
             );
             await d.send({ ...opened, text: 'Once more' });
-            expect((await d.started()).filter(({ automation }) => automation.name === 'Ann only')).toEqual([]);
+            expect((await d.started()).filter(({ automation }) => automation.name === 'Ann only')).toMatchObject([
+                { failure: 'starter_unknown' },
+            ]);
         });
 
         test('what a run opens goes on with its chain, and the chain ends', async () => {
@@ -497,6 +501,94 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             d.clock.now += 1000;
             await d.send({ ...about, text: 'One more' });
             expect((await d.started()).at(-1)!.failure).toBeUndefined();
+        });
+
+        test('what an outsider’s run only says to have opened stops the team no longer than it works', async () => {
+            const d = await withCourier(dialect);
+            await d.automate({ who_can_start: 'anyone' });
+            await d.automate({ on: 'ready' }, { name: 'Team' });
+            await d.send({ by: { id: 'eve', name: 'Eve' } });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            await d.report(run!.id, { pullRequests: pull(PAGE) });
+            await d.send(opened);
+            expect((await d.started()).at(-1)).toMatchObject({ failure: 'starter_unknown' });
+
+            await d.report(run!.id, { seq: 2, state: 'succeeded', pullRequests: pull(PAGE) });
+            await d.store.db.write(tx =>
+                tx.execute('UPDATE automation_runs SET "finishedAt"=$2 WHERE id=$1', [run!.id, d.clock.now])
+            );
+            d.clock.now += 2 * MINUTE;
+            // It was opened while the run worked, and only its event is late.
+            await d.send({ ...opened, at: d.clock.now - 2 * MINUTE });
+            expect((await d.started()).at(-1)).toMatchObject({ failure: 'starter_unknown' });
+            await d.send({ ...opened, at: d.clock.now, text: 'Opened later' });
+            const own = (await d.started()).at(-1)!;
+            expect(own).toMatchObject({ automation: { name: 'Team' }, state: 'waiting_device' });
+            expect(own.trigger.outsider).toBeUndefined();
+        });
+
+        test('a chain goes on from the last run that was not refused, and begins anew after a quiet hour', async () => {
+            const d = await withCourier(dialect);
+            const made = await d.create({ name: 'By hand' });
+            await d.automate({}, { name: 'Next' });
+            const first = await d.startRun(made.id);
+            await d.take(first.id);
+            await d.report(first.id, { pullRequests: pull(PAGE) });
+            const change = (id: string, sets: string) =>
+                d.store.db.write(tx => tx.execute(`UPDATE automation_runs SET ${sets} WHERE id=$1`, [id]));
+            await change(first.id, `depth=5, state='succeeded', "finishedAt"=${d.clock.now}`);
+            const send = async () => {
+                d.clock.now += 1000;
+                await d.send({ subject: opened.subject, text: crypto.randomUUID() });
+                return (await d.started()).at(-1)!;
+            };
+            expect((await send()).failure).toBe('chain_limit');
+            d.clock.now += 50 * MINUTE;
+            expect((await send()).failure).toBe('chain_limit');
+            // The refused ones are newer, and do not count.
+            d.clock.now += 10 * MINUTE;
+            const anew = await send();
+            expect(anew.failure).toBeUndefined();
+            expect(anew.trigger.causedBy).toBeUndefined();
+
+            // One that works is not quiet, however long it takes.
+            await d.take(anew.id);
+            await change(anew.id, 'depth=5');
+            d.clock.now += 2 * HOUR;
+            expect((await send()).failure).toBe('chain_limit');
+        });
+
+        test('what somebody writes waits ten seconds for an outsider’s run, and what is opened a minute', async () => {
+            const d = await withCourier(dialect);
+            await d.automate(
+                { who_can_start: 'anyone' },
+                {
+                    triggers: [
+                        {
+                            type: 'event',
+                            connection: 'North depot',
+                            on: 'parcel',
+                            who_can_start: 'anyone',
+                            when: { label: ['outside'] },
+                        },
+                    ],
+                }
+            );
+            await d.automate({ on: 'ready' }, { name: 'Team' });
+            await d.send({ by: { id: 'eve', name: 'Eve' }, facts: { label: ['outside'] } });
+            await d.take((await d.started())[0]!.id);
+            const team = async () => (await d.started()).filter(({ automation }) => automation.name === 'Team');
+            await d.send({ ...opened, by: { id: 'ann', name: 'Ann' } });
+            await d.send({ ...opened, subject: { id: 'P-8', title: 'Parcel 8', url: `${PAGE}8` } });
+            await d.pass(6_000);
+            expect(await team()).toEqual([]);
+            await d.pass(5_000);
+            expect(await team()).toMatchObject([{ state: 'waiting_device' }]);
+            await d.pass(40_000);
+            expect(await team()).toHaveLength(1);
+            await d.pass(15_000);
+            expect((await team()).at(-1)).toMatchObject({ failure: 'starter_unknown' });
         });
 
         test('a question of an outsider’s run does not stop the team', async () => {
@@ -612,7 +704,7 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             d.courier.reply = async () => {
                 throw new Error('courier-secret-token');
             };
-            expect(await reply(d, run!.id)).toMatchObject({
+            expect(await reply(d, run!.id, 'Sent')).toMatchObject({
                 status: 409,
                 body: { reason: 'service_refused', message: 'The service could not be reached' },
             });
@@ -634,9 +726,10 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
                 message: expect.stringContaining('may have been posted'),
             });
             d.courier.reply = undefined;
+            await d.pass(HOUR);
             expect((await reply(d, run!.id, ' Packed ')).body).toMatchObject({
                 reason: 'service_refused',
-                message: expect.stringContaining('sent before'),
+                message: expect.stringContaining('may have been posted'),
             });
             expect(d.courier.replies).toHaveLength(1);
             expect((await reply(d, run!.id, 'Packed, once more')).status).toBe(200);
@@ -648,6 +741,28 @@ describe.each(DIALECTS)('an automation starts from an event on %s', dialect => {
             expect((await reply(d, run!.id, 'Later')).status).toBe(409);
             d.courier.reply = undefined;
             expect((await reply(d, run!.id, 'Later')).status).toBe(200);
+        });
+
+        test('the same words again within minutes get the first answer and are posted once', async () => {
+            const d = await withCourier(dialect);
+            await d.automate();
+            await d.send();
+            const [run] = await d.started();
+            await d.take(run!.id);
+            let count = 0;
+            d.courier.reply = async () => {
+                await Bun.sleep(50);
+                return { url: `https://courier.test/replies/${++count}` };
+            };
+            const first = { to: 'Parcel 1', url: 'https://courier.test/replies/1' };
+            // One of them comes while the other is on its way.
+            const both = await Promise.all([reply(d, run!.id), reply(d, run!.id)]);
+            expect(both.map(({ body }) => body)).toEqual([first, first]);
+            await d.pass(4 * MINUTE);
+            expect((await reply(d, run!.id)).body).toEqual(first);
+            expect(d.courier.replies).toHaveLength(1);
+            await d.pass(2 * MINUTE);
+            expect((await reply(d, run!.id)).body.url).toBe('https://courier.test/replies/2');
         });
 
         test('a run that was stopped replies no more, and one that came to its end still does', async () => {

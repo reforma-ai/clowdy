@@ -21,18 +21,27 @@ export interface AutomationReply {
 }
 
 const MAX_REPLIES_PER_MINUTE = 20;
-/** Replies nobody knows the end of, kept in memory. The oldest go first. */
-const MAX_UNSURE = 10_000;
+/** How long the same words of a run get the answer of the first time. The device asks again when that was lost on the way. */
+const REPEATED_MS = 5 * 60_000;
+/** Replies kept in memory. The oldest go first. */
+const MAX_SENT = 10_000;
+
+interface Sent {
+    reply: Promise<AutomationReply>;
+    /** Without an end while it is on its way, and when the service did not say whether it took it. */
+    until: number;
+}
 
 /** Posts the words of a run's agent where the run came from. Nobody names the place: it is the run's own subject and no other. */
 export class AutomationReplies {
     private readonly limiter = new BackendAuthRateLimiter();
-    /** Words that are on their way to a service, or that it took without an answer, by run. */
-    private readonly unsure = new Set<string>();
+    /** What went to a service, by the run and its words. */
+    private readonly sent = new Map<string, Sent>();
 
     constructor(
         private readonly tasks: BackendTasks,
-        private readonly integrations: BackendIntegrations
+        private readonly integrations: BackendIntegrations,
+        private readonly now: () => number = Date.now
     ) {}
 
     /** The caller has made sure that the one who asks may see the Space. Answers what is left to do after the transaction when a service has to be reached. */
@@ -83,30 +92,34 @@ export class AutomationReplies {
             const connection = this.integrations.open(row);
             if (typeof connection === 'string') throw refusal('service_refused', connection);
             const key = `${run.id}:${createHash('sha256').update(text).digest('hex')}`;
-            if (this.unsure.has(key))
-                throw refusal(
-                    'service_refused',
-                    'The same words were sent before, and the service did not say whether it posted them. Look there first, and use other words when they are missing'
+            const earlier = this.sent.get(key);
+            if (earlier && earlier.until > this.now()) return earlier.reply;
+            this.sent.delete(key);
+            if (this.sent.size >= MAX_SENT) this.sent.delete(this.sent.keys().next().value!);
+            const reply = this.integrations
+                .call(context => connection.module.reply(text, subject, connectedOf(connection), context))
+                .then(
+                    ({ url }): AutomationReply => {
+                        sent.until = this.now() + REPEATED_MS;
+                        return { to: subject.title, ...withUrl(url) };
+                    },
+                    error => {
+                        // Nobody knows whether it is there, so the same words get this answer from now on.
+                        if (error instanceof IntegrationTimeout)
+                            throw refusal(
+                                'service_refused',
+                                'The service did not answer in time, so the reply may have been posted. Look there first. The same words are not sent again for this run'
+                            );
+                        this.sent.delete(key);
+                        throw refusal(
+                            'service_refused',
+                            this.integrations.wordsOf(error, Object.values(connection.values))
+                        );
+                    }
                 );
-            if (this.unsure.size >= MAX_UNSURE) this.unsure.delete(this.unsure.values().next().value!);
-            this.unsure.add(key);
-            let isUnsure = false;
-            try {
-                const { url } = await this.integrations.call(context =>
-                    connection.module.reply(text, subject, connectedOf(connection), context)
-                );
-                return { to: subject.title, ...withUrl(url) };
-            } catch (error) {
-                isUnsure = error instanceof IntegrationTimeout;
-                if (isUnsure)
-                    throw refusal(
-                        'service_refused',
-                        'The service did not answer in time, so the reply may have been posted. Look there before you write again'
-                    );
-                throw refusal('service_refused', this.integrations.wordsOf(error, Object.values(connection.values)));
-            } finally {
-                if (!isUnsure) this.unsure.delete(key);
-            }
+            const sent: Sent = { reply, until: Number.POSITIVE_INFINITY };
+            this.sent.set(key, sent);
+            return reply;
         };
     }
 }

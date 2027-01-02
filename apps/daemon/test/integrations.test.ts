@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { BackendIntegrations, connectionById } from '../src/backend/integrations/connections';
-import { IntegrationEvents, MAX_REQUESTS_PER_SENDER } from '../src/backend/integrations/events';
+import { IntegrationEvents, MAX_REFUSED_PER_SENDER } from '../src/backend/integrations/events';
 import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
 import { BackendSecretBox } from '../src/backend/secretBox';
 import { BackendStore } from '../src/backend/store';
@@ -251,21 +252,27 @@ describe.each(DIALECTS)('connected services on %s', dialect => {
         expect((await d.deliver('{}', { id: 'int_flood' })).status).toBe(429);
     });
 
-    test('one sender has a limit of its own, also with a new address each time', async () => {
+    test('refused requests of one sender have a limit, and a service with the same address is heard still', async () => {
         const d = await withCourier(dialect);
         const { module } = courierModule();
         const integrations = new BackendIntegrations(d.store, { modules: [module] });
         const events = new IntegrationEvents(d.store, integrations, () => undefined);
-        const ask = (peer: string, id: string) =>
-            events
-                .receive(new Request('http://cloud.test', { method: 'POST', body: '{}' }), id, peer)
+        const ask = (peer: string, id: string, seal = 'guess') => {
+            const body = '{"on":"nothing"}';
+            const headers = { 'x-courier-seal': createHmac('sha256', seal).update(body).digest('hex') };
+            return events
+                .receive(new Request('http://cloud.test', { method: 'POST', body, headers }), id, peer)
                 .then(() => 'ok')
                 .catch(({ code }) => code);
-        for (let sent = 0; sent < MAX_REQUESTS_PER_SENDER; sent += 500)
+        };
+        for (let sent = 0; sent < MAX_REFUSED_PER_SENDER; sent += 500)
             expect(
                 new Set(await Promise.all(Array.from({ length: 500 }, (_, at) => ask('a', `int_${sent + at}`))))
             ).toEqual(new Set(['unauthorized']));
         expect(await ask('a', 'int_new')).toBe('rate_limited');
+        // A wrong signature looks the same as an unknown address, here too.
+        expect(await ask('a', d.connection.id)).toBe('rate_limited');
+        expect(await ask('a', d.connection.id, `seal-${SECRET}`)).toBe('ok');
         expect(await ask('b', 'int_new')).toBe('unauthorized');
     });
 

@@ -23,7 +23,11 @@ import type { RunEvent, RunRow } from './runs';
 const TABLE = 'automation_event_triggers';
 /** How long an event waits for a run to say that what was opened is its own. The service can be faster than the device. */
 const HOLD_MS = 60_000;
+/** The same for what people write about something that is there, since they wait for an answer. */
+const SHORT_HOLD_MS = 10_000;
 const HOLD_STEP_MS = 5_000;
+/** A subject whose last run ended this long ago is quiet, and the next start about it begins a new chain. */
+const QUIET_MS = 60 * 60_000;
 /** After a fault of Cloud. */
 const AGAIN_MS = 60_000;
 const GIVE_UP_MS = 60 * 60_000;
@@ -195,41 +199,51 @@ export class AutomationEventStarts {
     private async originOf(
         tx: BackendTransaction,
         { connectionId, receivedAt }: EventRow,
-        { by, subject }: IntegrationEvent
+        { at, by, subject }: IntegrationEvent
     ): Promise<Starter | 'wait'> {
         const page = subject.url ? pageKey(subject.url) : undefined;
         if (page === undefined) return { onTeam: true, isRun: false, chain: chainOf([]) };
         const isOpened = Boolean(by?.opened);
         const { teamId } = (await connectionById(tx, connectionId))!;
+        // A run opens something before it ends. One that only says so could otherwise keep what the team opens later from starting anything.
+        const since = isOpened ? Math.min(at, receivedAt) - HOLD_MS : 0;
         const makers = await queryAll<OriginRun>(
             tx,
             `SELECT ${ORIGIN_FIELDS} FROM automation_run_links l JOIN automation_runs r ON r.id=l."runId" JOIN spaces s ON s.id=r."spaceId"
-             WHERE l.url=$1 AND s."teamId"=$2`,
-            [page, teamId]
+             WHERE l.url=$1 AND s."teamId"=$2 AND (r."finishedAt" IS NULL OR r."finishedAt">=$3)`,
+            [page, teamId, since]
         );
         if (makers.length > 0) {
             const { outsider } = chainOf(makers);
-            // The chain goes on from the newest run about it, so a start by a person begins a new one.
-            const newest = (await queryOne<OriginRun>(
+            // The chain goes on from the newest run about it, so a start by a person begins a new one. A start that was refused is no run.
+            const newest = await queryOne<OriginRun & Pick<RunRow, 'finishedAt'>>(
                 tx,
-                `SELECT ${ORIGIN_FIELDS} FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+                `SELECT ${ORIGIN_FIELDS}, r."finishedAt" FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
                  WHERE s."teamId"=$1 AND (r."subjectKey"=$2 OR r.id IN (SELECT "runId" FROM automation_run_links WHERE url=$3))
+                    AND (r."takenAt" IS NOT NULL OR r."finishedAt" IS NULL)
                  ORDER BY r."createdAt" DESC, r.depth DESC LIMIT 1`,
                 [teamId, `${connectionId}:${subject.id}`, page]
-            ))!;
+            );
+            const isQuiet = !newest || (newest.finishedAt !== null && receivedAt - newest.finishedAt > QUIET_MS);
             const isOutsiders = isOpened && outsider;
-            return { onTeam: !isOutsiders, isRun: isOutsiders, chain: { ...chainOf([newest]), outsider } };
+            return {
+                // The word of an outsider's run is no proof, so people see that nothing started and can start it.
+                onTeam: isOutsiders ? undefined : true,
+                isRun: isOutsiders,
+                chain: { ...chainOf(isQuiet ? [] : [newest]), outsider },
+            };
         }
         // A run that waits for a person opens nothing meanwhile, and nobody may keep the team waiting with a question.
+        const hold = isOpened ? HOLD_MS : SHORT_HOLD_MS;
         const working = (
             await queryAll<Pick<RunRow, 'outsider'>>(
                 tx,
                 `SELECT DISTINCT r.outsider FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
                  WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND r.state<>'waiting_user' AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
-                [teamId, receivedAt - HOLD_MS]
+                [teamId, receivedAt - hold]
             )
         ).filter(({ outsider }) => isOpened || outsider);
-        if (working.length > 0 && Math.abs(this.now() - receivedAt) < HOLD_MS) return 'wait';
+        if (working.length > 0 && Math.abs(this.now() - receivedAt) < hold) return 'wait';
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
         const isUnsure = isOpened && working.some(({ outsider }) => Boolean(outsider));
         return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, chain: chainOf([]) };

@@ -18,8 +18,8 @@ import type { BackendStore } from '../store';
 
 /** How many requests one sender may make to one address in a minute, before anything is known of them. */
 const MAX_REQUESTS_PER_MINUTE = MAX_INTEGRATION_EVENTS_PER_MINUTE * 2;
-/** The same for one sender and all addresses together. A service sends the events of many Organizations from a few computers. */
-export const MAX_REQUESTS_PER_SENDER = MAX_INTEGRATION_EVENTS_PER_MINUTE * 10;
+/** Refused requests of one sender to all addresses together. Genuine ones do not count, since a service can share its address with strangers. */
+export const MAX_REFUSED_PER_SENDER = MAX_INTEGRATION_EVENTS_PER_MINUTE * 10;
 /** The clock of a service can be a little ahead. */
 const MAX_AHEAD_MS = 5 * 60_000;
 /** How long Cloud knows that an event was here, far longer than it takes an old one. */
@@ -41,7 +41,7 @@ const isText = (value: unknown): value is string => typeof value === 'string';
  */
 export class IntegrationEvents {
     /** Apart from the addresses, since a sender who makes up new ones would push itself out of it. */
-    private readonly senders = new BackendAuthRateLimiter();
+    private readonly refused = new BackendAuthRateLimiter();
     private readonly requests = new BackendAuthRateLimiter();
     private readonly events = new BackendAuthRateLimiter();
 
@@ -56,16 +56,19 @@ export class IntegrationEvents {
     async receive(request: Request, id: string, peer: string): Promise<Response> {
         // Without a service there is nobody to hear, so nothing of it is looked at.
         if (this.integrations.modules.size === 0) throw new BackendError('unauthorized');
-        this.senders.consume(peer, MAX_REQUESTS_PER_SENDER);
         this.requests.consume(digest(`${peer}\0${id}`), MAX_REQUESTS_PER_MINUTE);
         const connection = await this.opened(id);
         // Whoever asks learns nothing about which of the two it was, also by the size. What is for nobody is not kept in memory for that.
         if (!connection) {
+            this.refused.consume(peer, MAX_REFUSED_PER_SENDER);
             await passBytes(request, MAX_INTEGRATION_EVENT_BYTES);
             throw new BackendError('unauthorized');
         }
         const body = await readBytes(request, MAX_INTEGRATION_EVENT_BYTES);
-        if (!(await this.isGenuine(connection, request.headers, body))) throw new BackendError('unauthorized');
+        if (!(await this.isGenuine(connection, request.headers, body))) {
+            this.refused.consume(peer, MAX_REFUSED_PER_SENDER);
+            throw new BackendError('unauthorized');
+        }
         this.events.consume(id, MAX_INTEGRATION_EVENTS_PER_MINUTE);
 
         const { module } = connection;
