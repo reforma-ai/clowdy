@@ -14,6 +14,8 @@
 #   CLOWDY_INSTALL_DIR   macOS only: the folder to install Clowdy.app into
 #   CLOWDY_NO_OPEN       macOS only: set to anything to not start Clowdy afterwards
 #   CLOWDY_SERVER_ROLES  Linux only: roles passed via --roles to the server installer
+#   CLOWDY_INSTALL_USER  Linux only: non-root account to create or reuse when running as root
+#   CLOWDY_ALLOW_ROOT    Linux only: set to 1 to install as root without prompting
 #   CLOWDY_REPO          the GitHub repository whose releases hold the builds, reforma-ai/clowdy unless set
 #   CLOWDY_RELEASE_URL   the folder that holds the release manifest and archives (for tests)
 #   CLOWDY_DEV_OTA_PUBLIC_KEY  Dev verification key; set in the published script
@@ -23,6 +25,7 @@
 set -euo pipefail
 
 TMP_DIR=""
+INSTALL_USER=""
 
 say() {
     printf '%s\n' "$*"
@@ -213,6 +216,384 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.Cal
 PY
 }
 
+validate_username() {
+    local name="$1"
+    [[ "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || fail "Invalid username: $name."
+    [ "$name" != "root" ] || fail "CLOWDY_INSTALL_USER cannot be root (use CLOWDY_ALLOW_ROOT=1 instead)."
+}
+
+lookup_passwd() {
+    local user="$1"
+    if command -v getent >/dev/null 2>&1; then
+        getent passwd "$user" 2>/dev/null || true
+    else
+        awk -F: -v u="$user" '$1 == u { print; exit }' /etc/passwd 2>/dev/null || true
+    fi
+}
+
+user_entry_usable() {
+    local entry="$1"
+    local _name _pass uid _gid _gecos home shell
+    IFS=: read -r _name _pass uid _gid _gecos home shell <<< "$entry"
+    [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -gt 0 ] || return 1
+    case "$home" in
+        ''|'/'|'/nonexistent'|'/nonexistent/'*) return 1 ;;
+        /*) [ -d "$home" ] || return 1 ;;
+        *) return 1 ;;
+    esac
+    case "$shell" in
+        ''|nologin|*/nologin|false|*/false) return 1 ;;
+    esac
+    return 0
+}
+
+has_tty() {
+    local tty="${CLOWDY_TTY:-/dev/tty}"
+    [ -e "$tty" ] && (exec <"$tty") 2>/dev/null
+}
+
+prompt_yes_no() {
+    local message="$1" default="$2" tty="${CLOWDY_TTY:-/dev/tty}" answer
+    while true; do
+        printf '%s' "$message" >&2
+        if ! IFS= read -r answer; then
+            printf '\n' >&2
+            fail "Installation cancelled."
+        fi
+        case "$answer" in
+            '') [ "$default" = "y" ] && return 0 || return 1 ;;
+            [yY]|[yY][eE][sS]) return 0 ;;
+            [nN]|[nN][oO]) return 1 ;;
+            *) printf 'Please answer y or n.\n' >&2 ;;
+        esac
+    done <"$tty"
+}
+
+resolve_linux_install_user() {
+    INSTALL_USER=""
+    local uid explicit_user allow_root target_user existing_root_server entry
+    uid="$(id -u)"
+    explicit_user="${CLOWDY_INSTALL_USER:-}"
+    allow_root="${CLOWDY_ALLOW_ROOT:-}"
+
+    if [ -n "$explicit_user" ] && [ -n "$allow_root" ] && [ "$allow_root" != "0" ] && [ "$allow_root" != "false" ]; then
+        fail "CLOWDY_INSTALL_USER and CLOWDY_ALLOW_ROOT cannot be used together."
+    fi
+
+    if [ "$uid" != "0" ]; then
+        if [ -n "$explicit_user" ] && [ "$explicit_user" != "$(id -un)" ]; then
+            fail "CLOWDY_INSTALL_USER requires running as root."
+        fi
+        return 0
+    fi
+
+    if [ -n "$explicit_user" ]; then
+        validate_username "$explicit_user"
+        entry="$(lookup_passwd "$explicit_user")"
+        if [ -n "$entry" ] && ! user_entry_usable "$entry"; then
+            fail "User '$explicit_user' cannot run a Clowdy user session. Choose another CLOWDY_INSTALL_USER."
+        fi
+        INSTALL_USER="$explicit_user"
+        return 0
+    fi
+
+    if [ -n "$allow_root" ] && [ "$allow_root" != "0" ] && [ "$allow_root" != "false" ]; then
+        return 0
+    fi
+
+    existing_root_server="${CLOWDY_SERVER_DIR:-${HOME:-/root}/.local/share/clowdy/server}/current"
+    if [ -e "$existing_root_server" ]; then
+        say "Existing root installation detected, continuing as root"
+        return 0
+    fi
+
+    target_user="clowdy"
+    entry="$(lookup_passwd "$target_user")"
+
+    if ! has_tty; then
+        say "Warning: running as root without an interactive terminal. Continuing as root (set CLOWDY_INSTALL_USER=$target_user to install under a non-root user)."
+        return 0
+    fi
+
+    say "Warning: running Clowdy as root gives agents full control of this host."
+    if [ -n "$entry" ]; then
+        if user_entry_usable "$entry"; then
+            if prompt_yes_no "Install Clowdy under existing non-root user '$target_user' instead? [Y/n] " y; then
+                INSTALL_USER="$target_user"
+            else
+                say "Continuing installation as root"
+            fi
+        else
+            say "Note: user '$target_user' already exists as a system account. Set CLOWDY_INSTALL_USER=<name> to pick another username."
+            if ! prompt_yes_no "Continue installing as root anyway? [y/N] " n; then
+                fail "Installation cancelled. Re-run with CLOWDY_INSTALL_USER=<name>."
+            fi
+            say "Continuing installation as root"
+        fi
+    else
+        if prompt_yes_no "Create a non-root user '$target_user' and install Clowdy under it? [Y/n] " y; then
+            INSTALL_USER="$target_user"
+        else
+            say "Continuing installation as root"
+        fi
+    fi
+}
+
+linux_roles_include_daemon() {
+    local roles="${CLOWDY_SERVER_ROLES:-daemon}"
+    case ",${roles//[[:space:]]/,}," in
+        *,daemon,*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ensure_linux_host_dependencies() {
+    local os_release="${CLOWDY_OS_RELEASE:-/etc/os-release}" distro=""
+    if [ -r "$os_release" ]; then
+        distro="$(awk -F= '$1 == "ID" { v = $2; gsub(/^["'\'']|["'\'']$/, "", v); print v; exit }' "$os_release" 2>/dev/null || true)"
+    fi
+    case "$distro" in
+        debian|ubuntu) ;;
+        *) return 0 ;;
+    esac
+
+    local missing=()
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' ca-certificates 2>/dev/null || true)" != "installed" ]; then
+        missing+=(ca-certificates)
+    fi
+    if linux_roles_include_daemon; then
+        command -v git >/dev/null 2>&1 || missing+=(git)
+        command -v ssh >/dev/null 2>&1 || missing+=(openssh-client)
+        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+            missing+=(curl)
+        fi
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' libatomic1 2>/dev/null || true)" != "installed" ]; then
+            missing+=(libatomic1)
+        fi
+    fi
+    [ "${#missing[@]}" -gt 0 ] || return 0
+
+    say "Installing required host packages: ${missing[*]}"
+    DEBIAN_FRONTEND=noninteractive apt-get update </dev/null ||
+        fail "Could not update APT package lists for required host packages: ${missing[*]}."
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove "${missing[@]}" </dev/null ||
+        fail "Could not install required host packages: ${missing[*]}."
+}
+
+ensure_admin_path() {
+    case ":$PATH:" in
+        *:/usr/sbin:*) ;;
+        *) PATH="$PATH:/usr/sbin" ;;
+    esac
+    case ":$PATH:" in
+        *:/sbin:*) ;;
+        *) PATH="$PATH:/sbin" ;;
+    esac
+    export PATH
+}
+
+ensure_linux_target_user() {
+    local user="$1" shell=""
+    TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
+    if [ -z "$TARGET_PASSWD_ENTRY" ]; then
+        if [ -x /bin/bash ]; then
+            shell=/bin/bash
+        else
+            shell=/bin/sh
+        fi
+        say "Creating user '$user'"
+        if command -v useradd >/dev/null 2>&1; then
+            useradd -m -s "$shell" "$user" || fail "Could not create user '$user'."
+        elif command -v adduser >/dev/null 2>&1; then
+            adduser --disabled-password --gecos "" --shell "$shell" "$user" || fail "Could not create user '$user'."
+        else
+            fail "Could not create user '$user': neither useradd nor adduser is available."
+        fi
+        TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
+    fi
+
+    [ -n "$TARGET_PASSWD_ENTRY" ] && user_entry_usable "$TARGET_PASSWD_ENTRY" ||
+        fail "User '$user' is not ready for a Clowdy user session."
+}
+
+install_root_cli_wrapper() {
+    local user="$1" root_home="${HOME:-/root}" bin_dir wrapper tmp_wrapper quoted_user quoted_root_home quoted_wrapper
+    [ "$root_home" = "/" ] || root_home="${root_home%/}"
+    bin_dir="$root_home/.local/bin"
+    wrapper="$bin_dir/clowdy-server"
+
+    if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then
+        if [ ! -f "$wrapper" ] || [ -L "$wrapper" ] || ! grep -q '^# clowdy-root-wrapper$' "$wrapper" 2>/dev/null; then
+            say "Note: $wrapper already exists and was not replaced."
+            return 1
+        fi
+    fi
+
+    quoted_user="$(printf '%q' "$user")"
+    quoted_root_home="$(printf '%q' "$root_home")"
+    quoted_wrapper="$(printf '%q' "$wrapper")"
+
+    mkdir -p "$bin_dir"
+    tmp_wrapper="$bin_dir/.clowdy-server.wrapper.$$"
+    cat > "$tmp_wrapper" <<EOF
+#!/usr/bin/env bash
+# clowdy-root-wrapper
+# Delegates root clowdy-server commands to the non-root Clowdy account.
+set -euo pipefail
+
+TARGET_USER=$quoted_user
+ROOT_HOME=$quoted_root_home
+WRAPPER_PATH=$quoted_wrapper
+
+if [ "\$(id -u)" != "0" ]; then
+    printf 'Error: %s must be run as root.\n' "\$0" >&2
+    exit 1
+fi
+
+case ":\$PATH:" in
+    *:/usr/sbin:*) ;;
+    *) PATH="\$PATH:/usr/sbin" ;;
+esac
+case ":\$PATH:" in
+    *:/sbin:*) ;;
+    *) PATH="\$PATH:/sbin" ;;
+esac
+export PATH
+
+if command -v getent >/dev/null 2>&1; then
+    entry="\$(getent passwd "\$TARGET_USER" 2>/dev/null || true)"
+else
+    entry="\$(awk -F: -v u="\$TARGET_USER" '\$1 == u { print; exit }' /etc/passwd 2>/dev/null || true)"
+fi
+
+if [ -z "\$entry" ]; then
+    printf "Error: Clowdy user '%s' does not exist.\n" "\$TARGET_USER" >&2
+    exit 1
+fi
+
+IFS=: read -r _name _pass target_uid _gid _gecos target_home _shell <<< "\$entry"
+if ! [[ "\$target_uid" =~ ^[0-9]+$ ]] || [ "\$target_uid" -le 0 ] || [ -z "\$target_home" ] || [ ! -d "\$target_home" ]; then
+    printf "Error: Clowdy user '%s' is not valid.\n" "\$TARGET_USER" >&2
+    exit 1
+fi
+
+target_bin="\$target_home/.local/bin/clowdy-server"
+if [ ! -x "\$target_bin" ]; then
+    printf "Error: clowdy-server is not installed for user '%s'.\n" "\$TARGET_USER" >&2
+    exit 1
+fi
+
+case "\${PWD:-}" in
+    "\$ROOT_HOME"|"\$ROOT_HOME"/*) cd "\$target_home" ;;
+esac
+
+runtime_dir="\${CLOWDY_SERVER_RUNTIME_BASE:-/run/user}/\$target_uid"
+env_args=(
+    "HOME=\$target_home"
+    "USER=\$TARGET_USER"
+    "LOGNAME=\$TARGET_USER"
+    "PATH=\$target_home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
+[ -z "\${TERM:-}" ] || env_args+=("TERM=\$TERM")
+[ -z "\${LANG:-}" ] || env_args+=("LANG=\$LANG")
+[ -z "\${LC_ALL:-}" ] || env_args+=("LC_ALL=\$LC_ALL")
+[ ! -d "\$runtime_dir" ] || env_args+=("XDG_RUNTIME_DIR=\$runtime_dir")
+[ ! -S "\$runtime_dir/bus" ] || env_args+=("DBUS_SESSION_BUS_ADDRESS=unix:path=\$runtime_dir/bus")
+
+run_as_target() {
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
+    elif command -v su >/dev/null 2>&1; then
+        env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
+    else
+        printf "Error: neither runuser nor su is available to switch to '%s'.\n" "\$TARGET_USER" >&2
+        exit 1
+    fi
+}
+
+if [ "\${1:-}" = "uninstall" ]; then
+    status=0
+    run_as_target "\$@" || status=\$?
+    if [ "\$status" -eq 0 ] && [ ! -e "\$target_bin" ]; then
+        rm -f "\$WRAPPER_PATH"
+    fi
+    exit "\$status"
+fi
+
+if command -v runuser >/dev/null 2>&1; then
+    exec runuser -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
+elif command -v su >/dev/null 2>&1; then
+    exec env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
+else
+    printf "Error: neither runuser nor su is available to switch to '%s'.\n" "\$TARGET_USER" >&2
+    exit 1
+fi
+EOF
+    chmod 700 "$tmp_wrapper"
+    mv -f "$tmp_wrapper" "$wrapper"
+}
+
+run_server_installer_as_user() {
+    local user="$1" package_dir="$2"
+    shift 2
+
+    ensure_admin_path
+    ensure_linux_host_dependencies
+
+    TARGET_PASSWD_ENTRY=""
+    ensure_linux_target_user "$user"
+    local _name _pass target_uid _gid _gecos target_home _shell
+    IFS=: read -r _name _pass target_uid _gid _gecos target_home _shell <<< "$TARGET_PASSWD_ENTRY"
+
+    local systemd_run_dir="${CLOWDY_SERVER_SYSTEMD_RUN_DIR:-/run/systemd/system}"
+    local runtime_base="${CLOWDY_SERVER_RUNTIME_BASE:-/run/user}"
+    local runtime_dir="$runtime_base/$target_uid"
+    if [ "${CLOWDY_SERVER_NO_LINGER_BOOTSTRAP:-0}" = "0" ] && [ -d "$systemd_run_dir" ] && command -v loginctl >/dev/null 2>&1; then
+        loginctl enable-linger "$user" >/dev/null 2>&1 || true
+        local i=0
+        while [ "$i" -lt 10 ]; do
+            [ -S "$runtime_dir/bus" ] && break
+            sleep 0.2 2>/dev/null || { sleep 1; i=$((i + 4)); }
+            i=$((i + 1))
+        done
+    fi
+
+    chmod 755 "$TMP_DIR" "$TMP_DIR/unpacked"
+    chmod -R a+rX "$package_dir"
+
+    local env_args=(
+        "HOME=$target_home"
+        "USER=$user"
+        "LOGNAME=$user"
+        "PATH=$target_home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    )
+    [ -z "${TERM:-}" ] || env_args+=("TERM=$TERM")
+    [ -z "${LANG:-}" ] || env_args+=("LANG=$LANG")
+    [ -z "${LC_ALL:-}" ] || env_args+=("LC_ALL=$LC_ALL")
+    [ ! -d "$runtime_dir" ] || env_args+=("XDG_RUNTIME_DIR=$runtime_dir")
+    [ ! -S "$runtime_dir/bus" ] || env_args+=("DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime_dir/bus")
+    [ -z "${CLOWDY_SERVER_NO_LINGER_BOOTSTRAP:-}" ] || env_args+=("CLOWDY_SERVER_NO_LINGER_BOOTSTRAP=$CLOWDY_SERVER_NO_LINGER_BOOTSTRAP")
+    [ -z "${CLOWDY_SERVER_RUNTIME_BASE:-}" ] || env_args+=("CLOWDY_SERVER_RUNTIME_BASE=$CLOWDY_SERVER_RUNTIME_BASE")
+    [ -z "${CLOWDY_SERVER_SYSTEMD_RUN_DIR:-}" ] || env_args+=("CLOWDY_SERVER_SYSTEMD_RUN_DIR=$CLOWDY_SERVER_SYSTEMD_RUN_DIR")
+
+    if command -v runuser >/dev/null 2>&1; then
+        (cd "$target_home" && runuser -u "$user" -- env -i "${env_args[@]}" "$package_dir/install.sh" "$@")
+    elif command -v su >/dev/null 2>&1; then
+        (cd "$target_home" && env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "$@"' "$user" -- sh "${env_args[@]}" "$package_dir/install.sh" "$@")
+    else
+        fail "Could not switch to user '$user': neither runuser nor su is available."
+    fi
+
+    say ""
+    say "Clowdy server is installed for user '$user'."
+    if install_root_cli_wrapper "$user"; then
+        say "You can run ~/.local/bin/clowdy-server commands directly from here (they run as '$user'), or switch with:"
+    else
+        say "Switch to that user before running clowdy-server commands (such as pair or status):"
+    fi
+    say "  su - $user"
+}
+
 install_linux() {
     local repo="$1" channel="$2"
     local arch base version tarball checksum server_manifest_file expected_sha
@@ -228,7 +609,13 @@ install_linux() {
         *) fail "Unsupported Linux architecture: $(uname -m)." ;;
     esac
 
-    TMP_DIR="$(mktemp -d)"
+    resolve_linux_install_user
+
+    if [ -n "$INSTALL_USER" ] && [ -d /tmp ]; then
+        TMP_DIR="$(mktemp -d /tmp/clowdy-install.XXXXXX)"
+    else
+        TMP_DIR="$(mktemp -d)"
+    fi
     trap cleanup EXIT
 
     if [ "$channel" = "dev" ]; then
@@ -302,7 +689,11 @@ run_server_installer() {
         set -- "$@" --roles "$CLOWDY_SERVER_ROLES"
     fi
 
-    "$package_dir/install.sh" "$@"
+    if [ -n "$INSTALL_USER" ]; then
+        run_server_installer_as_user "$INSTALL_USER" "$package_dir" "$@"
+    else
+        "$package_dir/install.sh" "$@"
+    fi
 }
 
 main() {
@@ -325,4 +716,4 @@ main() {
     esac
 }
 
-main "$@"
+if [ -z "${CLOWDY_INSTALL_SOURCE_ONLY:-}" ]; then main "$@"; fi
