@@ -251,19 +251,35 @@ describe('the slider', () => {
 });
 
 describe('dragging', () => {
-    it('sets the level under the pointer at once, so a press on the track jumps to the nearest', async () => {
+    it('sets the level under the pointer at once without entering drag mode on a plain click', async () => {
         await draw(LEVELS[4], 'none');
         aim();
         await pointer('pointerdown', 285);
 
         expect(changes).toEqual(['high']);
         expect(slider().setPointerCapture).toHaveBeenCalledWith(1);
-        expect(slider().hasAttribute('data-dragging')).toBe(true);
+        expect(slider().hasAttribute('data-dragging')).toBe(false);
+        expect(progress()).toBeCloseTo(1);
 
         await pointer('pointerup', 285);
 
         expect(slider().hasAttribute('data-dragging')).toBe(false);
         expect(slider().releasePointerCapture).toHaveBeenCalledWith(1);
+    });
+
+    it('keeps the clicked stop on slight pointer drift before release and when pointer capture throws', async () => {
+        await draw(LEVELS[4], 'none');
+        aim();
+        slider().setPointerCapture = vi.fn(() => {
+            throw new DOMException('No active pointer', 'NotFoundError');
+        });
+
+        // Stop boundary between index 0 and 1 sits at x = 60 (15 + 0.5 / 3 * 270).
+        // Pressing just past the boundary and lifting 2px left must not revert the click.
+        await pointer('pointerdown', 61);
+        await pointer('pointerup', 59);
+
+        expect(changes).toEqual(['low']);
     });
 
     it('does nothing as the pointer goes over it with no press', async () => {
@@ -289,6 +305,7 @@ describe('dragging', () => {
         await draw(LEVELS[4], 'none');
         aim();
         await pointer('pointerdown', 150);
+        await pointer('pointermove', 165);
 
         expect(slider().hasAttribute('data-dragging')).toBe(true);
 
