@@ -549,4 +549,24 @@ describe('the settings of a device', () => {
         expect(named(container, 'input', 'Smart mode')).toBeNull();
         expect(named(container, 'button', 'Background updates')).toBeNull();
     });
+
+    it('names the remote device in Security and Source Control SSH key copy, and keeps "this device" for the local machine', async () => {
+        await open('security');
+        await vi.waitFor(() => expect(container.textContent).toContain('No key on Server yet'));
+        expect(container.textContent).toContain('SSH key on Server');
+        expect(container.textContent).not.toContain('SSH key on this device');
+        expect(container.textContent).not.toContain('No key on this device yet');
+
+        await act(async () => root.ui.showSettingsPage('source-control'));
+        await vi.waitFor(() => expect(container.textContent).toContain('SSH key on Server'));
+        expect(container.textContent).not.toContain('SSH key on this device');
+
+        await act(async () => {
+            root.ui.setSettingsDaemonId(root.daemons.primaryId);
+            root.ui.showSettingsPage('security');
+        });
+        await vi.waitFor(() => expect(container.textContent).toContain('No key on this device yet'));
+        expect(container.textContent).toContain('SSH key on this device');
+        expect(container.textContent).not.toContain('SSH key on Server');
+    });
 });
