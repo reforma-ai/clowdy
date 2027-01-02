@@ -28,7 +28,7 @@ Whether it is on and whether it is confirmed is not in the document.
 
 Quote times. An interval counts from the moment the automation is turned on or confirmed. Use days for a time of day. Times missed while a device was away give one run and not several.
 
-A task of the Space starts it when the task begins to fit: `{ type: task, when: { status: [To do], labels: [bug, crash], priority: [urgent, high], assignees: [Alice] } }`. Each field is a list. Any value of a field is enough, and every field that is there has to fit. At least one value is needed. Priority is `urgent`, `high`, `medium` or `low`. Tasks that fit already when the automation is turned on, confirmed or changed start nothing. With `chat: same` in `where` each task has its own chat and worktree, and a new start for a task replaces the run that works on it. A run never starts its own automation again for the task it works on.
+A task of the Space starts it when the task begins to fit: `{ type: task, when: { status: [To do], labels: [bug, crash], priority: [urgent, high], assignees: [Alice] } }`. Each field is a list. Any value of a field is enough, and every field that is there has to fit. At least one value is needed. Assignees are people and the roles that can be assigned to tasks, by name. Priority is `urgent`, `high`, `medium` or `low`. Tasks that fit already when the automation is turned on, confirmed or changed start nothing. With `chat: same` in `where` each task has its own chat and worktree, and a new start for a task replaces the run that works on it. A run never starts its own automation again for the task it works on.
 
 ## where
 

@@ -395,3 +395,43 @@ flow:
         }
     });
 });
+
+describe('a task trigger', () => {
+    const codes = (trigger: Record<string, unknown>, resolvers?: AutomationResolvers) =>
+        validateAutomationDocument(
+            { name: 'Fix', triggers: [{ type: 'task', ...trigger }], flow: [{ agent: 'fix', do: 'Fix it' }] },
+            { resolvers }
+        )
+            .errors.filter(({ path }) => path.startsWith('triggers'))
+            .map(({ path, code }) => `${path} ${code}`);
+
+    it('takes lists of values, and an empty field does not matter', () => {
+        expect(codes({ when: { status: ['To do'], labels: [], priority: ['urgent', 'low'] } })).toEqual([]);
+    });
+
+    it.each([{}, { when: {} }, { when: { status: [], labels: [] } }])('is refused without a condition: %j', trigger => {
+        expect(codes(trigger)).toEqual(['triggers[0].when no_conditions']);
+    });
+
+    it('is refused with fields and values that are none', () => {
+        expect(codes({ when: { status: 'To do' } })).toEqual(['triggers[0].when.status invalid_type']);
+        expect(codes({ when: { status: ['To do'], owner: ['Ann'] }, at: 1 })).toEqual([
+            'triggers[0].at unknown_field',
+            'triggers[0].when.owner unknown_field',
+        ]);
+        expect(codes({ when: { priority: ['top'], labels: [''] } })).toEqual([
+            'triggers[0].when.priority[0] invalid_value',
+            'triggers[0].when.labels[0] invalid_value',
+        ]);
+        expect(codes({ when: { labels: Array.from({ length: 51 }, (_, n) => `l${n}`) } })).toEqual([
+            'triggers[0].when.labels too_many',
+        ]);
+    });
+
+    it('knows one thing by two names', () => {
+        const label = () => ({ status: 'ok' as const, id: 'lbl_1', label: 'Bug' });
+        expect(codes({ when: { labels: ['bug', 'lbl_1'] } }, { label })).toEqual([
+            'triggers[0].when.labels[1] duplicate_value',
+        ]);
+    });
+});

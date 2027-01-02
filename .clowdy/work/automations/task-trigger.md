@@ -7,10 +7,10 @@
 ```yaml
 triggers:
   - type: task
-    when: { status: [To do], labels: [bug, crash], priority: [urgent, high], assignees: [Alice] }
+    when: { status: [To do], labels: [bug, crash], priority: [urgent, high], assignees: [Alice, Code] }
 ```
 
-Each field is a list. Any value of a field is enough, every field that has values must fit, and an empty or absent field does not matter. Without any value the document is refused (`no_conditions`). Statuses, labels and people are written by name or ID and kept by ID, so a rename changes nothing. When nothing that a field names is left, the automation has the problem `condition_missing`: the other triggers and a start by hand go on.
+Each field is a list. Any value of a field is enough, every field that has values must fit, and an empty or absent field does not matter. Without any value the document is refused (`no_conditions`). Statuses, labels and assignees are written by name or ID and kept by ID, so a rename changes nothing. Assignees are people of the Space and roles that can be assigned to tasks, in one list. When nothing that a field names is left, the automation has the problem `condition_missing`: the other triggers and a start by hand go on.
 
 ## When it starts
 
@@ -22,6 +22,7 @@ A task that did not fit and now does starts a run in the transaction that change
 | Update of status, labels, priority or assignees, by anyone | Yes, when it begins to fit |
 | Update of anything else, comments, files, links, claims | No |
 | A label is renamed, or deleted | No. A deleted one can only end a fit |
+| A role of the Organization is renamed, switched off or removed | No. The tasks keep it |
 | Archive, unarchive, and the cleanup by age | No |
 | Delete. Tasks inside move up | No |
 | Import of tasks or of a whole Space | No |
@@ -38,14 +39,14 @@ Every write in Cloud waits for the one before it, so of two changes at once the 
 - **No place.** A start whose device, folder or role is gone is a `failed` run with `place_missing`.
 - **Task.** The run keeps the last known key and title. Deleting a task cancels runs that no device has (`task_missing`) and leaves the others. Moving and archiving cancel nothing.
 - **Who started it** is whoever changed the task. For a change by an agent of the Automations account it is nobody, and `causedBy` names the run.
-- **Who is called:** the people of the task who have access to the Space, otherwise whoever started the run, otherwise nobody. New people of a task take over its open calls. Repeated failures about one task are one row, and `line_full` and `chain_limit` are one row for the automation. A success mends the failures about the same task.
+- **Who is called:** all people among the assignees who have access to the Space, otherwise whoever started the run, otherwise nobody. A role is nobody to call. New people of a task take over its open calls. Repeated failures about one task are one row, and `line_full` and `chain_limit` are one row for the automation. A success mends the failures about the same task.
 - **Agents** get the key, the title and the conditions that fired, marked as data, and read the rest with `clowdy task get`. There is no address of a task yet, so they get no link.
 
 ## Loops
 
 A change made by a run never starts the same automation on the same task. Any other start it causes is one deeper, and the sixth in a chain is a `failed` run with `chain_limit`. A start by hand from a chat of a run counts too.
 
-Cloud finds the run of a change by the device that asks and the chat it names. It knows the chats from the reports of the run, threads included, and a chat stays the run's after the run ended. When it does not know the chat and the owner of the chat is the Automations account, the change counts as made by every run that works on that device for the Space.
+Cloud finds the run of a change by the device that asks and the chat it names. It knows the chats from the reports of the run, threads included, and a chat stays the run's after the run ended. When it does not know the chat and the owner of the chat is the Automations account, the change counts as made by every run that works on that device for the Organization.
 
 **Where this ends.** The chat and its owner are headers written by the device. A device can name another chat, and then the chain begins anew. In a Personal organization the chats of a run belong to the person, so a chat that no report has named yet, for a moment after it begins, looks like any chat of theirs. Both need a token for a run, which the headers do not have.
 
@@ -53,6 +54,19 @@ Cloud finds the run of a change by the device that asks and the chat it names. I
 
 A device that does not know this start refuses it, and the run fails as `start_refused`. No released device runs automations yet.
 
+## Cost
+
+Every change of a task reads the task triggers of its Space that are on, and nothing when status, labels, priority and assignees stay as they were. Measured through the API on one computer, the middle of 150 changes:
+
+| | No automations | 200 with a task trigger | 200 with a schedule |
+| --- | --- | --- | --- |
+| SQLite, another title | 2.7 ms | 2.4 ms | 2.5 ms |
+| SQLite, a status that starts nothing | 2.3 ms | 2.8 ms | 2.3 ms |
+| Postgres, another title | 15.6 ms | 7.4 ms | 7.1 ms |
+| Postgres, a status that starts nothing | 8.5 ms | 14.5 ms | 7.4 ms |
+
+The numbers of Postgres moved by as much between equal runs, since the computer had other work. One change that starts all 200 at once took 0.4 s in SQLite and 0.8 s in Postgres, and other writes wait for it.
+
 ## Not here
 
-AI roles among the assignees come with `CLO-1349`. Clowdy does not move the status of the task with the run yet.
+Assigning a role starts nothing by itself, it only can be a condition. Clowdy does not move the status of the task with the run yet.
