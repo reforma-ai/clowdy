@@ -830,6 +830,41 @@ for (const dialect of DIALECTS) {
             expect(await shown()).toHaveLength(30);
         });
 
+        test.each(['schedule', 'task'])(
+            'about the next failure of one %s takes the place of the one before',
+            async what => {
+                const { c, phones } = await phonesOf('alice', 'bob');
+                const { id: automation } = await c.create({ name: 'Nightly' });
+                const other = await working(c, 'Other');
+                await c.report(other, { seq: 2, state: 'failed' });
+                await c.pass(AUTOMATION_PUSH_DELAY_MS);
+                const ids: string[] = [];
+                for (let index = 0; index < 4; index++) {
+                    const run = await c.startRun(automation);
+                    await c.settle();
+                    await c.take(run.id);
+                    await c.store.db.write(tx =>
+                        tx.execute(`UPDATE automation_runs SET "triggerType"=$2, "taskId"=$3 WHERE id=$1`, [
+                            run.id,
+                            what,
+                            what === 'task' ? 'tsk_1' : null,
+                        ])
+                    );
+                    await c.report(run.id, { seq: 2, state: 'failed', finishedAt: c.clock.now });
+                    // The last two are due in one look.
+                    if (index !== 2) await c.pass(AUTOMATION_PUSH_DELAY_MS);
+                    else c.clock.now += 1;
+                    ids.push(run.id);
+                }
+                const shown = await c.rows<{ runId: string }>(
+                    'SELECT "runId" FROM automation_calls WHERE "shownAt" IS NOT NULL'
+                );
+                expect(shown.map(({ runId }) => runId).sort()).toEqual([other, ids[3]!].sort());
+                expect(taken(phones).sort()).toEqual(ids.slice(0, 3).sort());
+                expect((await list(c)).items.map(({ failures = 1 }) => failures).sort()).toEqual([1, 4]);
+            }
+        );
+
         test('comes again for the next question and the next failure', async () => {
             const { c, phones } = await phonesOf('alice');
             const id = await asking(c);

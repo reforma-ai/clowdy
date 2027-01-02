@@ -139,28 +139,39 @@ export class BackendAutomationWaiting {
                 spaceName: string;
                 isWanted: number;
                 automationId: string;
-                /** What its row is about, when it is a start that failed. */
-                failedStart: string | null;
+                /** What its row is about, for a failure. */
+                same: string;
+                isFailedStart: number;
             }
         >(
             tx,
             `SELECT c."runId", c."userId", c."pushAt", c."pushedKey", c.failed, r."callKey", r.name, r."spaceId", r."machineId",
                     s.name AS "spaceName", CASE WHEN c.since IS NOT NULL AND ${MAY_SEE} THEN 1 ELSE 0 END AS "isWanted",
-                    r."automationId", CASE WHEN c.failed=1 AND ${IS_FAILED_START} THEN ${SAME_FAILURES} END AS "failedStart"
+                    r."automationId", ${SAME_FAILURES} AS same,
+                    CASE WHEN c.failed=1 AND ${IS_FAILED_START} THEN 1 ELSE 0 END AS "isFailedStart"
              ${CALLS} WHERE c."pushAt"<=$1 ORDER BY c."pushAt" LIMIT ${PUSH_STEP}`,
             [now]
         );
         const pushes: RunPush[] = [];
         const told = new Set<string>();
         /** Starts that fail for one reason are one row, and one push as long as it is there. */
-        const isToldOf = async ({ userId, automationId, failedStart }: (typeof due)[number]) =>
-            failedStart !== null &&
+        const isToldOf = async ({ userId, automationId, same, isFailedStart }: (typeof due)[number]) =>
+            isFailedStart === 1 &&
             (await queryOne(
                 tx,
                 `SELECT 1 ${CALLS} WHERE c."userId"=$1 AND c.since IS NOT NULL AND c."pushedKey"=r."callKey"
                     AND r."automationId"=$2 AND ${IS_FAILED_START} AND ${SAME_FAILURES}=$3 LIMIT 1`,
-                [userId, automationId, failedStart]
+                [userId, automationId, same]
             )) !== null;
+        /** What the phone shows about earlier failures of the same row. The new one stands for them, as on the list. */
+        const shownBefore = ({ runId, userId, automationId, same }: (typeof due)[number]) =>
+            queryAll<PushedCall>(
+                tx,
+                `SELECT c."runId", c."userId", r."spaceId", r."machineId" ${CALLS}
+                 WHERE c."userId"=$1 AND c."shownAt" IS NOT NULL AND c.failed=1 AND c."runId"<>$2 AND r."automationId"=$3 AND ${SAME_FAILURES}=$4`,
+                [userId, runId, automationId, same]
+            );
+        const replaced: PushedCall[] = [];
         for (const call of due) {
             if (await isToldOf(call)) {
                 await tx.execute('UPDATE automation_calls SET "pushAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
@@ -178,6 +189,7 @@ export class BackendAutomationWaiting {
             );
             if (!isNews) continue;
             told.add(call.userId);
+            if (call.failed === 1) replaced.push(...(await shownBefore(call)));
             pushes.push({
                 ...pushTo(call),
                 show: {
@@ -199,7 +211,7 @@ export class BackendAutomationWaiting {
                     [userId]
                 ))
             );
-        const gone = new Map(over.map(call => [`${call.runId} ${call.userId}`, call]));
+        const gone = new Map([...over, ...replaced].map(call => [`${call.runId} ${call.userId}`, call]));
         for (const call of gone.values()) {
             await tx.execute('UPDATE automation_calls SET "shownAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
                 call.runId,
