@@ -5,6 +5,7 @@ import { assigneeKey } from '@clowdy/protocol';
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { isProvisionalId, resolveId, resolveIds } from '../backends/backendOutbox';
 import { sendEach } from './commands';
+import { assigneeName, goneAssignees } from './taskAssignees';
 import { isUrlReference, sameReference } from './taskReferences';
 
 import type {
@@ -202,6 +203,23 @@ function staleMessage(stale: readonly Change[], restoredAny: boolean): string {
         : m.desktop_task_undo_stale_partial_many({ subject });
 }
 
+/** The list to put back without those who can no longer be added, which the server refuses with everybody else on it, and who they are. Who is on the task now can stay. */
+function withoutGone(
+    project: ProjectState,
+    { taskId, before }: Change
+): { assignees?: TaskAssignee[]; gone: TaskAssignee[] } {
+    const { assignees } = before;
+    const { source } = project;
+
+    // An empty list was not read: then the server says who it refuses.
+    if (!assignees || !source?.assignees.length) return { assignees, gone: [] };
+
+    const held = new Set((project.tasks.get(taskId)?.assignees ?? []).map(assigneeKey));
+    const gone = goneAssignees([{ assignees }], source).filter(item => !held.has(assigneeKey(item)));
+
+    return { assignees: assignees.filter(item => !gone.includes(item)), gone };
+}
+
 /**
  * Puts the previous values back, task by task, for the tasks that still hold what the change gave them. A task someone changed since (another edit,
  * an agent, a daemon event) is left alone and said so. Resolves to whether anything was put back; a refusal by the daemon shows its own toast.
@@ -226,11 +244,33 @@ async function restore(
 
     if (fresh.length === 0) return false;
 
-    const inputs: TaskUpdate[] = fresh.map(({ taskId, before }) => ({ type: 'task.update', taskId, ...before }));
+    const gone = new Map<string, TaskAssignee>();
+    const inputs = fresh.flatMap((change): TaskUpdate[] => {
+        const { assignees, gone: left } = withoutGone(project, change);
+
+        for (const item of left) gone.set(assigneeKey(item), item);
+
+        const before = { ...change.before, ...(assignees && { assignees }) };
+        const isNothing =
+            left.length > 0 &&
+            (Object.keys(before) as Field[]).every(field =>
+                sameValue(field, project.tasks.get(change.taskId)?.[field], before[field])
+            );
+
+        return isNothing ? [] : [{ type: 'task.update', taskId: change.taskId, ...before }];
+    });
+
+    if (gone.size > 0)
+        toast.error({
+            message: m.desktop_task_undo_assignees_left_out({
+                names: [...gone.values()].map(item => assigneeName(item, project.source)).join(', '),
+            }),
+        });
+
     const results = await sendEach(root, inputs, project);
     const restored = results.filter(result => result.ok).length;
 
-    if (stale.length === 0 && restored === inputs.length) showUndone(label);
+    if (stale.length === 0 && gone.size === 0 && restored === inputs.length) showUndone(label);
 
     return restored > 0;
 }

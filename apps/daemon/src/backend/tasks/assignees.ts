@@ -35,10 +35,13 @@ export async function listSpaceAssignees(
     ctx: TaskContext,
     tx: BackendTransaction,
     principal: BackendPrincipal,
-    spaceId: string
+    spaceId: string,
+    { withRoles = false }: { withRoles?: boolean } = {}
 ): Promise<TaskAssignee[]> {
     const { space } = await authenticateActor(ctx, tx, principal, spaceId);
-    return eligible(ctx, tx, space);
+    const all = await eligible(ctx, tx, space);
+    // An app or agent older than roles on tasks would take one for a person, and be refused.
+    return withRoles ? all : all.filter(({ kind }) => kind === 'user');
 }
 
 /** The assignees of the given tasks, or of all tasks of a Space that are on its board. */

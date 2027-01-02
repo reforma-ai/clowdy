@@ -3988,6 +3988,7 @@
     "desktop_task_undo_moved_to": "{subject}: перемещено в {name}",
     "desktop_task_undo_moved": "{subject}: перемещено",
     "desktop_task_undo_undone": "Отменено: {label}",
+    "desktop_task_undo_assignees_left_out": "Больше недоступно и не возвращено: {names}",
     "desktop_task_undo_stale": "{subject}: после этого задачу изменили, поэтому действие нельзя отменить",
     "desktop_task_undo_stale_partial_one": "{subject}: последующие изменения сохранены",
     "desktop_task_undo_stale_partial_many": "{subject}: последующие изменения сохранены",

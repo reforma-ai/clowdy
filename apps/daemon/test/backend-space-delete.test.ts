@@ -222,7 +222,7 @@ async function fullSpace(f: Fixture, name: string) {
                 name === 'Gone' ? null : Date.now(),
             ]
         );
-        await tx.execute('INSERT INTO automation_task_triggers VALUES ($1,1,$2,$3)', [
+        await tx.execute('INSERT INTO automation_task_triggers VALUES ($1,1,$2,$3,0)', [
             `automation-${name}`,
             space.id,
             '{}',

@@ -814,6 +814,8 @@ CREATE TABLE "tasks" (
     "description" TEXT COLLATE "C" NOT NULL,
     "statusId" TEXT COLLATE "C" NOT NULL,
     "parentId" TEXT COLLATE "C",
+    -- Unused since v55: what it said at the upgrade, until a later release drops it.
+    "assigneeUserId" TEXT COLLATE "C",
     "createdBy" TEXT COLLATE "C" NOT NULL,
     "createdAt" BIGINT NOT NULL,
     "updatedAt" BIGINT NOT NULL,
@@ -1008,6 +1010,8 @@ ALTER TABLE "tasks" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERR
 ALTER TABLE "tasks" ADD FOREIGN KEY ("statusId") REFERENCES "task_statuses"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "tasks" ADD FOREIGN KEY ("parentId") REFERENCES "tasks"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
+ALTER TABLE "tasks" ADD FOREIGN KEY ("assigneeUserId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "user_profiles" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
@@ -1385,13 +1389,10 @@ export async function migratePostgres(sql: SQL): Promise<void> {
             }
             if (current === '54') {
                 await tx.unsafe(POSTGRES_TASK_ASSIGNEES_SCHEMA);
-                const [single] = await tx`SELECT 1 FROM information_schema.columns
-                    WHERE table_schema='public' AND table_name='tasks' AND column_name='assigneeUserId'`;
-                // The one person a task had becomes the first of its list.
-                if (single)
-                    await tx.unsafe(`INSERT INTO "task_assignees" ("taskId","position","kind","assigneeId","name")
-                        SELECT t."id", 0, 'user', u."id", u."name" FROM "tasks" t JOIN "users" u ON u."id"=t."assigneeUserId";
-                        ALTER TABLE "tasks" DROP COLUMN "assigneeUserId";`);
+                // The one person a task had becomes the first of its list. The old column stays: a hosted database takes no copy before this.
+                await tx.unsafe(`INSERT INTO "task_assignees" ("taskId","position","kind","assigneeId","name")
+                        SELECT t."id", 0, 'user', u."id", u."name" FROM "tasks" t JOIN "users" u ON u."id"=t."assigneeUserId"
+                        ON CONFLICT DO NOTHING`);
                 await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
                     ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55));
                     UPDATE "clowdy_postgres_schema" SET "version"=55;`);

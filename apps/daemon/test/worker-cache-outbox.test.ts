@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ASSIGNEES_WITH_ROLES } from '@clowdy/protocol';
 
 import {
     BackendMemoryClient,
@@ -84,7 +85,7 @@ function fixture() {
                 return Response.json({ error: 'forbidden' }, { status: 403 });
             }
             if (key && dedup.has(key)) return Response.json(dedup.get(key));
-            if (path.endsWith('/assignees')) return Response.json([]);
+            if (path.includes('/assignees')) return Response.json([]);
             if (path.endsWith('/local-chats'))
                 return Response.json({ taskId: path.split('/').at(-2), localChatId: 'chat', runStatus: 'running' });
             if (path.endsWith('/settings/resolved'))
@@ -362,7 +363,7 @@ test('cache is scoped to the chat owner and cleared on pairing credential change
 test('task_create tool works completely offline from durable board and assignee cache after restart', async () => {
     const f = fixture();
     await f.client().request('GET', '/tasks');
-    await f.client().request('GET', '/assignees');
+    await f.client().request('GET', ASSIGNEES_WITH_ROLES);
     f.offline();
     closeWorkerStore(f.dataDir);
     const store = f.pair();
@@ -723,4 +724,16 @@ test('offline changes of the assignees show at once, with the names the device k
     const left = await f.client().request<BackendTask>('PATCH', `/tasks/${id}`, { removeAssignees: [ada] });
     expect(left.assignees.map(item => item.id)).toEqual(['writer']);
     expect(left.assigneeUserId).toBeNull();
+});
+
+test('an offline change of the one person of a task on an older server shows at once', async () => {
+    const f = fixture();
+    const { assignees: _none, ...older } = await f.client().request<BackendTask>('POST', '/tasks', { title: 'Docs' });
+    f.board.tasks = [{ ...older, assigneeUserId: 'ada' } as BackendTask];
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    const change = (body: object) => f.client().request<BackendTask>('PATCH', `/tasks/${older.id}`, body);
+    expect((await change({ title: 'Renamed' })).assignees.map(({ id }) => id)).toEqual(['ada']);
+    expect((await change({ assigneeUserId: 'bob' })).assignees.map(({ id }) => id)).toEqual(['bob']);
+    expect(await change({ assigneeUserId: null })).toMatchObject({ assignees: [], assigneeUserId: null });
 });

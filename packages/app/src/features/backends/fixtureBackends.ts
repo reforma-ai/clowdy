@@ -1,4 +1,5 @@
 import {
+    ASSIGNEES_WITH_ROLES,
     assigneeKey,
     builtinRoles,
     changedAssignees,
@@ -285,7 +286,8 @@ function fixtureBoard() {
         if (method === 'GET' && path === `${base}/folders`)
             return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
 
-        if (method === 'GET' && path === `${base}/assignees`) return ASSIGNEES;
+        if (method === 'GET' && path === `${base}${ASSIGNEES_WITH_ROLES}`) return ASSIGNEES;
+        if (method === 'GET' && path === `${base}/assignees`) return ASSIGNEES.filter(({ kind }) => kind === 'user');
 
         if (method === 'POST' && path === `${base}/tasks`) {
             const input = body as BackendTaskInput & { title: string };

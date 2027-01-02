@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import * as m from '@clowdy/i18n/messages';
-import { changedAssignees } from '@clowdy/protocol';
+import { ASSIGNEES_WITH_ROLES, changedAssignees } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -424,7 +424,7 @@ describe('BackendTaskSource polling', () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
-            request.path === `${SPACE}/assignees`
+            request.path === `${SPACE}${ASSIGNEES_WITH_ROLES}`
                 ? ok([{ kind: 'user', id: 'user_ana', name: 'Ana Updated' }])
                 : answer(request)
         );
@@ -442,7 +442,7 @@ describe('BackendTaskSource polling', () => {
     it('throttles side-list reads to SIDE_LIST_TTL_MS while revision is unchanged', async () => {
         await setup();
         expect(calls('GET', `${SPACE}/folders`)).toHaveLength(1);
-        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(1);
+        expect(calls('GET', `${SPACE}${ASSIGNEES_WITH_ROLES}`)).toHaveLength(1);
         expect(calls('GET', '/v1/machines')).toHaveLength(1);
 
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
@@ -452,14 +452,14 @@ describe('BackendTaskSource polling', () => {
 
         expect(calls('GET', `${SPACE}/revision`)).toHaveLength(2);
         expect(calls('GET', `${SPACE}/folders`)).toHaveLength(1);
-        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(1);
+        expect(calls('GET', `${SPACE}${ASSIGNEES_WITH_ROLES}`)).toHaveLength(1);
         expect(calls('GET', '/v1/machines')).toHaveLength(1);
 
         await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();
 
         expect(calls('GET', `${SPACE}/folders`)).toHaveLength(2);
-        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(2);
+        expect(calls('GET', `${SPACE}${ASSIGNEES_WITH_ROLES}`)).toHaveLength(2);
         expect(calls('GET', '/v1/machines')).toHaveLength(2);
 
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
@@ -471,7 +471,9 @@ describe('BackendTaskSource polling', () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
-            request.path === `${SPACE}/assignees` ? refused('forbidden', 'Access revoked', 403) : answer(request)
+            request.path === `${SPACE}${ASSIGNEES_WITH_ROLES}`
+                ? refused('forbidden', 'Access revoked', 403)
+                : answer(request)
         );
 
         await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
@@ -729,7 +731,7 @@ describe('BackendTaskSource writes', () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
-            request.path === `${SPACE}/assignees` ? ok([{ id: 'user_max', name: 'Max' }]) : answer(request)
+            request.path === `${SPACE}${ASSIGNEES_WITH_ROLES}` ? ok([{ id: 'user_max', name: 'Max' }]) : answer(request)
         );
         await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();

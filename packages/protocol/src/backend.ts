@@ -733,6 +733,9 @@ export interface BackendTaskInput {
     /** @deprecated From apps that are older than the list. It puts this person in the place of the first person, or takes that one off with `null`. The others stay. */
     assigneeUserId?: BackendUserId | null;
 }
+/** Who can be assigned in a Space, its AI roles included. A server older than the roles answers with its people, without `kind`. */
+export const ASSIGNEES_WITH_ROLES = '/assignees?include=roles';
+
 /**
  * Worker requests name the execution they act for in `x-clowdy-chat` and `x-clowdy-run` headers. Error bodies are
  * `{ error: 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict', message? }`.
@@ -754,6 +757,7 @@ export interface BackendTaskRoutes {
     'GET /v1/spaces/:id/icon': { response: Uint8Array };
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
+    /** People only, unless the caller asks for the roles as well (`ASSIGNEES_WITH_ROLES`): an app or agent that does not know them would take a role for a person. */
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
     /** The picture of a person who reaches the Space, for somebody who reaches it too. A Gravatar is left out, since its address is a digest of their email. */
     'GET /v1/spaces/:space/members/:user/profile': { response: { avatar: BackendProfileAvatar } };

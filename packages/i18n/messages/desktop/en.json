@@ -3852,6 +3852,7 @@
     "desktop_task_undo_moved_to": "{subject} moved to {name}",
     "desktop_task_undo_moved": "{subject} moved",
     "desktop_task_undo_undone": "Undone: {label}",
+    "desktop_task_undo_assignees_left_out": "No longer available and not put back: {names}",
     "desktop_task_undo_stale": "{subject} changed since, so this cannot be undone",
     "desktop_task_undo_stale_partial_one": "{subject} changed since and was left as it is",
     "desktop_task_undo_stale_partial_many": "{subject} changed since and were left as they are",

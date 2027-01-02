@@ -594,7 +594,8 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/assignees$/,
-            ({ tx, actor, params: [space] }) => tasks.assignees(tx, actor, space!),
+            ({ tx, actor, params: [space], query }) =>
+                tasks.assignees(tx, actor, space!, { withRoles: query.get('include') === 'roles' }),
         ],
         [
             'GET',

@@ -129,7 +129,7 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
     test('a condition names people and roles in one list, and any of them fits', async () => {
         const d = await withTasks(dialect);
         await allowRoles(d, 'research', 'review');
-        const assignees = d.ok(await d.alice<TaskAssignee[]>('GET', 'assignees'));
+        const assignees = d.ok(await d.alice<TaskAssignee[]>('GET', 'assignees?include=roles'));
         const research = assignees.find(({ id }) => id === 'research')!;
         const bob = { kind: 'user' as const, id: d.people.bob.user.id };
         await d.automate({ assignees: [research.name, 'Bob Member'] });
