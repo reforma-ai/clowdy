@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { backends } from '../backends/backendsStore';
+import { SecurityPage } from '../settings/SecurityPage';
 import { fixtureSshKeys } from './fixtureSshKeys';
 import { SshApprovals } from './SshApprovals';
 import { SshKeysSettings } from './SshKeysSettings';
@@ -135,7 +136,7 @@ it('switches on for every device, and names own Linux ones that need an update',
 it('hides a key and forgets a kept answer', async () => {
     const { update } = await start('?sshKeys=on');
     await act(async () => sshKeySharing.refresh());
-    await act(async () => root.render(<SshKeysSettings />));
+    await act(async () => root.render(<SecurityPage />));
     expect(document.body.textContent).toContain('Secretive, ECDSA');
     const row = [...document.querySelectorAll('label, div')].findLast(
         element => element.textContent?.startsWith('Production') && element.querySelector('input[role=switch]')
