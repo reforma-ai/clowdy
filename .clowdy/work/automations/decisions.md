@@ -86,6 +86,8 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 80 | Events about what a run made go on with the chain of the newest run about it. Run again by a person begins a new chain, and so does an hour without a run about it. Refused starts do not count | The service cannot tell a person from an agent that uses their account, so a loop would have no end. People who comment on a pull request all day are not stopped, and after five starts close to each other a person is needed |
 | 81 | A run that waits for a person holds back no events | An outsider could stop the team with a question nobody answers |
 | 82 | A run that was cancelled or that Cloud gave up does not reply. One that came to its own end does | Its chat goes on when a person writes there |
+| 83 | The GitHub module is written before there is access to a real GitHub, against a fake one and the documented events (the user, 2027-01-02) | The live try waits for the permissions and events of the App and a test repository |
+| 84 | One GitHub App serves the whole Cloud: the one that carries the commits and pull requests of automations already (the user, 2027-01-02) | Events come to one shared address that finds the connection by the installation. An administrator connects an installation in the app, with proof that it is theirs |
 
 Nothing is open.
 

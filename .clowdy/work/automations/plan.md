@@ -63,7 +63,7 @@ Each can be done without the others, once the first version works:
 
 ## Needed from the user
 
-- Before GitHub: new permissions and event delivery for the Clowdy GitHub App, and a test repository
+- Before the live try of GitHub: permissions and event delivery for the GitHub App of the Cloud, and a test repository. The code of `CLO-1357` goes on without them
 - Before GitLab: a GitLab test project
 - Before Slack: a Slack app and a test workspace
 
