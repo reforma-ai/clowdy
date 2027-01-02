@@ -49,6 +49,7 @@ import {
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES, sshKeyRotationSchema } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
+import { sudoApprovalAnswerSchema } from './sudo';
 import { isTerminalSize } from './terminals';
 import { DEVICE_TOOL_IDS } from './tools';
 
@@ -1131,6 +1132,22 @@ const OPERATION_SPECS = [
             ...at$,
             name: z.string().min(1).max(100),
         }),
+    }),
+
+    // --- Sudo approvals (any member with machine access; password validated on host) ---
+    defineOp({
+        operation: 'sudo-requests',
+        method: 'GET',
+        path: '/v1/sudo/requests',
+        memberSince: 12,
+    }),
+    defineOp({
+        operation: 'sudo-answer',
+        method: 'POST',
+        path: `/v1/sudo/requests/${ID_TEXT}/answer`,
+        memberSince: 12,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: sudoApprovalAnswerSchema,
     }),
 
     // --- Terminals (per-actor & per-project isolated natively in daemon) ---

@@ -310,6 +310,8 @@ export const ROUTES = {
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,
     events: '/v1/events',
     commands: '/v1/commands',
+    sudoRequests: '/v1/sudo/requests',
+    sudoAnswer: (id: string) => `/v1/sudo/requests/${encodeURIComponent(id)}/answer`,
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
     runChildResults: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/child-results`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,

@@ -51,6 +51,7 @@ import type { ThreadService } from '../runs/threads';
 import type { ServerService } from '../servers/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
+import type { SudoService } from '../sudo/service';
 import type { TerminalService } from '../terminals/service';
 import type { ToolsService } from '../tools/service';
 import type { WorkflowService } from '../workflows/service';
@@ -114,6 +115,8 @@ export interface Services {
     models: ModelCatalog;
     /** The shells the app's terminal runs. */
     terminals: TerminalService;
+    /** Interactive sudo approval and execution for agent shells and installer operations. */
+    sudo: SudoService;
     /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
     servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */

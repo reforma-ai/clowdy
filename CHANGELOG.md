@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
+- Approve `sudo` commands from coding agents and Linux installers (**Install browser**, Settings → Tools, and Providers) through a global password dialog across desktop, web, and mobile on local, SSH, and Cloud-relayed devices, with verified optional in-RAM session caching and direct daemon execution so passwords never enter agent processes or SQLite. On Linux hosts installed as `root`, `scripts/install.sh` now offers to create a non-root `clowdy` user automatically with a root-owned CLI wrapper and optional `sudo` password setup (awaiting integration).
+
 - Replace an unencrypted device SSH key in Settings → Security after confirming the file path. Copy the new public key from the card and revoke the old key on your Git servers (awaiting integration).
 
 - Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.

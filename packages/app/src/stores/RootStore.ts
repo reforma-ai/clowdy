@@ -75,6 +75,7 @@ import {
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
+import { SudoApprovalsStore } from '../features/sudo/sudoApprovals';
 import { worktreeCache } from '../features/worktrees/worktreeCache';
 import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
@@ -1903,6 +1904,7 @@ export class RootStore {
     }
     communication: CommunicationStatus = { requests: [], unavailableWatches: 0 };
     communicationRecovered = false;
+    readonly sudoApprovals = new SudoApprovalsStore();
     /** Counts `skills.changed` events; the Skills settings refetch the catalog when it changes. */
     skillsRevision = 0;
     /** Counts `mcp.changed` events; the MCP settings refetch the catalog when it changes. */
@@ -2094,7 +2096,7 @@ export class RootStore {
                   undefined,
                   this.#storage
               );
-        if (this.primarySession) this.daemons.registerSession(this.primarySession);
+        if (this.primarySession) this.#registerSession(this.primarySession);
         this.#unavailableSession = new DaemonSession(
             UNRESOLVED_DAEMON_ID,
             'enrolled',
@@ -2266,6 +2268,7 @@ export class RootStore {
             organizationIcons: false,
             browserSettings: false,
             memory: false,
+            sudoApprovals: false,
             history: false,
             webProjects: observableRef,
             webAgents: observableRef,
@@ -5351,7 +5354,7 @@ export class RootStore {
                 ) as EnrolledDaemonSession;
                 runInAction(() => {
                     this.enrolled.set(daemonId, peer!);
-                    this.daemons.registerSession(peer as DaemonSession);
+                    this.#registerSession(peer as DaemonSession);
                 });
             }
             if (entry.status !== 'connected') {
@@ -5483,7 +5486,7 @@ export class RootStore {
                     peer.loadError = '';
                 } else {
                     this.enrolled.set(peer.daemonId, peer);
-                    if (peer instanceof DaemonSession) this.daemons.registerSession(peer);
+                    if (peer instanceof DaemonSession) this.#registerSession(peer);
                 }
             });
 
@@ -6060,6 +6063,11 @@ export class RootStore {
         this.#pendingSpaceEnsure.clear();
     }
 
+    #registerSession(session: DaemonSession): void {
+        session.showSudoRequestsIn(this.sudoApprovals, () => this.daemonLabel(session.daemonId));
+        this.daemons.registerSession(session);
+    }
+
     #disposePeer(peer: EnrolledDaemonSession): void {
         peer.resumeCursor = undefined;
         this.#finishResume(peer.daemonId);
@@ -6180,6 +6188,7 @@ export class RootStore {
             this.#finishResume(peer.daemonId);
             if (peer instanceof DaemonSession) peer.cancelReload();
             (peer as DaemonSession).stopFeed();
+            (peer as DaemonSession).dropSudoRequests();
             clearTimeout(peer.resyncTimer);
             if (payload.status === 'offline' && !peer.offlineStale && !peer.offlineStaleTimer) {
                 const expire = () => {

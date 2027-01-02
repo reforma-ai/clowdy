@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { isTerminalRunStatus, MAX_PUSH_TITLE_LENGTH, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
@@ -125,6 +125,8 @@ import { ServerService } from './servers/service';
 import { SkillsService } from './skills/service';
 import { SshAgents } from './ssh/agents';
 import { Store } from './store';
+import { announceSudoRequestsChanged } from './sudo/announce';
+import { SudoService } from './sudo/service';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
 import { announceToolsChanged } from './tools/announce';
@@ -183,6 +185,8 @@ export interface DaemonOptions {
     models?: ModelCatalog;
     /** Replaces the terminal service; tests use it to run a shell of their own on a PTY of their own. */
     terminals?: TerminalService;
+    /** Replaces the sudo approval service; tests use it to verify sudo flows without real root passwords. */
+    sudo?: SudoService;
     /** The timings of the preview servers' look at their ports and of the sweep of those whose place is gone; tests shorten them. */
     servers?: ServerTuning;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
@@ -244,6 +248,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         setPrivateIndexDir(gitIndexes);
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
+        const sudo =
+            options.sudo ??
+            new SudoService({
+                dataDir: config.dataDir,
+                announce: () => announceSudoRequestsChanged(store),
+            });
         const agents =
             options.agents ??
             new AgentRegistry({ dataDir: config.dataDir, configDir: config.configDir ?? config.dataDir });
@@ -255,6 +265,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         undo = () => {
             created?.stop();
+            sudo.stop();
             skills.stop();
             mcp.stop();
             store.db.close();
@@ -374,6 +385,26 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     ...(run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })),
                 };
             },
+            sudoScope:
+                process.platform === 'win32'
+                    ? undefined
+                    : (run, signal) => {
+                          const chat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+                          const scopeKey = run.chatId ? `chat:${run.chatId}` : `run:${run.id}`;
+                          return sudo.registerScope(
+                              scopeKey,
+                              {
+                                  kind: 'chat',
+                                  ...(run.chatId && { id: run.chatId }),
+                                  ...(chat?.title && { title: chat.title }),
+                              },
+                              signal,
+                              {
+                                  waitForDecision: work =>
+                                      runs.withUserWait(run.id, 'Waiting for sudo approval', signal, work),
+                              }
+                          );
+                      },
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
             gitNetwork,
@@ -459,10 +490,28 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onRemoved: id => sshAgents?.forget({ kind: 'terminal', id }),
             });
         // What an install runs in: a terminal of the personal space, which the person watches.
-        const operationRunner: OperationRunner = (command, signal, onStart) => {
+        const operationRunner: OperationRunner = async (command, signal, onStart) => {
             const project = getPersonalProject(store.db);
             if (!project) throw new Error('The personal space is not available on this machine');
-            return runTerminalOperation(terminals, project, command, signal, onStart);
+            if (process.platform === 'win32' || !shim) {
+                return runTerminalOperation(terminals, project, command, signal, onStart);
+            }
+            const scopeKey = `install:${randomUUID()}`;
+            const scope = sudo.registerScope(scopeKey, { kind: 'install', title: command.title ?? 'Install' }, signal);
+            const pathKey = Object.keys(command.env).find(key => /^path$/i.test(key)) ?? 'PATH';
+            const existingPath = command.env[pathKey];
+            const env: Record<string, string> = {
+                ...command.env,
+                [pathKey]: existingPath ? `${shim.dir}${delimiter}${existingPath}` : shim.dir,
+                CLOWDY_CLI: shim.command,
+                CLOWDY_SUDO_URL: scope.url,
+                CLOWDY_SUDO_AUTH: scope.auth,
+            };
+            try {
+                return await runTerminalOperation(terminals, project, { ...command, env }, signal, onStart);
+            } finally {
+                scope.dispose();
+            }
         };
         const hostedBrowserSetup = new HostedBrowserSetupService({ operationRunner });
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
@@ -517,6 +566,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 if (data.type === 'chat.deleted') {
                     void dropImageCopies(config.dataDir, data.chatId);
                     sshAgents?.forget({ kind: 'chat', id: data.chatId });
+                    sudo.forgetScope(`chat:${data.chatId}`);
                 }
         });
         const files = new FilesService();
@@ -714,6 +764,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             providers,
             models,
             terminals,
+            sudo,
             servers: new ServerService({ ...options.servers, store, terminals }),
             pullRequests,
             createPullRequests,
@@ -823,6 +874,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Before the terminals, which hang their shells up and let go of what a server's group would still hold.
                 await services.servers.stopAll();
                 services.terminals.stop();
+                sudo.stop();
                 sshAgents?.stop();
                 services.pullRequests.stop();
                 services.createPullRequests.stop();
@@ -896,8 +948,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const atRest = new Set<string>();
         unsubscribePower = store.subscribe(events => {
             for (const event of events) {
-                if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
+                if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status)) {
                     browser.closeRun(event.data.run.id);
+                    sudo.forgetScope(
+                        event.data.run.chatId ? `chat:${event.data.run.chatId}` : `run:${event.data.run.id}`
+                    );
+                }
             }
             treeReadsAfterRest(events, atRest);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
@@ -958,7 +1014,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     options.heartbeatMs,
                     {
                         protectedLoopbackPorts: () =>
-                            [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
+                            [info.port, mcp.proxyPort, created?.toolBridgePort, sudo.port].filter(
+                                port => port !== undefined
+                            ),
                     },
                     routedControllers?.bind,
                     sshAgents?.bind

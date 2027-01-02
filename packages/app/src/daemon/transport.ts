@@ -104,6 +104,8 @@ import type {
     SshKeySetup,
     SshKeyType,
     StreamItem,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -900,6 +902,13 @@ export interface Transport {
     compactDatabase: () => Promise<DatabaseCompactResult>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
+    /** The commands that wait for the person to allow sudo (`GET /v1/sudo/requests`). Empty on a device from before the questions. */
+    sudoRequests: () => Promise<SudoApprovalRequest[]>;
+    /**
+     * Allows or denies one (`POST /v1/sudo/requests/:id/answer`). Rejects with a `TransportError`: 403 with `details.reason` `SUDO_INVALID_PASSWORD_REASON` for a wrong password, which leaves the
+     * request waiting, 404 for one that no longer waits.
+     */
+    answerSudoRequest: (id: string, answer: SudoApprovalAnswer) => Promise<void>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
     getAgentModels: (agentId: string, probe?: boolean) => Promise<AgentModels>;
     /** The shells the daemon runs, those of one project when it is named: running ones and recently exited ones, oldest first. */

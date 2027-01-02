@@ -41,6 +41,7 @@ export * from './spaceOrder';
 export * from './sshAgent';
 export * from './sshKey';
 export * from './sshRelay';
+export * from './sudo';
 export * from './terminals';
 export * from './tools';
 export * from './usage';

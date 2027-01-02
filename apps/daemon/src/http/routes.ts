@@ -34,6 +34,7 @@ import {
     SLEEP_MODES,
     SSH_KEY_TYPES,
     sshKeyRotationSchema,
+    sudoApprovalAnswerSchema,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
     worktreeCleanupUpdateSchema,
@@ -2709,6 +2710,22 @@ export function createRoutes(context: RouteContext): Route[] {
                         'content-security-policy': 'sandbox',
                         'cache-control': 'no-store',
                     },
+                });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/sudo\/requests$/,
+            handle: () => Response.json(services.sudo.listRequests(), { headers: { 'cache-control': 'no-store' } }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/sudo\/requests\/([^/]+)\/answer$/,
+            handle: async (request, _url, [id]) => {
+                context.keepOpen(request);
+                const body = await readJson(request, sudoApprovalAnswerSchema, 4096);
+                return Response.json(await services.sudo.answer(id!, body), {
+                    headers: { 'cache-control': 'no-store' },
                 });
             },
         },

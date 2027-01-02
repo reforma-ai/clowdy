@@ -92,6 +92,7 @@ import { fail, type Outcome, ok } from './fixtureOutcome';
 import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
+import { FixtureSudo } from './fixtureSudo';
 import { FixtureTasks } from './fixtureTasks';
 import { FixtureTerminals } from './fixtureTerminals';
 import {
@@ -226,11 +227,13 @@ import type {
     ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
-    SshKeySetup,
     SshKeyRotation,
+    SshKeySetup,
     SshKeyType,
     StreamItem,
     StreamItemBody,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -306,6 +309,8 @@ export interface FixtureTransportOptions {
     author?: FixtureGitIdentityScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
+    /** The sudo questions that wait (`fixtureSudo.ts`): none unless given. `setSudoRequests` changes them later. */
+    sudo?: readonly SudoApprovalRequest[];
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
     chatCompletions?: boolean;
     /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
@@ -525,6 +530,7 @@ export class FixtureTransport implements Transport {
     readonly #ignoredTools = new Set<DeviceToolId>();
     readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
+    readonly #sudo: FixtureSudo;
     readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
@@ -561,6 +567,7 @@ export class FixtureTransport implements Transport {
         sshKey,
         author,
         servers,
+        sudo = [],
         chatCompletions = false,
         readStates,
         draftSync,
@@ -570,6 +577,9 @@ export class FixtureTransport implements Transport {
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#toolsScript = tools;
+        this.#sudo = new FixtureSudo(sudo, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'sudo.requests.changed' }))
+        );
         this.#toolInstallScript = gitHub?.install;
         if (tools === 'missing') this.#installedFixtureTools.delete('node');
         if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
@@ -4184,6 +4194,19 @@ export class FixtureTransport implements Transport {
         return structuredClone(this.#data.agents);
     }
 
+    async sudoRequests(): Promise<SudoApprovalRequest[]> {
+        return this.#sudo.list();
+    }
+
+    async answerSudoRequest(id: string, answer: SudoApprovalAnswer): Promise<void> {
+        this.#sudo.answer(id, answer);
+    }
+
+    /** Puts other sudo questions in the place of the ones that wait, and announces it. */
+    setSudoRequests(requests: readonly SudoApprovalRequest[]): void {
+        this.#sudo.set(requests);
+    }
+
     async getAgentModels(agentId: string): Promise<AgentModels> {
         return structuredClone(
             this.#data.agentModels[agentId] ?? {
@@ -5456,7 +5479,7 @@ export class FixtureTransport implements Transport {
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode === 'handoff' ? 'queue' : (command.mode ?? 'queue'),
+                    command.mode === 'handoff' || command.mode === 'idle' ? 'queue' : (command.mode ?? 'queue'),
                     command.reply,
                     command.annotations,
                     command.annotationRevision,

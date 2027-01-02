@@ -227,6 +227,8 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/mcp/oauth/start', 'http', 'mcp-oauth-start'],
             ['POST', '/v1/mcp/oauth/finish', 'http', 'mcp-oauth-finish'],
             ['POST', '/v1/mcp/oauth/sign-out', 'http', 'mcp-oauth-sign-out'],
+            ['GET', '/v1/sudo/requests', 'http', 'sudo-requests'],
+            ['POST', '/v1/sudo/requests/sud_123/answer', 'http', 'sudo-answer'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(memberMcpTarget[0], memberMcpTarget[1], memberMcpTarget[2])).toEqual({
                 operation: memberMcpTarget[3],
@@ -707,7 +709,24 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(11);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(12);
+        expect(getBackendWorkspaceOperation('sudo-requests').memberSince).toBe(12);
+        expect(getBackendWorkspaceOperation('sudo-answer').memberSince).toBe(12);
+        expect(
+            validateBackendWorkspaceJsonBody(
+                'sudo-answer',
+                JSON.stringify({ allow: true, password: 'secret', remember: 'session' }),
+                false
+            ).ok
+        ).toBe(true);
+        expect(validateBackendWorkspaceJsonBody('sudo-answer', JSON.stringify({ allow: false }), false).ok).toBe(true);
+        expect(
+            validateBackendWorkspaceJsonBody(
+                'sudo-answer',
+                JSON.stringify({ allow: true, password: '', remember: 'once' }),
+                false
+            ).ok
+        ).toBe(false);
         expect(workspaceCommandRevision({ type: 'chat.dismissCi', ...chat })).toBe(11);
         expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);

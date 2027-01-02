@@ -18,6 +18,7 @@ import { FIXTURE_GITHUB_SCRIPTS, FIXTURE_PUBLISH_SCRIPTS } from './fixtureGitPub
 import { FIXTURE_REMOTE_SCRIPTS } from './fixtureGitRemote';
 import { fixtureServersOptions } from './fixtureServers';
 import { FIXTURE_SSH_KEY_SCRIPTS } from './fixtureSshKey';
+import { FIXTURE_SUDO_SCRIPTS, fixtureSudoRequests } from './fixtureSudo';
 import { FixtureTransport } from './fixtureTransport';
 
 import type { FixturePullRequestScript, FixtureSetupScript } from './fixtureData';
@@ -36,6 +37,7 @@ import type {
 } from './fixtureGitWrites';
 import type { FixtureServersOptions } from './fixtureServers';
 import type { FixtureSshKeyScript } from './fixtureSshKey';
+import type { FixtureSudoScript } from './fixtureSudo';
 
 /*
  * The fixture daemon as the page's address asks for it. Only the dev server and the tests load this module (`createTransport` imports it on demand in
@@ -68,6 +70,7 @@ export interface FixtureOptions {
     clone?: FixtureCloneScript;
     servers?: FixtureServersOptions;
     setup?: FixtureSetupScript;
+    sudo?: FixtureSudoScript;
     tools?:
         | 'missing'
         | 'running'
@@ -108,6 +111,7 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
  * `&clone=slow|failed` says how a clone from Add from Git… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through;
  * `&tools=missing|running|failed|done|ignored|no_installer|unsupported|partial|profile` sets the developer tools state and `&install=running|failed` controls installs from that list too;
  * `&setup=running|failed|blocked|done|skipped` adds `?chat=c-9` with its worktree's setup going, failed at a command, failed at the checkout, over, or continued without the command;
+ * `&sudoAsk=chat|install|user|expiring|many` opens the sudo dialog, where the password `wrong` is refused;
  * `&servers=running,failed` says what the two preview servers of the Car Rental project (`buzz-api`, `buzz-web`) start as, each of `stopped`, `starting`, `running`, `external`, `failed` and `invalid`, and
  * `none` leaves the project with no server and no launch file, `problem` adds a launch file that cannot be read; without it both are stopped, and Play and Stop move them: see `fixtureServers.ts`). A word a switch does not know is left out.
  */
@@ -129,6 +133,7 @@ export function fixtureOptions(search: string): FixtureOptions {
     const clone = oneOf(params.get('clone'), FIXTURE_CLONE_SCRIPTS);
     const pr = oneOf(params.get('pr'), PULL_REQUEST_SCRIPTS);
     const setup = oneOf(params.get('setup'), FIXTURE_SETUP_SCRIPTS);
+    const sudo = oneOf(params.get('sudoAsk'), FIXTURE_SUDO_SCRIPTS);
     const tools = oneOf(params.get('tools'), [
         'missing',
         'running',
@@ -169,6 +174,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(branches.length > 0 && { branches }),
         ...(clone && { clone }),
         ...(setup && { setup }),
+        ...(sudo && { sudo }),
         ...(tools && { tools }),
         ...(params.has('servers') && { servers: fixtureServersOptions(params.get('servers') ?? '') }),
     };
@@ -234,6 +240,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         ...(sshKey && { sshKey }),
         ...(author && { author }),
         servers,
+        ...(options.sudo && { sudo: fixtureSudoRequests(options.sudo) }),
     });
     transport.capabilities = {
         ...resolveChannelConfig({}).capabilities,

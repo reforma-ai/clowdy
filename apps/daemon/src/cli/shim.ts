@@ -18,6 +18,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../errors';
+import { SUDO_SHIM_HEADER } from '../sudo/service';
 import { CARRY_NATIVE } from './git-carry';
 
 /**
@@ -313,6 +314,70 @@ export function installShim(
     );
 
     if (platform !== 'win32') {
+        writeIfChanged(
+            join(dir, 'sudo'),
+            [
+                '#!/bin/sh',
+                `# ${SUDO_SHIM_HEADER}`,
+                `self_dir=${shQuote(physicalDir)}`,
+                `self_raw=${shQuote(dir)}`,
+                'real_sudo=""',
+                'first_sudo=""',
+                'past_self=0',
+                'old_ifs=$IFS',
+                'IFS=:',
+                'set -f',
+                'for entry in $PATH; do',
+                '    [ -z "$entry" ] && entry=.',
+                '    if [ "$entry" = "$self_raw" ] || [ "$entry" = "$self_dir" ]; then',
+                '        past_self=1',
+                '        continue',
+                '    fi',
+                '    cand="$entry/sudo"',
+                '    [ -x "$cand" ] && [ ! -d "$cand" ] || continue',
+                '    if [ "$entry" -ef "$self_dir" ] 2>/dev/null; then',
+                '        past_self=1',
+                '        continue',
+                '    fi',
+                '    _l1=""',
+                '    _l2=""',
+                `    if { IFS= read -r _l1 && [ "$_l1" = "#!/bin/sh" ] && IFS= read -r _l2 && [ "$_l2" = ${shQuote(`# ${SUDO_SHIM_HEADER}`)} ]; } < "$cand" 2>/dev/null; then`,
+                '        continue',
+                '    fi',
+                '    if [ "$past_self" -eq 1 ]; then',
+                '        real_sudo="$cand"',
+                '        break',
+                '    fi',
+                '    [ -z "$first_sudo" ] && first_sudo="$cand"',
+                'done',
+                'set +f',
+                'IFS=$old_ifs',
+                '[ -z "$real_sudo" ] && real_sudo=$first_sudo',
+                'if [ -z "$real_sudo" ]; then',
+                '    echo "sudo: command not found" >&2',
+                '    exit 127',
+                'fi',
+                'if [ -z "${CLOWDY_SUDO_URL:-}" ] || [ -z "${CLOWDY_SUDO_AUTH:-}" ]; then',
+                '    exec "$real_sudo" "$@"',
+                'fi',
+                'if [ "$(id -u)" -eq 0 ]; then',
+                '    exec "$real_sudo" "$@"',
+                'fi',
+                'case "${1:-}" in',
+                '    -n|--non-interactive|-h|--help|-V|--version|-k|-K|-v|--validate|-l|--list)',
+                '        exec "$real_sudo" "$@"',
+                '        ;;',
+                'esac',
+                'if "$real_sudo" -n -v >/dev/null 2>&1; then',
+                '    exec "$real_sudo" "$@"',
+                'fi',
+                'cli=${CLOWDY_CLI:-}',
+                '[ -n "$cli" ] && [ -x "$cli" ] || cli="$self_dir/clowdy"',
+                'CLOWDY_REAL_SUDO="$real_sudo" exec "$cli" sudo-carry "$@"',
+                '',
+            ].join('\n'),
+            0o755
+        );
         return { dir, command: join(dir, 'clowdy') };
     }
 

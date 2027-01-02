@@ -150,6 +150,8 @@ import type {
     SshKeySetup,
     SshKeyType,
     StreamItem,
+    SudoApprovalAnswer,
+    SudoApprovalRequest,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
@@ -2235,6 +2237,20 @@ export class HttpTransport implements Transport {
     }
 
     getAgents: Transport['getAgents'] = this.#endpoint('getAgents');
+
+    async sudoRequests(): Promise<SudoApprovalRequest[]> {
+        try {
+            return await this.#get<SudoApprovalRequest[]>(ROUTES.sudoRequests);
+        } catch (error) {
+            // A device from before the questions has none.
+            if (isUnknownRequest(error) || (error instanceof TransportError && error.status === 404)) return [];
+            throw error;
+        }
+    }
+
+    async answerSudoRequest(id: string, answer: SudoApprovalAnswer): Promise<void> {
+        await this.#rpc('POST', ROUTES.sudoAnswer(id), { body: answer });
+    }
 
     getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
         return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
