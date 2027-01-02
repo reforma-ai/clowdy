@@ -994,6 +994,7 @@ export async function waitForStep(
                 sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { incrementAttempt: true });
                 continue;
             }
+            if (isThread) await runtime.stopThreadsBelow(live, chatId, signal);
             runtime.failStepRow(live, stepId, error, { goesOn: isThread });
             if (isThread) return;
             throw new Error(error);

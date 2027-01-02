@@ -234,6 +234,8 @@ export interface StepRuntime {
         signal: AbortSignal,
         work: () => Promise<T>
     ): Promise<T>;
+    /** Stops all that a thread has opened, for one that failed for good. */
+    stopThreadsBelow(live: LiveAutomationRun, chatId: string, signal: AbortSignal): Promise<void>;
     completeStepRow(live: LiveAutomationRun, stepId: string, result: string): void;
     /** `goesOn`: the flow goes on past the failure, so no restart and no retry runs the step again. */
     failStepRow(live: LiveAutomationRun, stepId: string, error: string, options?: { goesOn?: boolean }): void;
@@ -381,6 +383,7 @@ export class AutomationService implements AutomationRunController {
             checkSignal: (live, signal) => this.checkSignal(live, signal),
             waitForWake: (live, signal, maxWaitMs) => this.waitForWake(live, signal, maxWaitMs),
             withChatLock: (live, stepId, chatId, signal, work) => this.withChatLock(live, stepId, chatId, signal, work),
+            stopThreadsBelow: (live, chatId, signal) => this.stopThreadsBelow(live, chatId, signal),
             completeStepRow: (live, stepId, result) => this.completeStepRow(live, stepId, result),
             failStepRow: (live, stepId, error, options) => this.failStepRow(live, stepId, error, options),
             markStepRetrying: (live, stepId, error) => this.markStepRetrying(live, stepId, error),
@@ -1239,12 +1242,14 @@ export class AutomationService implements AutomationRunController {
                 return;
             }
 
-            const lastStep = [...finalStored.run.steps]
-                .reverse()
-                .find(step => step.state === 'succeeded' || step.state === 'failed');
-            if (lastStep?.state === 'failed') {
+            // A later step worked with the failure of a thread it was told of. One that nobody was told of is the failure of the run.
+            const told = finalStored.runtimeState.toldFailures ?? [];
+            const failedStep = finalStored.run.steps.find(
+                ({ state, stepId }) => state === 'failed' && !told.includes(stepId)
+            );
+            if (failedStep) {
                 this.finalizeRun(runId, 'failed', {
-                    error: lastStep.error ?? `Step "${stepDisplayName(lastStep)}" failed`,
+                    error: failedStep.error ?? `Step "${stepDisplayName(failedStep)}" failed`,
                 });
             } else {
                 const lastResult = [...finalStored.run.steps].reverse().find(step => step.result)?.result;
@@ -2167,6 +2172,21 @@ export class AutomationService implements AutomationRunController {
             }
         }
         return firstLiveRunId;
+    }
+
+    private async stopThreadsBelow(live: LiveAutomationRun, chatId: string, signal: AbortSignal): Promise<void> {
+        const reason = 'The thread above it failed';
+        for (;;) {
+            this.checkSignal(live, signal);
+            const below = listChatDescendants(this.deps.store.db, chatId)
+                .filter(({ chat }) => chat.automationRunId === live.runId)
+                .map(({ chat }) => chat.id);
+            const working = this.cancelAndFindLiveSession(live.runId, below, reason);
+            // A report of theirs would set the failed thread to work again.
+            this.purgePendingNoticesAndWorkflows(live.runId, [chatId], reason);
+            if (!working) return;
+            await this.waitForWake(live, signal, 50);
+        }
     }
 
     private sleepDuringStop(ms: number, live: LiveAutomationRun): Promise<void> {

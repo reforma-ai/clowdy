@@ -226,3 +226,51 @@ describe('the report of a thread', () => {
         expect(stepOf(h, 'review').result).toBe('THE REPORT\n\nYou are welcome');
     });
 });
+
+test('a run with a failed thread that nobody was told of has failed, and Retry runs the thread again', async () => {
+    let isBroken = true;
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        if (turn.options.prompt.includes('"review"')) {
+            if (isBroken) throw new EngineFailure('broken');
+            return yield* say('Fine now');
+        }
+        yield* close(turn);
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'review', thread_of: 'lead', do: 'Look' },
+        { script: 'last', run: 'true' },
+    ]);
+    await ends(h, 'failed');
+    expect(runOf(h).error).toBe('broken');
+    isBroken = false;
+    await h.daemon.services.automations.retry(RUN);
+    await ends(h, 'succeeded');
+    expect(stepOf(h, 'review').result).toBe('Fine now');
+});
+
+test('a thread that failed for good leaves none of its own threads at work', async () => {
+    let isDeep = false;
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        const { prompt, signal } = turn.options;
+        if (prompt.includes('Dig')) {
+            isDeep = true;
+            await latch().wait(signal);
+        }
+        if (prompt.includes('"review"')) {
+            if (!isDeep) yield* turn.call('thread_spawn', { prompt: 'Dig', title: 'Digger' });
+            await waitFor(() => isDeep, 'the thread below');
+            throw new EngineFailure('broken');
+        }
+        yield* close(turn);
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'review', thread_of: 'lead', do: 'Look' },
+    ]);
+    await ends(h, 'failed');
+    const [deep] = listChildChats(h.store.db, stepOf(h, 'review').chatId!);
+    expect(getRun(h.store.db, deep!.orchestratorRunId!)!.status).toBe('cancelled');
+});
