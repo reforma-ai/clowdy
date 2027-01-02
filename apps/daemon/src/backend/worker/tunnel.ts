@@ -7,6 +7,7 @@ import {
     classifyBackendWorkspaceRoute,
     getBackendWorkspaceOperation,
     INTERACTIVE_HIGH_WATER_BYTES,
+    isAutomationCloudOperation,
     isBackendWorkspaceSpaceFolderOperation,
     MAX_INTERACTIVE_BUFFERED_BYTES,
     REMOTE_BROWSER_CONTROL_OPERATION,
@@ -39,6 +40,7 @@ import { openRemoteBrowserControl, type RemoteBrowserControlBinder } from './rem
 
 import type { Services } from '../../commands';
 import type { AutomationReadinessCheck } from './automationReadiness';
+import type { AutomationRunsHandler } from './automationRuns';
 import type { WorkerExecutionGrantChannel } from './executionGrants';
 import type { WorkerMembership, WorkerStore } from './store';
 import type { TunnelActor } from './workspace';
@@ -658,7 +660,8 @@ export function createWorkerTunnelHandler(
     browserTunnelOptions?: BrowserTunnelPolicyOptions,
     remoteBrowserControl?: RemoteBrowserControlBinder,
     sshAgentRelay?: SshDesktopBinder,
-    automationReadiness?: AutomationReadinessCheck
+    automationReadiness?: AutomationReadinessCheck,
+    automationRuns?: AutomationRunsHandler
 ) {
     return async (
         route: BackendWorkspaceRoute,
@@ -723,8 +726,18 @@ export function createWorkerTunnelHandler(
                 if (!request.success || !automationReadiness) return failure('invalid', 'The check is not supported');
                 return Response.json(await automationReadiness(request.data, init.membership, actorContext));
             }
-        } else if (route.operation === AUTOMATION_READINESS_OPERATION) {
-            return failure('unauthorized', 'Only Cloud can check a device for automations', undefined, undefined, 403);
+            if (isAutomationCloudOperation(route.operation)) {
+                const answer = await automationRuns?.(
+                    route.operation,
+                    JSON.parse(String(body)),
+                    init.membership,
+                    actorContext,
+                    init.signal
+                );
+                return answer ? Response.json(answer) : failure('invalid', 'The request is not supported');
+            }
+        } else if (isAutomationCloudOperation(route.operation)) {
+            return failure('unauthorized', 'Only Cloud can ask a device for this', undefined, undefined, 403);
         }
         if (spec.body === 'json' && typeof body === 'string') {
             const checked = validateBackendWorkspaceJsonBody(route.operation, body, actorContext.owner);

@@ -1321,13 +1321,15 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/automation-runs\/([^/]+)\/steps\/([^/]+)\/log$/,
             handle: (request, url, [id, stepId]) => {
                 const actor = actorOf(request);
-                assertMachineOwner(actor, 'Only the machine owner can inspect automation logs');
+                if (!actor.automation) assertMachineOwner(actor, 'Only the machine owner can inspect automation logs');
                 if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
                 if (!isValidAutomationStepId(stepId)) throw invalid(`Invalid automation step ID "${stepId}"`);
                 const tail = url.searchParams.has('tail')
                     ? integerParam(url.searchParams.get('tail'), 'tail', 200)
                     : 200;
-                return json(services.automations.getStepLog(id, stepId, { tailLines: tail, actor }));
+                const { logPath, ...log } = services.automations.getStepLog(id, stepId, { tailLines: tail, actor });
+                // Where the file lies is for the owner of the device alone.
+                return json({ ...log, ...(actor.owner && logPath && { logPath }) });
             },
         },
         {
