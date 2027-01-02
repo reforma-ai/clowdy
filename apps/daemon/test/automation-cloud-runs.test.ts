@@ -200,6 +200,9 @@ describe('a start', () => {
         const waiting = await c.until(id, run => run.wait?.for === 'device' && run.wait.reason === 'device_not_ready');
         expect(waiting.wait).toMatchObject({ text: expect.stringContaining('igned') });
         expect(c.onDevice(id)).toBeUndefined();
+        // One with scripts alone needs no agent.
+        const scripts = await c.create({ name: 'Scripts' });
+        await c.until((await c.start(scripts.id)).id, 'succeeded');
         play(c, signedIn);
         await c.until(id, 'succeeded');
     });

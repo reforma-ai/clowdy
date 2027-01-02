@@ -6,6 +6,7 @@ import {
     type AutomationDocument,
     type AutomationRunListItem,
     type AutomationRunTaken,
+    flattenAutomationSteps,
     isTerminalAutomationRunState,
     MAX_AUTOMATION_PROGRESS_WAIT_MS,
     MAX_PARALLEL_AUTOMATION_RUNS,
@@ -665,15 +666,17 @@ const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], s
 
 /**
  * What keeps a device from doing this automation now. Only a clear no does: an agent that cannot say whether it is signed in may well work. Pushing and opening pull requests
- * matter only to an automation that ends with one.
+ * matter only to an automation that ends with one, and agents only to one that has any.
  */
 export function blockerOf(
     { readiness }: AutomationDevice,
-    { work }: Pick<AutomationDocument, 'work'>
+    { work, flow }: Pick<AutomationDocument, 'work' | 'flow'>
 ): { reason: 'device_offline' | 'device_not_ready'; text?: string } | undefined {
     const opens = work?.result === 'pull request' || work?.result === 'merge';
     const pushes = opens || work?.result === 'push';
+    const hasAgents = flattenAutomationSteps(flow).some(({ kind }) => kind === 'agent');
     for (const check of readiness.checks) {
+        if (check.id === 'agents' && !hasAgents) continue;
         if (check.answer !== 'no') {
             if (check.reason === 'no_answer' || (check.id !== 'online' && check.reason === 'not_checked'))
                 return { reason: 'device_not_ready', text: AUTOMATION_REASON_TEXT[check.reason] };
