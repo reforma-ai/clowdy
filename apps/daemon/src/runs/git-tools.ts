@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner, isWorkspaceVisible } from '../actor';
 import { workerStoreFor } from '../backend/client';
 import { readGitAutoSync, readPullRequestAttribution } from '../db/appSettings';
+import { automationBlocksAutoPush } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { getRunWork } from '../db/runs';
 import { recordUsage } from '../db/usage';
@@ -127,6 +128,9 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
             }),
             async ({ cwd }) => {
                 if (!readGitAutoSync(deps.store.db)) return { synced: false, reason: 'disabled' };
+                if (automationBlocksAutoPush(deps.store.db, run.chatId)) {
+                    return { synced: false, reason: 'automation-local' };
+                }
                 if (!deps.gitRemote) return { synced: false, reason: 'unavailable' };
 
                 const policy = deps.runs.policyOf(run);

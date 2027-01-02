@@ -10,8 +10,15 @@ import {
 } from '@clowdy/protocol';
 
 import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
+import { workerStoreFor } from '../src/backend/client';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
-import { getDelegationSnapshot, setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
+import {
+    getDelegationSnapshot,
+    setDelegationSnapshot,
+    writeAutopilotProfiles,
+    writeGitAutoSync,
+} from '../src/db/appSettings';
+import { placeHasLocalOnlyAutomation } from '../src/db/automationRuns';
 import { getChat } from '../src/db/chats';
 import { saveCiRun } from '../src/db/ciRuns';
 import { listItems, listOpenQuestions } from '../src/db/items';
@@ -270,24 +277,40 @@ describe('automation engine core flows', () => {
         expect(stepOf('lane-b').chatId).not.toBe(stepOf('root').chatId);
     });
 
-    test('delivers thread report via ThreadNotices before parent continues, and threads need no automation done', async () => {
+    test('passes flow-declared thread results to continue without waking parent via ThreadNotices, while keeping notices for agent-spawned threads', async () => {
         const parentPrompts: string[] = [];
+        let leadTurns = 0;
+        let spawnedHelper = false;
         const { h, project } = await setupEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
-            if (turn.options.prompt.includes('Implement fix')) {
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Implement fix')) {
+                leadTurns += 1;
                 yield* turn.call('automation_done', { result: 'Fix implemented' });
-            } else if (turn.options.prompt.includes('Review changes')) {
+            } else if (prompt.includes('Review changes')) {
                 // Thread does NOT call automation_done; its final message is its report.
                 expect(turn.options.tools.some(t => t.name === 'automation_done')).toBe(false);
                 yield { type: 'text', delta: 'Found issue: missing null guard in parser.ts', done: true };
                 yield { type: 'done', result: 'Found issue: missing null guard in parser.ts' };
                 return;
-            } else if (turn.options.prompt.includes('Address findings')) {
-                parentPrompts.push(turn.options.prompt);
+            } else if (prompt.includes('Address findings')) {
+                leadTurns += 1;
+                parentPrompts.push(prompt);
+                // Agent-opened thread keeps its own ThreadNotice wake!
+                if (!spawnedHelper) {
+                    spawnedHelper = true;
+                    yield* turn.call('thread_spawn', { title: 'Own Helper', prompt: 'Check edge case' });
+                    yield { type: 'done', result: 'waiting on own helper' };
+                    return;
+                }
+            } else if (prompt.includes('Check edge case')) {
+                yield { type: 'text', delta: 'Edge case verified', done: true };
+                yield { type: 'done', result: 'Edge case verified' };
+                return;
+            } else if (prompt.includes('Own Helper')) {
+                leadTurns += 1;
+                parentPrompts.push(prompt);
                 yield* turn.call('automation_done', { result: 'Addressed null guard' });
-            } else {
-                // Thread notice turn on parent.
-                parentPrompts.push(turn.options.prompt);
             }
             yield { type: 'text', delta: 'ok', done: true };
             yield { type: 'done', result: 'ok' };
@@ -321,15 +344,18 @@ describe('automation engine core flows', () => {
         const reviewerChatId = run.steps[1]!.chatId!;
         expect(getChat(h.store.db, reviewerChatId)?.parentChatId).toBe(leadChatId);
 
-        // Verify the ThreadNotice reached lead's stream BEFORE close's prompt ran!
+        // Flow-declared `reviewer` did NOT wake lead with a ThreadNotice; close received its result directly.
+        expect(leadTurns).toBe(3); // lead + close + notice from agent-spawned Own Helper (NOT reviewer)
+        expect(parentPrompts[0]).toContain('Found issue: missing null guard in parser.ts');
+        expect(parentPrompts[0]).toContain('Earlier steps and their threads are finished');
         const leadRunId = getChat(h.store.db, leadChatId)!.orchestratorRunId!;
-        const items = listItems(h.store.db, leadRunId, 0);
-        const noticeIdx = items.findIndex(item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice');
-        const closeIdx = items.findIndex(
-            item => item.body.kind === 'user' && item.body.text.includes('Address findings')
+        const notices = listItems(h.store.db, leadRunId, 0).filter(
+            item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
         );
-        expect(noticeIdx).toBeGreaterThan(-1);
-        expect(closeIdx).toBeGreaterThan(noticeIdx);
+        expect(notices.length).toBe(1);
+        expect((notices[0]!.body as { from: { threads: { title: string }[] } }).from.threads[0]!.title).toBe(
+            'Own Helper'
+        );
     });
 
     test('supports automation stop (succeeded), automation stop --failed, and refuses done/stop from another chat', async () => {
@@ -622,8 +648,9 @@ describe('automation engine core flows', () => {
         expect(h.daemon.services.automations.getRun('atr_crash_fail')!.error).toContain('Fatal crash 3');
     });
 
-    test('retries crashed thread twice without premature parent notice, and reports 3rd failure to parent', async () => {
+    test('retries crashed thread twice and passes 3rd failure to continue step without waking parent via ThreadNotices', async () => {
         let threadAttempts = 0;
+        let wrapPrompt = '';
         const { h, project } = await setupEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
             if (turn.options.prompt.includes('step "lead"')) {
@@ -632,6 +659,7 @@ describe('automation engine core flows', () => {
                 threadAttempts += 1;
                 throw new EngineFailure(`Thread boom ${threadAttempts}`);
             } else if (turn.options.prompt.includes('step "wrap"')) {
+                wrapPrompt = turn.options.prompt;
                 yield* turn.call('automation_done', { result: 'Handled failed reviewer' });
             }
             yield { type: 'text', delta: 'ok', done: true };
@@ -656,7 +684,7 @@ describe('automation engine core flows', () => {
 
         await waitFor(
             () => h.daemon.services.automations.getRun('atr_thr_crash')?.state === 'succeeded',
-            'parent to receive failed thread notice and complete'
+            'parent to receive failed thread result and complete'
         );
         expect(threadAttempts).toBe(3);
         const run = h.daemon.services.automations.getRun('atr_thr_crash')!;
@@ -664,17 +692,19 @@ describe('automation engine core flows', () => {
         expect(run.steps[1]!.attempts).toBe(3);
         expect(run.steps[1]!.error).toBe('Thread boom 3');
         expect(run.steps[2]!.state).toBe('succeeded');
+        expect(wrapPrompt).toContain('- rev (failed): Thread boom 3');
 
-        // Verify exactly ONE failure notice reached lead (not 3).
+        // Flow-declared thread sends NO separate ThreadNotice wake to lead.
         const leadRunId = getChat(h.store.db, run.steps[0]!.chatId!)!.orchestratorRunId!;
         const notices = listItems(h.store.db, leadRunId, 0).filter(
             item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
         );
-        expect(notices.length).toBe(1);
+        expect(notices.length).toBe(0);
     });
 
-    test('retries a crashed thread that recovers on attempt 3 without sending a failure notice', async () => {
+    test('retries a crashed thread that recovers on attempt 3 and passes result to continue step without ThreadNotices', async () => {
         let threadAttempts = 0;
+        let wrapPrompt = '';
         const { h, project } = await setupEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
             if (turn.options.prompt.includes('step "lead"')) {
@@ -686,6 +716,7 @@ describe('automation engine core flows', () => {
                 yield { type: 'done', result: 'Recovered on attempt 3' };
                 return;
             } else if (turn.options.prompt.includes('step "wrap"')) {
+                wrapPrompt = turn.options.prompt;
                 yield* turn.call('automation_done', { result: 'Wrapped cleanly' });
             }
             yield { type: 'text', delta: 'ok', done: true };
@@ -717,15 +748,13 @@ describe('automation engine core flows', () => {
         expect(run.steps[1]!.state).toBe('succeeded');
         expect(run.steps[1]!.attempts).toBe(3);
         expect(run.steps[1]!.result).toBe('Recovered on attempt 3');
+        expect(wrapPrompt).toContain('- rev: Recovered on attempt 3');
 
         const leadRunId = getChat(h.store.db, run.steps[0]!.chatId!)!.orchestratorRunId!;
         const notices = listItems(h.store.db, leadRunId, 0).filter(
             item => item.body.kind === 'user' && item.body.from?.kind === 'threadNotice'
         );
-        expect(notices.length).toBe(1);
-        expect((notices[0]!.body as { from: { threads: { outcome: string }[] } }).from.threads[0]!.outcome).toBe(
-            'finished'
-        );
+        expect(notices.length).toBe(0);
     });
 
     test('waits out usage limits without counting them as crashes', async () => {
@@ -1975,15 +2004,65 @@ flow:
         const execOwner = (name: string, input: Record<string, unknown>) =>
             ownerTools.find(t => t.name === name)!.execute(input, new AbortController().signal);
 
-        const checkRes = (await execOwner('automation_check', { content: remoteDeviceYaml })) as {
+        // 1. `where.device`: without a known Cloud device name, `check` emits no warning (never compares with hostname()),
+        //    while local `run --file` still refuses another device; with a Cloud device name/id, `check` matches both and warns only on mismatch.
+        const checkResUnknown = (await execOwner('automation_check', { content: remoteDeviceYaml })) as {
             ok: boolean;
             warnings: { path: string; message: string }[];
         };
-        expect(checkRes.ok).toBe(true);
-        expect(checkRes.warnings.some(w => w.path === 'where.device')).toBe(true);
+        expect(checkResUnknown.ok).toBe(true);
+        expect(checkResUnknown.warnings.some(w => w.path === 'where.device')).toBe(false);
         await expect(execOwner('automation_run', { content: remoteDeviceYaml })).rejects.toMatchObject({
             code: 'invalid',
         });
+
+        const ws = workerStoreFor(h.config.dataDir);
+        try {
+            ws.saveMembership({
+                backendId: 'bck_check',
+                url: 'http://127.0.0.1:9999',
+                machineId: 'mch_cloud_42',
+                machineName: 'Studio Build Mac',
+                token: 'tok_check',
+                ca: null,
+            });
+            ws.link(project.id, 'bck_check', 'spc_check');
+
+            const cloudNameYaml = formatAutomationYaml({
+                name: 'Cloud Name Flow',
+                triggers: [{ type: 'manual' }],
+                where: { device: 'Studio Build Mac', checkout: 'existing' },
+                flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+            });
+            const cloudIdYaml = formatAutomationYaml({
+                name: 'Cloud ID Flow',
+                triggers: [{ type: 'manual' }],
+                where: { device: 'mch_cloud_42', checkout: 'existing' },
+                flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+            });
+            const okByName = (await execOwner('automation_check', { content: cloudNameYaml })) as {
+                ok: boolean;
+                warnings: { path: string; message: string }[];
+            };
+            expect(okByName.ok).toBe(true);
+            expect(okByName.warnings.some(w => w.path === 'where.device')).toBe(false);
+
+            const okById = (await execOwner('automation_check', { content: cloudIdYaml })) as {
+                ok: boolean;
+                warnings: { path: string; message: string }[];
+            };
+            expect(okById.ok).toBe(true);
+            expect(okById.warnings.some(w => w.path === 'where.device')).toBe(false);
+
+            const mismatch = (await execOwner('automation_check', { content: remoteDeviceYaml })) as {
+                ok: boolean;
+                warnings: { path: string; message: string }[];
+            };
+            expect(mismatch.ok).toBe(true);
+            expect(mismatch.warnings.find(w => w.path === 'where.device')?.message).toContain('Studio Build Mac');
+        } finally {
+            ws.unlink(project.id);
+        }
 
         // 2. `run --run-id` of another Space returns not_found instead of leaking the foreign run.
         await automations.start({
@@ -3162,5 +3241,147 @@ flow:
         } finally {
             unsubscribe();
         }
+    });
+
+    test('blocks automatic git_post_commit and timer Sync push for commit/nothing runs and their threads, while push runs and ordinary chats keep syncing', async () => {
+        const pushedPlaces: string[] = [];
+        const postCommitResults: Record<string, unknown> = {};
+        const systemPrompts: Record<string, string> = {};
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const p = turn.options.prompt;
+            if (p.includes('Commit work')) {
+                systemPrompts.commit = turn.options.systemPrompt ?? '';
+                postCommitResults.commitRoot = yield* turn.call('git_post_commit', {});
+                yield* turn.call('thread_spawn', { title: 'Commit Helper', prompt: 'Helper commit check' });
+                yield { type: 'done', result: 'spawned helper' };
+                return;
+            }
+            if (p.includes('Helper commit check')) {
+                postCommitResults.commitThread = yield* turn.call('git_post_commit', {});
+                yield { type: 'done', result: 'helper checked' };
+                return;
+            }
+            if (p.includes('Commit Helper')) {
+                yield* turn.call('automation_done', { result: 'commit done' });
+                yield { type: 'done' };
+                return;
+            }
+            if (p.includes('Nothing work')) {
+                postCommitResults.nothingRoot = yield* turn.call('git_post_commit', {});
+                yield* turn.call('automation_done', { result: 'nothing done' });
+                yield { type: 'done' };
+                return;
+            }
+            if (p.includes('Push work')) {
+                postCommitResults.pushRoot = yield* turn.call('git_post_commit', {});
+                yield* turn.call('automation_done', { result: 'push done' });
+                yield { type: 'done' };
+                return;
+            }
+            if (p.includes('Ordinary chat commit')) {
+                postCommitResults.ordinary = yield* turn.call('git_post_commit', {});
+                yield { type: 'done', result: 'ordinary done' };
+                return;
+            }
+            yield { type: 'done' };
+        });
+
+        const h = await startHarness(
+            {},
+            {
+                engines: scriptEngines(engine),
+                automations: { reminderSettleMs: 20, retryDelayMs: 10 },
+            }
+        );
+        harnesses.push(h);
+        writeGitAutoSync(h.store.db, true);
+
+        // Create a local repo with a bare origin so git_post_commit can reach gitRemote.push.
+        const bareDir = tempDir('bare-origin');
+        Bun.spawnSync(['git', 'init', '--bare', '-q', bareDir]);
+        const project = h.openRepo();
+        Bun.spawnSync(['git', '-C', project.path, 'remote', 'add', 'origin', bareDir]);
+        Bun.spawnSync(['git', '-C', project.path, 'push', '-q', '-u', 'origin', 'main']);
+
+        const origPush = h.daemon.services.gitRemote.push.bind(h.daemon.services.gitRemote);
+        h.daemon.services.gitRemote.push = async place => {
+            pushedPlaces.push(place.path);
+            return origPush(place);
+        };
+
+        // 1. `work.result: commit` (with its own worktree and a spawned thread) must NOT push.
+        await h.daemon.services.automations.start({
+            runId: 'atr_sync_commit',
+            projectId: project.id,
+            document: {
+                name: 'Commit Only',
+                triggers: [{ type: 'manual' }],
+                work: { result: 'commit' },
+                flow: [{ agent: 'lead', do: 'Commit work' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_sync_commit')?.state === 'succeeded',
+            'commit run succeeded'
+        );
+        const commitRun = h.daemon.services.automations.getRun('atr_sync_commit')!;
+        expect(postCommitResults.commitRoot).toEqual({ synced: false, reason: 'automation-local' });
+        expect(postCommitResults.commitThread).toEqual({ synced: false, reason: 'automation-local' });
+        expect(systemPrompts.commit).not.toContain('automatically push to origin via Sync');
+        expect(systemPrompts.commit).toContain('leave the branch local');
+        expect(placeHasLocalOnlyAutomation(h.store.db, commitRun.workspaceId, commitRun.worktreePath!)).toBe(true);
+        expect(pushedPlaces).toEqual([]);
+
+        // 2. `work.result: nothing` must NOT push.
+        await h.daemon.services.automations.start({
+            runId: 'atr_sync_nothing',
+            projectId: project.id,
+            document: {
+                name: 'Nothing Only',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                work: { result: 'nothing' },
+                flow: [{ agent: 'lead', do: 'Nothing work' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_sync_nothing')?.state === 'succeeded',
+            'nothing run succeeded'
+        );
+        expect(postCommitResults.nothingRoot).toEqual({ synced: false, reason: 'automation-local' });
+        expect(pushedPlaces).toEqual([]);
+
+        // 3. `work.result: push` keeps auto-pushing via git_post_commit.
+        await h.daemon.services.automations.start({
+            runId: 'atr_sync_push',
+            projectId: project.id,
+            document: {
+                name: 'Push Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                work: { result: 'push' },
+                flow: [{ agent: 'lead', do: 'Push work' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_sync_push')?.state === 'succeeded',
+            'push run succeeded'
+        );
+        expect(postCommitResults.pushRoot).toMatchObject({ synced: true });
+        expect(pushedPlaces.length).toBe(1);
+
+        // 4. Ordinary chat keeps its auto-sync behavior untouched.
+        const ordinaryChat = h.ok('chat.create', { projectId: project.id, title: 'Ordinary' }).chat;
+        h.ok('chat.send', { chatId: ordinaryChat.id, text: 'Ordinary chat commit' });
+        await waitFor(
+            () => getRun(h.store.db, getChat(h.store.db, ordinaryChat.id)!.orchestratorRunId!)?.status === 'succeeded',
+            'ordinary chat done'
+        );
+        expect(postCommitResults.ordinary).toMatchObject({ synced: true });
+        expect(pushedPlaces.length).toBe(2);
     });
 });

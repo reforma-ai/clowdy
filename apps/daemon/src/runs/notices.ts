@@ -168,7 +168,9 @@ export class ThreadNotices {
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
         const background = run.status === 'waiting_background' ? (run.background ?? []).map(item => item.title) : [];
 
-        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
+        // Workflow workers and threads declared directly by an automation flow pass their results through the engine
+        // without waking the parent chat with a separate notice turn; threads an agent opened on its own keep notices.
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined || thread.automationStepId !== undefined) {
             return;
         }
 
@@ -192,8 +194,8 @@ export class ThreadNotices {
 
         const thread = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
 
-        // A workflow worker is a thread of the chat that started the run, which hears of it once, when the run ends, and not from its workers.
-        if (!thread?.parentChatId || thread.workflowRunId !== undefined) {
+        // A workflow worker or flow-declared automation thread reports through its engine, not a separate parent notice.
+        if (!thread?.parentChatId || thread.workflowRunId !== undefined || thread.automationStepId !== undefined) {
             return;
         }
 

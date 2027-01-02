@@ -23,7 +23,7 @@ import {
     readRoleCatalog,
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
-import { getAutomationRun } from '../db/automationRuns';
+import { automationBlocksAutoPush, getAutomationRun } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunStatus, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
@@ -911,7 +911,7 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir,
                     policy,
-                    readGitAutoSync(this.deps.store.db),
+                    readGitAutoSync(this.deps.store.db) && !automationBlocksAutoPush(this.deps.store.db, run.chatId),
                     nativeSubagents,
                     this.deps.agents.planChannel(run.engine)
                 ),
@@ -1264,6 +1264,10 @@ export class RunDriver {
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
             resumeSessionId: reconstruction ? undefined : run.sessionId,
+            costBefore:
+                !reconstruction && run.sessionId && lastSessionHandoffSeq(store.db, run.id) === 0
+                    ? (run.usage?.costUsd ?? 0)
+                    : undefined,
             // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
             refreshSystemPrompt:
                 ownChat?.parentChatId !== undefined &&
@@ -1620,7 +1624,7 @@ export class RunDriver {
         const { runs, agents, store } = this.deps;
         const mode = runs.modeOf(run);
         const policy = runs.policyOf(run);
-        const autoSync = readGitAutoSync(store.db);
+        const autoSync = readGitAutoSync(store.db) && !automationBlocksAutoPush(store.db, run.chatId);
         return {
             key: autopilotPolicyKey(mode, policy, autoSync),
             message: () => autopilotPolicyChanged(mode, policy, autoSync, agents.nativeSubagentsEnabled(run.engine)),
