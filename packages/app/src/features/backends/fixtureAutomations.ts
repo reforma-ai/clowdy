@@ -433,10 +433,24 @@ export function fixtureAutomations({
                 },
             ]),
         };
-        makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'running', 'succeeded', 'running'], {
+        const working = makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'running', 'succeeded', 'running'], {
             id: 'run_working',
             startedAgo: 31 * MINUTE,
             logs: { tests: TEST_LOG, install: 'bun install v1.3.0\n\n 1284 packages installed [2.41s]\n' },
+        });
+        Object.assign(working.steps[5]!, { exitCode: 1, handedTo: 'build' });
+        const repaired = makeRun(task, Array<AutomationStepState>(7).fill('succeeded'), {
+            id: 'run_repaired',
+            startedAgo: 2 * DAY,
+            state: 'succeeded',
+            finishedAt: now - 2 * DAY + 28 * MINUTE,
+            result: 'The pages moved, and the old links lead to the new ones.',
+            logs: { tests: `${TEST_LOG}\n 3 failed, 212 passed\nerror: script "test" exited with code 1\n` },
+        });
+        Object.assign(repaired.steps[5]!, {
+            exitCode: 1,
+            handedTo: 'build',
+            result: 'Fixed the three tests of the old links.',
         });
         makeRun(
             big,

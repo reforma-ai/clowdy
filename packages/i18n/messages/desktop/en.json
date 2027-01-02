@@ -5489,5 +5489,7 @@
                 "category=*": "Failed {count} times in a row"
             }
         }
-    ]
+    ],
+    "automation_handed_to": "Failed, passed to {name}",
+    "automation_handed_done": "Failed, handled by {name}"
 }

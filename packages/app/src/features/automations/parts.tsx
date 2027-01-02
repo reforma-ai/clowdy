@@ -55,19 +55,23 @@ export function HeadTitle({ children }: { children: string }) {
     );
 }
 
-const STATE_ICONS: Partial<Record<AutomationRunState | AutomationStepState, typeof Oclock>> = {
+/** `handed`: a script that failed while its run went on, so it is neither well nor wrong. */
+type ShownState = AutomationRunState | AutomationStepState | 'handed';
+
+const STATE_ICONS: Partial<Record<ShownState, typeof Oclock>> = {
     queued: Oclock,
     waiting_device: Oclock,
     pending: Oclock,
     waiting_user: HelpCircle,
     succeeded: CircleCheck,
     failed: CircleWarning,
+    handed: CircleWarning,
     cancelled: CircleMinus,
     skipped: CircleMinus,
 };
 
 /** The state of a run or a step as an icon. The words stand beside it, or in the name of its row. */
-export function StateIcon({ state }: { state: AutomationRunState | AutomationStepState }) {
+export function StateIcon({ state }: { state: ShownState }) {
     const Icon = STATE_ICONS[state];
     return Icon ? (
         <Icon aria-hidden className={styles.stateIcon} data-state={state} />

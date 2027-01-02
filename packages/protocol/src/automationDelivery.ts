@@ -119,6 +119,7 @@ const step$ = z.object({
     state: z.enum(AUTOMATION_STEP_STATES),
     chatId: id$.optional(),
     exitCode: z.number().int().optional(),
+    handedTo: stepId$.optional(),
     result: text$.optional(),
     error: text$.optional(),
     attempts: count$,

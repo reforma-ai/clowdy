@@ -30,6 +30,7 @@ import {
     answeredText,
     costText,
     failureText,
+    handedText,
     noteText,
     offlineText,
     runLine,
@@ -211,6 +212,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                                     ? { note: { text: runTriggerText(run), label: runTriggerText(run) } }
                                     : stepView(
                                           run.steps.find(({ stepId }) => stepId === node.id),
+                                          run.steps,
                                           answeredStep(run)?.stepId === node.id
                                       )
                             }
@@ -240,7 +242,11 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     );
 });
 
-function stepView(step: AutomationRunStepCopy | undefined, isAnswered: boolean): CardView {
+function stepView(
+    step: AutomationRunStepCopy | undefined,
+    steps: readonly AutomationRunStepCopy[],
+    isAnswered: boolean
+): CardView {
     if (!step) return {};
     if (isAnswered) {
         const text = m.automation_state_waiting_device();
@@ -251,11 +257,22 @@ function stepView(step: AutomationRunStepCopy | undefined, isAnswered: boolean):
         step.startedAt !== undefined && step.finishedAt !== undefined
             ? formatDuration(step.finishedAt - step.startedAt)
             : undefined;
+    const handed = handedText(step, steps);
+    // What a person has to do comes before what happened to the script.
+    if (handed && step.state !== 'waiting_user')
+        return {
+            icon: <StateIcon state={step.state === 'succeeded' ? 'handed' : step.state} />,
+            note: {
+                text: handed,
+                label: [handed, time].filter(Boolean).join(', '),
+                color: step.state === 'failed' ? 'danger' : 'secondary',
+            },
+        };
     return {
         icon: <StateIcon state={step.state} />,
         note: {
             text: step.state === 'succeeded' && time ? time : label(),
-            label: [label(), time].filter(Boolean).join(', '),
+            label: [handed, label(), time].filter(Boolean).join(', '),
             color: tone === 'danger' ? 'danger' : tone === 'accent' ? 'accent' : 'secondary',
         },
     };
@@ -362,8 +379,13 @@ const StepOfRun = observer(function StepOfRun({
     const question = run.wait?.for === 'person' && run.wait.stepId === step.stepId ? run.wait.question : undefined;
     const isAnswered = answeredStep(run)?.stepId === step.stepId;
     const answer = isAnswered && run.wait?.for === 'answer' ? run.wait.answer : undefined;
+    const handed = handedText(step, run.steps);
+    const isEnded = step.state === 'succeeded' || step.state === 'failed';
     const facts = [
-        isAnswered ? m.automation_state_waiting_device() : STEP_STATES[step.state].label(),
+        ...(handed ? [handed] : []),
+        ...(handed && isEnded
+            ? []
+            : [isAnswered ? m.automation_state_waiting_device() : STEP_STATES[step.state].label()]),
         ...(step.startedAt !== undefined && step.finishedAt !== undefined
             ? [m.automation_run_took({ time: formatDuration(step.finishedAt - step.startedAt) })]
             : []),
@@ -382,6 +404,11 @@ const StepOfRun = observer(function StepOfRun({
                         </Text>
                     ))}
                 </div>
+                {handed && step.result && run.device.online && (
+                    <Text variant="sm" wrap="anywhere" whitespace="pre-line">
+                        {step.result}
+                    </Text>
+                )}
                 {step.error && (
                     <Text variant="sm" color="danger" wrap="anywhere" whitespace="pre-line">
                         {step.error}

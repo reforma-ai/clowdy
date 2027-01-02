@@ -5492,5 +5492,7 @@
                 "category=*": "Falló {count} veces seguidas"
             }
         }
-    ]
+    ],
+    "automation_handed_to": "Falló, pasó a {name}",
+    "automation_handed_done": "Falló, se encargó {name}"
 }

@@ -11,6 +11,7 @@ import {
     type AutomationRunListItem,
     type AutomationRunNote,
     type AutomationRunState,
+    type AutomationRunStepCopy,
     type AutomationScheduleEvery,
     type AutomationScheduleTrigger,
     type AutomationStep,
@@ -185,6 +186,13 @@ export const STEP_STATES: Record<AutomationStepState, StateView> = {
 };
 
 /** A cancelled run goes on until its device has stopped it, and says so whatever it was doing. */
+/** A script that failed and went to an agent: that, and not how the agent did, is what its step has to say. */
+export function handedText(step: AutomationRunStepCopy, steps: readonly AutomationRunStepCopy[]): string | undefined {
+    if (step.handedTo === undefined || ['pending', 'skipped', 'cancelled'].includes(step.state)) return undefined;
+    const name = steps.find(({ stepId }) => stepId === step.handedTo)?.name ?? titleOfId(step.handedTo);
+    return step.state === 'succeeded' ? m.automation_handed_done({ name }) : m.automation_handed_to({ name });
+}
+
 export function shownState({
     state,
     cancelRequestedAt,

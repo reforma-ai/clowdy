@@ -499,3 +499,23 @@ describe('the button under the chats', () => {
         root.dispose();
     });
 });
+
+describe('a script that failed and went to an agent', () => {
+    const card = () => container.querySelector('[data-node="tests"]')!.getAttribute('aria-label');
+
+    it('should say that it failed and who has it while the agent works', async () => {
+        await open('full', { page: 'run', runId: 'run_working' });
+        expect(card()).toContain(m.automation_handed_to({ name: 'Build' }));
+    });
+
+    it('should not read as done when the agent has ended', async () => {
+        await open('full', { page: 'run', runId: 'run_repaired' });
+        expect(card()).toContain(m.automation_handed_done({ name: 'Build' }));
+        expect(card()).not.toContain(m.automation_state_succeeded());
+
+        await press(container.querySelector<HTMLElement>('[data-node="tests"]')!);
+        const sheet = container.querySelector('[data-side-sheet]')!.textContent;
+        expect(sheet).toContain(m.automation_handed_done({ name: 'Build' }));
+        expect(sheet).not.toContain(m.automation_state_succeeded());
+    });
+});

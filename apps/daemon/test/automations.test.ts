@@ -4,14 +4,17 @@ import { delimiter, join } from 'node:path';
 import {
     type AutomationDocument,
     type AutomationProgressEvent,
+    automationRunReportSchema,
     defaultAutopilotPolicy,
     formatAutomationYaml,
     preferencesFromAutopilotPolicy,
 } from '@clowdy/protocol';
 
+import { automationRunReport } from '../src/automations/report';
 import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
 import { getDelegationSnapshot, setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
+import { getStoredAutomationRun } from '../src/db/automationRuns';
 import { getChat } from '../src/db/chats';
 import { saveCiRun } from '../src/db/ciRuns';
 import { listItems, listOpenQuestions } from '../src/db/items';
@@ -542,6 +545,10 @@ describe('automation engine core flows', () => {
             exitCode: 42,
             result: 'Fixed broken test',
         });
+        // Cloud tells by it that the script failed, though the step ended well.
+        const stored = getStoredAutomationRun(h.store.db, 'atr_scr_tell')!;
+        const report = automationRunReportSchema.parse(automationRunReport(h.store.db, stored, Date.now()));
+        expect(report.steps.map(({ handedTo }) => handedTo)).toEqual([undefined, 'lead']);
 
         // Case 2: if_fails: 'stop'
         const stopDoc: AutomationDocument = {

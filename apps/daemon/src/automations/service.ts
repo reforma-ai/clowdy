@@ -791,6 +791,7 @@ export class AutomationService implements AutomationRunController {
                     step.reminders = 0;
                     delete step.error;
                     delete step.exitCode;
+                    delete step.targetAgentId;
                     delete step.startedAt;
                     delete step.finishedAt;
                     if (step.chatId && isChatAbandonedByForceCancel(this.deps.store.db, step.chatId)) {
