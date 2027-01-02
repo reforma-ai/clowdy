@@ -1,0 +1,39 @@
+@reference '@clowdy/styles/rulesets';
+
+.person,
+.role {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+/* Round where a person is square, and a glyph where a person has a face: the two read apart without colour. */
+.role {
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-full);
+    background-color: var(--color-surface-float);
+    color: var(--color-text);
+}
+
+.role svg {
+    width: 10px;
+    height: 10px;
+}
+
+/* Side by side, not over each other: a picture is translucent, and the next one would cover the glyph of a role. */
+.stack {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: var(--spacing-xxs);
+    align-items: center;
+}
+
+.more {
+    @ruleset typography-text-xs;
+
+    margin-inline-start: var(--spacing-xxs);
+    font-weight: 500;
+}

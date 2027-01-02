@@ -108,4 +108,14 @@
         width: var(--spacing-30);
         padding-inline: 0;
     }
+    .pill[data-wide-icon]:not([data-keeps-text]) {
+        --clowdy-button-padding-inline: var(--spacing-md);
+
+        width: auto;
+    }
+
+    .static[data-wide-icon]:not([data-keeps-text]) {
+        width: auto;
+        padding-inline: var(--spacing-md);
+    }
 }

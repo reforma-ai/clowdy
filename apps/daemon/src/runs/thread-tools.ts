@@ -48,7 +48,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
                     .min(1)
                     .optional()
                     .describe(
-                        `The configured role ID; omit for Default. Roles: ${JSON.stringify(threads.roleCatalog())}`
+                        `The configured role ID; omit for Default. Roles: ${JSON.stringify(threads.roleCatalog(run.projectId))}`
                     ),
                 prompt: z
                     .string()

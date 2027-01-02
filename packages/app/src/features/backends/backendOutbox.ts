@@ -151,6 +151,12 @@ async function liveOwners(): Promise<Set<string>> {
     }
 }
 
+/** Says who to add and take off and nothing else, so it goes through whatever others changed in the task. */
+const isAssigneesOnly = ({ kind, body }: OutboxOp): boolean =>
+    kind === 'task.update' &&
+    Object.keys(body ?? {}).length > 0 &&
+    Object.keys(body ?? {}).every(key => key === 'addAssignees' || key === 'removeAssignees');
+
 /**
  * The changes of one account on one backend that wait to be sent. A change is taken in at once and shows on the board at once (`TaskEffect`); it goes to the
  * backend in the order it was made within its Space while the account is connected, and waits, saved, while it is not. A change refused for good leaves with
@@ -459,7 +465,11 @@ export class BackendOutbox {
         // The person made the later changes over this one, so they follow the revision it gave the task.
         if (task?.revision !== undefined)
             ops = ops.map(held =>
-                held.kind === 'task.update' && held.taskId === task.id
+                held.kind === 'task.update' &&
+                held.taskId === task.id &&
+                !isAssigneesOnly(held) &&
+                // A change of the assignees goes through over the changes of others, which the later ones were not made over.
+                (!isAssigneesOnly(op) || held.expectedRevision === task.revision - 1)
                     ? { ...held, expectedRevision: task.revision }
                     : held
             );
@@ -497,6 +507,7 @@ export class BackendOutbox {
                 (error.status === 409 &&
                     op.kind === 'task.update' &&
                     held.kind === 'task.update' &&
+                    !isAssigneesOnly(held) &&
                     held.taskId === op.taskId)
         );
         const gone = new Set([op.id, ...dropped.map(held => held.id)]);

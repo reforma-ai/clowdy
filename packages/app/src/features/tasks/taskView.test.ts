@@ -76,6 +76,9 @@ function runMap(...runs: Run[]): Map<string, Run> {
     return new Map(runs.map(item => [item.id, item]));
 }
 
+const human = { kind: 'user' as const, id: 'human', name: 'Ana' };
+const role = { kind: 'role' as const, id: 'review', name: 'Review' };
+
 describe('runsByTask', () => {
     it('lists the assigned runs, oldest first, and leaves out runs that only created the task', () => {
         const runs = runMap(
@@ -173,16 +176,18 @@ describe('filters', () => {
         expect(keysOf({ query: 'booking', statusIds: ['review'] })).toEqual([]);
     });
 
-    it('filters human assignment, nobody included', () => {
-        const assigned = [{ ...tasks[0], assigneeUserId: 'human' }, tasks[1], tasks[2]];
-        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['human'] }).map(item => item.key)).toEqual([
+    it('filters by any of the assignees, people and roles, nobody included', () => {
+        const assigned = [{ ...tasks[0], assignees: [human, role] }, { ...tasks[1], assignees: [role] }, tasks[2]];
+        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['user:human'] }).map(item => item.key)).toEqual([
             'CAR-1',
         ]);
+        expect(
+            filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['user:human', 'role:review'] }).map(item => item.key)
+        ).toEqual(['CAR-1', 'CAR-2']);
         expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: [UNASSIGNED_ID] }).map(item => item.key)).toEqual([
-            'CAR-2',
             'CAR-3',
         ]);
-        expect(facetCount({ ...NO_FILTER, assigneeIds: ['human'] })).toBe(1);
+        expect(facetCount({ ...NO_FILTER, assigneeIds: ['user:human'] })).toBe(1);
     });
 
     it('knows when the list is narrowed and counts the facets that narrow it', () => {
@@ -196,11 +201,11 @@ describe('filters', () => {
     it('counts the tasks of every option, a label once per task', () => {
         const counts = facetCounts([
             ...tasks,
-            task(4, { statusId: 'todo', assigneeUserId: 'human', labelIds: ['bug', 'bug'] }),
+            task(4, { statusId: 'todo', assignees: [human, role], labelIds: ['bug', 'bug'] }),
         ]);
 
         expect(Object.fromEntries(counts.statuses)).toEqual({ active: 1, review: 1, todo: 2 });
-        expect(Object.fromEntries(counts.assignees)).toEqual({ [UNASSIGNED_ID]: 3, human: 1 });
+        expect(Object.fromEntries(counts.assignees)).toEqual({ [UNASSIGNED_ID]: 3, 'user:human': 1, 'role:review': 1 });
         expect(Object.fromEntries(counts.labels)).toEqual({ bug: 3, design: 1 });
     });
 

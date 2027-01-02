@@ -9,7 +9,6 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_WORKTREE_CLEANUP_DELAY,
-    delegationProfiles,
     delegationSettingsSchema,
     type GitAutoUpdateInterval,
     type GitSmartModeSettings,
@@ -353,15 +352,6 @@ export function readClowdyWorkflowsEnabled(db: Database): boolean {
     } catch {
         return true;
     }
-}
-
-/** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */
-export function readRoleCatalog(db: Database) {
-    let settings: import('@clowdy/protocol').DelegationSettings = {};
-    try {
-        settings = readDelegation(db);
-    } catch {}
-    return delegationProfiles(settings).map(({ id, label, description }) => ({ id, label, description }));
 }
 
 export function writeDelegation(db: Database, settings: import('@clowdy/protocol').DelegationSettings) {

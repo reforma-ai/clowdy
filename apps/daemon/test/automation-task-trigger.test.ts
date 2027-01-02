@@ -15,6 +15,8 @@ import type {
     AutomationWaitingList,
     BackendTask,
     BackendTaskBoard,
+    OrganizationRoles,
+    TaskAssignee,
 } from '@clowdy/protocol';
 
 afterEach(closeFixtures);
@@ -46,6 +48,28 @@ async function withTasks(dialect: (typeof DIALECTS)[number]) {
     const agentIn = (chatId: string, owner?: string) =>
         c.as(c.laptop.token, { 'x-clowdy-chat': chatId, ...(owner && { 'x-clowdy-chat-owner': owner }) });
     return { ...c, c, automate, add, change, started, waiting, agentIn };
+}
+
+/** The roles of the Organization that tasks can have, and no other. */
+async function allowRoles({ c }: Awaited<ReturnType<typeof withTasks>>, ...ids: string[]) {
+    const call = async <T>(method: string, body?: unknown) => {
+        const response = await fetch(`http://127.0.0.1:${c.server.port}/v1/organizations/${c.org.id}/roles`, {
+            method,
+            headers: {
+                authorization: `Bearer ${c.people.alice.token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'application/json',
+            },
+            ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as T;
+    };
+    const { roles, revision } = await call<OrganizationRoles>('GET');
+    await call('PUT', {
+        roles: roles.map(role => ({ ...role, assignable: ids.includes(role.id) || undefined })),
+        revision,
+    });
 }
 
 const states = (runs: AutomationRunListItem[]) => runs.map(({ state }) => state);
@@ -95,6 +119,35 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
         // It fits still, by another value.
         await d.change(last.id, { labels: ['bug'], priority: 'high' });
         expect(await d.started()).toHaveLength(1);
+    });
+
+    test('a condition names people and roles in one list, and any of them fits', async () => {
+        const d = await withTasks(dialect);
+        await allowRoles(d, 'research', 'review');
+        const assignees = d.ok(await d.alice<TaskAssignee[]>('GET', 'assignees'));
+        const research = assignees.find(({ id }) => id === 'research')!;
+        const bob = { kind: 'user' as const, id: d.people.bob.user.id };
+        await d.automate({ assignees: [research.name, 'Bob Member'] });
+        const task = await d.add({ assignees: [{ kind: 'role', id: 'review' }] });
+        expect(await d.started()).toEqual([]);
+        await d.change(task.id, { addAssignees: [{ kind: 'role', id: 'research' }] });
+        expect(await d.started()).toHaveLength(1);
+        // Another one of them, another order, and one leaves: the task fits all the time.
+        await d.change(task.id, { addAssignees: [bob] });
+        await d.change(task.id, { removeAssignees: [{ kind: 'role', id: 'research' }] });
+        expect(await d.started()).toHaveLength(1);
+        await d.change(task.id, { removeAssignees: [bob] });
+        await d.change(task.id, { addAssignees: [bob] });
+        expect(await d.started()).toHaveLength(2);
+    });
+
+    test('a role that cannot be assigned any more is a condition that is gone', async () => {
+        const d = await withTasks(dialect);
+        await allowRoles(d, 'research');
+        const id = await d.automate({ assignees: ['research'] });
+        expect((await d.get(id)).problem).toBeUndefined();
+        await allowRoles(d);
+        expect((await d.get(id)).problem).toBe('condition_missing');
     });
 
     test('a change starts an automation once, and each automation that fits', async () => {
@@ -520,6 +573,26 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
             await ask(d, run!.id, 3);
             await d.report(run!.id, { seq: 4, state: 'failed' });
             expect(await d.waiting()).toMatchObject([{ kind: 'failed' }]);
+        });
+
+        test('each person of the list, and no role', async () => {
+            const d = await withTasks(dialect);
+            await allowRoles(d, 'research');
+            await d.automate({ status: ['To do'] });
+            const { bob, dan } = d.people;
+            const role = { kind: 'role', id: 'research' };
+            const people = [bob, dan].map(({ user }) => ({ kind: 'user', id: user.id }));
+            const task = await d.add({ status: 'To do', assignees: [role, ...people] });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            await ask(d, run!.id);
+            expect(await d.waiting()).toEqual([]);
+            expect(await d.waiting(bob.credential.token)).toHaveLength(1);
+            expect(await d.waiting(dan.credential.token)).toHaveLength(1);
+            // With roles alone it is nobody of the task, so whoever started it.
+            await d.change(task.id, { removeAssignees: people });
+            expect(await d.waiting(bob.credential.token)).toEqual([]);
+            expect(await d.waiting()).toHaveLength(1);
         });
 
         test('repeated failures about a task are one row, until one about it succeeds', async () => {

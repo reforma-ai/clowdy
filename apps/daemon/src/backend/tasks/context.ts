@@ -50,7 +50,6 @@ export interface TaskRow {
     description: string;
     statusId: string;
     parentId: string | null;
-    assigneeUserId: string | null;
     createdBy: string;
     createdAt: number;
     updatedAt: number;

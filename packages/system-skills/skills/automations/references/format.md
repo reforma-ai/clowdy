@@ -71,7 +71,7 @@ An item is an agent, a script or a parallel block. The id of a step has up to 64
 | `agent` | The id. Required |
 | `do` | The instruction, up to 32,000 characters. Required |
 | `name` | The title of the step |
-| `role` | A delegation role by its name, such as `Review`. It sets the agent and the model |
+| `role` | An AI role of the Organization by its name, such as `Review`. It sets the agent and the model |
 | `thread_of` | The id of an earlier agent: this one is a thread of its chat. Chats nest 3 levels deep unless the settings allow another depth |
 | `continue` | The id of an earlier agent: this one goes on in its chat |
 | `folder` | `own copy`: a worktree of its own, and the later steps of its lane stay there |

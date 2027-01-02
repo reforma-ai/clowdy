@@ -72,11 +72,18 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+/** The words of an option, without those inside the picture of a person. */
+const said = (option: HTMLElement): string => {
+    const copy = option.cloneNode(true) as HTMLElement;
+    for (const picture of copy.querySelectorAll('svg')) picture.remove();
+    return copy.textContent!;
+};
+
 describe('Tasks screen of a linked Space', () => {
     it('shows the backend board in place of the daemon tasks', async () => {
         await mountLinked();
 
-        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
+        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
         expect(drawn()).toEqual(expect.arrayContaining(['task_1', 'task_2']));
         // The claim on WEB-3 is the "working" chip of its card.
         expect(itemOf('task_3')?.textContent).toContain('Working on a device');
@@ -100,7 +107,7 @@ describe('Tasks screen of a linked Space', () => {
 
         expect(page.store.openChatSettled('p-car')).toBe(false);
         expect(project().source?.loaded).toBe(true);
-        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
+        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
     });
 
     it('indicates that an optimistic agent status is syncing in the open task', async () => {
@@ -238,19 +245,49 @@ describe('Tasks screen of a linked Space', () => {
         expect(sent).toEqual([]);
     });
 
-    it('offers Me and team members and shows the assigned person on the board', async () => {
+    it('puts people and roles on a task from one list that stays open, and shows them on the board', async () => {
         await mountLinked();
-        await draw(() => ui().openTask('task_1'));
-        const assignee = () => pillOf('Assignee');
-        await click(assignee());
+        await draw(() => ui().openTask('task_2'));
+        await click(pillOf('Assignees'));
         await wait(100);
         const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
-        expect(options().map(item => item.textContent)).toEqual(expect.arrayContaining(['Unassigned', 'Me', 'Ana']));
-        await click(options().find(item => item.textContent === 'Ana'));
-        await wait();
-        expect(project().tasks.get('task_1')?.assigneeUserId).toBe('user_ana');
-        expect(itemOf('task_1')?.querySelector('[aria-label="Assignee Ana"]')).not.toBeNull();
+        const pick = async (name: string) => {
+            await click(options().find(item => said(item) === name));
+            await wait();
+        };
+        expect(options().map(said)).toEqual(['Unassigned', 'Me', 'Ana', 'Review', 'Security check']);
+        await pick('Ana');
+        expect(itemOf('task_2')?.querySelector('[aria-label="Assignee Ana"]')).not.toBeNull();
+        await pick('Review');
+        expect(
+            project()
+                .tasks.get('task_2')
+                ?.assignees?.map(({ id }) => id)
+        ).toEqual(['user_ana', 'review']);
+        expect(itemOf('task_2')?.querySelector('[aria-label="Assignees: Ana, Review"]')).not.toBeNull();
+        await pick('Unassigned');
+        expect(project().tasks.get('task_2')?.assignees).toBeUndefined();
         expect(sent).toEqual([]);
+    });
+
+    it('keeps who left and a removed role on a task by name, to be taken off and not added again', async () => {
+        await mountLinked();
+        await draw(() => ui().openTask('task_4'));
+        await click(pillOf('Assignees'));
+        await wait(100);
+        const option = (name: string) =>
+            [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')].find(item =>
+                said(item).startsWith(name)
+            );
+        expect(option('Copywriter')?.textContent).toContain('No longer available');
+        await click(option('Dana'));
+        await wait();
+        expect(
+            project()
+                .tasks.get('task_4')
+                ?.assignees?.map(({ name }) => name)
+        ).toEqual(['Ana', 'Review', 'Copywriter']);
+        expect(option('Dana')).toBeUndefined();
     });
 });
 
@@ -265,7 +302,7 @@ describe('A link that arrives after the window started', () => {
             links: [{ projectId: 'p-car', backendId: 'backend_team', spaceId: 'space_site' }],
         };
         await wait();
-        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
+        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3', 'WEB-4']);
 
         stop();
     });

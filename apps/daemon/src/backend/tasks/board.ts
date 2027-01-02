@@ -1,5 +1,6 @@
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { readAssignees } from './assignees';
 import { listTaskAttachments } from './attachments';
 import {
     actorOf,
@@ -144,6 +145,10 @@ export async function hydrateTasks(
               );
     }
 
+    const assigneesByTask = await readAssignees(
+        tx,
+        options.scopeWide ? { spaceId, nonArchived: options.nonArchived } : { taskIds }
+    );
     const claimByTask = new Map<string, ClaimRow>();
     for (const claim of claimRows) claimByTask.set(claim.taskId, claim);
 
@@ -202,6 +207,7 @@ export async function hydrateTasks(
 
     return rows.map(row => {
         const claim = claimByTask.get(row.id);
+        const assignees = assigneesByTask.get(row.id) ?? [];
         return {
             id: row.id,
             backendId: ctx.store.backendId,
@@ -217,7 +223,8 @@ export async function hydrateTasks(
             references: refsByTask.get(row.id) ?? [],
             priority: row.priority ?? undefined,
             estimate: row.estimate ?? undefined,
-            assigneeUserId: row.assigneeUserId,
+            assignees,
+            assigneeUserId: assignees.find(({ kind }) => kind === 'user')?.id ?? null,
             createdBy: JSON.parse(row.createdBy),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,

@@ -4,69 +4,55 @@ import { User } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
-import { PickerPopover } from '../../shared/PickerPopover';
 import { useProjectState } from '../../stores';
+import { AssigneeMarks } from './AssigneeMarks';
+import { AssigneePicker } from './AssigneePicker';
 import { PropertyPill } from './PropertyPill';
-import { assigneeName, assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
+import { assignableTo, assigneeName } from './taskAssignees';
 
-import type { Task } from '@clowdy/protocol';
+import type { Task, TaskAssignee } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
 
 export interface AssigneePropertyProps {
-    task: Pick<Task, 'assigneeUserId'>;
+    task: Pick<Task, 'assignees'>;
     source?: BackendTaskSource;
-    /** Without it the pill only shows who the task is assigned to. */
-    onChange?: (userId: string | null) => Promise<boolean>;
+    /** Puts the assignees as this whole list. Without it the pill only shows who the task is assigned to. */
+    onChange?: (assignees: TaskAssignee[]) => void;
 }
 
-/** Who the task is assigned to, as a pill that opens the member picker; the same control for local and backend Spaces. Unassigned says m.desktop_workspace_assignee() in the muted tone. */
+/** Who the task is assigned to, people and AI roles, as a pill that opens the picker; the same control for local and backend Spaces. Nobody says the property's name in the muted tone. */
 export const AssigneeProperty = observer(function AssigneeProperty({ task, source, onChange }: AssigneePropertyProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
-    const [pending, setPending] = useState(false);
-    const assigneeUserId = task.assigneeUserId ?? null;
-    const options = assigneeOptions(source);
+    const assignees = task.assignees ?? [];
+    const isEmpty = assignees.length === 0;
+    const names = assignees.map(item => assigneeName(item, source)).join(', ');
     const reason = source?.unavailable ?? source?.whyNot('assignee');
-
-    const pick = async (id: string) => {
-        const next = id === UNASSIGNED_ID ? null : id;
-
-        if (next === assigneeUserId || pending || !onChange || source?.unavailable || source?.whyNot('assignee'))
-            return;
-        if (next !== null && !options.some(option => option.id === next)) return;
-
-        setPending(true);
-        try {
-            await onChange(next);
-        } finally {
-            setPending(false);
-        }
-    };
 
     return (
         <>
             <PropertyPill
                 ref={trigger}
                 name={m.desktop_workspace_assignee()}
-                text={assigneeUserId === null ? m.desktop_workspace_assignee() : assigneeName(assigneeUserId, source)}
-                icon={<User />}
-                spoken={assigneeName(assigneeUserId, source)}
-                isEmpty={assigneeUserId === null}
-                isDisabled={reason !== undefined || (options.length === 1 && assigneeUserId === null)}
+                text={isEmpty ? m.desktop_workspace_assignee() : names}
+                icon={isEmpty ? <User /> : <AssigneeMarks assignees={assignees} source={source} />}
+                hasWideIcon={assignees.length > 1}
+                spoken={isEmpty ? m.desktop_workspace_unassigned_text() : names}
+                isEmpty={isEmpty}
+                isDisabled={reason !== undefined || (isEmpty && assignableTo(source).length === 0)}
                 disabledReason={reason}
-                isPending={pending}
                 isStatic={!onChange}
                 onPress={() => setAnchor(trigger.current)}
             />
 
-            {anchor && (
-                <PickerPopover
+            {anchor && onChange && (
+                <AssigneePicker
                     anchor={anchor}
-                    options={options}
-                    selectedIds={[assigneeUserId ?? UNASSIGNED_ID]}
-                    aria-label={m.desktop_workspace_assignee()}
-                    placeholder={m.desktop_workspace_find_a_member()}
-                    onPick={id => void pick(id)}
+                    assignees={assignees}
+                    source={source}
+                    onChange={next => {
+                        if (reason === undefined) onChange(next);
+                    }}
                     onClose={() => setAnchor(null)}
                 />
             )}
@@ -74,19 +60,24 @@ export const AssigneeProperty = observer(function AssigneeProperty({ task, sourc
     );
 });
 
-/** One compact label for work ownership, distinct from the agents running a task. */
-export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { task: Pick<Task, 'assigneeUserId'> }) {
+/** One compact label for work ownership, distinct from the agents running a task: the name of one assignee, or the marks of several. */
+export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { task: Pick<Task, 'assignees'> }) {
     const { source } = useProjectState();
-    if (!task.assigneeUserId) return null;
-    const name = assigneeName(task.assigneeUserId, source);
+    const assignees = task.assignees ?? [];
+    if (assignees.length === 0) return null;
+    const names = assignees.map(item => assigneeName(item, source)).join(', ');
     return (
         <Chip
-            icon={<User width={12} height={12} />}
+            icon={<AssigneeMarks assignees={assignees} source={source} />}
             role="img"
-            aria-label={m.desktop_assignee_named({ name })}
-            title={name}
+            aria-label={
+                assignees.length === 1
+                    ? m.desktop_assignee_named({ name: names })
+                    : m.desktop_assignees_named({ names })
+            }
+            title={names}
         >
-            {name}
+            {assignees.length === 1 ? names : undefined}
         </Chip>
     );
 });

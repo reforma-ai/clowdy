@@ -70,3 +70,11 @@
 .removeRole {
     margin-inline-end: auto;
 }
+
+/* What another administrator wrote, whole: long instructions scroll in place. */
+.theirs {
+    max-height: 8rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    user-select: text;
+}

@@ -89,7 +89,8 @@ postgres('PostgreSQL snapshot import', () => {
             INSERT INTO memberships VALUES ('team','user','admin','all');
             INSERT INTO spaces (id,teamId,name) VALUES ('space','team','Project');
             INSERT INTO task_statuses VALUES ('status','space','To do','todo',0);
-            INSERT INTO tasks (id,spaceId,number,title,description,statusId,parentId,assigneeUserId,createdBy,createdAt,updatedAt,closedAt,revision) VALUES ('task','space',1,'Preserved','Description','status',NULL,'user','{}',123,456,NULL,7);
+            INSERT INTO tasks (id,spaceId,number,title,description,statusId,parentId,createdBy,createdAt,updatedAt,closedAt,revision) VALUES ('task','space',1,'Preserved','Description','status',NULL,'{}',123,456,NULL,7);
+            INSERT INTO task_assignees VALUES ('task',0,'user','user','Ada'), ('task',1,'role','review','Reviewer');
             INSERT INTO task_labels VALUES ('label','space','Blocked','#eb5757');
             INSERT INTO task_references (taskId,position,folderId,path) VALUES ('task',0,'app','dist/');
             INSERT INTO task_references (taskId,position,kind,url,title) VALUES ('task',1,'url','https://example.com/build','Build');
@@ -285,6 +286,70 @@ postgres('PostgreSQL snapshot import', () => {
             { version: BigInt(SCHEMA_VERSION) },
         ]);
         for (const table of tables) expect(Array.from(await sql.unsafe(`SELECT * FROM ${table}`))).toEqual([]);
+    });
+
+    test('upgrades PostgreSQL v54: the one person of a task becomes its list', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe(`
+            DROP TABLE task_assignees;
+            ALTER TABLE tasks ADD COLUMN "assigneeUserId" TEXT COLLATE "C" REFERENCES users(id) DEFERRABLE INITIALLY IMMEDIATE;
+            UPDATE clowdy_postgres_schema SET version=54;
+            INSERT INTO users (id, name) VALUES ('ada', 'Ada'), ('left', 'Dana, who left');
+            INSERT INTO teams VALUES ('team', 'Team');
+            INSERT INTO spaces (id,"teamId",name) VALUES ('space','team','Project');
+            INSERT INTO task_statuses VALUES ('status','space','To do','todo',0);
+            INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision) VALUES
+                ('t1','space',1,'Write the importer','Text','status',NULL,'ada','{}',1,2,NULL,7),
+                ('t2','space',2,'Check the invoices','','status','t1','left','{}',1,2,NULL,3),
+                ('t3','space',3,'Nobody yet','','status',NULL,NULL,'{}',1,2,NULL,1);`);
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(Array.from(await sql`SELECT * FROM task_assignees ORDER BY "taskId"`)).toEqual([
+            { taskId: 't1', position: 0n, kind: 'user', assigneeId: 'ada', name: 'Ada' },
+            { taskId: 't2', position: 0n, kind: 'user', assigneeId: 'left', name: 'Dana, who left' },
+        ]);
+        expect(Array.from(await sql`SELECT id, "parentId", revision FROM tasks ORDER BY id`)).toEqual([
+            { id: 't1', parentId: null, revision: 7n },
+            { id: 't2', parentId: 't1', revision: 3n },
+            { id: 't3', parentId: null, revision: 1n },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks' AND column_name='assigneeUserId'`
+            )
+        ).toEqual([]);
+    });
+
+    test('upgrades PostgreSQL v55: a task can start automations, and the runs there are stay', async () => {
+        await migratePostgres(sql);
+        const columns = ['triggerWhen', 'taskId', 'taskKey', 'taskTitle', 'depth', 'causedBy'];
+        await sql.unsafe(`
+            DROP TABLE automation_chats;
+            DROP TABLE automation_task_triggers;
+            ALTER TABLE automation_runs ${columns.map(name => `DROP COLUMN "${name}"`).join(', ')};
+            UPDATE clowdy_postgres_schema SET version=55;
+            INSERT INTO users (id, name) VALUES ('ada', 'Ada');
+            INSERT INTO teams VALUES ('team', 'Team');
+            INSERT INTO spaces (id,"teamId",name) VALUES ('space','team','Project');
+            INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ('machine','key','Computer','ada','linux','x64',1);
+            INSERT INTO automations (id,"spaceId",name,"nameKey",enabled,version,"createdAt","updatedAt","updatedBy") VALUES ('automation','space','Nightly','nightly',1,1,1,1,'{}');
+            INSERT INTO automation_runs (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal","deviceSeq","createdAt",revision)
+                VALUES ('run','space','automation',1,'Nightly',1,'machine','succeeded','schedule',1,1,1,1,1);`);
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(Array.from(await sql`SELECT id, depth, "taskId" FROM automation_runs`)).toEqual([
+            { id: 'run', depth: 1n, taskId: null },
+        ]);
+        expect(Array.from(await sql`SELECT * FROM automation_task_triggers`)).toEqual([]);
+        expect(Array.from(await sql`SELECT 1 FROM pg_indexes WHERE indexname='automation_runs_task'`)).toHaveLength(1);
     });
 
     test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {

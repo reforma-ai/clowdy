@@ -280,7 +280,7 @@ export class MemoryNotes {
 
     async #loadNames(): Promise<void> {
         const users = await this.#backends
-            .request<Array<{ id: string; name: string }>>(
+            .request<Array<{ id: string; name: string; kind?: string }>>(
                 this.scope.connection.id,
                 'GET',
                 `/v1/spaces/${encodeURIComponent(this.scope.spaceId!)}/assignees`
@@ -288,7 +288,11 @@ export class MemoryNotes {
             .catch(() => []);
 
         runInAction(() => {
-            this.names = new Map((Array.isArray(users) ? users : []).map(user => [user.id, user.name]));
+            this.names = new Map(
+                (Array.isArray(users) ? users : [])
+                    .filter(({ kind }) => kind !== 'role')
+                    .map(user => [user.id, user.name])
+            );
         });
     }
 }

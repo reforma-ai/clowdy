@@ -141,6 +141,7 @@ function fixture() {
                     dependsOn: [],
                     labelIds: [],
                     references: [],
+                    assignees: [],
                     assigneeUserId: null,
                     createdBy: { kind: 'user', userId: 'owner' },
                     createdAt: 1,
@@ -703,4 +704,23 @@ test('two calls with one key are both refused', async () => {
     const answers = await Promise.allSettled([create(), create()]);
     expect(answers.map(answer => answer.status)).toEqual(['rejected', 'rejected']);
     expect(f.pair().queuedWrites('backend', true)).toHaveLength(0);
+});
+
+test('offline changes of the assignees show at once, with the names the device knows, and keep who is on the task', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    const ada = { kind: 'user' as const, id: 'ada', name: 'Ada' };
+    f.board.tasks.push({ ...(await f.client().request<BackendTask>('POST', '/tasks', { title: 'Docs' })) });
+    f.board.tasks = [{ ...f.board.tasks[0], assignees: [ada] }];
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    const { id } = f.board.tasks[0];
+    const added = await f.client().request<BackendTask>('PATCH', `/tasks/${id}`, {
+        addAssignees: [{ kind: 'role', id: 'writer' }],
+    });
+    expect(added.assignees).toEqual([ada, { kind: 'role', id: 'writer', name: 'writer' }]);
+    expect(added.assigneeUserId).toBe('ada');
+    const left = await f.client().request<BackendTask>('PATCH', `/tasks/${id}`, { removeAssignees: [ada] });
+    expect(left.assignees.map(item => item.id)).toEqual(['writer']);
+    expect(left.assigneeUserId).toBeNull();
 });

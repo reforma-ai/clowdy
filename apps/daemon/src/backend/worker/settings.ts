@@ -1,9 +1,14 @@
-import { DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
+import { builtinRoles, DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
 
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../client';
 import { releaseDeletedSpaces } from './deletedSpaces';
 
-import type { ArchiveRetention, BackendResolvedSettings, BackendSettings } from '@clowdy/protocol';
+import type {
+    ArchiveRetention,
+    BackendResolvedSettings,
+    BackendSettings,
+    DelegationRoleProfile,
+} from '@clowdy/protocol';
 import type { RetentionPolicies } from '../../retention';
 
 /** Shared choices for a linked execution. Failure never falls back to local app_settings.
@@ -39,6 +44,29 @@ export async function spaceBranchPrefix(dataDir: string, projectId: string): Pro
         return cachedSpaceBranchPrefix(dataDir, projectId);
     }
 }
+
+/** Reads the settings of a linked Space again, with the roles of its Organization. What was read last stays when the backend does not answer. */
+export async function refreshSpaceSettings(dataDir: string, projectId: string): Promise<void> {
+    try {
+        await settingsForProject(dataDir, projectId);
+    } catch {}
+}
+
+/**
+ * The roles of the Organization the project's Space belongs to, as this device received them last. `undefined` for an unlinked project, from a backend that does not
+ * have them, and for a Personal organization that no device has moved its roles to yet.
+ */
+export function cachedOrganizationRoles(dataDir: string, projectId: string): DelegationRoleProfile[] | undefined {
+    const list = backendLinkOf(dataDir, projectId) && persistedSettings(dataDir, projectId)?.roles;
+    if (!list || !Array.isArray(list.roles) || (list.personal && list.revision === 0)) return undefined;
+    return list.roles.some(({ id }) => id === 'default')
+        ? list.roles
+        : [...builtinRoles().filter(({ id }) => id === 'default'), ...list.roles];
+}
+
+/** Whether the Space of the project is on a backend whose answer about its settings, with the roles of the Organization, never came. */
+export const awaitsOrganizationRoles = (dataDir: string, projectId: string): boolean =>
+    backendLinkOf(dataDir, projectId) !== undefined && persistedSettings(dataDir, projectId) === undefined;
 
 function persistedSettings(dataDir: string, projectId: string): BackendResolvedSettings | undefined {
     const link = workerStoreFor(dataDir).linkOf(projectId);
@@ -89,9 +117,7 @@ export class SpaceSettingsPolicies {
         await releaseDeletedSpaces(store);
         if (store.isClosed) return;
         const links = store.projectLinks();
-        await Promise.all(
-            links.map(({ projectId }) => settingsForProject(this.dataDir, projectId).catch(() => undefined))
-        );
+        await Promise.all(links.map(({ projectId }) => refreshSpaceSettings(this.dataDir, projectId)));
     }
 
     stop(): void {

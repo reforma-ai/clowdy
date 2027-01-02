@@ -1,20 +1,37 @@
 // @vitest-environment happy-dom
 
+import * as m from '@clowdy/i18n/messages';
+import { changedAssignees } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
-import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
+import { assignableTo, assigneeName } from '../tasks/taskAssignees';
 import { CHANGED_MEANWHILE, isProvisionalId, type OutboxFailure, onOutboxFailure } from './backendOutbox';
 import { Backends } from './backendsStore';
 import { mapTask } from './taskMapping';
 import { BackendTaskSource, POLL_INTERVAL_MS, SIDE_LIST_TTL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
-import type { BackendTask, BackendTaskBoard, BackendTaskUpdate, Project } from '@clowdy/protocol';
+import type {
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskUpdate,
+    Project,
+    TaskAssignee,
+    TaskAssigneeRef,
+} from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 const SPACE = '/v1/spaces/space_site';
+const MAX = { kind: 'user' as const, id: 'user_max', name: 'Max' };
+const REVIEW = { kind: 'role' as const, id: 'review', name: 'Review' };
+const ref = ({ kind, id }: TaskAssignee) => ({ kind, id });
+/** What the backend makes of a change: it puts the names it knows. */
+const changed = (
+    current: TaskAssignee[],
+    { add = [], remove }: { add?: TaskAssigneeRef[]; remove?: TaskAssigneeRef[] }
+) => changedAssignees(current, { add: add.map(item => (item.id === MAX.id ? MAX : REVIEW)), remove });
 const ME = { kind: 'user', userId: 'user_max' } as const;
 
 const task = (number: number, patch: Partial<BackendTask> = {}): BackendTask => ({
@@ -30,6 +47,7 @@ const task = (number: number, patch: Partial<BackendTask> = {}): BackendTask => 
     dependsOn: [],
     labelIds: [],
     references: [],
+    assignees: [],
     assigneeUserId: null,
     createdBy: ME,
     createdAt: 1,
@@ -89,10 +107,10 @@ async function setup(connection = TEAM_BACKEND) {
         [`GET ${SPACE}/tasks`]: () => ok(board()),
         [`GET ${SPACE}/revision`]: () => ok({ revision }),
         [`GET ${SPACE}/folders`]: ok([{ id: 'folder_1', spaceId: 'space_site', name: 'website', git: null }]),
-        [`GET ${SPACE}/assignees`]: ok([{ id: 'user_max', name: 'Max' }]),
+        [`GET ${SPACE}/assignees`]: ok([MAX]),
         [`POST ${SPACE}/tasks`]: request => {
-            const input = request.body as { title: string; assigneeUserId?: string };
-            const created = task(3, { title: input.title, assigneeUserId: input.assigneeUserId ?? null });
+            const input = request.body as { title: string; assignees?: TaskAssigneeRef[] };
+            const created = task(3, { title: input.title, assignees: changed([], { add: input.assignees }) });
 
             tasks = [...tasks, created];
 
@@ -113,8 +131,9 @@ async function setup(connection = TEAM_BACKEND) {
                 {
                     ...tasks[0],
                     ...(fields.title !== undefined && { title: fields.title as string }),
-                    ...(fields.assigneeUserId !== undefined && {
-                        assigneeUserId: fields.assigneeUserId as string | null,
+                    assignees: changed(tasks[0].assignees, {
+                        add: fields.addAssignees as TaskAssigneeRef[] | undefined,
+                        remove: fields.removeAssignees as TaskAssigneeRef[] | undefined,
                     }),
                     revision: tasks[0].revision + 1,
                 },
@@ -215,7 +234,7 @@ describe('BackendTaskSource board', () => {
         expect(state.backendExtras.get('task_2')?.revision).toBe(3);
         expect(state.status).toBe('ready');
         expect(source.folderNames.get('folder_1')).toBe('website');
-        expect(source.assignees).toEqual([{ id: 'user_max', name: 'Max' }]);
+        expect(source.assignees).toEqual([MAX]);
     });
 
     it('keeps the files and the links of a task', () => {
@@ -405,14 +424,17 @@ describe('BackendTaskSource polling', () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
-            request.path === `${SPACE}/assignees` ? ok([{ id: 'user_ana', name: 'Ana Updated' }]) : answer(request)
+            request.path === `${SPACE}/assignees`
+                ? ok([{ kind: 'user', id: 'user_ana', name: 'Ana Updated' }])
+                : answer(request)
         );
 
         await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();
 
-        expect(assigneeName('user_ana', source)).toBe('Ana Updated');
-        expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned', 'user_ana']);
+        expect(assigneeName({ kind: 'user', id: 'user_ana', name: 'Ana' }, source)).toBe('Ana Updated');
+        expect(assignableTo(source).map(({ id }) => id)).toEqual(['user_ana']);
+        expect(source.whyNot('assignee')).toBeUndefined();
         expect(state.tasks.size).toBe(2);
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
     });
@@ -457,9 +479,10 @@ describe('BackendTaskSource polling', () => {
 
         expect(source.assignees).toEqual([]);
         expect(state.tasks.size).toBe(0);
-        expect(
-            await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' })
-        ).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(await source.command({ type: 'task.update', taskId: 'task_1', assignees: [MAX] })).toMatchObject({
+            ok: false,
+            error: { code: 'unavailable' },
+        });
     });
 
     it('reads the board again only when the revision moves, and keeps the tasks that did not change', async () => {
@@ -649,7 +672,7 @@ describe('BackendTaskSource writes', () => {
         expect(state.tasks.get('task_1')?.title).toBe('Done it');
     });
 
-    it('adds a comment and sets the assignee', async () => {
+    it('adds a comment and changes the assignees', async () => {
         await setup();
 
         const added = await source.command({ type: 'task.comment.add', taskId: 'task_1', body: 'New' });
@@ -658,16 +681,66 @@ describe('BackendTaskSource writes', () => {
         await flush();
         expect(bodies('POST', `${SPACE}/tasks/task_1/comments`)[0]).toEqual({ body: 'New' });
 
-        const assigned = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' });
-        expect(assigned).toMatchObject({ ok: true, data: { task: { assigneeUserId: 'user_max' } } });
-        const cleared = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: null });
-        expect(cleared).toMatchObject({ ok: true });
+        const assigned = await source.command({ type: 'task.update', taskId: 'task_1', assignees: [MAX, REVIEW] });
+        expect(assigned).toMatchObject({ ok: true, data: { task: { assignees: [MAX, REVIEW] } } });
+        await source.command({ type: 'task.update', taskId: 'task_1', assignees: [REVIEW] });
+        expect(state.tasks.get('task_1')?.assignees).toEqual([REVIEW]);
         await flush();
-        // The second one was made over the first, and follows the revision the first gave the task.
+        // Who to add and take off, over whatever others changed in the task, so no revision is asked for.
         expect(bodies('PATCH', `${SPACE}/tasks/task_1`)).toEqual([
-            { assigneeUserId: 'user_max', expectedRevision: 1 },
-            { assigneeUserId: null, expectedRevision: 2 },
+            { addAssignees: [ref(MAX), ref(REVIEW)] },
+            { removeAssignees: [ref(MAX)] },
         ]);
+    });
+
+    it('shows, sends and clears the priority and the estimate', async () => {
+        await setup();
+        tasks[0] = { ...tasks[0], priority: 'low', estimate: 's' };
+        expect(mapTask(tasks[0], 'p')).toMatchObject({ priority: 'low', estimate: 's' });
+        await source.command({ type: 'task.update', taskId: 'task_2', priority: 'high', estimate: 'm' });
+        expect(state.tasks.get('task_2')).toMatchObject({ priority: 'high', estimate: 'm' });
+        await source.command({ type: 'task.update', taskId: 'task_2', priority: null });
+        expect(state.tasks.get('task_2')).not.toHaveProperty('priority');
+        const created = await source.command({
+            type: 'task.create',
+            projectId: 'p-car',
+            title: 'Urgent',
+            priority: 'urgent',
+            estimate: 'xl',
+        });
+        expect(created).toMatchObject({ data: { task: { priority: 'urgent', estimate: 'xl' } } });
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/tasks/task_2`)[0]).toMatchObject({ priority: 'high', estimate: 'm' });
+        expect(bodies('POST', `${SPACE}/tasks`)[0]).toMatchObject({ priority: 'urgent', estimate: 'xl' });
+    });
+
+    it('sends a list that changes with other fields with the revision, and as what was added', async () => {
+        await setup();
+        await source.command({ type: 'task.update', taskId: 'task_1', title: 'Both', assignees: [REVIEW] });
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/tasks/task_1`)[0]).toEqual({
+            title: 'Both',
+            addAssignees: [ref(REVIEW)],
+            expectedRevision: 1,
+        });
+    });
+
+    it('says why assignees cannot be changed on a server that knows one person for a task', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.path === `${SPACE}/assignees` ? ok([{ id: 'user_max', name: 'Max' }]) : answer(request)
+        );
+        await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
+        await source.poll();
+        expect(source.assignees).toEqual([MAX]);
+        expect(source.whyNot('assignee')).toBe(m.desktop_task_assignees_old_server());
+        // What it says of a task is read as a list of one.
+        expect(
+            mapTask({ ...task(1, { assigneeUserId: 'user_max' }), assignees: undefined as never }, 'p')
+        ).toMatchObject({
+            assignees: [{ kind: 'user', id: 'user_max' }],
+        });
     });
 
     it('creates an assigned task on the backend without a local task write', async () => {
@@ -676,13 +749,13 @@ describe('BackendTaskSource writes', () => {
             type: 'task.create',
             projectId: 'p-car',
             title: 'Assigned',
-            assigneeUserId: 'user_max',
+            assignees: [MAX],
         });
-        expect(result).toMatchObject({ ok: true, data: { task: { title: 'Assigned', assigneeUserId: 'user_max' } } });
+        expect(result).toMatchObject({ ok: true, data: { task: { title: 'Assigned', assignees: [MAX] } } });
         await flush();
         expect(bodies('POST', `${SPACE}/tasks`)[0]).toMatchObject({
             title: 'Assigned',
-            assigneeUserId: 'user_max',
+            assignees: [ref(MAX)],
         });
     });
 
@@ -1002,10 +1075,7 @@ describe('BackendTaskSource writes', () => {
         source.commentAuthors.set('other', { kind: 'user', userId: 'user_ana' });
         source.commentAuthors.set('agent', { kind: 'agent', machineId: 'machine_mac', ownerUserId: 'user_ana' });
         source.commentAuthors.set('lost', { kind: 'agent', machineId: 'machine_gone', ownerUserId: 'user_ana' });
-        source.assignees = [
-            { id: 'user_max', name: 'Max' },
-            { id: 'user_ana', name: 'Ana' },
-        ];
+        source.assignees = [MAX, { kind: 'user', id: 'user_ana', name: 'Ana' }];
 
         expect(source.authorLabel('own')).toBe('You');
         expect(source.authorLabel('other')).toBe('Ana');

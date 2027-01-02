@@ -1,13 +1,13 @@
-import { delegationProfiles, delegationSettingsSchema, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
+import { assignableRoles, assigneeKey, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
 
 import { deviceOpenness } from '../automationDevices/access';
 import { automationMachineIds } from '../automationDevices/readiness';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
+import { rolesOfOrganization } from '../organizationRoles';
 import { listSpaceLabels, listSpaceStatuses } from '../tasks/context';
 import { readSpaceFolders } from '../tasks/folders';
-import { personKey } from './taskPeople';
 
 import type {
     AutomationDocument,
@@ -34,7 +34,7 @@ export interface SpacePlaces {
     /** What the conditions of a task trigger name. */
     statuses: Named[];
     labels: Named[];
-    /** By `personKey`. */
+    /** People of the Space and roles that can be assigned, by `assigneeKey`. */
     assignees: Named[];
 }
 
@@ -44,6 +44,8 @@ export type KnownNames = Record<string, string>;
 export async function placesOf(tx: BackendTransaction, store: BackendStore, spaceId: string): Promise<SpacePlaces> {
     const space = await queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId]);
     if (!space) throw new BackendError('not_found', 'Space not found');
+    const { roles } = await rolesOfOrganization(tx, space.teamId);
+    const people = await store.access.usersOf(tx, { id: spaceId, teamId: space.teamId });
     const devices: SpacePlaces['devices'] = [];
     for (const id of await automationMachineIds(tx, store, space.teamId)) {
         const machine = (await findActiveMachine(tx, id))!;
@@ -55,37 +57,17 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
         teamId: space.teamId,
         devices,
         folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name }) => ({ id, name })),
-        roles: await rolesOf(tx, space.teamId, spaceId),
+        roles: roles.map(({ id, label }) => ({ id, name: label })),
         statuses: await listSpaceStatuses(tx, spaceId),
         labels: await listSpaceLabels(tx, spaceId),
-        assignees: (await store.access.usersOf(tx, { id: spaceId, teamId: space.teamId })).map(({ id, name }) => ({
-            id: personKey(id),
-            name,
-        })),
+        assignees: [
+            ...people.map(({ id, name }) => ({ id: assigneeKey({ kind: 'user', id }), name })),
+            ...assignableRoles(roles).map(({ id, label }) => ({ id: assigneeKey({ kind: 'role', id }), name: label })),
+        ],
     };
 }
 
-/** The AI roles the Organization and the Space share through Cloud, over the built-in ones. */
-async function rolesOf(tx: BackendTransaction, teamId: string, spaceId: string): Promise<Named[]> {
-    let delegation: unknown;
-    for (const [scope, id] of [
-        ['space', spaceId],
-        ['team', teamId],
-    ]) {
-        const row = await queryOne<{ value: string }>(
-            tx,
-            'SELECT value FROM scoped_settings WHERE scope=$1 AND "subjectId"=$2',
-            [scope!, id!]
-        );
-        const own = row && (JSON.parse(row.value) as { delegation?: unknown }).delegation;
-        // What the Organization decides stands over the Space, as in `BackendSettingsService.resolved`.
-        if (own !== undefined && own !== null) delegation = own;
-    }
-    const settings = delegationSettingsSchema.safeParse(delegation ?? {});
-    return delegationProfiles(settings.success ? settings.data : {}).map(({ id, label }) => ({ id, name: label }));
-}
-
-const PLURAL: Record<string, string> = { status: 'statuses', person: 'people' };
+const PLURAL: Record<string, string> = { status: 'statuses', 'person or role': 'people or roles' };
 
 /** Reads names and IDs. An ID wins, so a document that was given out with one reads the same. */
 export function resolversOf(places: SpacePlaces, names: KnownNames = {}): AutomationResolvers {
@@ -130,9 +112,10 @@ export function resolversOf(places: SpacePlaces, names: KnownNames = {}): Automa
             return resolution;
         },
         assignee: text => {
-            const key = personKey(text.trim());
-            const isId = places.assignees.some(({ id }) => id === key);
-            const { found: _, ...resolution } = find('person', places.assignees, isId ? key : text);
+            // The bare ID of a person or a role is as good as the key.
+            const keys = (['user', 'role'] as const).map(kind => assigneeKey({ kind, id: text.trim() }));
+            const key = places.assignees.find(({ id }) => keys.includes(id))?.id;
+            const { found: _, ...resolution } = find('person or role', places.assignees, key ?? text);
             return resolution;
         },
     };

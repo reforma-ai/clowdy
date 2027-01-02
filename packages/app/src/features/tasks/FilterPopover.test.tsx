@@ -26,10 +26,10 @@ async function openFilter() {
 }
 
 describe('the filter', () => {
-    it('offers Status, Assignee and Labels, with no Agent facet', async () => {
+    it('offers Status, Assignees and Labels, with no Agent facet', async () => {
         await openFilter();
 
-        expect(headings()).toEqual(['Status', 'Assignee', 'Labels']);
+        expect(headings()).toEqual(['Status', 'Assignees', 'Labels']);
         expect(options().map(option => option.getAttribute('data-key'))).toEqual(
             expect.arrayContaining([`assignee:${UNASSIGNED_ID}`, `label:${FIXTURE_LABELS.bug}`])
         );

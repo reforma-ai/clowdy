@@ -2664,6 +2664,59 @@ flow:
         expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('beta');
     });
 
+    test('a continued step with another role drops the instructions of the one before and keeps its denials', async () => {
+        const seen: string[] = [];
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            seen.push(turn.options.systemPrompt ?? '');
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness(
+            { timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            { engines: scriptEngines(engine), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    { id: 'planner', label: 'Planner', description: '', instructions: 'NEVER-EDIT' },
+                    {
+                        id: 'strict',
+                        label: 'Strict',
+                        description: '',
+                        instructions: 'NEVER-EDIT',
+                        deny: { categories: ['git'] },
+                    },
+                    { id: 'builder', label: 'Builder', description: 'Builds' },
+                ],
+            },
+        });
+        const { automations } = h.daemon.services;
+        await automations.start({
+            runId: 'atr_roles_change',
+            projectId: project.id,
+            document: {
+                name: 'Plan and build',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'plan', role: 'Planner', do: 'Plan' },
+                    { agent: 'build', role: 'Builder', continue: 'plan', do: 'Build' },
+                    { agent: 'check', role: 'Strict', continue: 'plan', do: 'Check' },
+                    { agent: 'code', role: 'Code', continue: 'plan', do: 'Code' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_roles_change')?.state === 'succeeded', 'the run to finish');
+        expect(seen.map(prompt => prompt.includes('NEVER-EDIT'))).toEqual([true, false, true, false]);
+        const chatId = automations.getRun('atr_roles_change')!.steps[0]!.chatId!;
+        expect(getDelegationSnapshot(h.store.db, chatId)).toEqual({ id: 'code', deny: { categories: ['git'] } });
+    });
+
     test('enforces background command limits with named reminders and thread completion, counts child background as work, isolates per-lane waiting reasons, preserves post-run live sessions, and applies unified thread/workflow ownership', async () => {
         // 1. Root step in waiting_background sets waitingReason, then reminds naming the command past scriptTimeoutMs;
         //    thread step in waiting_background finishes with its report past scriptTimeoutMs.

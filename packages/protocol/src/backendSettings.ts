@@ -4,6 +4,8 @@ import { archiveRetentionSchema } from './archiveRetention';
 import { delegationSettingsSchema } from './commands';
 import { branchPrefixProblem } from './domain';
 
+import type { OrganizationRoles } from './organizationRoles';
+
 export const backendSettingsSchema = z
     .object({
         branchPrefix: z
@@ -30,6 +32,8 @@ export interface BackendResolvedSettings {
     user: BackendSettingsDocument;
     team: BackendSettingsDocument;
     space: BackendSettingsDocument;
+    /** The AI roles of the Organization of the Space. Absent on older backends. */
+    roles?: OrganizationRoles;
 }
 /** What a client keeps of the user's own preferences: a JSON value under a name. The backend reads none of them, so a client can add one without a new backend. */
 export type BackendPreferenceValues = Record<string, unknown>;

@@ -2,7 +2,7 @@ import { makeAutoObservable, observableRef } from 'mobx';
 
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 
-import type { ProjectId, TaskEstimate, TaskId, TaskPriority } from '@clowdy/protocol';
+import type { ProjectId, TaskAssignee, TaskEstimate, TaskId, TaskPriority } from '@clowdy/protocol';
 import type { TaskDraft } from '../features/tasks/taskDraft';
 
 /** What the New task window held when it was put away: the task, the sub-tasks listed under it, and the one being written in the card. */
@@ -26,6 +26,18 @@ const isStrings = (value: unknown): value is string[] =>
 
 const isIdOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
+/** A draft of an older build has one person, by ID. */
+function readAssignees({ assignees, assigneeUserId }: Record<string, unknown>): TaskAssignee[] {
+    if (typeof assigneeUserId === 'string') return [{ kind: 'user', id: assigneeUserId, name: '' }];
+
+    return (Array.isArray(assignees) ? assignees : []).filter(
+        (item): item is TaskAssignee =>
+            (item?.kind === 'user' || item?.kind === 'role') &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string'
+    );
+}
+
 /** A stored draft as the composer holds one, or nothing for anything else: storage is written by older builds and by hand. */
 function readDraft(value: unknown): TaskDraft | undefined {
     if (typeof value !== 'object' || value === null) return undefined;
@@ -38,7 +50,6 @@ function readDraft(value: unknown): TaskDraft | undefined {
         !(v.statusId === undefined || typeof v.statusId === 'string') ||
         !(v.priority === undefined || PRIORITIES.has(v.priority)) ||
         !(v.estimate === undefined || ESTIMATES.has(v.estimate)) ||
-        !isIdOrNull(v.assigneeUserId) ||
         !isStrings(v.labelIds) ||
         !isIdOrNull(v.parentId) ||
         !isStrings(v.dependsOn)
@@ -51,7 +62,7 @@ function readDraft(value: unknown): TaskDraft | undefined {
         statusId: v.statusId as string | undefined,
         priority: v.priority as TaskPriority | undefined,
         estimate: v.estimate as TaskEstimate | undefined,
-        assigneeUserId: v.assigneeUserId,
+        assignees: readAssignees(v),
         labelIds: v.labelIds,
         parentId: v.parentId,
         dependsOn: v.dependsOn,

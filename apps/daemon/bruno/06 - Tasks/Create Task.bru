@@ -41,5 +41,5 @@ body:json {
 }
 
 docs {
-Creates a task in the Space (member `client` or granted `worker`). `status` accepts status ID, name, or category (`backlog`, `todo`, `active`, `review`, `done`, `canceled`). Missing `labels` are created automatically. Supports `Idempotency-Key` header or `idempotencyKey` body field.
+Creates a task in the Space (member `client` or granted `worker`). `status` accepts status ID, name, or category (`backlog`, `todo`, `active`, `review`, `done`, `canceled`). Missing `labels` are created automatically. `assignees` takes people and AI roles as `{ kind, id }` (see List Assignees). Supports `Idempotency-Key` header or `idempotencyKey` body field.
 }

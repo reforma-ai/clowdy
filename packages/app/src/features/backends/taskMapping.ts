@@ -1,4 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
+import { assigneesOf } from '@clowdy/protocol';
 
 import type {
     Actor,
@@ -21,7 +22,6 @@ import type {
 /** What a backend task has that the local `Task` has not: it rides next to the task, replaced with it. */
 export interface BackendTaskExtras {
     revision: number;
-    assigneeUserId: string | null;
     claim: BackendTaskClaim | null;
     /** The changes of this window that show on the task and the backend has not answered yet; absent without one. */
     pending?: string;
@@ -43,6 +43,8 @@ export function mapActor(actor: BackendActor): Actor {
 
 /** `uiProjectId` is the id the Space is shown under: the local project's, or any id the window gives a backend-only Space. */
 export function mapTask(task: BackendTask, uiProjectId: string): Task {
+    const assignees = assigneesOf(task);
+
     return {
         id: task.id,
         projectId: uiProjectId,
@@ -61,7 +63,9 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
             ),
         }),
         ...(task.labelIds.length > 0 && { labelIds: task.labelIds }),
-        ...(task.assigneeUserId != null && { assigneeUserId: task.assigneeUserId }),
+        ...(task.priority && { priority: task.priority }),
+        ...(task.estimate && { estimate: task.estimate }),
+        ...(assignees.length > 0 && { assignees: [...assignees] }),
         createdBy: mapActor(task.createdBy),
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
@@ -72,7 +76,6 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
 
 export const extrasOf = (task: BackendTask): BackendTaskExtras => ({
     revision: task.revision,
-    assigneeUserId: task.assigneeUserId,
     claim: task.claim,
     createdBy: task.createdBy,
 });

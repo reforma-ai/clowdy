@@ -25,6 +25,7 @@ import styles from './Organization.module.css';
 import { OrganizationDevices } from './OrganizationDevices';
 import { OrganizationMcpServers } from './OrganizationMcpServers';
 import { OrganizationPeople } from './OrganizationPeople';
+import { OrganizationRoles } from './OrganizationRoles';
 
 import type { BackendBrowserOrganization, BackendSpace } from '@clowdy/protocol';
 import type { WebAuthBridge } from '../../../bridge/webAuth';
@@ -125,6 +126,11 @@ export const OrganizationPage = observer(function OrganizationPage({
                                 </SettingsLayout.Section>
                             )}
                             <OrganizationSpaces spaces={spaces} canManage={isAdmin} />
+                            <OrganizationRoles
+                                key={`roles:${organization.id}`}
+                                organization={organization}
+                                organizations={data.organizations}
+                            />
                             {!organization.personal && (
                                 <OrganizationDevices
                                     key={`devices:${organization.id}`}

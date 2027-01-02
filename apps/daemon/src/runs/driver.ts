@@ -15,12 +15,12 @@ import { actorOfOwner, getChatOwner, getRunOwner } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { buildPromptAutomation } from '../automations/prompts';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
+import { refreshSpaceSettings } from '../backend/worker/settings';
 import {
     getDelegationSnapshot,
     readBrowserEnabled,
     readClowdyWorkflowsEnabled,
     readGitAutoSync,
-    readRoleCatalog,
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { automationBlocksAutoPush, getAutomationRun } from '../db/automationRuns';
@@ -76,6 +76,7 @@ import {
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
+import { roleCatalog } from './roles';
 import { formatAutoAnswerNote } from './service';
 import { MOVED_SESSION_PREFIX, PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from './sessionReconstruction';
 import { lastTurnText } from './threads';
@@ -882,7 +883,7 @@ export class RunDriver {
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
         const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
         const mcpServers = !omitOptionalMcp ? resolvedMcp : undefined;
-        const roles = readRoleCatalog(this.deps.store.db);
+        const roles = roleCatalog(this.deps, project.id);
         const supportsNativeSubagents = this.deps.agents.supportsNativeSubagents(run.engine);
         const nativeSubagents = this.deps.agents.nativeSubagentsEnabled(run.engine);
         const nativeSubagentDisabledNote = !nativeSubagents
@@ -1074,6 +1075,8 @@ export class RunDriver {
             this.worktreeGitDir(preparedRun),
             this.memoryBlock(preparedRun),
             this.sharedMcpServers(preparedRun),
+            // The roles of the Space's Organization, for the catalog in the prompt and the threads of the turn.
+            refreshSpaceSettings(config.dataDir, preparedRun.projectId),
         ]);
 
         this.measureStart(runId, live);

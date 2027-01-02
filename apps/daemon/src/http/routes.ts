@@ -1351,7 +1351,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
                 const device = cloudDeviceForProject(services.config.dataDir, project.id);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(project.id), {
                         mode: 'check',
                         ...device,
                     }),
@@ -1382,7 +1382,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
                 const device = cloudDeviceForProject(services.config.dataDir, project.id);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(project.id), {
                         mode: 'run',
                         ...device,
                     }),

@@ -99,4 +99,4 @@ Set up these links before implementing any multi-stage plan (including plans fro
 
 Record the absolute checkout path with `clowdy task location-add` (plus pull request URL when available). Run it from the working chat in a backend-linked space; pass the working chat ID explicitly in a local space. Multiple locations may coexist. Read IDs with `clowdy task get`, update with `clowdy task location-update`, and drop obsolete ones with `clowdy task location-remove`.
 
-Find assignees with `clowdy task assignees`. Upload or remove attachments with `clowdy task attach <key> <path>` and `clowdy task detach <key> <file>`. Task writes return short receipts; pass `--json` only when you need the full payload.
+A task can have several assignees, people and AI roles of the Organization: find them with `clowdy task assignees`, set them with `--assignees`, or change the list with `--add-assignees` and `--remove-assignees` on `clowdy task update`. Assigning a role starts nothing. Upload or remove attachments with `clowdy task attach <key> <path>` and `clowdy task detach <key> <file>`. Task writes return short receipts; pass `--json` only when you need the full payload.

@@ -1,16 +1,18 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { wholeRoles } from '@clowdy/protocol';
 
 import { BackendTaskClient, closeWorkerStore, workerStoreFor } from '../src/backend/client';
 import { SqliteBackendDatabase } from '../src/backend/database';
 import { BackendMachines } from '../src/backend/machines';
+import { rolesOfOrganization, saveOrganizationRoles } from '../src/backend/organizationRoles';
 import { startBackend } from '../src/backend/server';
 import { openBackendSqlite, SCHEMA_VERSION } from '../src/backend/sqlite';
 import { BackendStore } from '../src/backend/store';
 import { backendTaskTools } from '../src/runs/backend-task-tools';
 
-import type { BackendTask, BackendTaskBoard, BackendTaskDetail, Run } from '@clowdy/protocol';
+import type { BackendTask, BackendTaskBoard, BackendTaskDetail, DelegationSettings, Run } from '@clowdy/protocol';
 
 let schemaStatements: string[] | undefined;
 
@@ -115,6 +117,13 @@ export async function taskBackend(dataDir?: string, spaceName = 'Tasks') {
         tools,
         execute,
         link: (id: string) => worker.link(id, store.backendId, space.id),
+        /** An administrator saves the roles of the Organization, written as a device keeps them. */
+        saveRoles: (settings: DelegationSettings) =>
+            store.db.write(async tx => {
+                const { revision } = await rolesOfOrganization(tx, space.teamId);
+                const input = { roles: wholeRoles(settings), revision };
+                return saveOrganizationRoles(tx, store, bootstrap.client.principal, space.teamId, input);
+            }),
         request: <T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
             client.request<T>(method, path, body),
         create: (title: string, extra: Record<string, unknown> = {}) =>

@@ -1,5 +1,6 @@
 import { type ToastContent, toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { assigneeKey } from '@clowdy/protocol';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { isProvisionalId, resolveId, resolveIds } from '../backends/backendOutbox';
@@ -9,6 +10,7 @@ import { isUrlReference, sameReference } from './taskReferences';
 import type {
     CommandResult,
     Task,
+    TaskAssignee,
     TaskEstimate,
     TaskId,
     TaskLabelId,
@@ -29,7 +31,7 @@ const FIELDS = [
     'parentId',
     'references',
     'labelIds',
-    'assigneeUserId',
+    'assignees',
     'priority',
     'estimate',
 ] as const;
@@ -37,21 +39,20 @@ const FIELDS = [
 type Field = (typeof FIELDS)[number];
 
 /**
- * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` and `labelIds`
- * are `[]` for a task with none, since the command takes an absent list for "leave it".
+ * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references`, `labelIds` and
+ * `assignees` are `[]` for a task with none, since the command takes an absent list for "leave it".
  */
 type Fields = Partial<Pick<Task, Exclude<Field, NullableField>>> & {
     parentId?: TaskId | null;
-    assigneeUserId?: string | null;
     priority?: TaskPriority | null;
     estimate?: TaskEstimate | null;
 };
 
 /** The fields a task holds as nothing and the command clears with `null`. */
-type NullableField = 'parentId' | 'assigneeUserId' | 'priority' | 'estimate';
+type NullableField = 'parentId' | 'priority' | 'estimate';
 
 const isNullable = (field: Field): field is NullableField =>
-    field === 'parentId' || field === 'assigneeUserId' || field === 'priority' || field === 'estimate';
+    field === 'parentId' || field === 'priority' || field === 'estimate';
 
 /** How long the offer to undo stays: longer than a plain toast, because it is a button the person has to reach for. */
 const UNDO_TOAST_MS = 5000;
@@ -72,7 +73,7 @@ const isUnchanged = (a: TaskReference, b: TaskReference): boolean =>
 /**
  * A dependency is the same dependency wherever it sits in the list, so only the set counts; references are listed in the order they were added, so their order counts, and
  * a task with none holds nothing where the command says `[]`. A root has no parent, which the task holds as nothing and the command says as `null`: the two are the same value.
- * Labels are listed in the order they were put on, so their order counts too, and a task with none holds nothing where the command says `[]`. Other fields compare as they are.
+ * Labels are listed in the order they were put on, so their order counts too, and a task with none holds nothing where the command says `[]`. Assignees are the same whoever was added first. Other fields compare as they are.
  */
 function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
     if (isNullable(field)) return (a ?? null) === (b ?? null);
@@ -89,6 +90,13 @@ function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
         const y = (b ?? []) as TaskLabelId[];
 
         return x.length === y.length && x.every((id, index) => id === y[index]);
+    }
+
+    if (field === 'assignees') {
+        const x = ((a ?? []) as TaskAssignee[]).map(assigneeKey);
+        const y = ((b ?? []) as TaskAssignee[]).map(assigneeKey);
+
+        return x.length === y.length && x.every(key => y.includes(key));
     }
 
     if (field !== 'dependsOn') return a === b;
@@ -113,11 +121,9 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
         // A root is `null`, so putting it back detaches the task: an absent `parentId` would leave it where it is. The same for the list of a task with no references.
         const previous = isNullable(field)
             ? (task[field] ?? null)
-            : field === 'references'
-              ? (task.references ?? [])
-              : field === 'labelIds'
-                ? (task.labelIds ?? [])
-                : task[field];
+            : field === 'references' || field === 'labelIds' || field === 'assignees'
+              ? (task[field] ?? [])
+              : task[field];
 
         // Copies, so the entry owns its lists: the store replaces a task on each event, and this must not depend on it never editing one in place.
         before[field] = Array.isArray(previous) ? [...previous] : previous;
@@ -158,7 +164,7 @@ function describeChanges(project: ProjectState, changes: readonly Change[]): str
     if (field === 'parentId') return m.desktop_task_undo_parent({ subject });
     if (field === 'references') return m.desktop_task_undo_references({ subject });
     if (field === 'labelIds') return m.desktop_task_undo_labels({ subject });
-    if (field === 'assigneeUserId') return m.desktop_task_undo_assignee({ subject });
+    if (field === 'assignees') return m.desktop_task_undo_assignee({ subject });
     if (field === 'priority') return m.desktop_task_undo_priority({ subject });
     if (field === 'estimate') return m.desktop_task_undo_estimate({ subject });
 

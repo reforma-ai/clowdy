@@ -21,6 +21,7 @@ const ROWS = [
         'task_comments',
         'task_events',
         'task_label_links',
+        'task_assignees',
         'task_references',
         'task_locations',
         'task_claims',

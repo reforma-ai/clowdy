@@ -1,4 +1,4 @@
-/** Schema 51 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 56 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -412,7 +412,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL,\n        "causedBy" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL DEFAULT 1,\n        "causedBy" TEXT\n    )',
     },
     {
         type: 'table',
@@ -818,9 +818,21 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'task_assignees',
+        tbl_name: 'task_assignees',
+        sql: "CREATE TABLE task_assignees (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('user','role')), assigneeId TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(taskId, kind, assigneeId))",
+    },
+    {
+        type: 'index',
+        name: 'task_assignees_assignee',
+        tbl_name: 'task_assignees',
+        sql: 'CREATE INDEX task_assignees_assignee ON task_assignees(kind, assigneeId)',
+    },
+    {
+        type: 'table',
         name: 'tasks',
         tbl_name: 'tasks',
-        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
+        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
     },
     {
         type: 'table',
@@ -1273,36 +1285,6 @@ export const TABLES: {
                 pk: 0,
             },
             {
-                name: 'triggerWhen',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'taskId',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'taskKey',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'taskTitle',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'depth',
-                type: 'INTEGER',
-                pk: 0,
-            },
-            {
-                name: 'causedBy',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
                 name: 'stepsTotal',
                 type: 'INTEGER',
                 pk: 0,
@@ -1430,6 +1412,36 @@ export const TABLES: {
             {
                 name: 'revision',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'triggerWhen',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'taskTitle',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'depth',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'causedBy',
+                type: 'TEXT',
                 pk: 0,
             },
         ],
@@ -3411,6 +3423,36 @@ export const TABLES: {
         ],
     },
     {
+        name: 'task_assignees',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'assigneeId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'tasks',
         columns: [
             {
@@ -3445,11 +3487,6 @@ export const TABLES: {
             },
             {
                 name: 'parentId',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'assigneeUserId',
                 type: 'TEXT',
                 pk: 0,
             },

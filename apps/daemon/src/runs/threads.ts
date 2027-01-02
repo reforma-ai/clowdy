@@ -1,25 +1,15 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import {
-    delegationProfiles,
-    isTerminalRunStatus,
-    mainFolder,
-    mergeContext,
-    mergeContextPolicy,
-    mergeToolDeny,
-    shownRunReason,
-    shownRunStatus,
-} from '@clowdy/protocol';
+import { isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
 
 import { actorOfOwner, getChatOwner, sameChatOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
-import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
+import { cachedSpaceBranchPrefix, refreshSpaceSettings } from '../backend/worker/settings';
 import {
     type DelegationSnapshot,
     delegatedSnapshot,
     readBranchPrefix,
     readDelegation,
-    readRoleCatalog,
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
@@ -56,6 +46,7 @@ import { prepareFork } from './fork';
 import { sendMessage } from './messages';
 import { FORKED_THREAD_ASSIGNMENT } from './prompts';
 import { isAtRest } from './queue';
+import { projectRoles, requireReceivedRoles, roleCatalog, roleSnapshot } from './roles';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -416,6 +407,9 @@ export class ThreadService {
             );
         }
 
+        // An administrator can have added the role since the turn began.
+        if (input.role !== undefined) await refreshSpaceSettings(config.dataDir, caller.projectId);
+
         const start = input.worktree === true ? await this.readStartOf(caller.chatId) : undefined;
 
         const plan = () => {
@@ -627,8 +621,8 @@ export class ThreadService {
      * then Default. Empty pools inherit the caller. An unavailable configured pool is refused; a cached model list
      * can rule out a missing model, and strictModel prevents silent substitution when the turn opens.
      */
-    roleCatalog() {
-        return readRoleCatalog(this.deps.store.db);
+    roleCatalog(projectId: string) {
+        return roleCatalog(this.deps, projectId);
     }
 
     resolveSelection(
@@ -638,7 +632,8 @@ export class ThreadService {
         inheritCaller = false
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
-        const profiles = delegationProfiles(settings);
+        if (input.role !== undefined) requireReceivedRoles(this.deps, project.id);
+        const profiles = projectRoles(this.deps, project.id);
         const profile = profiles.find(profile => profile.id === (input.role ?? 'default'));
         if (!profile) throw invalid(`Unknown delegation role: ${input.role}`);
         const own = profile.models;
@@ -681,7 +676,7 @@ export class ThreadService {
             const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
             if (!total)
                 throw unavailable(
-                    'No configured model is available for this role. Check provider limits or change the model pool in Delegation settings.'
+                    `No configured model is available for this role on this device: ${pool.map(({ engine, model }) => `${engine} ${model}`).join(', ')}. Check the provider and its limits, or change the models of the role in Settings.`
                 );
             let draw = Math.random() * total;
             configured =
@@ -703,23 +698,14 @@ export class ThreadService {
         const inherits = engine === current.engine && preferredModel === undefined;
         const model = inherits ? current.model : preferredModel;
         const effort = preferredEffort ?? (inherits ? current.effort : undefined);
+        const snapshot = roleSnapshot(profile);
 
         return {
             engine,
             ...(model && { model }),
             ...(effort && { effort }),
             delegationRole: { id: profile.id, label: profile.label },
-            ...(settings.profiles?.some(item => item.id === profile.id) && {
-                profile: {
-                    id: profile.id,
-                    ...(profile.instructions && { instructions: profile.instructions }),
-                    ...(mergeToolDeny(profile.deny) && { deny: mergeToolDeny(profile.deny) }),
-                    ...(mergeContext(profile.context) && { context: mergeContext(profile.context) }),
-                    ...(mergeContextPolicy(profile.contextPolicy) && {
-                        contextPolicy: mergeContextPolicy(profile.contextPolicy),
-                    }),
-                },
-            }),
+            ...(snapshot && { profile: snapshot }),
             strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,
         };
     }

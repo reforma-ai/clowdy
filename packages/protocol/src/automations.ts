@@ -122,7 +122,7 @@ export type AutomationScheduleTrigger =
 
 /**
  * What a task has to be: any value of a field, and every field that has values. At least one value is needed in all of them. Cloud keeps statuses, labels and assignees
- * by ID, a person as their user ID.
+ * by ID, an assignee by its `assigneeKey`.
  */
 export interface AutomationTaskConditions {
     status?: string[];

@@ -42,6 +42,7 @@ const TASK_TEXT_TABLES: readonly (readonly [table: string, columns: readonly str
     ['task_claims', ['actor', 'reason']],
     ['task_local_chats', ['localChatId']],
     ['task_label_links', []],
+    ['task_assignees', ['assigneeId', 'name']],
     ['task_deps', []],
 ];
 

@@ -9,6 +9,7 @@ import type {
 import type {
     Run,
     TaskAssignee,
+    TaskAssigneeRef,
     TaskEstimate,
     TaskEventField,
     TaskEventKind,
@@ -137,6 +138,7 @@ export type BackendAuditAction =
     | 'space.moved'
     | 'organization.created'
     | 'organization.renamed'
+    | 'organization.roles-changed'
     | 'membership.set'
     | 'membership.removed'
     | 'user.created'
@@ -602,7 +604,9 @@ export interface BackendTask {
     dependsOn: string[];
     labelIds: string[];
     references: BackendTaskReference[];
-    /** A member of the Space's team, or null. */
+    /** People and AI roles in one list, in the order they were added. */
+    assignees: TaskAssignee[];
+    /** @deprecated The first person of `assignees`, for apps that are older than the list. */
     assigneeUserId: BackendUserId | null;
     createdBy: BackendActor;
     createdAt: number;
@@ -685,6 +689,8 @@ export interface BackendSpaceImport {
         labelIds: string[];
         dependsOn: string[];
         references?: BackendTaskReference[];
+        /** People and roles the destination does not have stay readable by name. */
+        assignees?: TaskAssignee[];
     }[];
     comments: { id: string; taskId: string; body: string; createdAt: number; editedAt?: number }[];
     locations: {
@@ -719,6 +725,12 @@ export interface BackendTaskInput {
     dependsOn?: string[];
     labels?: string[];
     references?: BackendTaskReference[];
+    /** The whole list, in order. Who is on the task already may stay there even when they can no longer be added. */
+    assignees?: TaskAssigneeRef[];
+    /** Changes to the list, which keep what others changed in it meanwhile. Not together with `assignees`. */
+    addAssignees?: TaskAssigneeRef[];
+    removeAssignees?: TaskAssigneeRef[];
+    /** @deprecated From apps that are older than the list. It puts this person in the place of the first person, or takes that one off with `null`. The others stay. */
     assigneeUserId?: BackendUserId | null;
 }
 /**

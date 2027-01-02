@@ -531,7 +531,7 @@ export class ProjectState implements TaskHost {
             if (
                 this.tasks.has(task.id) &&
                 held?.revision === extras.revision &&
-                held.assigneeUserId === extras.assigneeUserId &&
+                JSON.stringify(this.tasks.get(task.id)?.assignees) === JSON.stringify(task.assignees) &&
                 held.pending === extras.pending
             ) {
                 // A claim moves without the task's revision: the extras follow it, and the task stays the object it was.

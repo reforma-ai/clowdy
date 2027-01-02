@@ -16,6 +16,8 @@ export interface PropertyPillProps {
     /** What a screen reader hears after the name when it is not the text: `Unassigned` for a pill that says "Assignee". */
     spoken?: string;
     icon?: ReactNode;
+    /** The icon is wider than one glyph: a pill folded to its icon keeps the room for it. */
+    hasWideIcon?: boolean;
     /** The property has no value: the text and the icon are muted. */
     isEmpty?: boolean;
     /** A tone for a value that asks for attention (an open dependency). */
@@ -43,6 +45,7 @@ export function PropertyPill({
     text,
     spoken,
     icon,
+    hasWideIcon,
     isEmpty = false,
     color,
     isStatic = false,
@@ -74,6 +77,7 @@ export function PropertyPill({
                     aria-label={label}
                     className={styles.static}
                     data-empty={isEmpty || undefined}
+                    data-wide-icon={hasWideIcon || undefined}
                     data-keeps-text={keepsText || undefined}
                     data-borderless={isBorderless || undefined}
                 >
@@ -92,6 +96,7 @@ export function PropertyPill({
             color={color}
             className={styles.pill}
             data-empty={isEmpty || undefined}
+            data-wide-icon={hasWideIcon || undefined}
             data-keeps-text={keepsText || undefined}
             data-borderless={isBorderless || undefined}
             aria-label={label}

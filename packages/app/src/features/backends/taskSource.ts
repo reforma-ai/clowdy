@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { TASK_LABEL_COLORS } from '@clowdy/protocol';
+import { assigneeKey, assigneesOf, TASK_LABEL_COLORS } from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
@@ -19,6 +19,7 @@ import { accountOf, BackendRequestError, type Backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { type MappedBoard, mapAttachment, mapBoard, mapComment, mapEvent, mapTask } from './taskMapping';
 import {
+    type AssigneeChange,
     projectBoard,
     projectComments,
     settleBoard,
@@ -45,6 +46,7 @@ import type {
     EventData,
     Task,
     TaskAssignee,
+    TaskAssigneeRef,
     TaskAttachment,
     TaskComment,
     TaskEvent,
@@ -52,6 +54,8 @@ import type {
     TaskStatus,
 } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
+
+const assigneeRef = ({ kind, id }: TaskAssigneeRef): TaskAssigneeRef => ({ kind, id });
 
 /** How often the revision of a Space is asked, while someone looks at its tasks. The backend has no push stream. */
 export const POLL_INTERVAL_MS = 3000;
@@ -74,10 +78,13 @@ export interface ArchiveBatchResult {
     failedCount?: number;
 }
 
+/** A server older than AI roles on tasks lists people, without saying that they are. */
+type ListedAssignee = Omit<TaskAssignee, 'kind'> & Partial<Pick<TaskAssignee, 'kind'>>;
+
 /** The folders, people and machines that go with a board, as they are saved. */
 interface SavedSideLists {
     folders: BackendFolder[];
-    assignees: TaskAssignee[];
+    assignees: ListedAssignee[];
     machines: [id: string, name: string][];
 }
 
@@ -236,6 +243,8 @@ export class BackendTaskSource {
     readonly details = observable.map<string, BackendTaskDetail>({}, { deep: false });
     revision = -1;
     assignees: TaskAssignee[] = [];
+    /** Off for a server that knows one person for a task, and not a list. */
+    hasAssigneeList = true;
     /** The pictures of the people who write here, by their ID. */
     avatars = new Map<string, BackendProfileAvatar>();
     #askedAvatars = new Set<string>();
@@ -296,7 +305,9 @@ export class BackendTaskSource {
 
     /** Why the capability is off, or `undefined` when it is on. */
     whyNot(capability: TaskCapability): string | undefined {
-        return this.supports(capability) ? undefined : unsupportedMessage(capability);
+        if (!this.supports(capability)) return unsupportedMessage(capability);
+
+        return capability === 'assignee' && !this.hasAssigneeList ? m.desktop_task_assignees_old_server() : undefined;
     }
 
     get connection() {
@@ -510,7 +521,7 @@ export class BackendTaskSource {
 
                 if (sides) {
                     this.#showFolders(sides.folders);
-                    this.assignees = sides.assignees;
+                    this.#showAssignees(sides.assignees);
                     this.machineNames.replace(sides.machines);
                 }
 
@@ -834,7 +845,7 @@ export class BackendTaskSource {
         const connection = this.connection;
         const [folders, assignees, machines] = await Promise.allSettled([
             this.#request<BackendFolder[]>('GET', '/folders'),
-            this.#request<TaskAssignee[]>('GET', '/assignees'),
+            this.#request<ListedAssignee[]>('GET', '/assignees'),
             connection
                 ? this.backends.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
                 : Promise.reject(new Error('No connection')),
@@ -855,7 +866,7 @@ export class BackendTaskSource {
 
             if (folders.status === 'fulfilled') this.#showFolders(folders.value);
 
-            if (assignees.status === 'fulfilled') this.assignees = assignees.value;
+            if (assignees.status === 'fulfilled') this.#showAssignees(assignees.value);
 
             if (machines.status === 'fulfilled')
                 machines.value.forEach(machine => this.machineNames.set(machine.id, machine.name));
@@ -868,7 +879,10 @@ export class BackendTaskSource {
                 if (account)
                     this.backends.cache.save(account, sidePart(this.target.spaceId), {
                         folders: [...this.folders.values()],
-                        assignees: [...this.assignees],
+                        // As the server listed them: whether it knows a list is read back from here.
+                        assignees: this.hasAssigneeList
+                            ? [...this.assignees]
+                            : this.assignees.map(({ id, name }) => ({ id, name })),
                         machines: [...this.machineNames],
                     } satisfies SavedSideLists);
             }
@@ -1139,7 +1153,7 @@ export class BackendTaskSource {
 
         if (actor.userId === this.connection?.user?.id) return 'You';
 
-        return this.assignees.find(user => user.id === actor.userId)?.name ?? 'Member';
+        return this.#personName(actor.userId);
     }
 
     /** Who wrote the comment, in words: `You` only for the connection's own member, the member's name, or the agent with its machine. */
@@ -1228,7 +1242,16 @@ export class BackendTaskSource {
     memberName(userId: string): string {
         if (userId === this.connection?.user?.id) return 'You';
 
-        return this.assignees.find(user => user.id === userId)?.name ?? 'Member';
+        return this.#personName(userId);
+    }
+
+    #personName(userId: string): string {
+        return this.assignees.find(({ kind, id }) => kind === 'user' && id === userId)?.name ?? 'Member';
+    }
+
+    #showAssignees(listed: readonly ListedAssignee[]): void {
+        this.hasAssigneeList = listed.every(({ kind }) => kind !== undefined);
+        this.assignees = listed.map(item => ({ ...item, kind: item.kind ?? 'user' }));
     }
 
     #labelNames(labelIds: readonly string[] | undefined): string[] | undefined {
@@ -1256,9 +1279,26 @@ export class BackendTaskSource {
 
         if (input.title !== undefined) body.title = input.title;
 
-        if (input.assigneeUserId !== undefined) body.assigneeUserId = input.assigneeUserId;
+        if (input.priority !== undefined) body.priority = input.priority;
+
+        if (input.estimate !== undefined) body.estimate = input.estimate;
 
         return body;
+    }
+
+    /** The new list as what it adds to the one on show and takes off it: a list sent whole would take back what others added. */
+    #assigneeChange(taskId: string, next: readonly TaskAssignee[] | undefined): AssigneeChange | undefined {
+        if (!next) return undefined;
+
+        const task = this.#shown?.tasks.find(held => held.id === taskId);
+        const current = task ? assigneesOf(task) : [];
+        const without = (list: readonly TaskAssignee[], other: readonly TaskAssignee[]) => {
+            const keys = new Set(other.map(assigneeKey));
+
+            return list.filter(item => !keys.has(assigneeKey(item)));
+        };
+
+        return { add: without(next, current), remove: without(current, next) };
     }
 
     /** Why a change cannot be taken in now. A backend that is only away is no reason: the change waits for it. */
@@ -1472,7 +1512,10 @@ export class BackendTaskSource {
                     kind: 'task.create',
                     method: 'POST',
                     path: ['tasks'],
-                    body: this.#fieldsOf(input) as Record<string, unknown>,
+                    body: {
+                        ...this.#fieldsOf(input),
+                        ...(input.assignees?.length && { assignees: input.assignees.map(assigneeRef) }),
+                    },
                     effect: {
                         type: 'task.put',
                         task: {
@@ -1489,7 +1532,10 @@ export class BackendTaskSource {
                             dependsOn: input.dependsOn ?? [],
                             labelIds: input.labelIds ?? [],
                             references: input.references ?? [],
-                            assigneeUserId: input.assigneeUserId ?? null,
+                            ...(input.priority && { priority: input.priority }),
+                            ...(input.estimate && { estimate: input.estimate }),
+                            assignees: input.assignees ?? [],
+                            assigneeUserId: null,
                             createdBy: author,
                             createdAt: now,
                             updatedAt: now,
@@ -1509,9 +1555,23 @@ export class BackendTaskSource {
                 return done({ task: this.host?.tasks.get(id) });
             }
             case 'task.update': {
-                const { taskId, title, description, statusId, dependsOn, references, labelIds, parentId } = input;
-                const { assigneeUserId } = input;
-                const revision = isProvisionalId(taskId)
+                const {
+                    taskId,
+                    title,
+                    description,
+                    statusId,
+                    dependsOn,
+                    references,
+                    labelIds,
+                    parentId,
+                    priority,
+                    estimate,
+                } = input;
+                const assignees = this.#assigneeChange(taskId, input.assignees);
+                const fields = this.#fieldsOf(input) as Record<string, unknown>;
+                // Who to add and take off holds over what others changed, so it asks for no revision.
+                const needsRevision = !isProvisionalId(taskId) && (!assignees || Object.keys(fields).length > 0);
+                const revision = !needsRevision
                     ? undefined
                     : this.#base?.tasks.find(task => task.id === taskId)?.revision;
 
@@ -1519,7 +1579,11 @@ export class BackendTaskSource {
                     kind: 'task.update',
                     method: 'PATCH',
                     path: ['tasks', taskId],
-                    body: this.#fieldsOf(input) as Record<string, unknown>,
+                    body: {
+                        ...fields,
+                        ...(assignees?.add.length && { addAssignees: assignees.add.map(assigneeRef) }),
+                        ...(assignees?.remove.length && { removeAssignees: assignees.remove.map(assigneeRef) }),
+                    },
                     effect: {
                         type: 'task.patch',
                         taskId,
@@ -1531,9 +1595,11 @@ export class BackendTaskSource {
                             ...(references !== undefined && { references }),
                             ...(labelIds !== undefined && { labelIds }),
                             ...(parentId !== undefined && { parentId }),
-                            ...(assigneeUserId !== undefined && { assigneeUserId }),
+                            ...(priority !== undefined && { priority: priority ?? undefined }),
+                            ...(estimate !== undefined && { estimate: estimate ?? undefined }),
                             updatedAt: now,
                         },
+                        ...(assignees && { assignees }),
                     },
                     taskId,
                     ...(revision !== undefined && { expectedRevision: revision }),

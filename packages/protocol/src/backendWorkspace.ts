@@ -299,7 +299,7 @@ const workspaceCommandSchema = commandSchema.refine(command => {
     if (policy.access === 'local-only') return false;
     const value = command as unknown as Record<string, unknown>;
     return (
-        value.assigneeUserId === undefined &&
+        value.assignees === undefined &&
         (command.type === 'project.add' || value.backend === undefined) &&
         !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );

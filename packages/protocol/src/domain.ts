@@ -764,13 +764,42 @@ export interface ProjectWorkspaceInfo {
     detached?: true;
 }
 
-export interface TaskAssignee {
+/** Who a task is assigned to: a person of the Organization, or one of its AI roles. Assigning a role starts nothing. */
+export interface TaskAssigneeRef {
+    kind: 'user' | 'role';
     id: string;
+}
+
+export interface TaskAssignee extends TaskAssigneeRef {
+    /** On a task, the last known name: it stays when the person left or the role was removed. */
     name: string;
 }
 
+/** A technical limit, far above what a task needs. */
+export const MAX_TASK_ASSIGNEES = 50;
+
+/** One text for both kinds, for a key in a list and for comparing. */
+export const assigneeKey = ({ kind, id }: TaskAssigneeRef): string => `${kind}:${id}`;
+
+/** The list after some were taken off and others put at its end. Who is there already keeps their place. */
+export function changedAssignees<T extends TaskAssigneeRef>(
+    current: readonly T[],
+    { add = [], remove = [] }: { add?: readonly T[]; remove?: readonly TaskAssigneeRef[] }
+): T[] {
+    const gone = new Set(remove.map(assigneeKey));
+    const kept = current.filter(item => !gone.has(assigneeKey(item)));
+    return [...new Map([...kept, ...add].map(item => [assigneeKey(item), item])).values()];
+}
+
+/** The list a task has. A server older than the list names one person, without the name. */
+export const assigneesOf = (task: {
+    assignees?: readonly TaskAssignee[];
+    assigneeUserId?: string | null;
+}): readonly TaskAssignee[] =>
+    task.assignees ?? (task.assigneeUserId ? [{ kind: 'user', id: task.assigneeUserId, name: '' }] : []);
+
 export function localTaskAssignees(): TaskAssignee[] {
-    return [{ id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }];
+    return [{ kind: 'user', id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }];
 }
 
 export interface ProjectSettings {
@@ -1323,8 +1352,8 @@ export interface Task {
     locations?: TaskLocation[];
     /** The labels the task carries (`TaskLabel.id` of its project), in the order they were put on; absent when it has none. Archiving or closing the task keeps them. */
     labelIds?: TaskLabelId[];
-    /** Space member id (human or AI). The historical field name is retained on the wire. */
-    assigneeUserId?: string;
+    /** People and AI roles, in the order they were added; absent when there is nobody. */
+    assignees?: TaskAssignee[];
     createdBy: Actor;
     createdAt: number;
     updatedAt: number;

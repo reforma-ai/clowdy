@@ -7,6 +7,7 @@ import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotati
 import {
     isSafeTaskOutputUrl,
     LAST_USED,
+    MAX_TASK_ASSIGNEES,
     MAX_TASK_LABEL_NAME,
     MAX_TASK_OUTPUT_TITLE,
     MAX_TASK_OUTPUT_URL,
@@ -161,6 +162,7 @@ const taskUrlReference = z
     .strict();
 const taskReference = z.union([taskFileReference, taskUrlReference]);
 const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
+const taskAssignee = z.object({ kind: z.enum(['user', 'role']), id: z.string(), name: z.string() });
 /** A label's name; the daemon trims it and refuses one that is empty or that another label of the project has ignoring case. */
 const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);
 /** A label's color as a hex color (`#rrggbb`, in any case; the daemon keeps it in lower case). */
@@ -374,6 +376,8 @@ export const delegationRoleProfileSchema = z
         deny: delegationToolDenySchema.optional(),
         context: delegationContextSchema.optional(),
         contextPolicy: delegationContextPolicySchema.optional(),
+        /** The role can be put on tasks. Only in the list of an Organization, and never for Default. */
+        assignable: z.boolean().optional(),
     })
     .strict();
 export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
@@ -1197,7 +1201,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().optional(),
         /** The labels the new task carries, by id (`TaskLabel`); refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
-        assigneeUserId: z.string().nullable().optional(),
+        /** The whole new list of people and AI roles: `[]` takes everybody off, absent leaves them. */
+        assignees: z.array(taskAssignee).max(MAX_TASK_ASSIGNEES).optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
         chatId: z.string().optional(),
     }),
@@ -1222,7 +1227,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().nullable().optional(),
         /** The whole new list of the task's labels, by id (`TaskLabel`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
-        assigneeUserId: z.string().nullable().optional(),
+        /** The whole new list of people and AI roles: `[]` takes everybody off, absent leaves them. */
+        assignees: z.array(taskAssignee).max(MAX_TASK_ASSIGNEES).optional(),
     }),
     /** Deletes the task; the tasks inside it move up to its own parent (a root's become roots). */
     z.object({ ...base, type: z.literal('task.delete'), taskId: z.string() }),

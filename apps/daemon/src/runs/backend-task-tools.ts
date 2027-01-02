@@ -1,6 +1,8 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import {
+    assigneeKey,
+    assigneesOf,
     DEFAULT_TASK_REFERENCE_FOLDER_ID,
     MAX_ATTACHMENT_BYTES,
     MAX_TASK_DEPTH,
@@ -27,6 +29,7 @@ import type {
     BackendTaskUpdate,
     Run,
     TaskAssignee,
+    TaskAssigneeRef,
 } from '@clowdy/protocol';
 import type { BackendTaskClient } from '../backend/client';
 import type { ToolDefinition } from '../engine/types';
@@ -100,7 +103,11 @@ export function backendTaskTools(
 ): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
-    const assignees = () => client.request<TaskAssignee[]>('GET', '/assignees');
+    /** A server older than AI roles on tasks lists people only, without saying so. */
+    const assignees = async (): Promise<TaskAssignee[]> =>
+        (await client.request<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>('GET', '/assignees')).map(
+            item => ({ ...item, kind: item.kind ?? 'user' })
+        );
     const chatPath = () => {
         if (!run.chatId) throw invalid('This run has no chat');
         return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
@@ -116,16 +123,27 @@ export function backendTaskTools(
         chat?.record(recorded.taskId);
     };
 
-    async function assigneeId(value: string): Promise<string> {
-        const users = await assignees();
-        const byId = users.find(user => user.id === value);
-        if (byId) return byId.id;
-        const named = users.filter(user => user.name.toLowerCase() === value.trim().toLowerCase());
-        if (named.length !== 1)
-            throw invalid(
-                `${named.length ? 'Several members are' : 'No member is'} named ${value}; members: ${users.map(user => `${user.name} (${user.id})`).join(', ')}`
-            );
-        return named[0].id;
+    /** Finds each value by id or name among who can be assigned and, for taking off, who the task has. */
+    async function named(
+        values: readonly string[] | undefined,
+        onTask: readonly TaskAssignee[] = []
+    ): Promise<TaskAssigneeRef[] | undefined> {
+        if (!values) return undefined;
+        const all = [
+            ...new Map([...onTask, ...(await assignees())].map(item => [assigneeKey(item), item] as const)).values(),
+        ];
+        const spell = (items: readonly TaskAssignee[]) =>
+            items.map(item => `${item.name} (${item.kind === 'role' ? 'role ' : ''}${item.id})`).join(', ');
+        return values.map(value => {
+            const byId = all.filter(item => item.id === value);
+            const name = value.trim().toLowerCase();
+            const found = byId.length ? byId : all.filter(item => item.name.toLowerCase() === name);
+            if (found.length !== 1)
+                throw invalid(
+                    `${found.length ? 'Several people or roles are' : 'No person or assignable role is'} named ${value}; choose from: ${spell(all)}`
+                );
+            return { kind: found[0].kind, id: found[0].id };
+        });
     }
 
     function describe(
@@ -148,9 +166,10 @@ export function backendTaskTools(
                 labels: task.labelIds.map(id => context.labels.find(label => label.id === id)?.name ?? id),
             }),
             ...(task.references.length > 0 && { references: task.references.map(spell) }),
-            assignee: task.assigneeUserId
-                ? (users.find(user => user.id === task.assigneeUserId) ?? { id: task.assigneeUserId })
-                : null,
+            assignees: assigneesOf(task).map(item => ({
+                ...item,
+                name: item.name || users.find(user => assigneeKey(user) === assigneeKey(item))?.name || item.id,
+            })),
             claim: task.claim,
             ...(task.locations.length > 0 && { locations: task.locations }),
             ...(task.archivedAt !== null && { archivedAt: task.archivedAt }),
@@ -220,7 +239,7 @@ export function backendTaskTools(
     return [
         defineTool(
             'task_list',
-            "Lists the Space's tasks from its collaboration backend: open ones unless all is set. Shows statuses, each task's status, assignee and claim.",
+            "Lists the Space's tasks from its collaboration backend: open ones unless all is set. Shows statuses, each task's status, assignees and claim.",
             z.strictObject({
                 query: z.string().optional().describe('Words in the title or key'),
                 parent: taskRef.optional(),
@@ -237,7 +256,10 @@ export function backendTaskTools(
                 priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 status: statusField,
                 all: z.boolean().optional().describe('Include Backlog, Done, and Canceled tasks'),
-                assignee: z.string().optional().describe('Only tasks assigned to this member, by id or name'),
+                assignees: z
+                    .array(z.string())
+                    .optional()
+                    .describe('Only tasks assigned to any of these people or AI roles, by id or name'),
                 mine: z.boolean().optional().describe("Only tasks in this chat's task list"),
                 archived: z
                     .boolean()
@@ -306,7 +328,12 @@ export function backendTaskTools(
                 const closed = new Set(
                     context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
                 );
-                const assignee = input.assignee === undefined ? undefined : await assigneeId(input.assignee);
+                const wanted = (
+                    await named(
+                        input.assignees,
+                        context.tasks.flatMap(task => assigneesOf(task))
+                    )
+                )?.map(assigneeKey);
                 const closedDependencies = new Set(
                     context.tasks.filter(task => closed.has(task.statusId)).map(task => task.id)
                 );
@@ -374,7 +401,7 @@ export function backendTaskTools(
                     )
                         return false;
                     if (input.priority && !input.priority.includes(task.priority ?? 'none')) return false;
-                    if (assignee !== undefined && task.assigneeUserId !== assignee) return false;
+                    if (wanted && !assigneesOf(task).some(item => wanted.includes(assigneeKey(item)))) return false;
                     if (linked && !linked.has(task.id)) return false;
                     const words = input.query?.trim().toLowerCase();
                     return !words || `${task.key} ${task.title} ${task.description}`.toLowerCase().includes(words);
@@ -408,7 +435,7 @@ export function backendTaskTools(
                             status: item.status,
                             priority: item.priority,
                             estimate: item.estimate,
-                            assignee: item.assignee,
+                            assignees: item.assignees.map(({ name }) => name),
                             ...(item.parent && { parent: item.parent }),
                             ...(task.claim && { claimedBy: { chatId: task.claim.chatId, state: task.claim.state } }),
                         };
@@ -419,7 +446,7 @@ export function backendTaskTools(
         ),
         defineTool(
             'task_get',
-            'Reads one task from the collaboration backend: description, status, assignee, labels, references, claim, machine-qualified locations, children, dependents and comments.',
+            'Reads one task from the collaboration backend: description, status, assignees, labels, references, claim, machine-qualified locations, children, dependents and comments.',
             z.strictObject({ taskId: taskRef }),
             async input => {
                 const [result, context, users] = await Promise.all([detail(input.taskId), board(), assignees()]);
@@ -438,9 +465,9 @@ export function backendTaskTools(
         ),
         defineTool(
             'task_assignees',
-            'Lists the members of the Space, who can be assigned to its tasks.',
+            'Lists the people of the Space and the AI roles of its Organization that can be assigned to its tasks.',
             z.strictObject({}),
-            async () => ({ users: await assignees() }),
+            async () => ({ assignees: await assignees() }),
             { cli: {} }
         ),
         defineTool(
@@ -456,7 +483,12 @@ export function backendTaskTools(
                 priority: z.enum([...taskPriority.options, 'none']).optional(),
                 estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 status: statusField,
-                assignee: z.string().optional().describe('A member by id or name (task_assignees lists them)'),
+                assignees: z
+                    .array(z.string())
+                    .optional()
+                    .describe(
+                        'People and AI roles by id or name (task_assignees lists them). Assigning starts nothing'
+                    ),
                 attach: attachField,
             }),
             async input => {
@@ -470,7 +502,7 @@ export function backendTaskTools(
                     references: input.references?.map(reference),
                     labels: input.labels,
                     status: input.status,
-                    assigneeUserId: input.assignee === undefined ? undefined : await assigneeId(input.assignee),
+                    assignees: await named(input.assignees),
                 });
                 const attachments = input.attach?.length
                     ? await attachAfterWrite(task, input.attach, 'created')
@@ -512,8 +544,10 @@ export function backendTaskTools(
                 removeReferences: referencesField,
                 addLabels: z.array(z.string()).optional(),
                 removeLabels: z.array(z.string()).optional(),
-                assignee: z.string().optional().describe('A member by id or name'),
-                unassign: z.boolean().optional(),
+                assignees: z.array(z.string()).optional().describe('The complete list of people and AI roles'),
+                addAssignees: z.array(z.string()).optional().describe('People and AI roles by id or name'),
+                removeAssignees: z.array(z.string()).optional(),
+                unassign: z.boolean().optional().describe('Take everybody off'),
                 attach: attachField,
                 expectedRevision: z
                     .number()
@@ -532,8 +566,12 @@ export function backendTaskTools(
                     );
                 if (input.parent !== undefined && input.clearParent)
                     throw invalid('Give parent or clearParent, not both');
-                if (input.assignee !== undefined && input.unassign)
-                    throw invalid('Give assignee or unassign, not both');
+                if (
+                    [input.assignees, input.addAssignees ?? input.removeAssignees, input.unassign || undefined].filter(
+                        way => way !== undefined
+                    ).length > 1
+                )
+                    throw invalid('Give assignees, addAssignees with removeAssignees, or unassign');
                 const relative =
                     input.addDependsOn ||
                     input.removeDependsOn ||
@@ -597,6 +635,8 @@ export function backendTaskTools(
                         ];
                     }
                 }
+                const onTask =
+                    input.assignees || input.removeAssignees ? assigneesOf((await detail(input.taskId)).task) : [];
                 const patch = {
                     priority: input.priority === 'none' ? null : input.priority,
                     estimate: input.estimate === 'none' ? null : input.estimate,
@@ -607,11 +647,9 @@ export function backendTaskTools(
                     parent: input.clearParent ? null : input.parent,
                     references,
                     labels,
-                    assigneeUserId: input.unassign
-                        ? null
-                        : input.assignee === undefined
-                          ? undefined
-                          : await assigneeId(input.assignee),
+                    assignees: input.unassign ? [] : await named(input.assignees, onTask),
+                    addAssignees: await named(input.addAssignees),
+                    removeAssignees: await named(input.removeAssignees, onTask),
                     expectedRevision,
                 };
                 const operationId = crypto.randomUUID();

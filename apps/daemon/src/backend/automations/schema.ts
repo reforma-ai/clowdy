@@ -64,12 +64,6 @@ export const AUTOMATIONS_SCHEMA = `
         "plannedAt" INTEGER NOT NULL,
         "startedBy" TEXT,
         "againOf" TEXT,
-        "triggerWhen" TEXT,
-        "taskId" TEXT,
-        "taskKey" TEXT,
-        "taskTitle" TEXT,
-        depth INTEGER NOT NULL,
-        "causedBy" TEXT,
         "stepsTotal" INTEGER NOT NULL,
         "waitSince" INTEGER,
         "waitReason" TEXT,
@@ -95,7 +89,13 @@ export const AUTOMATIONS_SCHEMA = `
         "createdAt" INTEGER NOT NULL,
         "startedAt" INTEGER,
         "finishedAt" INTEGER,
-        revision INTEGER NOT NULL
+        revision INTEGER NOT NULL,
+        "triggerWhen" TEXT,
+        "taskId" TEXT,
+        "taskKey" TEXT,
+        "taskTitle" TEXT,
+        depth INTEGER NOT NULL DEFAULT 1,
+        "causedBy" TEXT
     );
     CREATE TABLE IF NOT EXISTS automation_answers (
         id TEXT PRIMARY KEY,
@@ -207,12 +207,6 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "plannedAt" BIGINT NOT NULL,
     "startedBy" TEXT COLLATE "C",
     "againOf" TEXT COLLATE "C",
-    "triggerWhen" TEXT COLLATE "C",
-    "taskId" TEXT COLLATE "C",
-    "taskKey" TEXT COLLATE "C",
-    "taskTitle" TEXT COLLATE "C",
-    "depth" BIGINT NOT NULL,
-    "causedBy" TEXT COLLATE "C",
     "stepsTotal" BIGINT NOT NULL,
     "waitSince" BIGINT,
     "waitReason" TEXT COLLATE "C",
@@ -238,7 +232,13 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "createdAt" BIGINT NOT NULL,
     "startedAt" BIGINT,
     "finishedAt" BIGINT,
-    "revision" BIGINT NOT NULL
+    "revision" BIGINT NOT NULL,
+    "triggerWhen" TEXT COLLATE "C",
+    "taskId" TEXT COLLATE "C",
+    "taskKey" TEXT COLLATE "C",
+    "taskTitle" TEXT COLLATE "C",
+    "depth" BIGINT NOT NULL DEFAULT 1,
+    "causedBy" TEXT COLLATE "C"
 );
 CREATE TABLE IF NOT EXISTS "automation_answers" (
     "id" TEXT COLLATE "C" PRIMARY KEY,
