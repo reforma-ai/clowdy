@@ -859,31 +859,31 @@ describe('the form of a new branch in the popover', () => {
         await settle();
     }
 
-    it("asks for a name and, in GitHub Desktop's words, what the branch is based on, the default branch chosen", async () => {
+    it('asks only for a name when both branches start at the same commit', async () => {
         await openForm();
 
         expect(popover()?.textContent).toContain('Create a branch');
-        expect(popover()?.textContent).toContain('Create branch based on…');
-        expect(popover()?.textContent).toContain('The default branch (main)');
-        expect(popover()?.textContent).toContain('The current branch (main)');
-        expect(popover()?.textContent).toContain(
-            "The default branch in your repository. Pick this to start on something new that's not dependent on your current branch."
-        );
-        expect(popover()?.textContent).toContain(
-            'The currently checked out branch. Pick this if you need to build on work done on this branch.'
-        );
-        expect(radios().map(radio => radio.checked)).toEqual([true, false]);
+        expect(radios()).toHaveLength(0);
         expect(buttonOf('Create branch')?.disabled).toBe(true);
     });
 
     it('makes the branch from the default branch with the name typed, shuts, and names it in the button', async () => {
-        await openForm();
+        await openForm(['slow']);
 
         const switchTo = vi.spyOn(transport, 'switchGitBranch');
 
         await type(fieldNamed('Name'), 'feature/weekend');
         expect(buttonOf('Create branch')?.disabled).toBe(false);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         await press(buttonOf('Create branch')!);
+        expect(buttonOf('Create branch')?.hasAttribute('data-pending')).toBe(true);
+        expect(buttonOf('Create branch')?.querySelector('[role="status"]')).not.toBeNull();
+        expect(trigger()?.hasAttribute('data-pending')).toBe(false);
+        expect(popover()?.querySelector('[role="status"]:not([aria-hidden="true"])')).toBeNull();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(3000);
+        });
+        vi.useRealTimers();
         await settle();
         await settle();
 
@@ -899,8 +899,19 @@ describe('the form of a new branch in the popover', () => {
     });
 
     it('makes it from the current branch when that is chosen, and Enter in the field creates it', async () => {
-        await openForm();
-
+        await start();
+        const listing = await transport.getGitBranches(FIXTURE_PROJECT_ID, { folderId: CHECKOUT.folderId });
+        expect(listing.isRepository).toBe(true);
+        if (!listing.isRepository) throw new Error('Expected a git repository');
+        vi.spyOn(transport, 'getGitBranches').mockResolvedValue({
+            ...listing,
+            defaultStart: { name: 'origin/main', commit: '4'.repeat(40) },
+        });
+        await open();
+        await press(buttonOf('New branch…')!);
+        expect(popover()?.textContent).toContain('The default branch (origin/main)');
+        expect(popover()?.textContent).toContain('The current branch (main)');
+        expect(radios().map(radio => radio.checked)).toEqual([true, false]);
         const switchTo = vi.spyOn(transport, 'switchGitBranch');
 
         await press(radios()[1]!);

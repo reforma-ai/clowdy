@@ -1,4 +1,3 @@
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 
 import styles from './BranchPicker.module.css';
@@ -7,21 +6,12 @@ import type { BranchSwitch } from './BranchSwitch';
 
 /**
  * What the daemon said when a switch was not made, as the popover shows it: the reason, selectable, and under it the line the daemon adds (`3 files changed`). Nothing while there is nothing
- * to say. `showRunning` adds a line while a switch runs, for a pane that has no row to put its spinner on.
+ * to say. Progress is shown by the control that started the switch.
  */
-export function SwitchReasons({ model, showRunning = true }: { model: BranchSwitch; showRunning?: boolean }) {
+export function SwitchReasons({ model }: { model: BranchSwitch }) {
     const { failure, warning, listFailure, running } = model;
 
-    if (running !== undefined && !showRunning) return null;
-
-    if (running !== undefined) {
-        return (
-            <div className={styles.status} role="status">
-                <Spinner size="xs" />
-                <Text variant="xs" color="secondary" truncate>{`Switching to ${running}`}</Text>
-            </div>
-        );
-    }
+    if (running !== undefined) return null;
 
     if (failure) {
         return (

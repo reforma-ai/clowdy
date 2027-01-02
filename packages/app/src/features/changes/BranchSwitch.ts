@@ -80,6 +80,11 @@ export class BranchSwitch {
         return this.facts.switching || this.facts.creatingPullRequest;
     }
 
+    /** Both reads inform the available starting points in the creation form. */
+    get canStartCreation(): boolean {
+        return this.listing !== undefined && !this.loading && !this.facts.status.loading;
+    }
+
     /** Reads the branches of the place. An answer that comes after a newer read was started is dropped; a failed read keeps what was known and says why. */
     async load(): Promise<void> {
         const request = ++this.#latest;
@@ -125,7 +130,7 @@ export class BranchSwitch {
 
         const { key } = this.facts;
 
-        this.#begin(branch);
+        this.#begin(createOnly ? undefined : branch);
 
         try {
             if (createOnly && (!create || !this.transport.createGitBranch))
@@ -217,15 +222,20 @@ export class BranchSwitch {
         this.refresh();
     }
 
-    /** Makes the switch that waits for a choice, with what the person chose for the changes. The choice is closed first, so the list shows the switch running on its row. */
+    /** Makes the switch with the chosen policy. A new branch shows progress on the confirmation button. */
     async choose(policy: DirtyPolicy): Promise<SwitchOutcome> {
         const { choice } = this;
 
         if (!choice) return { ok: false, failure: { message: m.desktop_branch_nothing_waiting() } };
 
-        this.choice = undefined;
+        if (!choice.create) this.choice = undefined;
 
-        return await this.switchTo(choice.branch, choice.create, false, policy);
+        const outcome = await this.switchTo(choice.branch, choice.create, false, policy);
+        runInAction(() => {
+            if (this.choice === choice) this.choice = undefined;
+        });
+
+        return outcome;
     }
 
     /** Drops the switch that waits for a choice: nothing was sent for it, and nothing is. */

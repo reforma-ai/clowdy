@@ -244,6 +244,7 @@ export class FixtureGitBranches {
         return {
             isRepository: true,
             defaultBranch: 'main',
+            defaultStart: { name: 'origin/main', commit: FIXTURE_BASE_COMMIT },
             local,
             remote,
             origin,
@@ -412,6 +413,8 @@ export class FixtureGitBranches {
 
             if (remoteOnly) throw new TransportError(`origin has a branch called ${name} already`, 400);
             if (createOnly) {
+                if (this.#scripts.has('slow')) await sleep(SLOW_MS);
+
                 const local = this.#local.get(place.key) ?? new Set<string>();
                 local.add(name);
                 this.#local.set(place.key, local);

@@ -870,6 +870,8 @@ export type GitBranches =
           isRepository: true;
           /** The branch the folder's default branch is, without `origin/`: the base a new worktree starts from (`FolderGit.defaultBranch`), as a branch name. Absent in a repository with no commit. */
           defaultBranch?: string;
+          /** The resolved starting point for branch creation, including the remote prefix when applicable. */
+          defaultStart?: { name: string; commit: string };
           /** Newest commit first. */
           local: GitLocalBranch[];
           /** Newest commit first; the branches of `origin` that have no local branch of their name. */

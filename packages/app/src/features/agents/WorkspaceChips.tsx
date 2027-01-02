@@ -35,7 +35,6 @@ import type {
     ChatWorkspace,
     ChatWorkspaceChoice,
     FolderId,
-    GitHead,
     GitWorktree,
     ProjectFolder,
     WorktreeStart,
@@ -121,7 +120,6 @@ const MANAGE_KEY = 'manage';
  */
 export interface MainBranchControls {
     model?: BranchSwitch;
-    head?: GitHead;
     listing: BranchListing | undefined;
     loading: boolean;
     listFailure: string | undefined;
@@ -575,7 +573,6 @@ const WorkspaceChip = observer(function WorkspaceChip({
                             <OverlayTriggerStateContext.Provider value={null}>
                                 <MainBranchPicker
                                     model={main.model}
-                                    head={main.head}
                                     anchor={branchAnchor}
                                     listing={main.listing}
                                     loading={main.loading}
@@ -600,7 +597,6 @@ const WorkspaceChip = observer(function WorkspaceChip({
                             <OverlayTriggerStateContext.Provider value={null}>
                                 <BranchPickerWithCreate
                                     model={main?.model}
-                                    head={main?.head}
                                     anchor={listAnchor}
                                     placement="right top"
                                     options={baseOptions(git, defaultBase)}
