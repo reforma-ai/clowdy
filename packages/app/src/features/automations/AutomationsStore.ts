@@ -1,0 +1,389 @@
+import { AUTOMATIONS_POLL_MS, isTerminalAutomationRunState } from '@clowdy/protocol';
+import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
+
+import { AutomationsApi, type AutomationsFailure, failureOf } from './automationsApi';
+import { AutomationDraft } from './draft';
+
+import type {
+    AutomationDetail,
+    AutomationListItem,
+    AutomationRunDetail,
+    AutomationRunFilter,
+    AutomationRunListItem,
+    AutomationsRevision,
+} from '@clowdy/protocol';
+import type { RootStore } from '../../stores';
+import type { Backends } from '../backends/backendsStore';
+
+/** `device.online` of a run changes without a revision, so the active runs are read again this often while there are any. */
+const ONLINE_POLL_MS = 30_000;
+const PAGE = 50;
+const MAX_PAGE = 100;
+
+export type LoadState = 'loading' | 'ready' | 'failed';
+
+/** One list of runs with its pages: those that are active, or a part of the history. */
+export class RunsList {
+    runs: AutomationRunListItem[] = [];
+    state: LoadState = 'loading';
+    failure: AutomationsFailure | undefined;
+    isLoadingMore = false;
+    private nextCursor: string | null = null;
+    #reads = 0;
+
+    constructor(
+        private readonly api: AutomationsApi,
+        readonly query: { automation?: string; filter: AutomationRunFilter }
+    ) {
+        makeAutoObservable<RunsList, 'api'>(this, { api: false, query: false, runs: observableRef });
+    }
+
+    get hasMore(): boolean {
+        return this.nextCursor !== null;
+    }
+
+    /** Reads everything that is shown again, so a run that moved to the other list leaves this one. */
+    async read(): Promise<void> {
+        const turn = ++this.#reads;
+        const wanted = Math.max(PAGE, this.runs.length);
+        try {
+            const runs: AutomationRunListItem[] = [];
+            let cursor: string | null = null;
+            do {
+                const page = await this.api.runs({
+                    ...this.query,
+                    limit: Math.min(MAX_PAGE, wanted - runs.length),
+                    ...(cursor && { cursor }),
+                });
+                runs.push(...page.runs);
+                cursor = page.nextCursor;
+            } while (cursor && runs.length < wanted);
+            if (turn !== this.#reads) return;
+            runInAction(() => {
+                this.runs = runs;
+                this.nextCursor = cursor;
+                this.state = 'ready';
+                this.failure = undefined;
+            });
+        } catch (error) {
+            if (turn !== this.#reads) return;
+            runInAction(() => {
+                this.failure = failureOf(error);
+                if (this.state === 'loading') this.state = 'failed';
+            });
+        }
+    }
+
+    async loadMore(): Promise<void> {
+        if (this.isLoadingMore || !this.nextCursor) return;
+        const turn = this.#reads;
+        this.isLoadingMore = true;
+        try {
+            const page = await this.api.runs({ ...this.query, limit: PAGE, cursor: this.nextCursor });
+            // A read of the whole list that went out meanwhile asked for fewer runs, and its answer wins.
+            if (turn !== this.#reads) return;
+            runInAction(() => {
+                const known = new Set(this.runs.map(run => run.id));
+                this.runs = [...this.runs, ...page.runs.filter(run => !known.has(run.id))];
+                this.nextCursor = page.nextCursor;
+            });
+        } catch (error) {
+            runInAction(() => (this.failure = failureOf(error)));
+        } finally {
+            runInAction(() => (this.isLoadingMore = false));
+        }
+    }
+
+    put(run: AutomationRunListItem): void {
+        if (this.runs.some(({ id }) => id === run.id))
+            this.runs = this.runs.map(item => (item.id === run.id && item.revision <= run.revision ? run : item));
+    }
+}
+
+/** Something read by its ID, kept while the window lives. */
+interface Entry<T> {
+    value?: T;
+    failure?: AutomationsFailure;
+}
+
+/** What a page that is open wants kept fresh. */
+interface Interest {
+    /** Only the numbers for the button, or the lists and whatever is open. */
+    level: 'numbers' | 'section';
+}
+
+/** The automations of one Space and their runs, as Cloud has them, kept current while somebody looks. */
+export class AutomationsStore {
+    readonly api: AutomationsApi;
+    revision: AutomationsRevision | undefined;
+    automations: AutomationListItem[] = [];
+    listState: LoadState = 'loading';
+    listFailure: AutomationsFailure | undefined;
+    /** The latest question about the revision got no answer. */
+    isAway = false;
+    readonly details = observable.map<string, Entry<AutomationDetail>>({}, { deep: false });
+    readonly runDetails = observable.map<string, Entry<AutomationRunDetail>>({}, { deep: false });
+    readonly #runLists = new Map<string, RunsList>();
+    /** What a person changed and did not save, by automation, or by the ready automation of a new one. It outlives its page until they say what to do with it. */
+    readonly drafts = new Map<string, AutomationDraft>();
+    readonly #interests = new Set<Interest>();
+    /** The lists and the objects on the screen, by how many parts of it show them. */
+    readonly #open = new Map<string, { count: number; read: () => Promise<void>; of: 'automations' | 'runs' }>();
+    #timer: ReturnType<typeof setTimeout> | undefined;
+    #onlineAt = 0;
+    #isAsking = false;
+
+    constructor(
+        readonly backends: Backends,
+        readonly connectionId: string,
+        readonly spaceId: string,
+        /** The Spaces of Cloud load after the window, so the Organization is asked for each time. */
+        private readonly readTeamId: () => string | undefined
+    ) {
+        this.api = new AutomationsApi(backends, connectionId, spaceId);
+        makeAutoObservable<AutomationsStore, 'readTeamId'>(this, {
+            api: false,
+            backends: false,
+            connectionId: false,
+            spaceId: false,
+            readTeamId: false,
+            drafts: false,
+            unsaved: false,
+            holds: false,
+            draftOf: false,
+            runsOf: false,
+            automations: observableRef,
+            revision: observableRef,
+        });
+    }
+
+    get teamId(): string | undefined {
+        return this.readTeamId();
+    }
+
+    /** An administrator of the Organization edits, confirms, switches and deletes. Everyone in the Space runs, cancels and retries. */
+    get isAdmin(): boolean {
+        return (
+            this.backends.directories.get(this.connectionId)?.teams.find(team => team.id === this.teamId)?.role ===
+            'admin'
+        );
+    }
+
+    get myUserId(): string | undefined {
+        return this.backends.connections.find(connection => connection.id === this.connectionId)?.user?.id;
+    }
+
+    get waitingRuns(): number {
+        return this.revision?.waitingRuns ?? 0;
+    }
+
+    automation(id: string): AutomationListItem | undefined {
+        return this.details.get(id)?.value ?? this.automations.find(item => item.id === id);
+    }
+
+    runsOf(filter: AutomationRunFilter, automation?: string): RunsList {
+        const key = `${filter}:${automation ?? ''}`;
+        let list = this.#runLists.get(key);
+        if (!list) {
+            list = new RunsList(this.api, { filter, ...(automation && { automation }) });
+            this.#runLists.set(key, list);
+        }
+        return list;
+    }
+
+    /* ----------------------------- Kept current ----------------------------- */
+
+    /** Keeps the numbers of the button current, or the whole section. Returns the way to stop. */
+    watch(level: Interest['level']): () => void {
+        const interest = { level };
+        this.#interests.add(interest);
+        if (level === 'section') void this.readList();
+        this.#schedule(0);
+        return () => {
+            this.#interests.delete(interest);
+            if (this.#interests.size === 0) this.#stop();
+        };
+    }
+
+    /** Reads what a page shows now, and again when its revision moves. */
+    #follow(key: string, of: 'automations' | 'runs', read: () => Promise<void>): () => void {
+        const entry = this.#open.get(key) ?? { count: 0, read, of };
+        entry.count++;
+        this.#open.set(key, entry);
+        void read();
+        return () => {
+            entry.count--;
+            if (entry.count === 0) this.#open.delete(key);
+        };
+    }
+
+    followRuns(list: RunsList): () => void {
+        return this.#follow(`runs:${list.query.filter}:${list.query.automation ?? ''}`, 'runs', () => list.read());
+    }
+
+    followAutomation(id: string): () => void {
+        return this.#follow(`automation:${id}`, 'automations', () => this.readAutomation(id));
+    }
+
+    followRun(id: string): () => void {
+        return this.#follow(`run:${id}`, 'runs', () => this.readRun(id));
+    }
+
+    async readList(): Promise<void> {
+        try {
+            const automations = await this.api.list();
+            runInAction(() => {
+                this.automations = automations;
+                this.listState = 'ready';
+                this.listFailure = undefined;
+            });
+        } catch (error) {
+            runInAction(() => {
+                this.listFailure = failureOf(error);
+                if (this.listState === 'loading') this.listState = 'failed';
+            });
+        }
+    }
+
+    async readAutomation(id: string): Promise<void> {
+        try {
+            this.putAutomation(await this.api.read(id));
+        } catch (error) {
+            runInAction(() => this.details.set(id, { value: this.details.get(id)?.value, failure: failureOf(error) }));
+        }
+    }
+
+    async readRun(id: string): Promise<void> {
+        try {
+            const run = await this.api.readRun(id);
+            runInAction(() => this.runDetails.set(id, { value: run }));
+        } catch (error) {
+            runInAction(() =>
+                this.runDetails.set(id, { value: this.runDetails.get(id)?.value, failure: failureOf(error) })
+            );
+        }
+    }
+
+    putAutomation(detail: AutomationDetail): void {
+        const known = this.details.get(detail.id)?.value;
+        if (known && known.version > detail.version) return;
+        this.details.set(detail.id, { value: detail });
+        const { document: _d, versions: _v, changes: _c, problems: _p, warnings: _w, ...item } = detail;
+        this.automations = this.automations.some(({ id }) => id === item.id)
+            ? this.automations.map(old => (old.id === item.id ? item : old))
+            : [...this.automations, item].sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    /** A deleted automation leaves the list at once. Its runs stay. */
+    forget(id: string): void {
+        this.automations = this.automations.filter(item => item.id !== id);
+        this.details.delete(id);
+        const draft = this.drafts.get(id);
+        if (draft) this.dropDraft(draft);
+        this.refreshRuns();
+    }
+
+    /** A run an action answered with. Its page takes the part a list has at once, and the rest with the next read. */
+    putRun(run: AutomationRunListItem): void {
+        for (const list of this.#runLists.values()) list.put(run);
+        const known = this.runDetails.get(run.id)?.value;
+        if (known && known.revision <= run.revision) this.runDetails.set(run.id, { value: { ...known, ...run } });
+        this.refreshRuns();
+    }
+
+    refreshRuns(): void {
+        for (const { of, read } of this.#open.values()) if (of === 'runs') void read();
+    }
+
+    /** Asks Cloud for the numbers now, and for whatever they say has changed. */
+    async ask(): Promise<void> {
+        if (this.#isAsking) return;
+        this.#isAsking = true;
+        try {
+            const next = await this.api.revision();
+            const last = this.revision;
+            runInAction(() => {
+                this.revision = next;
+                this.isAway = false;
+            });
+            const isSection = [...this.#interests].some(({ level }) => level === 'section');
+            if (!last || !isSection) return;
+            const now = Date.now();
+            const hasActive = [...this.#runLists.values()].some(list =>
+                list.runs.some(run => !isTerminalAutomationRunState(run.state))
+            );
+            const readsRuns = next.runs !== last.runs || (hasActive && now - this.#onlineAt >= ONLINE_POLL_MS);
+            if (readsRuns) this.#onlineAt = now;
+            if (next.automations !== last.automations || next.runs !== last.runs) void this.readList();
+            for (const { of, read } of this.#open.values())
+                if (of === 'runs' ? readsRuns : next.automations !== last.automations) void read();
+        } catch (error) {
+            runInAction(() => (this.isAway = failureOf(error).kind === 'away'));
+        } finally {
+            this.#isAsking = false;
+        }
+    }
+
+    #schedule(delay: number): void {
+        clearTimeout(this.#timer);
+        this.#timer = setTimeout(async () => {
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') await this.ask();
+            if (this.#interests.size > 0) this.#schedule(AUTOMATIONS_POLL_MS);
+        }, delay);
+    }
+
+    #stop(): void {
+        clearTimeout(this.#timer);
+        this.#timer = undefined;
+    }
+
+    /* --------------------------------- Drafts -------------------------------- */
+
+    /** The open edit of an automation: the one a person left, or a new one over what Cloud has. */
+    draftOf(detail: AutomationDetail): AutomationDraft {
+        let draft = this.drafts.get(detail.id);
+        if (!draft) {
+            draft = new AutomationDraft(this, detail.document, detail);
+            this.drafts.set(detail.id, draft);
+        }
+        return draft;
+    }
+
+    /** The edit on the screen that would be lost by leaving it. */
+    get unsaved(): AutomationDraft | undefined {
+        return this.isAdmin ? [...this.drafts.values()].find(draft => draft.isOnScreen && draft.isTouched) : undefined;
+    }
+
+    holds(draft: AutomationDraft): boolean {
+        return [...this.drafts.values()].includes(draft);
+    }
+
+    dropDraft(draft: AutomationDraft): void {
+        for (const [key, value] of this.drafts) if (value === draft) this.drafts.delete(key);
+        draft.dispose();
+    }
+}
+
+const stores = new WeakMap<Backends, Map<string, AutomationsStore>>();
+
+/** The automations of the Space a project shows. Nothing for a Space that is not in Cloud, or whose account is not signed in. */
+export function automationsOf(root: RootStore, projectId: string | null | undefined): AutomationsStore | undefined {
+    const space = projectId ? root.spaceForUiProject(projectId) : undefined;
+    const connection = space && root.backends?.connectionOfBackend(space.backendId);
+    if (!space || !root.backends || !connection?.user) return undefined;
+
+    const key = JSON.stringify([connection.id, connection.user.id, space.spaceId]);
+    let known = stores.get(root.backends);
+    if (!known) {
+        known = new Map();
+        stores.set(root.backends, known);
+    }
+    let store = known.get(key);
+    if (!store) {
+        store = new AutomationsStore(root.backends, connection.id, space.spaceId, () =>
+            root.organizationIdOfSpace(space)
+        );
+        known.set(key, store);
+    }
+    return store;
+}

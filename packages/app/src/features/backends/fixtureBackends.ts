@@ -1,5 +1,7 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
+import { type FixtureAutomationsMode, fixtureAutomations } from './fixtureAutomations';
+
 import type {
     AccountUsage,
     AutomationDevice,
@@ -769,7 +771,11 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const preferences = new Map<string, BackendPreferences>();
     const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
         documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
-    const isSignedOut = new URLSearchParams(search).has('signedOut');
+    const params = new URLSearchParams(search);
+    const isSignedOut = params.has('signedOut');
+    const automationsMode = (params.get('automations') ?? undefined) as FixtureAutomationsMode | undefined;
+    const automations = fixtureAutomations({ spaceId: SPACES[0]!.id, machines: MACHINES, mode: automationsMode });
+    const team: BackendTeam = automationsMode === 'member' ? { ...TEAM, role: 'member' } : TEAM;
     let syncsUsage = true;
     let connections = isSignedOut ? CONNECTIONS.filter(connection => connection.id === 'cloud') : CONNECTIONS;
     const saved = new Map<string, string>();
@@ -777,6 +783,9 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const emit = () => listeners.forEach(listener => listener(connections));
     const request = async <T>({ connectionId, method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
         const answer = (body: unknown) => ({ ok: true as const, status: 200, body: body as T });
+
+        const automated = connectionId === 'team' ? await automations({ method, path, body }) : undefined;
+        if (automated) return automated as BackendResponse<T>;
 
         let mcp = mcps.get(connectionId);
         if (!mcp) {
@@ -906,7 +915,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
         if (method === 'GET' && path === '/v1/credentials') return answer(DESKTOP_APPS);
         if (method === 'GET' && path === '/v1/sessions') return answer(BROWSERS);
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
-        if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
+        if (method === 'GET' && path === '/v1/teams') return answer([team]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
         if (method === 'PUT' && path === '/v1/space-order') return answer(SPACES);
         if (method === 'POST' && path === '/v1/pairings')

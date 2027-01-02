@@ -12,6 +12,8 @@ import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { type DaemonMachineChoice, type DaemonProjectBinding, UNRESOLVED_DAEMON_ID } from '../../stores/RootStore';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
+import { AutomationsScreen } from '../automations/AutomationsScreen';
+import { automationsOf } from '../automations/AutomationsStore';
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
@@ -42,6 +44,7 @@ import { isTerminalStatus } from './syncingDevices';
 import { useSpaceBindingsData } from './useSpaceBindingsData';
 
 import type { FolderId } from '@clowdy/protocol';
+import type { AutomationsPlace } from '../automations/place';
 
 /**
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
@@ -109,12 +112,32 @@ export function Screen() {
               machineChoices[0]?.daemonId);
 
     const panel = useSidePanel();
+    const goInAutomations = useCallback((place: AutomationsPlace) => ui.openAutomations(place), [ui]);
+    const comeBackToAutomations = useCallback(
+        (place: AutomationsPlace) => {
+            root.selectProject(spaceProject.id);
+            ui.openAutomations(place);
+        },
+        [root, ui, spaceProject.id]
+    );
     const expanded = panel.expanded;
 
     const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
-    const selection = activeProject
-        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout)
-        : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
+    const automations = ui.automations ? automationsOf(root, spaceProject.id) : undefined;
+    const automationsPlace = automations && ui.automations;
+    const selection = automationsPlace
+        ? { chat: undefined, run: undefined, draft: false }
+        : activeProject
+          ? resolveSelection(
+                activeProject.chats,
+                chats,
+                activeProject.runs,
+                ui.chatId,
+                ui.runId,
+                ui.draft,
+                !!ui.checkout
+            )
+          : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
     const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
     const activeStreamRunId = activeProject?.status === 'ready' ? (run?.id ?? chat?.orchestratorRunId) : undefined;
@@ -704,17 +727,19 @@ export function Screen() {
         ? 'settings'
         : expanded
           ? 'panel'
-          : loadingRequestedChat || anyDeviceLoading
-            ? undefined
-            : ui.checkout && activeProject
-              ? `checkout:${activeProject.id}:${ui.checkout.folder.id}:${ui.checkout.workspace?.id ?? ''}`
-              : run
-                ? `run:${run.id}`
-                : chat
-                  ? undefined
-                  : hasPlace || draftHasUnavailableTarget
-                    ? 'draft'
-                    : undefined;
+          : automationsPlace
+            ? 'automations'
+            : loadingRequestedChat || anyDeviceLoading
+              ? undefined
+              : ui.checkout && activeProject
+                ? `checkout:${activeProject.id}:${ui.checkout.folder.id}:${ui.checkout.workspace?.id ?? ''}`
+                : run
+                  ? `run:${run.id}`
+                  : chat
+                    ? undefined
+                    : hasPlace || draftHasUnavailableTarget
+                      ? 'draft'
+                      : undefined;
 
     useEffect(() => {
         if (nonChatSurface) recordViewedSurface(root, nonChatSurface, 'main');
@@ -722,6 +747,7 @@ export function Screen() {
 
     const backendStore = root.backends;
     if (
+        !automationsPlace &&
         root.cloudOnly &&
         spaceProject.backendOnly &&
         !machineChoices.length &&
@@ -789,15 +815,25 @@ export function Screen() {
             <section
                 className={styles.main}
                 aria-label={
-                    ui.checkout
-                        ? m.desktop_conversation_checkout_overview()
-                        : run
-                          ? m.desktop_conversation_sub_agent()
-                          : m.desktop_conversation_chat()
+                    automationsPlace
+                        ? m.automations_title()
+                        : ui.checkout
+                          ? m.desktop_conversation_checkout_overview()
+                          : run
+                            ? m.desktop_conversation_sub_agent()
+                            : m.desktop_conversation_chat()
                 }
                 data-covered={expanded || undefined}
             >
-                {ui.checkout && checkoutProblem ? (
+                {automations && automationsPlace ? (
+                    <AutomationsScreen
+                        key={`${spaceProject.id}:${automations.connectionId}`}
+                        store={automations}
+                        place={automationsPlace}
+                        onGo={goInAutomations}
+                        onComeBack={comeBackToAutomations}
+                    />
+                ) : ui.checkout && checkoutProblem ? (
                     <CheckoutUnavailableOverview checkout={ui.checkout} {...checkoutProblem} />
                 ) : root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
                     <PanelEmptyState

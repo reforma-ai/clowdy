@@ -1,0 +1,251 @@
+import { validateAutomationDocument } from '@clowdy/protocol';
+import { compareStructural, makeAutoObservable, observableRef, runInAction } from 'mobx';
+
+import { type AutomationError, type AutomationsFailure, failureOf } from './automationsApi';
+import { dependentsOf, itemAt, stepIdOf } from './flowEdit';
+
+import type { AutomationDetail, AutomationDocument, AutomationValidationIssue } from '@clowdy/protocol';
+import type { AutomationsStore } from './AutomationsStore';
+import type { Added } from './flowEdit';
+
+/** Names of devices, folders and roles are checked by Cloud, this long after the last change. */
+const CHECK_DELAY_MS = 600;
+
+/** Something is not filled in yet. It is no news while the person is still at it, so it waits for Save. */
+const UNFINISHED = new Set(['required', 'empty']);
+
+/** What the side of the editor shows: the triggers, the settings of the whole automation, or a step by its ID. */
+export type EditorSelection = { on: 'triggers' } | { on: 'settings' } | { on: 'step'; stepId: string } | null;
+
+/** One automation being edited: the document as the person has it now, over the version they opened. */
+export class AutomationDraft {
+    document: AutomationDocument;
+    /** What the document is an edit of. Absent for an automation that was never saved. */
+    base: AutomationDetail | undefined;
+    selection: EditorSelection = null;
+    /** What Cloud said about the document on its last check, with the document it was about. */
+    checked: { document: AutomationDocument; problems: AutomationValidationIssue[] } | undefined;
+    /** Save was pressed while something was not filled in. */
+    showsUnfinished = false;
+    isSaving = false;
+    /** Somebody saved first. Their version, for the person to look at before they decide. */
+    newer: AutomationDetail | undefined;
+    failure: AutomationsFailure | undefined;
+    /** Its page is open. */
+    isOnScreen = false;
+    /** What a new automation began as. */
+    readonly #initial: AutomationDocument;
+    #timer: ReturnType<typeof setTimeout> | undefined;
+    /** The same Save tried again makes no second version. */
+    #attempt: { document: AutomationDocument; key: string } | undefined;
+
+    constructor(
+        private readonly store: AutomationsStore,
+        document: AutomationDocument,
+        base?: AutomationDetail
+    ) {
+        this.document = document;
+        this.#initial = document;
+        this.base = base;
+        makeAutoObservable<AutomationDraft, 'store'>(this, {
+            store: false,
+            isOnScreen: false,
+            document: observableRef,
+            base: observableRef,
+            checked: observableRef,
+            newer: observableRef,
+            selection: observableRef,
+            failure: observableRef,
+        });
+    }
+
+    get isNew(): boolean {
+        return this.base === undefined;
+    }
+
+    get isChanged(): boolean {
+        return this.base === undefined || !compareStructural(this.document, this.base.document);
+    }
+
+    /** There is work of the person in it to lose. A ready automation nobody touched has none. */
+    get isTouched(): boolean {
+        return this.base ? this.isChanged : !compareStructural(this.document, this.#initial);
+    }
+
+    /** Everything that is wrong with the document, as the validator and the last check of Cloud say. */
+    get allProblems(): AutomationValidationIssue[] {
+        const own = validateAutomationDocument(this.document, { requireDevice: true }).errors;
+        const known = new Set(own.map(({ path }) => path));
+        const fromCloud =
+            this.checked?.document === this.document
+                ? this.checked.problems
+                : this.isChanged
+                  ? []
+                  : (this.base?.problems ?? []);
+        return [...own, ...fromCloud.filter(({ path }) => !known.has(path))];
+    }
+
+    /** What is shown now: fields that are still empty wait until Save. */
+    get problems(): AutomationValidationIssue[] {
+        return this.showsUnfinished || !this.isChanged
+            ? this.allProblems
+            : this.allProblems.filter(({ code }) => !UNFINISHED.has(code));
+    }
+
+    /** The problem of one field, by its path in the document. */
+    problemAt(path: string): AutomationValidationIssue | undefined {
+        return this.problems.find(problem => problem.path === path);
+    }
+
+    /** The problems of a step or a part of the document, its fields included. */
+    problemsUnder(path: string): AutomationValidationIssue[] {
+        return this.problems.filter(
+            problem =>
+                problem.path === path || problem.path.startsWith(`${path}.`) || problem.path.startsWith(`${path}[`)
+        );
+    }
+
+    change(document: AutomationDocument): void {
+        if (document === this.document) return;
+        this.document = document;
+        this.failure = undefined;
+        if (!this.isChanged) this.showsUnfinished = false;
+        clearTimeout(this.#timer);
+        if (this.store.isAdmin) this.#timer = setTimeout(() => void this.check(), CHECK_DELAY_MS);
+    }
+
+    /** Takes a document with a new step, and opens the step. */
+    add({ document, stepId }: Added): void {
+        this.change(document);
+        this.selection = { on: 'step', stepId };
+    }
+
+    select(selection: EditorSelection): void {
+        this.selection = selection;
+    }
+
+    /** A step that is gone is not open any more. */
+    removeStepAt(path: string, next: AutomationDocument): void {
+        const item = itemAt(this.document, path);
+        if (item && !('parallel' in item) && this.selection?.on === 'step' && this.selection.stepId === stepIdOf(item))
+            this.selection = null;
+        this.change(next);
+    }
+
+    /** How many steps name this one, to say before it is removed. */
+    dependents(stepId: string): number {
+        return dependentsOf(this.document, stepId).length;
+    }
+
+    async check(): Promise<void> {
+        const { document } = this;
+        try {
+            const { problems } = await this.store.api.check(document, this.base?.id);
+            if (document === this.document) runInAction(() => (this.checked = { document, problems }));
+        } catch {
+            // Save checks the same and says what went wrong.
+        }
+    }
+
+    /** Saves the document as the next version, and answers with it. Nothing is kept when something is wrong or somebody saved first. */
+    async save(): Promise<AutomationDetail | undefined> {
+        if (this.isSaving) return undefined;
+        this.failure = undefined;
+        if (this.allProblems.length > 0) {
+            this.showsUnfinished = true;
+            return undefined;
+        }
+        const { document, base } = this;
+        this.isSaving = true;
+        try {
+            if (this.#attempt?.document !== document) this.#attempt = { document, key: crypto.randomUUID() };
+            const { key } = this.#attempt;
+            const saved = base
+                ? await this.store.api.save(base.id, { document }, base.version, key)
+                : await this.store.api.create(document, key);
+            runInAction(() => {
+                this.store.putAutomation(saved);
+                this.base = saved;
+                // What was typed while Cloud answered is the next edit.
+                if (this.document === document) this.document = saved.document;
+                this.showsUnfinished = false;
+                this.newer = undefined;
+                this.checked = undefined;
+            });
+            return saved;
+        } catch (error) {
+            const refusal = error as AutomationError;
+            if (base && refusal.status === 409 && (await this.#findNewer(base, refusal))) return undefined;
+            runInAction(() => {
+                if (refusal.problems.length > 0) {
+                    this.checked = { document, problems: [...refusal.problems] };
+                    this.showsUnfinished = true;
+                } else this.failure = failureOf(error);
+            });
+            return undefined;
+        } finally {
+            runInAction(() => (this.isSaving = false));
+        }
+    }
+
+    /** Somebody saved first. An older app does not pass the reason on, so the version itself tells. */
+    async #findNewer(base: AutomationDetail, refusal: AutomationError): Promise<boolean> {
+        if (refusal.reason && refusal.reason !== 'newer_version') return false;
+        try {
+            const current = await this.store.api.read(base.id);
+            if (current.version <= base.version) return false;
+            runInAction(() => {
+                this.store.putAutomation(current);
+                this.newer = current;
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** Takes what Cloud has now while there is nothing of the person's to lose, and else says that somebody saved. */
+    follow(current: AutomationDetail): void {
+        if (!this.base || this.isSaving || current.id !== this.base.id) return;
+        if (current.version < this.base.version) return;
+        if (!this.isChanged || current.version === this.base.version) {
+            const isSame = !this.isChanged;
+            this.base = current;
+            if (isSame) this.document = current.document;
+        } else this.newer = current;
+    }
+
+    /** Drops the person's changes for the version of the other one. */
+    takeNewer(): void {
+        if (!this.newer) return;
+        this.base = this.newer;
+        this.document = this.newer.document;
+        this.newer = undefined;
+        this.checked = undefined;
+        this.showsUnfinished = false;
+        if (this.selection?.on === 'step') this.selection = null;
+    }
+
+    /** Keeps the person's document, as the version after the newer one. They have seen it, so the next Save may go over it. */
+    keepMine(): void {
+        if (!this.newer) return;
+        this.base = this.newer;
+        this.newer = undefined;
+        clearTimeout(this.#timer);
+        void this.check();
+    }
+
+    /** Back to the version that is saved. */
+    reset(): void {
+        if (!this.base) return;
+        this.document = this.base.document;
+        this.checked = undefined;
+        this.showsUnfinished = false;
+        this.failure = undefined;
+        this.selection = null;
+    }
+
+    dispose(): void {
+        clearTimeout(this.#timer);
+    }
+}

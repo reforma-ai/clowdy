@@ -27,10 +27,12 @@ export interface SidePanelControl {
 /** The side panel of the selected project: whether it can be drawn, whether it is open and expanded, and how to flip it. */
 export function useSidePanel(): SidePanelControl {
     const root = useRootStore();
-    const ui =
+    const selected =
         root.projectScreenReady && root.hasActivePlace && root.selectedProjectId
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
+    // The section stands in place of the chat and its panel. The panel comes back with the chat as it was left.
+    const ui = selected?.automations ? undefined : selected;
     const { activeProject } = ui ? panelPlaceTarget(root, root.selectedProject, ui) : { activeProject: undefined };
     const pinned = isInfoPinned(root.ui);
     const hasInfo = !!(pinned && ui && hasInfoTarget(activeProject, ui));
