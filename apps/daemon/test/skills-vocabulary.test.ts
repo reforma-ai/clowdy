@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { BrowserBroker } from '../src/browser/broker';
 import { commandOf, flagsOf } from '../src/cli/args';
 import { getProject } from '../src/db/projects';
+import { automationStepToolDefinitions } from '../src/runs/automation-tools';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { defaultSystemSkillsSource } from '../src/skills/materialize';
@@ -23,10 +24,10 @@ const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_r
  * What reads as a tool name in a skill. The prefixes include the removed tools' on purpose, so that naming one is caught, and the task, thread and workflow
  * tools', which the skills teach as `clowdy task`, `clowdy thread`, `clowdy chat`, `clowdy workflow` and `clowdy git` commands and never as tools.
  */
-const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_[a-z_]+)\b/g;
+const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow|automation)_[a-z]+|git_[a-z_]+)\b/g;
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
 const COMMAND =
-    /\bclowdy (task|thread|chat|workflow|git|board|computer|lock|worktree|memory|image) ([a-z][a-z-]*)([^`\n]*)/g;
+    /\bclowdy (task|thread|chat|workflow|automation|git|board|computer|lock|worktree|memory|image) ([a-z][a-z-]*)([^`\n]*)/g;
 /** Lock calls are used by the local with-lock wrapper, and the post-commit sync and the carried push by the git wrapper, not taught as agent commands. */
 const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit', 'git carry']);
 
@@ -88,6 +89,7 @@ async function daemonTools() {
                 runs.modeOf(orchestrator)
             ),
             worktreeNameTool(toolDeps(h.daemon.services), orchestrator, chat.id),
+            ...automationStepToolDefinitions(toolDeps(h.daemon.services), orchestrator),
         ];
 
         // The task, thread and chat tools are shell commands for the agent (`ToolDefinition.cli`); the skills teach them as `clowdy` commands, not as tools.
@@ -104,6 +106,7 @@ async function daemonTools() {
                 'thread',
                 'chat',
                 'workflow',
+                'automation',
                 'git',
                 'board',
                 'computer',
@@ -150,7 +153,8 @@ describe('the system skills and the tools the daemon gives agents', () => {
         const { commands } = await daemonTools();
         const taught = commandsIn(skillTexts().join('\n'));
 
-        expect(taught).toEqual([...commands.keys()].sort());
+        // Part 5 (CLO-1368) adds packages/system-skills/skills/automations/; until then keep them checked against validate.ts below.
+        expect(taught).toEqual([...commands.keys()].filter(name => !name.startsWith('automation ')).sort());
         expect(
             commandsIn(
                 'Then run `clowdy thread fork cht_1`, `clowdy task delete CLW-1`, `clowdy git invent` and `clowdy thread spawn --prompt-file -`.'
@@ -223,6 +227,7 @@ describe('the system skills and the tools the daemon gives agents', () => {
                 ...listed('thread'),
                 ...listed('chat'),
                 ...listed('workflow'),
+                ...listed('automation'),
                 ...listed('git'),
                 ...listed('board'),
                 ...listed('computer'),

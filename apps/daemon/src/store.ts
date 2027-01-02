@@ -67,6 +67,8 @@ function resolveEventOwner(
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.run.originChatId) };
         case 'workflow.call.upserted':
             return { scoped: true, owner: explicitOwner ?? getWorkflowRunOwner(db, data.runId) };
+        case 'automation.run.upserted':
+            return { scoped: true, owner: explicitOwner };
         case 'link.chatTask':
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.link.chatId) };
         case 'link.runTask':

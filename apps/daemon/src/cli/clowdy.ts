@@ -20,7 +20,7 @@ import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageEr
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 import { CARRY_NATIVE, parseGitInvocation } from './git-carry';
 import { parseGitCommitInvocation } from './git-wrapper';
-import { isLocalCliCommand, LOCAL_CLI_HELP, runLocalCli } from './local';
+import { isLocalCliCommand, LOCAL_CLI_HELP, runLocalAutomationCli, runLocalCli } from './local';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
 import type { CarryResult } from '../git/agentGit';
@@ -158,6 +158,36 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     ],
     workflow_stop: [
         'clowdy workflow stop <run>            # cancels a run that is not over: its workers stop, nothing is undone',
+    ],
+    automation_check: [
+        'clowdy automation check --file flow.yaml   # validates the document and lists every error with path and line',
+        "clowdy automation check --file - <<'EOF'",
+        '<automation YAML>',
+        'EOF',
+    ],
+    automation_run: ['clowdy automation run --file flow.yaml     # validates and starts a local run on this device'],
+    automation_runs: [
+        'clowdy automation runs                     # lists recent automation runs in this Space',
+        'clowdy automation runs --state running     # filter by run state',
+    ],
+    automation_run_get: [
+        'clowdy automation run-get <run>            # full state of one automation run and all of its steps',
+    ],
+    automation_log: [
+        'clowdy automation log <run> <step>         # script output log or agent transcript summary for one step',
+    ],
+    automation_cancel: [
+        'clowdy automation cancel <run>             # cancels an active automation run and waits until stopped',
+    ],
+    automation_retry: [
+        'clowdy automation retry <run>              # retries a failed automation run from its failed step',
+    ],
+    automation_done: [
+        'clowdy automation done "Fixed the bug and verified tests"   # closes the open step of this automation chat',
+    ],
+    automation_stop: [
+        'clowdy automation stop "Not a bug; already handled"         # ends the whole automation run as succeeded',
+        'clowdy automation stop "Cannot reproduce" --failed          # ends the whole automation run as failed',
     ],
     chat_read: [
         'clowdy chat read <chat>                   # read a mentioned chat in your space',
@@ -365,6 +395,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     if (isLocalCliCommand(argv[0])) {
         if (base || auth) return fail('refused', 'This command is for a local terminal outside an agent session');
         return runLocalCli(argv, io);
+    }
+    if (!base && !auth && argv[0] === 'automation') {
+        return runLocalAutomationCli(argv.slice(1), io);
     }
     if (!base && !auth && (argv.length === 0 || (argv.length === 1 && isHelp(argv[0])))) {
         await io.stdout(LOCAL_CLI_HELP);
@@ -575,6 +608,15 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             input.cwd ??= process.cwd();
         }
         resolveTaskFilePaths(tool.name, input, process.cwd());
+
+        if (
+            (tool.name === 'automation_check' || tool.name === 'automation_run') &&
+            typeof input.file === 'string' &&
+            input.content === undefined
+        ) {
+            input.content = await io.readText(input.file);
+            delete input.file;
+        }
 
         for (const [name, source] of Object.entries(parsed.files)) {
             const text = await io.readText(source);

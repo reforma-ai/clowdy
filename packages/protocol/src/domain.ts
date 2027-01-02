@@ -845,6 +845,10 @@ export interface Chat {
     workflowRunId?: WorkflowRunId;
     /** The number of the call within `workflowRunId` (from 0, in the order the script invoked the calls). Set together with `workflowRunId` and never changed; absent on every other chat. */
     workflowCall?: number;
+    /** Set on chats owned by an automation run so later parts can keep them out of the main chat list and open them to the Space. */
+    automationRunId?: string;
+    /** The automation step id this chat most recently served in `automationRunId`. */
+    automationStepId?: string;
     /**
      * The folder of the project the chat works in, set when the chat was made from a folder other than the main one and never changed after. Absent
      * for a chat that follows the main folder, whichever it is. A folder that leaves the project hands its chats back to the main folder: the daemon
@@ -1065,6 +1069,7 @@ export type MessageSource =
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
+    | { kind: 'automation'; runId: string; automationName: string; stepId: string }
     | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
 
 /**

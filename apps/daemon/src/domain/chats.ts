@@ -175,6 +175,9 @@ export interface NewChat extends ChatChoice {
      */
     workflowRunId?: string;
     workflowCall?: number;
+    /** Automation run and step owning this chat. */
+    automationRunId?: string;
+    automationStepId?: string;
     /** Non-owner identity recorded when a team member creates a chat on an enrolled machine. */
     owner?: ChatOwner;
 }
@@ -261,11 +264,13 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         const fallbackMode: ChatMode = 'autopilot';
         const isThreadOrWorker = Boolean(input.parentChatId || input.workflowRunId !== undefined);
         const autopilotPolicy = input.autopilotPolicy
-            ? resolveAutopilotPolicy(
-                  input.autopilotPolicy,
-                  chatModeForAutopilotLevel(input.autopilotPolicy.level),
-                  profiles
-              )
+            ? input.automationRunId !== undefined
+                ? (normalizeAutopilotPolicy(input.autopilotPolicy) ?? input.autopilotPolicy)
+                : resolveAutopilotPolicy(
+                      input.autopilotPolicy,
+                      chatModeForAutopilotLevel(input.autopilotPolicy.level),
+                      profiles
+                  )
             : !isThreadOrWorker
               ? resolveAutopilotPolicy(undefined, input.mode ?? fallbackMode, profiles)
               : undefined;
@@ -289,6 +294,10 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
                 ...(input.workflowRunId !== undefined && {
                     workflowRunId: input.workflowRunId,
                     workflowCall: input.workflowCall,
+                }),
+                ...(input.automationRunId !== undefined && {
+                    automationRunId: input.automationRunId,
+                    ...(input.automationStepId !== undefined && { automationStepId: input.automationStepId }),
                 }),
                 ...(folderId && { folderId }),
                 ...(workspace && { workspace }),

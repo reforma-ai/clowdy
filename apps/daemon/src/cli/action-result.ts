@@ -44,6 +44,15 @@ export function actionResultText(tool: string, result: unknown): string | undefi
             return JSON.stringify(fields(value, ['threadId', 'runId', 'title', 'state', 'worktree']));
         case 'workflow_run':
             return JSON.stringify(fields(value, ['runId', 'state']));
+        case 'automation_run':
+            return JSON.stringify(fields(value, ['runId', 'state', 'automationName', 'subject', 'warnings']));
+        case 'automation_cancel':
+        case 'automation_retry':
+            return JSON.stringify(fields(value, ['runId', 'state']));
+        case 'automation_done':
+            return JSON.stringify(fields(value, ['runId', 'stepId', 'result']));
+        case 'automation_stop':
+            return JSON.stringify(fields(value, ['runId', 'stepId', 'state', 'reason']));
         case 'git_post_commit':
             if (value.synced === true && typeof value.branch === 'string') {
                 return `[clowdy] Synced ${value.branch} to origin`;

@@ -2,6 +2,7 @@ export * from './agents';
 export * from './api';
 export * from './archiveRetention';
 export * from './automationDevices';
+export * from './automations';
 export * from './backend';
 export * from './backendGithub';
 export * from './backendSettings';

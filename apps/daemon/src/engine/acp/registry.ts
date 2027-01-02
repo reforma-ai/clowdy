@@ -642,6 +642,16 @@ export class AgentRegistry {
         return this.providers.find(provider => provider.spec.id === id)?.permissions ?? clientPermissions;
     }
 
+    /** Effective permission preset an agent runs under for the given overrides. */
+    effectivePermissionPreset(
+        id: string,
+        permissionOverride?: 'safe' | 'full',
+        permissionPreset?: GlobalPermissionPresetId
+    ): PermissionPresetId {
+        return this.permissionPlan(id, this.effectiveOverride(id), permissionOverride, permissionPreset).permission
+            .preset;
+    }
+
     /**
      * What the preset the agent runs on does to its next start: the person's choice, or the provider's default when they chose none or chose one the agent no
      * longer offers.

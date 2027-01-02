@@ -105,7 +105,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
             WHERE c.parent_chat_id IS NOT NULL
         )
         SELECT chats.id, chats.project_id AS projectId, chats.title, chats.engine, chats.orchestrator_run_id AS orchestratorRunId,
-               chats.parent_chat_id AS parentChatId, chats.side_chat AS sideChat, chats.archived_at AS archivedAt,
+               chats.parent_chat_id AS parentChatId, chats.automation_run_id AS automationRunId, chats.side_chat AS sideChat, chats.archived_at AS archivedAt,
                chats.completion, chats.intermediate_reply AS intermediateReply, chats.work_pending AS workPending
         FROM chats WHERE chats.id IN (SELECT id FROM visible) AND ${chatOwner.sql}${visibleProjectFilter}
     `)

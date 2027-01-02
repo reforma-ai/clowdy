@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
+import { AUTOMATION_RUN_ID_PATTERN } from './automations';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotations';
 import {
     isSafeTaskOutputUrl,
@@ -230,6 +231,19 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'workflow_history',
             'workflow_list',
             'workflow_stop',
+        ],
+    },
+    {
+        id: 'automations',
+        label: 'Automations',
+        tools: [
+            'automation_check',
+            'automation_run',
+            'automation_runs',
+            'automation_run_get',
+            'automation_log',
+            'automation_cancel',
+            'automation_retry',
         ],
     },
     {
@@ -1469,6 +1483,21 @@ export const commandSchema = z.discriminatedUnion('type', [
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */
     z.object({ ...base, type: z.literal('skills.setEnabled'), name: z.string().min(1), enabled: z.boolean() }),
+
+    /* Automations */
+    /** Cancels an active automation run on this device. */
+    z.object({
+        ...base,
+        type: z.literal('automation.cancel'),
+        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID'),
+        reason: z.string().max(500).optional(),
+    }),
+    /** Retries a failed automation run from its failed step. */
+    z.object({
+        ...base,
+        type: z.literal('automation.retry'),
+        runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID'),
+    }),
 
     /* MCP servers */
     /** Creates or updates a Clowdy-configured MCP server globally or for one Space (`projectId`). */

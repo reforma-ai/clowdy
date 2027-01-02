@@ -12,6 +12,7 @@ import {
 
 import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
+import { buildPromptAutomation } from '../automations/prompts';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
     getDelegationSnapshot,
@@ -21,6 +22,7 @@ import {
     readRoleCatalog,
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
+import { getAutomationRun } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunStatus, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
@@ -286,6 +288,13 @@ function promptChat(store: Store, chat: Chat | undefined): PromptChat | undefine
             ? getWorkspace(store.db, chat.workspace.id)?.base
             : undefined;
 
+    const automationRun =
+        chat.automationRunId !== undefined ? getAutomationRun(store.db, chat.automationRunId) : undefined;
+    const automation =
+        automationRun && chat.automationStepId
+            ? buildPromptAutomation(automationRun, chat.automationStepId, chat.parentChatId !== undefined)
+            : undefined;
+
     return chat.parentChatId
         ? {
               parent: {
@@ -293,8 +302,9 @@ function promptChat(store: Store, chat: Chat | undefined): PromptChat | undefine
                   title: parent?.title ?? chat.parentChatId,
                   ...(own !== undefined && { worktreeBase: own }),
               },
+              ...(automation && { automation }),
           }
-        : {};
+        : { ...(automation && { automation }) };
 }
 
 const missingEngine = (engine: EngineId) => new EngineFailure(`The ${engine} engine is not available in this daemon`);

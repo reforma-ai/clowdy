@@ -1,0 +1,613 @@
+import { clean, parseJson, toJson } from './json';
+
+import type { Database } from 'bun:sqlite';
+import type {
+    AutomationDocument,
+    AutomationProgressEvent,
+    AutomationProgressEventType,
+    AutomationRun,
+    AutomationRunId,
+    AutomationRunState,
+    AutomationRunSummary,
+    AutomationStepRun,
+    AutomationStepState,
+    AutomationTriggerData,
+} from '@clowdy/protocol';
+import type { ChatOwner } from '../actor';
+import type { RunProcess } from './runs';
+
+export interface AutomationAgentChatRef {
+    chatId: string;
+    folderPath: string;
+    workspaceId?: string;
+    isThread: boolean;
+}
+
+export interface AutomationActiveStepState {
+    stepId: string;
+    kind: 'agent' | 'script';
+    phase: 'starting' | 'running' | 'awaiting_notice' | 'waiting_user' | 'retrying' | 'telling_agent';
+    chatId?: string;
+    parentChatId?: string;
+    targetAgentId?: string;
+    /** Stream seq on `chatId` before this step's message was sent (or queued message ID). */
+    afterSeq?: number;
+    queuedMessageId?: string;
+    /** Accepted result when `done` was called while the turn is still closing. */
+    acceptedResult?: string;
+    /** Whether the step requested a run stop via `automation stop`. */
+    stopRequested?: { reason: string; failed: boolean };
+    /** Folder/worktree context of this step's lane. */
+    folderPath?: string;
+    workspaceId?: string;
+    /** True once a script command ended and its failure was handed off to an agent chat (survives waiting/retrying). */
+    scriptHandedOff?: boolean;
+    /** Per-step waiting reason when this step is in `waiting_user` (used to derive run-level waiting fields). */
+    waitingReason?: string;
+    /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */
+    process?: RunProcess;
+}
+
+export interface AutomationPendingStop {
+    chatId: string;
+    stepId: string;
+    reason: string;
+    failed: boolean;
+    requestedAt: number;
+}
+
+export interface AutomationRuntimeState {
+    agentChats: Record<string, AutomationAgentChatRef>;
+    activeSteps: Record<string, AutomationActiveStepState>;
+    roleIds?: Record<string, string>;
+    /** Epoch ms when this run first entered `stopping` (persisted across restarts for the >1 min explicit cancel escape hatch). */
+    stoppingStartedAt?: number;
+    /** Persisted cancel reason written alongside `cancelRequestedAt` before stopping work. */
+    cancelReason?: string;
+    /** Persisted `automation stop` intention written immediately before stopping lanes and calling turn. */
+    pendingStop?: AutomationPendingStop;
+    /** Persisted work time limit breach recorded before stopping work. */
+    timedOutReason?: string;
+}
+
+export interface StoredAutomationRun {
+    run: AutomationRun;
+    /** Monotonic SQLite insertion order (`rowid`) for deterministic overlap tie-breaking. */
+    createdOrder: number;
+    actAs?: ChatOwner;
+    replacesRunId?: string;
+    runtimeState: AutomationRuntimeState;
+}
+
+interface RunRow {
+    created_order?: number;
+    id: string;
+    project_id: string;
+    automation_name: string;
+    subject: string;
+    state: AutomationRunState;
+    snapshot: string;
+    trigger_data: string;
+    folder_id: string;
+    folder_path: string;
+    workspace_id: string | null;
+    worktree_path: string | null;
+    root_chat_id: string | null;
+    actor_backend_id: string | null;
+    actor_user_id: string | null;
+    work_ms: number;
+    work_started_at: number | null;
+    waiting_reason: string | null;
+    waiting_chat_id: string | null;
+    waiting_step_id: string | null;
+    result: string | null;
+    error: string | null;
+    cancel_requested_at: number | null;
+    replaces_run_id: string | null;
+    runtime_state: string | null;
+    seq: number;
+    created_at: number;
+    started_at: number | null;
+    finished_at: number | null;
+}
+
+interface StepRow {
+    run_id: string;
+    step_id: string;
+    idx: number;
+    kind: 'agent' | 'script';
+    name: string | null;
+    state: AutomationStepState;
+    chat_id: string | null;
+    target_agent_id: string | null;
+    folder_path: string | null;
+    workspace_id: string | null;
+    attempts: number;
+    reminders: number;
+    exit_code: number | null;
+    result: string | null;
+    error: string | null;
+    log_path: string | null;
+    output_tail: string | null;
+    started_at: number | null;
+    finished_at: number | null;
+}
+
+interface EventRow {
+    run_id: string;
+    seq: number;
+    type: AutomationProgressEventType;
+    payload: string;
+    at: number;
+}
+
+const EMPTY_RUNTIME: AutomationRuntimeState = { agentChats: {}, activeSteps: {} };
+
+const toStep = (row: StepRow): AutomationStepRun =>
+    clean({
+        stepId: row.step_id,
+        kind: row.kind,
+        name: row.name,
+        state: row.state,
+        chatId: row.chat_id,
+        targetAgentId: row.target_agent_id,
+        folderPath: row.folder_path,
+        workspaceId: row.workspace_id,
+        attempts: row.attempts,
+        reminders: row.reminders,
+        exitCode: row.exit_code,
+        result: row.result,
+        error: row.error,
+        logPath: row.log_path,
+        outputTail: row.output_tail,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+    }) as AutomationStepRun;
+
+const toRun = (row: RunRow, steps: AutomationStepRun[]): AutomationRun =>
+    clean({
+        id: row.id,
+        projectId: row.project_id,
+        automationName: row.automation_name,
+        subject: row.subject,
+        state: row.state,
+        snapshot: parseJson<AutomationDocument>(row.snapshot),
+        trigger: parseJson<AutomationTriggerData>(row.trigger_data),
+        folderId: row.folder_id,
+        folderPath: row.folder_path,
+        workspaceId: row.workspace_id,
+        worktreePath: row.worktree_path,
+        rootChatId: row.root_chat_id,
+        workMs: row.work_ms,
+        workStartedAt: row.work_started_at,
+        waitingReason: row.waiting_reason,
+        waitingChatId: row.waiting_chat_id,
+        waitingStepId: row.waiting_step_id,
+        result: row.result,
+        error: row.error,
+        cancelRequestedAt: row.cancel_requested_at,
+        seq: row.seq,
+        steps,
+        createdAt: row.created_at,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+    }) as AutomationRun;
+
+const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun => ({
+    run: toRun(row, steps),
+    createdOrder: row.created_order ?? 0,
+    ...(row.actor_backend_id && row.actor_user_id
+        ? { actAs: { backendId: row.actor_backend_id, userId: row.actor_user_id } }
+        : {}),
+    ...(row.replaces_run_id ? { replacesRunId: row.replaces_run_id } : {}),
+    runtimeState: parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME },
+});
+
+export function listAutomationSteps(db: Database, runId: AutomationRunId): AutomationStepRun[] {
+    return (db.query('SELECT * FROM automation_steps WHERE run_id = ? ORDER BY idx').all(runId) as StepRow[]).map(
+        toStep
+    );
+}
+
+export function getAutomationStep(db: Database, runId: AutomationRunId, stepId: string): AutomationStepRun | undefined {
+    const row = db
+        .query('SELECT * FROM automation_steps WHERE run_id = ? AND step_id = ?')
+        .get(runId, stepId) as StepRow | null;
+    return row ? toStep(row) : undefined;
+}
+
+export function getStoredAutomationRun(db: Database, runId: AutomationRunId): StoredAutomationRun | undefined {
+    const row = db
+        .query('SELECT rowid AS created_order, * FROM automation_runs WHERE id = ?')
+        .get(runId) as RunRow | null;
+    if (!row) return undefined;
+    return toStored(row, listAutomationSteps(db, runId));
+}
+
+export function getAutomationRun(db: Database, runId: AutomationRunId): AutomationRun | undefined {
+    return getStoredAutomationRun(db, runId)?.run;
+}
+
+export function insertAutomationRun(db: Database, stored: StoredAutomationRun): void {
+    const { run, actAs, replacesRunId, runtimeState } = stored;
+    db.query(`
+        INSERT INTO automation_runs (
+            id, project_id, automation_name, subject, state, snapshot, trigger_data,
+            folder_id, folder_path, workspace_id, worktree_path, root_chat_id,
+            actor_backend_id, actor_user_id, work_ms, work_started_at,
+            waiting_reason, waiting_chat_id, waiting_step_id,
+            result, error, cancel_requested_at, replaces_run_id, runtime_state,
+            seq, created_at, started_at, finished_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+        run.id,
+        run.projectId,
+        run.automationName,
+        run.subject,
+        run.state,
+        toJson(run.snapshot),
+        toJson(run.trigger),
+        run.folderId,
+        run.folderPath,
+        run.workspaceId ?? null,
+        run.worktreePath ?? null,
+        run.rootChatId ?? null,
+        actAs?.backendId ?? null,
+        actAs?.userId ?? null,
+        run.workMs,
+        run.workStartedAt ?? null,
+        run.waitingReason ?? null,
+        run.waitingChatId ?? null,
+        run.waitingStepId ?? null,
+        run.result ?? null,
+        run.error ?? null,
+        run.cancelRequestedAt ?? null,
+        replacesRunId ?? null,
+        toJson(runtimeState),
+        run.seq,
+        run.createdAt,
+        run.startedAt ?? null,
+        run.finishedAt ?? null
+    );
+
+    const insertStep = db.query(`
+        INSERT INTO automation_steps (
+            run_id, step_id, idx, kind, name, state, chat_id, target_agent_id,
+            folder_path, workspace_id, attempts, reminders, exit_code,
+            result, error, log_path, output_tail, started_at, finished_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (let idx = 0; idx < run.steps.length; idx++) {
+        const step = run.steps[idx]!;
+        insertStep.run(
+            run.id,
+            step.stepId,
+            idx,
+            step.kind,
+            step.name ?? null,
+            step.state,
+            step.chatId ?? null,
+            step.targetAgentId ?? null,
+            step.folderPath ?? null,
+            step.workspaceId ?? null,
+            step.attempts,
+            step.reminders,
+            step.exitCode ?? null,
+            step.result ?? null,
+            step.error ?? null,
+            step.logPath ?? null,
+            step.outputTail ?? null,
+            step.startedAt ?? null,
+            step.finishedAt ?? null
+        );
+    }
+}
+
+export function updateAutomationRun(db: Database, stored: StoredAutomationRun): boolean {
+    const { run, replacesRunId, runtimeState } = stored;
+    return (
+        db
+            .query(`
+        UPDATE automation_runs SET
+            state = ?,
+            workspace_id = ?,
+            worktree_path = ?,
+            root_chat_id = ?,
+            work_ms = ?,
+            work_started_at = ?,
+            waiting_reason = ?,
+            waiting_chat_id = ?,
+            waiting_step_id = ?,
+            result = ?,
+            error = ?,
+            cancel_requested_at = ?,
+            replaces_run_id = ?,
+            runtime_state = ?,
+            seq = ?,
+            started_at = ?,
+            finished_at = ?
+        WHERE id = ?
+    `)
+            .run(
+                run.state,
+                run.workspaceId ?? null,
+                run.worktreePath ?? null,
+                run.rootChatId ?? null,
+                run.workMs,
+                run.workStartedAt ?? null,
+                run.waitingReason ?? null,
+                run.waitingChatId ?? null,
+                run.waitingStepId ?? null,
+                run.result ?? null,
+                run.error ?? null,
+                run.cancelRequestedAt ?? null,
+                replacesRunId ?? null,
+                toJson(runtimeState),
+                run.seq,
+                run.startedAt ?? null,
+                run.finishedAt ?? null,
+                run.id
+            ).changes > 0
+    );
+}
+
+export function updateAutomationStep(db: Database, runId: AutomationRunId, step: AutomationStepRun): boolean {
+    return (
+        db
+            .query(`
+        UPDATE automation_steps SET
+            state = ?,
+            chat_id = ?,
+            target_agent_id = ?,
+            folder_path = ?,
+            workspace_id = ?,
+            attempts = ?,
+            reminders = ?,
+            exit_code = ?,
+            result = ?,
+            error = ?,
+            log_path = ?,
+            output_tail = ?,
+            started_at = ?,
+            finished_at = ?
+        WHERE run_id = ? AND step_id = ?
+    `)
+            .run(
+                step.state,
+                step.chatId ?? null,
+                step.targetAgentId ?? null,
+                step.folderPath ?? null,
+                step.workspaceId ?? null,
+                step.attempts,
+                step.reminders,
+                step.exitCode ?? null,
+                step.result ?? null,
+                step.error ?? null,
+                step.logPath ?? null,
+                step.outputTail ?? null,
+                step.startedAt ?? null,
+                step.finishedAt ?? null,
+                runId,
+                step.stepId
+            ).changes > 0
+    );
+}
+
+export function appendAutomationRunEvent(
+    db: Database,
+    runId: AutomationRunId,
+    type: AutomationProgressEventType,
+    run: AutomationRun,
+    at: number,
+    step?: AutomationStepRun
+): AutomationProgressEvent {
+    const nextSeq =
+        ((
+            db.query('SELECT COALESCE(MAX(seq), 0) AS n FROM automation_run_events WHERE run_id = ?').get(runId) as {
+                n: number;
+            }
+        )?.n ?? 0) + 1;
+    const stampedRun: AutomationRun = { ...run, seq: nextSeq };
+    const event: AutomationProgressEvent = {
+        runId,
+        seq: nextSeq,
+        at,
+        type,
+        run: stampedRun,
+        ...(step && { step }),
+    };
+    db.query('UPDATE automation_runs SET seq = ? WHERE id = ?').run(nextSeq, runId);
+    db.query('INSERT INTO automation_run_events (run_id, seq, type, payload, at) VALUES (?, ?, ?, ?, ?)').run(
+        runId,
+        nextSeq,
+        type,
+        JSON.stringify(event),
+        at
+    );
+    return event;
+}
+
+export function listAutomationRunEventsSince(
+    db: Database,
+    runId: AutomationRunId,
+    afterSeq: number
+): AutomationProgressEvent[] {
+    const rows = db
+        .query(
+            'SELECT run_id, seq, type, payload, at FROM automation_run_events WHERE run_id = ? AND seq > ? ORDER BY seq'
+        )
+        .all(runId, afterSeq) as EventRow[];
+    return rows.map(row => JSON.parse(row.payload) as AutomationProgressEvent);
+}
+
+/** Timestamp (`at`) of the most recent persisted progress event for `runId`, if any. */
+export function lastAutomationRunEventAt(db: Database, runId: AutomationRunId): number | undefined {
+    const row = db.query('SELECT MAX(at) AS at FROM automation_run_events WHERE run_id = ?').get(runId) as {
+        at: number | null;
+    } | null;
+    return row?.at ?? undefined;
+}
+
+export interface AutomationRunQuery {
+    projectId?: string;
+    subject?: string;
+    automationName?: string;
+    states?: readonly AutomationRunState[];
+}
+
+export interface AutomationRunPosition {
+    createdAt: number;
+    id: AutomationRunId;
+}
+
+function whereClause(
+    filter: AutomationRunQuery,
+    after?: AutomationRunPosition
+): { where: string; params: (string | number)[] } {
+    const conditions: string[] = [];
+    const params: (string | number)[] = [];
+
+    if (filter.projectId !== undefined) {
+        conditions.push('project_id = ?');
+        params.push(filter.projectId);
+    }
+    if (filter.subject !== undefined) {
+        conditions.push('subject = ?');
+        params.push(filter.subject);
+    }
+    if (filter.automationName !== undefined) {
+        conditions.push('automation_name = ?');
+        params.push(filter.automationName);
+    }
+    if (filter.states !== undefined && filter.states.length > 0) {
+        conditions.push(`state IN (${filter.states.map(() => '?').join(', ')})`);
+        params.push(...filter.states);
+    }
+    if (after) {
+        conditions.push('(created_at, id) < (?, ?)');
+        params.push(after.createdAt, after.id);
+    }
+
+    return { where: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '', params };
+}
+
+export function listAutomationRuns(
+    db: Database,
+    filter: AutomationRunQuery = {},
+    page: { limit?: number; after?: AutomationRunPosition } = {}
+): AutomationRunSummary[] {
+    const { where, params } = whereClause(filter, page.after);
+    const limit = page.limit === undefined ? '' : 'LIMIT ?';
+    const rows = db
+        .query(`SELECT * FROM automation_runs ${where} ORDER BY created_at DESC, id DESC ${limit}`)
+        .all(...params, ...(page.limit === undefined ? [] : [page.limit])) as RunRow[];
+
+    return rows.map(row => {
+        const counts = db
+            .query(
+                "SELECT COUNT(*) AS total, COALESCE(SUM(state = 'succeeded'), 0) AS done FROM automation_steps WHERE run_id = ?"
+            )
+            .get(row.id) as { total: number; done: number };
+        return clean({
+            id: row.id,
+            projectId: row.project_id,
+            automationName: row.automation_name,
+            subject: row.subject,
+            state: row.state,
+            waitingReason: row.waiting_reason,
+            waitingChatId: row.waiting_chat_id,
+            waitingStepId: row.waiting_step_id,
+            result: row.result,
+            error: row.error,
+            workMs: row.work_ms,
+            stepsTotal: counts.total,
+            stepsDone: counts.done,
+            createdAt: row.created_at,
+            startedAt: row.started_at,
+            finishedAt: row.finished_at,
+        }) as AutomationRunSummary;
+    });
+}
+
+export function countAutomationRuns(db: Database, filter: AutomationRunQuery = {}): number {
+    const { where, params } = whereClause(filter);
+    return (db.query(`SELECT COUNT(*) AS n FROM automation_runs ${where}`).get(...params) as { n: number }).n;
+}
+
+export function listActiveAutomationRuns(db: Database, projectId?: string, subject?: string): StoredAutomationRun[] {
+    const conditions = ["state NOT IN ('succeeded', 'failed', 'cancelled')"];
+    const params: string[] = [];
+    if (projectId !== undefined) {
+        conditions.push('project_id = ?');
+        params.push(projectId);
+    }
+    if (subject !== undefined) {
+        conditions.push('subject = ?');
+        params.push(subject);
+    }
+    const rows = db
+        .query(`SELECT rowid AS created_order, * FROM automation_runs WHERE ${conditions.join(' AND ')} ORDER BY rowid`)
+        .all(...params) as RunRow[];
+    return rows.map(row => toStored(row, listAutomationSteps(db, row.id)));
+}
+
+/** Most recent earlier run for a `(projectId, subject)` (including finished ones), strictly older than `beforeOrder`. */
+export function latestSubjectRun(
+    db: Database,
+    projectId: string,
+    subject: string,
+    excludeRunId: string,
+    beforeOrder: number
+): StoredAutomationRun | undefined {
+    const row = db
+        .query(`
+            SELECT rowid AS created_order, *
+            FROM automation_runs
+            WHERE project_id = ? AND subject = ? AND id <> ? AND rowid < ?
+            ORDER BY rowid DESC
+            LIMIT 1
+        `)
+        .get(projectId, subject, excludeRunId, beforeOrder) as RunRow | null;
+    if (!row) return undefined;
+    return toStored(row, listAutomationSteps(db, row.id));
+}
+
+/** Most recent run for a `(projectId, subject)` that established a root chat, excluding `excludeRunId`. */
+export function latestSubjectRootChat(
+    db: Database,
+    projectId: string,
+    subject: string,
+    excludeRunId?: string,
+    beforeOrder?: number
+): { runId: string; rootChatId: string; workspaceId?: string; worktreePath?: string } | undefined {
+    const row = db
+        .query(`
+            SELECT id, root_chat_id, workspace_id, worktree_path
+            FROM automation_runs
+            WHERE project_id = ? AND subject = ? AND root_chat_id IS NOT NULL
+              AND (? IS NULL OR id <> ?)
+              AND (? IS NULL OR rowid < ?)
+            ORDER BY rowid DESC
+            LIMIT 1
+        `)
+        .get(
+            projectId,
+            subject,
+            excludeRunId ?? null,
+            excludeRunId ?? null,
+            beforeOrder ?? null,
+            beforeOrder ?? null
+        ) as {
+        id: string;
+        root_chat_id: string;
+        workspace_id: string | null;
+        worktree_path: string | null;
+    } | null;
+    if (!row) return undefined;
+    return {
+        runId: row.id,
+        rootChatId: row.root_chat_id,
+        ...(row.workspace_id && { workspaceId: row.workspace_id }),
+        ...(row.worktree_path && { worktreePath: row.worktree_path }),
+    };
+}

@@ -406,7 +406,9 @@ export class RunService {
         if (!chat) return defaultAutopilotPolicy('safe');
         const profiles = effectiveAutopilotProfiles(this.store.db, chat.projectId);
         const resolveRootPolicy = (target: Chat): AutopilotPolicy =>
-            resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
+            target.automationRunId !== undefined && target.autopilotPolicy
+                ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode)
+                : resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
         if (!chat.parentChatId) return resolveRootPolicy(chat);
 
         let root: Chat = chat;

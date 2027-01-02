@@ -59,6 +59,8 @@ const CHAT_COMMANDS = new Set([
 ]);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
+/** The commands of `clowdy automation`, the daemon's automation tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
+const AUTOMATION_COMMANDS = new Set(['check', 'run', 'runs', 'run-get', 'log', 'cancel', 'retry', 'done', 'stop']);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const GIT_COMMANDS = new Set(['pr-attribution', 'pr-create', 'pr-list', 'pr-merge', 'workflow-run']);
 /** The board commands are public; lock acquire and release are internal to the local wrapper. */
@@ -75,6 +77,7 @@ const COMMANDS: Record<string, ReadonlySet<string>> = {
     thread: THREAD_COMMANDS,
     chat: CHAT_COMMANDS,
     workflow: WORKFLOW_COMMANDS,
+    automation: AUTOMATION_COMMANDS,
     git: GIT_COMMANDS,
     board: BOARD_COMMANDS,
     computer: COMPUTER_COMMANDS,
@@ -85,7 +88,7 @@ const COMMANDS: Record<string, ReadonlySet<string>> = {
 };
 /** A snake_case word that looks like a tool name but is not one of ours. */
 const TOOL_LIKE =
-    /^(task|run|ask|report|thread|chat|workflow|spawn|wait|create|update|list|cancel|get|merge|git|worktree)_[a-z_]+$/;
+    /^(task|run|ask|report|thread|chat|workflow|automation|spawn|wait|create|update|list|cancel|get|merge|git|worktree)_[a-z_]+$/;
 const FORBIDDEN: Array<[RegExp, string]> = [
     [/mcp__/, 'name tools by their bare name, not `mcp__...`'],
     [/\$ARGUMENTS|\$\{CLAUDE_|!`/, 'Claude-only substitution syntax (Codex leaves it literal)'],
@@ -149,7 +152,7 @@ function lintText(label: string, text: string) {
     }
 
     for (const [, group, command] of text.matchAll(
-        /\bclowdy (task|thread|chat|workflow|git|board|computer|worktree|memory|image|lock) ([a-z][a-z-]*)/g
+        /\bclowdy (task|thread|chat|workflow|automation|git|board|computer|worktree|memory|image|lock) ([a-z][a-z-]*)/g
     )) {
         if (!COMMANDS[group].has(command))
             problems.push(

@@ -72,11 +72,21 @@ flow:
     do: Open a PR, and write its link in Slack and in the task.
 ```
 
-Steps in a list run in order. A lane that is a list is a chain: `- [ {agent: ...}, {script: ...} ]`. An agent without `thread_of` and `continue` gets a root chat. `folder: own copy` gives an agent its own worktree.
+Steps in a list run in order. A lane that is a list is a chain: `- [ {agent: ...}, {script: ...} ]`. An agent without `thread_of` and `continue` gets a root chat. `folder: own copy` gives an agent its own worktree, and later steps in its lane stay there.
 
-The names of fields are a draft. Part 1 fixes them together with the validator.
+The names of fields are settled in `packages/protocol/src/automations.ts` (part 1):
 
-**Checking.** One validator in Cloud serves the form and the commands. It returns every problem at once with the line and the path, for example `flow[2].parallel[0].thread_of: no agent called "led" before this step`. It also returns warnings that do not block, such as a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is needed.
+- Top-level: `name`, `description`, `triggers`, `where`, `work`, `limits`, `flow`
+- First-version `triggers`: `type: manual` and `type: schedule` with one of `every: { minutes | hours }`, `days` + `at` + `timezone`, or `once` (+ `timezone` when `once` has no UTC offset). Other trigger types are added in later parts
+- `where`: `device`, `folder`, `checkout` (`new worktree` or `existing`), `chat` (`same` or `new`), `overlap` (`alongside` or `cancel`, where `same` cannot run `alongside`)
+- `work`: `ask`, `tests`, `review` (boolean or `{ code, visual }`), `result` (`nothing`, `commit`, `push`, `pull request`, `merge`)
+- `limits`: `run_minutes` (default 360, max 1440), `script_minutes` (default 30, max 180)
+- `flow` items (1 to 30 total steps):
+  - Agent: `agent` (stable step id), `name`, `do`, `role`, `thread_of`, `continue`, `folder: own copy`
+  - Script: `script` (stable step id), `name`, `run`, `if_fails` (`stop` or `{ tell: <agent> }`), `timeout_minutes`
+  - Parallel: optional `id`, `name`, `parallel` (2 to 5 lanes, each one step or a chain of steps)
+
+**Checking.** One validator (`validateAutomationDocument` / `validateAutomationYaml` in `packages/protocol/src/automations.ts`, without Node or Bun dependencies) serves Cloud, the device, the form and the commands. It returns every problem at once with the line and the path, for example `flow[2].parallel[0].thread_of: no agent called "led" before this step`. It also returns warnings that do not block, such as `work.result: merge` or a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is used.
 
 ## Commands
 
@@ -91,9 +101,9 @@ Each command of the group is declared once, and its flags, help and agent tool c
 | `automation history <name>`, `automation save <name> --from <revision>` | Who changed what. An old version comes back as not verified | History |
 | `automation on <name>`, `automation off <name>` | The switch. Turning on works only for a verified one | Switch |
 | `automation delete <name>` | Only one that was never verified. Others are deleted by people | Delete |
-| `automation run <name> [--task <key>]` | Starts it by hand | Run |
+| `automation run <name> [--task <key>]` / `automation run --file <path>` | Starts it by hand (local YAML file in part 1, saved automation in part 3) | Run |
 | `automation runs`, `automation run-get <run>`, `automation log <run> <step>` | Runs, the state of each step, the log | Runs, run |
-| `automation cancel`, `retry`, `again <run>` | The same as the buttons | Run |
+| `automation cancel <run>`, `automation retry <run>`, `automation again <run>` | The same as the buttons (`again` in part 3) | Run |
 
 Inside a run an agent also has `automation done "<result>"`, `automation stop "<reason>" [--failed]` and `automation reply "<text>"`. They work only for the run of its own chat.
 

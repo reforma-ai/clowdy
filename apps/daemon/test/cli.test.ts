@@ -15,6 +15,7 @@ import { listItems } from '../src/db/items';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { infoPath } from '../src/instance';
+import { automationStepToolDefinitions } from '../src/runs/automation-tools';
 import { imageTools } from '../src/runs/image-tools';
 import { memoryTools } from '../src/runs/memory-tools';
 import { planUpdateTool } from '../src/runs/plan-tool';
@@ -1887,6 +1888,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             ...tools,
             ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
+            ...automationStepToolDefinitions(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
             planUpdateTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
             // There only for an agent without an image tool of its own.
             ...imageTools(
@@ -1905,7 +1907,16 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         );
 
         expect([...commands.keys()].sort()).toEqual([
+            'automation_cancel',
+            'automation_check',
             'automation_devices',
+            'automation_done',
+            'automation_log',
+            'automation_retry',
+            'automation_run',
+            'automation_run_get',
+            'automation_runs',
+            'automation_stop',
             'board_list',
             'board_post',
             'chat_ci_follow',

@@ -95,6 +95,10 @@ interface Pending {
  * in its queue (`ChatQueue.enqueueNotice`), merged with the notice already waiting there. The batch is stored with the outcome and recovered after a restart.
  */
 export class ThreadNotices {
+    /** Called after a parent chat's notice batch is flushed to its stream or queue. */
+    onFlushed: (parentChatId: string) => void = () => undefined;
+    /** Returns true when a thread's failure notice should be suppressed (e.g. automation engine will retry it). */
+    shouldSuppressFailureNotice: (chatId: string) => boolean = () => false;
     private pending = new Map<string, Pending>();
     private stopped = false;
 
@@ -193,6 +197,10 @@ export class ThreadNotices {
             return;
         }
 
+        if (run.status === 'failed' && this.shouldSuppressFailureNotice(thread.id)) {
+            return;
+        }
+
         this.add(thread.parentChatId, {
             chatId: thread.id,
             title: thread.title,
@@ -284,6 +292,7 @@ export class ThreadNotices {
                     queue.enqueueNotice(chat, run, threads);
                 }
                 store.db.query('DELETE FROM thread_notices WHERE parent_chat_id = ?').run(parentChatId);
+                store.afterCommit(() => this.onFlushed(parentChatId));
             });
         } catch (error) {
             console.error(

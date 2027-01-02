@@ -28,6 +28,7 @@ import { getWorkspace } from '../db/workspaces';
 import { requireChat } from '../domain/chats';
 import { CommandError, conflict, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
+import { automationAsyncHandlers } from './automation';
 import { chatAsyncHandlers, chatHandlers } from './chat';
 import { prepareChatMove, prepareChatMoveToNewWorktree } from './chatMove';
 import { mcpHandlers } from './mcp';
@@ -100,6 +101,7 @@ const handlers: Handlers = {
 const asyncHandlers: AsyncHandlers = {
     ...chatAsyncHandlers,
     ...workspaceAsyncHandlers,
+    ...automationAsyncHandlers,
     'chat.move': prepareChatMove,
     'chat.moveToNewWorktree': prepareChatMoveToNewWorktree,
 };
@@ -139,7 +141,8 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
         type.startsWith('agent.') ||
         type.startsWith('agents.') ||
         type.startsWith('mcp.') ||
-        type.startsWith('skills.')
+        type.startsWith('skills.') ||
+        type.startsWith('automation.')
     ) {
         assertMachineOwner(actor, 'Only the machine owner can change workspace configuration');
     }
@@ -148,7 +151,7 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
         requireChat(store, command.chatId, actor);
     }
 
-    if ('runId' in command && typeof command.runId === 'string') {
+    if ('runId' in command && typeof command.runId === 'string' && !type.startsWith('automation.')) {
         const run = getRun(store.db, command.runId);
         if (!run) throw notFound('Run', command.runId);
         assertProjectAccess(actor, run.projectId);
