@@ -276,6 +276,22 @@ describe('native platform integration', () => {
         });
     });
 
+    it('takes the delivered notifications of a chat or a run away on an iPhone', async () => {
+        stop();
+        boundary.getPlatform.mockReturnValue('ios');
+        boundary.isPushConfigured.mockResolvedValueOnce({ configured: true } as never);
+        stop = installPlatformBridge();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const own = { id: 'push-1', data: { chatId: 'atr_1' } };
+        boundary.getDeliveredNotifications.mockResolvedValueOnce({
+            notifications: [own, { id: 'push-2', data: { chatId: 'atr_2' } }],
+        } as never);
+
+        await getMobilePlatformHooks().notifications!.remove!({ chatId: 'atr_1', daemonId: 'enrolled:cloud:m1' });
+
+        expect(boundary.removeDeliveredNotifications).toHaveBeenCalledWith({ notifications: [own] });
+    });
+
     it('shares exact file bytes and treats a dismissed native sheet as cancellation', async () => {
         boundary.share.mockRejectedValueOnce(new Error('Share canceled'));
         expect(

@@ -262,6 +262,23 @@ describe('cloudOnly workspace UI', () => {
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
     });
 
+    it('opens the automations of the Space for a person who has no device', async () => {
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+        expect(container.textContent).toContain(m.desktop_first_device_title());
+
+        await press(container.querySelector<HTMLButtonElement>('[data-automations-trigger]')!);
+        await settle();
+
+        expect(container.querySelector('[data-automations-page]')).not.toBeNull();
+    });
+
     it('keeps the browser signed in and lets the user retry after an expired pairing code', async () => {
         await act(async () => {
             reactRoot.render(

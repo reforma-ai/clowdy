@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 
 import { enrolledDaemonId } from '../../bridge/daemons';
 import { useRootStore } from '../../stores';
+import { AutomationsButton } from '../automations/AutomationsButton';
 import { isConnected } from '../backends/backendsView';
 import { DeviceIcon } from '../backends/DeviceIcon';
 import { openConnectMachineDialog } from '../backends/RemoteControlDialogs';
@@ -150,6 +151,7 @@ export const FirstDevice = observer(function FirstDevice({
                             {attachment?.error ? m.web_try_again() : m.desktop_connections_connect_machine()}
                         </Button>
                     )}
+                    {space && <AutomationsButton size="md" />}
                     <InvitationCard />
                 </>
             }

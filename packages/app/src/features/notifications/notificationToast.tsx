@@ -14,7 +14,12 @@ import type { AutoAnswerCountdown } from '@clowdy/protocol';
 import type { DesktopNotification } from '../../bridge/bridge';
 import type { RootStore } from '../../stores/RootStore';
 
-const pending: Array<{ notification: DesktopNotification; root: RootStore }> = [];
+interface ToastOptions {
+    /** It is about several Spaces, so it names none. */
+    isAboutSeveral?: boolean;
+}
+
+const pending: Array<{ notification: DesktopNotification; root: RootStore; options: ToastOptions }> = [];
 
 function TimedAttentionMark({ autoAnswer }: { autoAnswer: AutoAnswerCountdown }) {
     const remainingMs = useAutoAnswerRemaining(autoAnswer.at);
@@ -30,12 +35,12 @@ function flush(): void {
     if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
     window.removeEventListener('focus', flush);
     document.removeEventListener('visibilitychange', flush);
-    for (const { notification, root } of pending.splice(0)) {
+    for (const { notification, root, options } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
         if (notification.body === 'Chat replied' && !notificationPreferences.intermediateReply) continue;
         const run = automationRunOfPush(notification);
         const projectId = run ? projectOfSpace(root, run.spaceId) : root.uiProjectIdFor(notification.projectId);
-        const project = projectId === undefined ? undefined : root.projectById(projectId);
+        const project = projectId === undefined || options.isAboutSeveral ? undefined : root.projectById(projectId);
         // Older shells can report a failure without the event kind.
         const kind =
             notification.kind ??
@@ -78,8 +83,12 @@ function flush(): void {
 }
 
 /** Keep in-app notifications until the window can show them. */
-export function showNotificationToast(notification: DesktopNotification, root: RootStore): void {
-    pending.push({ notification, root });
+export function showNotificationToast(
+    notification: DesktopNotification,
+    root: RootStore,
+    options: ToastOptions = {}
+): void {
+    pending.push({ notification, root, options });
     window.addEventListener('focus', flush);
     document.addEventListener('visibilitychange', flush);
     flush();

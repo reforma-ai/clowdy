@@ -493,7 +493,7 @@ describe('QuestionPanel', () => {
         await draw();
 
         expect(send()?.disabled).toBe(true);
-        expect(cancel()?.disabled).toBe(true);
+        expect(cancel()).toBeUndefined();
     });
 
     it('cancels without answering the question', async () => {
@@ -1138,5 +1138,58 @@ describe('QuestionPanel', () => {
             );
             expect(container.textContent).toContain('Auto-answered');
         });
+    });
+});
+
+describe('two forms of one question', () => {
+    const asked = (fields: Partial<Question>) =>
+        question({ ...fields, questionId: 'two-forms', acceptsQuestionNotes: true });
+    const inChat = asked({
+        questions: [
+            { id: 'who', prompt: 'Who?', options: [{ id: 'admins', label: 'Admins' }], multiSelect: true },
+            { id: 'when', prompt: 'When?', options: [] },
+        ],
+    });
+    const inCloud = asked({
+        questions: [
+            { id: 'q1', prompt: 'Who?', options: [{ id: 'option_0', label: 'Admins' }], multiSelect: true },
+            { id: 'q2', prompt: 'When?', options: [] },
+        ],
+    });
+    const show = (form: Question, onAnswerQuestions = vi.fn()) =>
+        act(async () =>
+            root.render(
+                <QuestionPanel key={form.questions![0]!.id} question={form} onAnswerQuestions={onAnswerQuestions} />
+            )
+        );
+    const fields = () => [...container.querySelectorAll('textarea')];
+    const typed = () => fields().map(({ value }) => value);
+
+    it('should share what was picked and typed, whatever each calls its parts', async () => {
+        await show(inChat);
+        await act(async () => row('Admins')!.click());
+        await act(async () => {
+            const last = fields().at(-1)!;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(last, 'On Monday');
+            last.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const before = typed();
+
+        await show(inCloud);
+        expect(typed()).toEqual(before);
+        const onAnswerQuestions = vi.fn();
+        await show(inCloud, onAnswerQuestions);
+        await act(async () => container.querySelector('form')!.requestSubmit());
+        expect(onAnswerQuestions.mock.calls[0]![0]).toMatchObject({
+            q1: { answer: 'Admins' },
+            q2: { answer: 'On Monday' },
+        });
+
+        dropQuestionDraft('two-forms');
+    });
+
+    it('should have no Cancel where nothing can be cancelled', async () => {
+        await show(inCloud);
+        expect(cancel()).toBeUndefined();
     });
 });

@@ -304,15 +304,14 @@ export function installPlatformBridge(): () => void {
                             ],
                         });
                     },
-                    ...(android && {
-                        remove: async ({ chatId, daemonId }) => {
-                            const machineId = daemonId ? parseEnrolledDaemonId(daemonId)?.machineId : undefined;
-                            await ClowdyNative.removeStatusNotification({
-                                chatId,
-                                ...(machineId && { machineId }),
-                            });
-                        },
-                    }),
+                    remove: async ({ chatId, daemonId }) => {
+                        if (!android) return pushController?.clearDeliveredForChat(chatId);
+                        const machineId = daemonId ? parseEnrolledDaemonId(daemonId)?.machineId : undefined;
+                        await ClowdyNative.removeStatusNotification({
+                            chatId,
+                            ...(machineId && { machineId }),
+                        });
+                    },
                 },
             }),
         })

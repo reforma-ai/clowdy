@@ -1,11 +1,12 @@
 import * as m from '@clowdy/i18n/messages';
-import { automationPushData } from '@clowdy/protocol';
+import { AUTOMATIONS_POLL_MS, automationPushData } from '@clowdy/protocol';
 
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
+import { deliverOnDesktop } from '../notifications/deliverOnDesktop';
 import { notificationPreferences } from '../notifications/notificationPreferences';
-import { showNotificationToast } from '../notifications/notificationToast';
 import { playSound } from '../notifications/sounds';
-import { type WaitingRun, WaitingRuns } from './waitingRuns';
+import { claimAnnouncements } from './announced';
+import { newsKey, projectOfSpace, type WaitingRun, WaitingRuns } from './waitingRuns';
 
 import type { DesktopNotification } from '../../bridge/bridge';
 import type { RootStore } from '../../stores';
@@ -19,34 +20,56 @@ export function waitingRunsOf(root: RootStore): WaitingRuns | undefined {
     if (!backends) return undefined;
     let store = stores.get(backends);
     if (!store) {
-        store = new WaitingRuns(backends, run => notifyWaitingRun(root, run));
+        store = new WaitingRuns(backends, runs => void notifyWaitingRuns(root, runs));
         stores.set(backends, store);
     }
     return store;
 }
 
-/** Tells a computer about a run that began to wait or failed. Phones and installed web apps get a push from Cloud. */
-export function notifyWaitingRun(root: RootStore, { run, kind }: WaitingRun): void {
-    if (getMobilePlatformHooks().notifications || notificationPreferences.scope === 'none') return;
-    const place = root.selectedProjectUi?.automations;
-    const isShown =
-        document.visibilityState === 'visible' &&
-        document.hasFocus() &&
-        root.showsProjectScreen &&
-        place?.page === 'run' &&
-        place.runId === run.id;
-    if (!isShown || notificationPreferences.soundInOpenChat) playSound(notificationPreferences.attentionSound);
-    if (isShown && !notificationPreferences.notificationInOpenChat) return;
+/** A window without the focus lets the one that the person works in take the news first. That one asks within a turn. */
+const OTHER_WINDOW_MS = AUTOMATIONS_POLL_MS + 1_000;
 
-    const { projectId, chatId } = automationPushData({ ...run, machineId: run.device.machineId });
+/**
+ * Tells a computer about the runs that began to wait or failed since the last look: once in all its windows, and in one notification however many they are. Phones and
+ * installed web apps get a push from Cloud.
+ */
+export async function notifyWaitingRuns(root: RootStore, runs: readonly WaitingRun[]): Promise<void> {
+    if (getMobilePlatformHooks().notifications || notificationPreferences.scope === 'none') return;
+    const hasFocus = () => document.visibilityState === 'visible' && document.hasFocus();
+    if (!hasFocus()) await new Promise(resolve => setTimeout(resolve, OTHER_WINDOW_MS));
+    const claimed = await claimAnnouncements(runs.map(newsKey));
+    const waiting = new Set(waitingRunsOf(root)?.items.map(newsKey));
+    const news = runs.filter(run => claimed.has(newsKey(run)) && waiting.has(newsKey(run)));
+
+    const place = root.selectedProjectUi?.automations;
+    const shownId = hasFocus() && root.showsProjectScreen && place?.page === 'run' ? place.runId : undefined;
+    const told = (isToldInOpenChat: boolean) => news.filter(({ run }) => isToldInOpenChat || run.id !== shownId);
+    if (told(notificationPreferences.soundInOpenChat).length > 0) playSound(notificationPreferences.attentionSound);
+    const shown = told(notificationPreferences.notificationInOpenChat);
+    const last = shown.at(-1);
+    if (!last) return;
+
+    const isAlone = shown.length === 1;
+    const isFailed = shown.every(({ kind }) => kind === 'failed');
     const notification: DesktopNotification = {
-        kind: kind === 'failed' ? 'failure' : 'attention',
-        title: run.automation.name.slice(0, 512),
-        body: kind === 'failed' ? m.automation_notice_failed() : m.automation_notice_waits(),
-        projectId,
-        chatId,
+        kind: isFailed ? 'failure' : 'attention',
+        title: isAlone ? last.run.automation.name.slice(0, 512) : m.automation_notice_several({ count: shown.length }),
+        body: isAlone
+            ? isFailed
+                ? m.automation_notice_failed()
+                : m.automation_notice_waits()
+            : [...new Set(shown.map(({ run }) => run.automation.name))].join(', ').slice(0, 512),
+        // A press on one that tells about several opens the newest.
+        ...pressOf(last),
     };
-    const show = window.desktop?.notificationFailureDetails && window.desktop.showNotification;
-    if (notificationPreferences.effectiveDelivery() !== 'system' || !show) showNotificationToast(notification, root);
-    else void show(notification).catch(() => showNotificationToast(notification, root));
+    const spaces = new Set(shown.map(({ run }) => run.spaceId));
+    deliverOnDesktop(root, notification, {
+        body: notification.body,
+        projectId: spaces.size === 1 ? projectOfSpace(root, last.run.spaceId) : undefined,
+    });
+}
+
+function pressOf({ run }: WaitingRun): Pick<DesktopNotification, 'projectId' | 'chatId'> {
+    const { projectId, chatId } = automationPushData({ ...run, machineId: run.device.machineId });
+    return { projectId, chatId };
 }

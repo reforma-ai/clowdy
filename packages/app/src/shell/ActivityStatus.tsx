@@ -52,9 +52,25 @@ const rowControls: Omit<ComponentProps<typeof RowControls>, 'children'> = {
     onKeyUp: event => event.stopPropagation(),
 };
 
-async function dismissRun(waitingRuns: WaitingRuns, item: WaitingRun): Promise<void> {
+async function dismissRun(
+    waitingRuns: WaitingRuns,
+    item: WaitingRun,
+    button: Element,
+    hadFocus: boolean
+): Promise<void> {
+    const row = button.closest<HTMLElement>('[role="menuitem"]');
+    const menu = button.closest<HTMLElement>('[role="menu"]');
+    const rows = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const place = row ? rows.indexOf(row) : -1;
+    const next = rows[place + 1] ?? rows[place - 1] ?? menu;
     try {
         await waitingRuns.dismiss(item);
+        // The list is drawn without the row by then, and the menu has sent the focus to its start.
+        if (hadFocus)
+            setTimeout(() => {
+                const active = document.activeElement;
+                if (active === document.body || menu?.contains(active)) (next?.isConnected ? next : menu)?.focus();
+            }, 0);
     } catch (error) {
         toast.error({ title: m.automation_dismiss_failed(), message: refusalText(error) });
     }
@@ -173,6 +189,7 @@ export const ActivityMenuBody = observer(function ActivityMenuBody({
     const runRow = (item: WaitingRun) => {
         const { run, kind, since, spaceName, failures } = item;
         const isFailed = kind === 'failed';
+        const time = formatMessageTime(since, now);
         const state = isFailed
             ? failures
                 ? m.automation_failed_times({ count: failures })
@@ -185,7 +202,12 @@ export const ActivityMenuBody = observer(function ActivityMenuBody({
                 className={cn(styles.row, styles.run)}
                 stacked
                 text={run.automation.name}
-                description={m.automation_waiting_where({ space: spaceName, text: failures ? state : runLine(run) })}
+                description={
+                    <>
+                        <span className={styles.narrowTime}>{time}</span>
+                        {m.automation_waiting_where({ space: spaceName, text: failures ? state : runLine(run) })}
+                    </>
+                }
                 icon={<Workflow />}
                 endAffix={
                     <span className={styles.end}>
@@ -195,15 +217,16 @@ export const ActivityMenuBody = observer(function ActivityMenuBody({
                                     icon={<Broom />}
                                     data-show={listBoxItemDataShow.itemHover}
                                     label={m.automation_dismiss({ name: run.automation.name })}
-                                    onPress={() => {
+                                    onPress={({ target }) => {
+                                        const hadFocus = target.contains(document.activeElement);
                                         // Keep the row mounted until the pointer click finishes.
-                                        setTimeout(() => void dismissRun(waitingRuns!, item), 0);
+                                        setTimeout(() => void dismissRun(waitingRuns!, item, target, hadFocus), 0);
                                     }}
                                 />
                             </RowControls>
                         )}
-                        <Text variant="sm" color="secondary">
-                            {formatMessageTime(since, now)}
+                        <Text variant="sm" color="secondary" className={styles.time}>
+                            {time}
                         </Text>
                         <span role="img" aria-label={state}>
                             <StatusDot tone={isFailed ? 'danger' : 'accent'} className={styles.rowDot} />

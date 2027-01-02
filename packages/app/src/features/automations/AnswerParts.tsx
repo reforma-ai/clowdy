@@ -3,7 +3,7 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { QuestionPanel } from '../../stream/QuestionPanel';
 import styles from './Automations.module.css';
@@ -34,11 +34,12 @@ export function QuestionOfRun({ run, asked }: { run: AutomationRunDetail; asked:
 /** Keeps what the person typed for a question that somebody else has answered, or that closed. */
 export function useTypedAnswers(run: AutomationRunDetail | undefined): void {
     const { store } = useAutomations();
-    const before = useRef<string>(undefined);
     useEffect(() => {
         if (!run) return;
-        keepWhatWasTyped(store, run, before.current);
-        before.current = askedOf(run)?.questionId;
+        keepWhatWasTyped(store, run, store.seenQuestions.get(run.id));
+        const asked = askedOf(run)?.questionId;
+        if (asked) store.seenQuestions.set(run.id, asked);
+        else store.seenQuestions.delete(run.id);
     }, [store, run]);
 }
 

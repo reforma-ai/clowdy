@@ -9,14 +9,12 @@ import {
 
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
-import { projectGroupIcon } from '../native-activity/nativeActivity';
-import { cachedProjectIconDataUrl, rasterizeProjectIcon } from '../native-activity/projectIconPng';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { deliverOnDesktop } from './deliverOnDesktop';
 import { notificationPreferences } from './notificationPreferences';
-import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
 
-import type { ActivityChat, AutoAnswerCountdown, ClowdyEvent } from '@clowdy/protocol';
+import type { ActivityChat, ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 /** Notify only about new transitions, using the activity snapshot before this event is applied. A question in a chat that `began` out of sight is new. */
@@ -265,48 +263,12 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                 .catch(() => undefined);
             return;
         }
-        const delivery = notificationPreferences.effectiveDelivery();
-        const islandNotify = window.desktop?.nativeActivity?.notify;
-        if (delivery === 'island' && islandNotify) {
-            const project = root.projectById(uiProjectId);
-            const projectName = project?.name;
-            const projectIcon = project ? projectGroupIcon(root, project) : undefined;
-            const iconSrc = project ? root.projectIcons?.src?.(project) : undefined;
-            const syncIconDataUrl = cachedProjectIconDataUrl(iconSrc);
-            const sendIsland = (projectIconDataUrl: string | undefined, autoAnswer: AutoAnswerCountdown | undefined) =>
-                islandNotify({
-                    kind: notification.kind,
-                    title: notification.title,
-                    body: localizedBody,
-                    ...(projectName && { projectName }),
-                    ...(projectIcon && { projectIcon }),
-                    ...(projectIconDataUrl && { projectIconDataUrl }),
-                    projectId: notification.projectId,
-                    chatId: notification.chatId,
-                    ...(question && { runId: question.id }),
-                    ...(autoAnswer && { autoAnswer: { from: autoAnswer.from, at: autoAnswer.at } }),
-                })
-                    .then(shown => {
-                        if (!shown) showNotificationToast(notification, root);
-                    })
-                    .catch(() => showNotificationToast(notification, root));
-            if (iconSrc && !syncIconDataUrl) {
-                void rasterizeProjectIcon(iconSrc).then(icon =>
-                    sendIsland(icon, question && root.activity.runs.get(question.id)?.autoAnswer)
-                );
-            } else {
-                void sendIsland(syncIconDataUrl, question?.autoAnswer);
-            }
-        } else if (
-            delivery === 'toast' ||
-            delivery === 'island' ||
-            !window.desktop?.showNotification ||
-            !window.desktop.notificationFailureDetails
-        ) {
-            showNotificationToast(notification, root);
-        } else {
-            void window.desktop.showNotification(notification).catch(() => showNotificationToast(notification, root));
-        }
+        deliverOnDesktop(root, notification, {
+            body: localizedBody,
+            projectId: uiProjectId,
+            countdown: isLate =>
+                question && (isLate ? root.activity.runs.get(question.id)?.autoAnswer : question.autoAnswer),
+        });
     }
     if (shouldPlaySound) playSound(sound);
 }

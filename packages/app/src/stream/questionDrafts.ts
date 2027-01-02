@@ -1,8 +1,10 @@
-/** What was picked and typed in the form of a question and not sent. */
+import { CUSTOM_ID, type NormalizedQuestion } from './questionModel';
+
+/** What was picked and typed in the form of a question and not sent. In the store a sub-question and an option go by their place, as Cloud names them otherwise than the chat. */
 export interface QuestionDraft {
-    /** Selected option ids (or `~custom`) per sub-question id. */
+    /** Selected options (or `~custom`) per sub-question. */
     selectedByQuestion: Record<string, string[]>;
-    /** The person's own words per sub-question id, as typed in plain-textarea mode. */
+    /** The person's own words per sub-question, as typed in plain-textarea mode. */
     customByQuestion: Record<string, string>;
     /** Per-question notes typed in plain-textarea mode. */
     noteByQuestion?: Record<string, string>;
@@ -29,6 +31,48 @@ export function setQuestionPending(questionId: string, pending: boolean): void {
 export function subscribeQuestionPending(listener: () => void): () => void {
     pendingListeners.add(listener);
     return () => pendingListeners.delete(listener);
+}
+
+/** The draft with the ids of this form. */
+export function draftForQuestions(
+    { selectedByQuestion, customByQuestion, noteByQuestion = {} }: QuestionDraft,
+    questions: readonly NormalizedQuestion[]
+): QuestionDraft {
+    const own = <T>(byPlace: Record<string, T>): Record<string, T> =>
+        Object.fromEntries(
+            questions.flatMap(({ id }, place) => (byPlace[place] === undefined ? [] : [[id, byPlace[place]]]))
+        );
+    const selected: Record<string, string[]> = {};
+    questions.forEach(({ id, options }, place) => {
+        const picks = selectedByQuestion[place];
+        if (picks)
+            selected[id] = picks.flatMap(pick => (pick === CUSTOM_ID ? pick : (options[Number(pick)]?.id ?? [])));
+    });
+    return {
+        selectedByQuestion: selected,
+        customByQuestion: own(customByQuestion),
+        noteByQuestion: own(noteByQuestion),
+    };
+}
+
+/** The draft of a form by places, for any other form of the same question. */
+export function draftByPlace(
+    { selectedByQuestion, customByQuestion, noteByQuestion = {} }: QuestionDraft,
+    questions: readonly NormalizedQuestion[]
+): QuestionDraft {
+    const draft: Required<QuestionDraft> = { selectedByQuestion: {}, customByQuestion: {}, noteByQuestion: {} };
+    questions.forEach(({ id, options }, place) => {
+        const picks = selectedByQuestion[id];
+        if (picks)
+            draft.selectedByQuestion[place] = picks.flatMap(pick => {
+                if (pick === CUSTOM_ID) return pick;
+                const index = options.findIndex(option => option.id === pick);
+                return index < 0 ? [] : String(index);
+            });
+        if (customByQuestion[id]) draft.customByQuestion[place] = customByQuestion[id];
+        if (noteByQuestion[id]) draft.noteByQuestion[place] = noteByQuestion[id];
+    });
+    return draft;
 }
 
 export function questionDraftOf(questionId: string): QuestionDraft | undefined {
