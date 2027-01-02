@@ -99,7 +99,8 @@ export const SettingsForm = observer(function SettingsForm({
                     draft={draft}
                     path="where.folder"
                     label={m.automation_field_folder()}
-                    placeholder={m.automation_folder_first()}
+                    placeholder={draft.asks?.folder ? m.automation_issue_folder() : m.automation_folder_first()}
+                    hint={folders?.length === 0 ? m.desktop_space_folders_empty() : undefined}
                     choices={(folders ?? []).map(({ name }) => ({ id: name, label: name }))}
                     value={where.folder}
                     isDisabled={isReadOnly || folders?.length === 0}
@@ -129,7 +130,13 @@ export const SettingsForm = observer(function SettingsForm({
                     draft={draft}
                     path="where.chat"
                     label={m.automation_field_chat()}
-                    hint={where.chat === 'same' ? m.automation_chat_same_hint() : undefined}
+                    hint={
+                        where.chat !== 'same'
+                            ? undefined
+                            : document.triggers.some(({ type }) => type === 'task')
+                              ? m.automation_chat_same_task_hint()
+                              : m.automation_chat_same_hint()
+                    }
                     choices={[
                         { id: 'new', label: m.automation_chat_new() },
                         { id: 'same', label: m.automation_chat_same() },

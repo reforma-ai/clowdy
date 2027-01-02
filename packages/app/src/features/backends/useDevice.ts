@@ -11,6 +11,8 @@ import type { RootStore } from '../../stores/RootStore';
 export interface DeviceChoice {
     daemonId: string;
     name: string;
+    /** True when this choice is a remote device rather than this computer. */
+    isRemote?: boolean;
     /** The account it is reached through; none for this computer. */
     connectionId?: string;
     /** Which machine of that account it is. */
@@ -39,11 +41,12 @@ export function deviceChoices(
     const available = root
         .availableCreateMachines({ ownerOnly: true, backendId, ...(chosenId && { preferredDaemonId: chosenId }) })
         .filter(device => device.isLocal || !backendId || device.backendId === backendId);
-    const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId, machineId }) => ({
-        daemonId,
-        name,
-        connectionId,
-        machineId,
+    const devices: DeviceChoice[] = available.map(device => ({
+        daemonId: device.daemonId,
+        name: device.name,
+        ...(!device.isLocal && { isRemote: true }),
+        connectionId: device.connectionId,
+        machineId: device.machineId,
     }));
     if (!chosenId || devices.some(device => device.daemonId === chosenId)) return { devices, chosenId };
 
@@ -65,6 +68,7 @@ export function deviceChoices(
             {
                 daemonId: chosenId,
                 name: root.daemonLabel(chosenId),
+                isRemote: true,
                 connectionId: route?.connectionId,
                 isUnavailable: true,
             },

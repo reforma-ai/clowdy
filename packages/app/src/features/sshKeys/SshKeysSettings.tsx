@@ -120,7 +120,7 @@ function outdatedDevices(readyDevices: readonly string[]): string[] {
 
 /**
  * Settings > Security: whether the user's own devices may ask for the SSH keys of this Mac or phone, which keys they see, whether each use needs
- * Touch ID or the like, and the answers the user asked to keep. A phone makes its keys here, and can do so before any device may ask.
+ * Touch ID or the like, and the answers the user asked to keep. A phone makes its keys here once sharing is on.
  */
 export const SshKeysSettings = observer(function SshKeysSettings() {
     const root = useOptionalRootStore();
@@ -203,7 +203,7 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                     )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            {(state.enabled || state.canManageKeys) && (
+            {state.enabled && (
                 <SettingsLayout.Section title={m.desktop_ssh_share_keys()}>
                     {state.keys.length > 0 ? (
                         <SettingsLayout.Card>

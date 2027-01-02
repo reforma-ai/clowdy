@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { confirmDiscardChanges, openConfirmModal } from '@clowdy/components/modals';
 import { PanelLoadingState } from '@clowdy/components/Panel';
@@ -18,9 +19,11 @@ import { taskOptions } from '../tasks/pickerOptions';
 import styles from './Automations.module.css';
 import { AutomationSwitch } from './AutomationsList';
 import { removeAutomation, runAutomation } from './actions';
+import { failureOf } from './automationsApi';
 import { useAutomations } from './context';
 import { AutomationDraft } from './draft';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
+import { fieldId } from './fields';
 import { addBeside, addLane, addLanes, addStep, moveStep, removeStep } from './flowEdit';
 import { ChangeList, isLeftOff, NotVerified, TurnOnButton } from './NotVerified';
 import { FailedState, HeadTitle, PageNote, SectionHead } from './parts';
@@ -31,10 +34,13 @@ import { TriggerForm } from './TriggerForm';
 import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { templateOf } from './templates';
 import { changeWord, isStopped, issueText, problemText, stepTitle } from './text';
-import { useSpaceChoices } from './useSpaceChoices';
+import { useHeldWhileTyping } from './useHeldWhileTyping';
+import { readTemplatePlaces, useSpaceChoices } from './useSpaceChoices';
 
-import type { AutomationChange } from '@clowdy/protocol';
+import type { AutomationChange, AutomationDocument } from '@clowdy/protocol';
+import type { AutomationsFailure } from './automationsApi';
 import type { FlowEdits } from './FlowGraph';
+import type { TemplateAsks } from './templates';
 
 /** A menu or a question gives the focus back after its closing, to a card that is gone by then. */
 const FOCUS_DELAY_MS = 250;
@@ -73,13 +79,49 @@ export const AutomationPage = observer(function AutomationPage({ id }: { id: str
 export const NewAutomationPage = observer(function NewAutomationPage({ template }: { template: string }) {
     const { store, go } = useAutomations();
     const key = `new:${template}`;
-    const [draft] = useState(() => {
+    const ready = templateOf(template);
+    const hold = (document: AutomationDocument, asks?: TemplateAsks) => {
         const known = store.drafts.get(key);
         if (known) return known;
-        const made = new AutomationDraft(store, templateOf(template).document());
+        const made = new AutomationDraft(store, document, undefined, asks);
         store.drafts.set(key, made);
         return made;
-    });
+    };
+    const [draft, setDraft] = useState(() => ('document' in ready ? hold(ready.document()) : store.drafts.get(key)));
+    const [failure, setFailure] = useState<AutomationsFailure>();
+    const isOpen = useRef(true);
+    const fill = async () => {
+        if (draft || 'document' in ready) return;
+        setFailure(undefined);
+        try {
+            const places = await readTemplatePlaces(store);
+            if (isOpen.current) setDraft(hold(ready.documentFor(places), ready.asks));
+        } catch (error) {
+            if (isOpen.current) setFailure(failureOf(error));
+        }
+    };
+    useEffect(() => {
+        isOpen.current = true;
+        void fill();
+        return () => {
+            isOpen.current = false;
+        };
+        // The page is made anew for another ready automation.
+    }, []);
+
+    if (!draft)
+        return (
+            <>
+                <SectionHead onBack={() => go({ page: 'list' })} backLabel={m.automation_back_to_list()}>
+                    <HeadTitle>{ready.name()}</HeadTitle>
+                </SectionHead>
+                {failure ? (
+                    <FailedState failure={failure} onRetry={() => void fill()} />
+                ) : (
+                    <PanelLoadingState label={m.automation_loading_one()} />
+                )}
+            </>
+        );
     return (
         <Editor
             draft={draft}
@@ -347,6 +389,7 @@ const Editor = observer(function Editor({
                     />
                 )
             )}
+            {!isStranded && !draft.newer && draft.asks && <ToFillIn draft={draft} />}
             {/* Its parts are empty here, and nobody took them out. */}
             {base?.problem === 'unreadable' && !draft.newer && (
                 <PageNote color="warning" title={m.automation_problem_unreadable()} />
@@ -477,6 +520,49 @@ function StrandedEdits({
             </div>
         </section>
     );
+}
+
+/** What a ready automation leaves to the person, each with the way to its field. It goes away as they fill it in, and never while they type. */
+const ToFillIn = observer(function ToFillIn({ draft }: { draft: AutomationDraft }) {
+    const { asks } = draft;
+    const toFillIn = useHeldWhileTyping(draft.toFillIn);
+    const tests = flattenAutomationSteps(draft.document.flow).find(({ id }) => id === asks?.testStep);
+    return (
+        <Collapsible as="Fragment" open={toFillIn.length > 0}>
+            <CollapsibleMotionContent className={styles.still}>
+                <PageNote title={m.automation_to_fill_in()}>
+                    <div className={styles.toFillIn}>
+                        {toFillIn.map(problem => (
+                            <Button
+                                key={problem.path}
+                                size="sm"
+                                variant="bordered"
+                                onPress={() => {
+                                    openProblem(draft, problem.path);
+                                    focusField(problem.path);
+                                }}
+                            >
+                                {tests && problem.path === `${tests.path}.run`
+                                    ? m.automation_issue_test_command()
+                                    : issueText(problem)}
+                            </Button>
+                        ))}
+                    </div>
+                </PageNote>
+            </CollapsibleMotionContent>
+        </Collapsible>
+    );
+});
+
+/** The field takes the focus once its part of the document is open. On a phone a drawer brings it in. */
+function focusField(path: string): void {
+    setTimeout(() => {
+        const field = document.getElementById(fieldId(path));
+        field?.scrollIntoView({ block: 'nearest' });
+        // A list may keep a hidden input of its own before its button.
+        const control = field?.querySelector<HTMLElement>('textarea, button') ?? field?.querySelector('input');
+        control?.focus({ preventScroll: true });
+    }, FOCUS_DELAY_MS);
 }
 
 /** Opens the part of the document a problem is in. */

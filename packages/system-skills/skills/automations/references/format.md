@@ -53,6 +53,8 @@ A task of the Space starts it when the task begins to fit: `{ type: task, when: 
 
 These are instructions for the agents. What has to be certain is a `script`. Only the branch protection of the repository stops a merge, so `merge` gives a warning.
 
+Every agent of the run is told `result`, threads too. When a later step delivers the work, say in the `do` of each agent before it: do not push and do not open a pull request.
+
 ## limits
 
 | Field | Value | Left out |

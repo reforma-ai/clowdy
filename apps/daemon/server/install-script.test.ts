@@ -1,0 +1,532 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const script = resolve(import.meta.dir, '../../../scripts/install.sh');
+
+let work: string;
+
+beforeEach(() => {
+    work = mkdtempSync(join(tmpdir(), 'clowdy-install-sh-'));
+});
+
+afterEach(() => {
+    rmSync(work, { recursive: true, force: true });
+});
+
+function runBash(body: string, env: Record<string, string> = {}): { out: string; err: string; code: number } {
+    const result = Bun.spawnSync(['bash', '-c', `. "${script}"\n${body}`], {
+        env: {
+            PATH: process.env.PATH ?? '',
+            HOME: work,
+            CLOWDY_INSTALL_SOURCE_ONLY: '1',
+            CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '1',
+            ...env,
+        },
+    });
+
+    return {
+        out: result.stdout.toString(),
+        err: result.stderr.toString(),
+        code: result.exitCode,
+    };
+}
+
+function makeTtyInput(content: string): string {
+    const ttyFile = join(work, 'tty-input');
+    writeFileSync(ttyFile, content);
+    return ttyFile;
+}
+
+describe('scripts/install.sh root user selection', () => {
+    test('does not prompt when running as a non-root user', () => {
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 1000; else echo alice; fi; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('INSTALL_USER=\n');
+        expect(result.err).toBe('');
+    });
+
+    test('prompts when running as root and creates clowdy on Enter', () => {
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.err).toContain("Create a non-root user 'clowdy' and install Clowdy under it? [Y/n] ");
+        expect(result.out).toContain('INSTALL_USER=clowdy\n');
+    });
+
+    test('continues as root when user answers n', () => {
+        const tty = makeTtyInput('n\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('Continuing installation as root');
+        expect(result.out).toContain('INSTALL_USER=\n');
+    });
+
+    test('re-prompts on invalid answer and accepts y', () => {
+        const tty = makeTtyInput('maybe\ny\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.err).toContain('Please answer y or n.');
+        expect(result.out).toContain('INSTALL_USER=clowdy\n');
+    });
+
+    test('cancels cleanly on EOF instead of silently installing as root', () => {
+        const tty = makeTtyInput('');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(1);
+        expect(result.err).toContain('Installation cancelled.');
+    });
+
+    test('offers existing usable clowdy account when it already exists', () => {
+        const clowdyHome = join(work, 'home-clowdy');
+        mkdirSync(clowdyHome);
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { printf 'clowdy:x:1002:1002::%s:/bin/bash\\n' '${clowdyHome}'; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.err).toContain("Install Clowdy under existing non-root user 'clowdy' instead? [Y/n] ");
+        expect(result.out).toContain('INSTALL_USER=clowdy\n');
+    });
+
+    test('refuses to reuse a nologin system clowdy account and defaults to cancelling', () => {
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { printf 'clowdy:x:999:999::/nonexistent:/usr/sbin/nologin\\n'; }
+             resolve_linux_install_user`,
+            { CLOWDY_TTY: tty }
+        );
+
+        expect(result.code).toBe(1);
+        expect(result.out).toContain("user 'clowdy' already exists as a system account");
+        expect(result.err).toContain('Continue installing as root anyway? [y/N] ');
+        expect(result.err).toContain('CLOWDY_INSTALL_USER=<name>');
+    });
+
+    test('keeps upgrading an existing root installation without prompting', () => {
+        const serverDir = join(work, 'root-server');
+        mkdirSync(join(serverDir, 'current'), { recursive: true });
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty, CLOWDY_SERVER_DIR: serverDir }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('Existing root installation detected, continuing as root');
+        expect(result.out).toContain('INSTALL_USER=\n');
+        expect(result.err).toBe('');
+    });
+
+    test('warns and continues as root when there is no controlling TTY', () => {
+        const result = Bun.spawnSync(
+            [
+                'setsid',
+                'bash',
+                '-c',
+                `. "${script}"
+                 id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+                 lookup_passwd() { :; }
+                 resolve_linux_install_user
+                 printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            ],
+            {
+                stdin: null,
+                env: {
+                    PATH: process.env.PATH ?? '',
+                    HOME: work,
+                    CLOWDY_INSTALL_SOURCE_ONLY: '1',
+                },
+            }
+        );
+
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout.toString()).toContain('Warning: running as root without an interactive terminal.');
+        expect(result.stdout.toString()).toContain('INSTALL_USER=\n');
+    });
+
+    test('honors CLOWDY_ALLOW_ROOT=1 without prompting', () => {
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_TTY: tty, CLOWDY_ALLOW_ROOT: '1' }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('INSTALL_USER=\n');
+        expect(result.err).toBe('');
+    });
+
+    test('honors explicit CLOWDY_INSTALL_USER without a TTY and rejects invalid values', () => {
+        const ok = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { :; }
+             resolve_linux_install_user
+             printf 'INSTALL_USER=%s\\n' "$INSTALL_USER"`,
+            { CLOWDY_INSTALL_USER: 'clowdy-worker', CLOWDY_TTY: '/nonexistent/tty' }
+        );
+        expect(ok.code).toBe(0);
+        expect(ok.out).toContain('INSTALL_USER=clowdy-worker\n');
+
+        const badName = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             resolve_linux_install_user`,
+            { CLOWDY_INSTALL_USER: 'bad user' }
+        );
+        expect(badName.code).toBe(1);
+        expect(badName.err).toContain('Invalid username');
+
+        const rootName = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             resolve_linux_install_user`,
+            { CLOWDY_INSTALL_USER: 'root' }
+        );
+        expect(rootName.code).toBe(1);
+        expect(rootName.err).toContain('CLOWDY_INSTALL_USER cannot be root');
+
+        const conflict = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             resolve_linux_install_user`,
+            { CLOWDY_INSTALL_USER: 'clowdy', CLOWDY_ALLOW_ROOT: '1' }
+        );
+        expect(conflict.code).toBe(1);
+        expect(conflict.err).toContain('cannot be used together');
+    });
+});
+
+describe('scripts/install.sh switching to non-root user', () => {
+    test('pre-installs missing APT packages, creates user without sudo or SSH keys, enables linger, and delegates via runuser', async () => {
+        const tmp = join(work, 'tmp-download');
+        const pkgDir = join(tmp, 'unpacked', 'clowdy-server-1.0.0-linux-x64');
+        const newHome = join(work, 'home-clowdy');
+        const systemdRunDir = join(work, 'systemd-run');
+        const runtimeBase = join(work, 'run-user');
+        const runtimeUserDir = join(runtimeBase, '1042');
+        const busSocket = join(runtimeUserDir, 'bus');
+        const osRelease = join(work, 'os-release');
+        const logFile = join(work, 'actions.log');
+
+        mkdirSync(pkgDir, { recursive: true });
+        mkdirSync(systemdRunDir, { recursive: true });
+        mkdirSync(runtimeUserDir, { recursive: true });
+        chmodSync(tmp, 0o700);
+        writeFileSync(join(pkgDir, 'install.sh'), '#!/bin/sh\necho ok\n', { mode: 0o700 });
+        writeFileSync(osRelease, 'ID=ubuntu\n');
+
+        const busServer = createServer();
+        await new Promise<void>(resolveReady => busServer.listen(busSocket, resolveReady));
+
+        try {
+            const result = runBash(
+                `TMP_DIR='${tmp}'
+                 CREATED=0
+                 lookup_passwd() {
+                     if [ "$CREATED" = 1 ]; then
+                         printf 'clowdy:x:1042:1042::%s:/bin/bash\\n' '${newHome}'
+                     fi
+                 }
+                 dpkg-query() { return 1; }
+                 apt-get() { printf 'apt-get:%s\\n' "$*" >>'${logFile}'; }
+                 useradd() {
+                     printf 'useradd:%s\\n' "$*" >>'${logFile}'
+                     mkdir -p '${newHome}'
+                     CREATED=1
+                 }
+                 loginctl() { printf 'loginctl:%s\\n' "$*" >>'${logFile}'; }
+                 runuser() { printf 'runuser:%s\\n' "$*" >>'${logFile}'; }
+                 run_server_installer_as_user clowdy '${pkgDir}' --fresh-only`,
+                {
+                    CLOWDY_OS_RELEASE: osRelease,
+                    CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '0',
+                    CLOWDY_SERVER_SYSTEMD_RUN_DIR: systemdRunDir,
+                    CLOWDY_SERVER_RUNTIME_BASE: runtimeBase,
+                    XDG_RUNTIME_DIR: '/run/user/0',
+                }
+            );
+
+            expect(result.code).toBe(0);
+            const log = readFileSync(logFile, 'utf8').trim().split('\n');
+            expect(log[0]).toBe('apt-get:update');
+            expect(log[1]).toContain('apt-get:install -y --no-install-recommends --no-remove ca-certificates');
+            expect(log[1]).toContain('libatomic1');
+            expect(log[2]).toBe('useradd:-m -s /bin/bash clowdy');
+            expect(log[3]).toBe('loginctl:enable-linger clowdy');
+            expect(log[4]).toContain('runuser:-u clowdy -- env -i');
+            expect(log[4]).toContain(`HOME=${newHome}`);
+            expect(log[4]).toContain('USER=clowdy');
+            expect(log[4]).toContain(`XDG_RUNTIME_DIR=${runtimeUserDir}`);
+            expect(log[4]).toContain(`DBUS_SESSION_BUS_ADDRESS=unix:path=${busSocket}`);
+            expect(log[4]).not.toContain('/run/user/0');
+            expect(log[4]).toContain(`${pkgDir}/install.sh --fresh-only`);
+
+            // No sudo group or SSH key copy
+            expect(log.join('\n')).not.toContain('sudo');
+            expect(log.join('\n')).not.toContain('authorized_keys');
+
+            // Temp directory made traversable for the new user
+            expect(statSync(tmp).mode & 0o777).toBe(0o755);
+            expect(statSync(join(pkgDir, 'install.sh')).mode & 0o555).toBe(0o555);
+
+            // Next-step instruction printed
+            expect(result.out).toContain("Clowdy server is installed for user 'clowdy'.");
+            expect(result.out).toContain('  su - clowdy');
+        } finally {
+            await new Promise<void>(resolveClosed => busServer.close(() => resolveClosed()));
+        }
+    });
+
+    test('pre-installs only ca-certificates for backend-only, handles space-separated roles, and skips non-Debian distros', () => {
+        const osRelease = join(work, 'os-release');
+        const backendLog = join(work, 'apt-backend.log');
+        writeFileSync(osRelease, 'ID="debian"\n');
+
+        const backendOnly = runBash(
+            `dpkg-query() { return 1; }
+             apt-get() { printf '%s\\n' "$*" >>'${backendLog}'; }
+             ensure_linux_host_dependencies`,
+            { CLOWDY_OS_RELEASE: osRelease, CLOWDY_SERVER_ROLES: 'backend' }
+        );
+        expect(backendOnly.code).toBe(0);
+        expect(readFileSync(backendLog, 'utf8')).toBe(
+            'update\ninstall -y --no-install-recommends --no-remove ca-certificates\n'
+        );
+
+        const spacedLog = join(work, 'apt-spaced.log');
+        const spacedRoles = runBash(
+            `dpkg-query() { return 1; }
+             apt-get() { printf '%s\\n' "$*" >>'${spacedLog}'; }
+             ensure_linux_host_dependencies`,
+            { CLOWDY_OS_RELEASE: osRelease, CLOWDY_SERVER_ROLES: 'daemon backend' }
+        );
+        expect(spacedRoles.code).toBe(0);
+        expect(readFileSync(spacedLog, 'utf8')).toContain('libatomic1');
+
+        const alpineRelease = join(work, 'os-release-alpine');
+        const alpineLog = join(work, 'apt-alpine.log');
+        writeFileSync(alpineRelease, 'ID=alpine\n');
+        const alpine = runBash(
+            `dpkg-query() { return 1; }
+             apt-get() { printf '%s\\n' "$*" >>'${alpineLog}'; }
+             ensure_linux_host_dependencies`,
+            { CLOWDY_OS_RELEASE: alpineRelease }
+        );
+        expect(alpine.code).toBe(0);
+        expect(() => readFileSync(alpineLog, 'utf8')).toThrow();
+    });
+
+    test('falls back to adduser and su when useradd and runuser are unavailable', () => {
+        const tmp = join(work, 'tmp-fallback');
+        const pkgDir = join(tmp, 'unpacked', 'clowdy-server-1.0.0-linux-x64');
+        const newHome = join(work, 'home-fallback');
+        const logFile = join(work, 'fallback.log');
+        const fakeBin = join(work, 'fake-bin');
+
+        mkdirSync(pkgDir, { recursive: true });
+        mkdirSync(fakeBin, { recursive: true });
+        writeFileSync(join(pkgDir, 'install.sh'), '#!/bin/sh\necho ok\n', { mode: 0o700 });
+        writeFileSync(
+            join(fakeBin, 'adduser'),
+            `#!/bin/sh\nprintf 'adduser:%s\\n' "$*" >>'${logFile}'\nmkdir -p '${newHome}'\n`,
+            { mode: 0o755 }
+        );
+        writeFileSync(join(fakeBin, 'su'), `#!/bin/sh\nprintf 'su:%s\\n' "$*" >>'${logFile}'\n`, { mode: 0o755 });
+
+        const result = runBash(
+            `TMP_DIR='${tmp}'
+             ensure_admin_path() { :; }
+             ensure_linux_host_dependencies() { :; }
+             command() {
+                 if [ "$1" = -v ] && { [ "$2" = useradd ] || [ "$2" = runuser ]; }; then
+                     return 1
+                 fi
+                 builtin command "$@"
+             }
+             lookup_passwd() {
+                 if [ -d '${newHome}' ]; then
+                     printf 'clowdy:x:1043:1043::%s:/bin/bash\\n' '${newHome}'
+                 fi
+             }
+             PATH='${fakeBin}:'"$PATH"
+             run_server_installer_as_user clowdy '${pkgDir}'`,
+            { POSIXLY_CORRECT: '1' }
+        );
+
+        expect(result.code).toBe(0);
+        const log = readFileSync(logFile, 'utf8').trim().split('\n');
+        expect(log[0]).toBe('adduser:--disabled-password --gecos  --shell /bin/bash clowdy');
+        expect(log[1]).toContain('su:-s /bin/sh -c exec env -i "$@" clowdy -- sh');
+        expect(log[1]).toContain(`HOME=${newHome}`);
+        expect(log[1]).toContain(`${pkgDir}/install.sh`);
+    });
+
+    test('install_linux uses /tmp instead of a private 0700 TMPDIR and hands off verified tarball to target user', () => {
+        const releaseDir = join(work, 'release');
+        const stageDir = join(work, 'stage', 'clowdy-server-9.9.9-linux-x64');
+        const privateTmp = join(work, 'root-private-tmp');
+        const newHome = join(work, 'home-e2e');
+        const logFile = join(work, 'e2e.log');
+        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+        const tarball = `clowdy-server-9.9.9-linux-${arch}.tar.gz`;
+
+        mkdirSync(releaseDir, { recursive: true });
+        mkdirSync(stageDir, { recursive: true });
+        mkdirSync(privateTmp, { mode: 0o700 });
+        mkdirSync(newHome, { recursive: true });
+        writeFileSync(join(stageDir, 'install.sh'), '#!/bin/sh\necho installed\n', { mode: 0o700 });
+
+        const tarResult = Bun.spawnSync(['tar', '-czf', join(releaseDir, tarball), '-C', join(work, 'stage'), '.']);
+        expect(tarResult.exitCode).toBe(0);
+        const shaResult = Bun.spawnSync(['sha256sum', tarball], { cwd: releaseDir });
+        expect(shaResult.exitCode).toBe(0);
+        writeFileSync(join(releaseDir, `${tarball}.sha256`), shaResult.stdout.toString());
+
+        const tty = makeTtyInput('\n');
+        const result = runBash(
+            `id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }
+             lookup_passwd() { printf 'clowdy:x:1044:1044::%s:/bin/bash\\n' '${newHome}'; }
+             ensure_linux_host_dependencies() { :; }
+             runuser() {
+                 printf 'tmp=%s\\n' "$TMP_DIR" >'${logFile}'
+                 printf 'args=%s\\n' "$*" >>'${logFile}'
+             }
+             install_linux reforma-ai/clowdy stable`,
+            {
+                CLOWDY_TTY: tty,
+                CLOWDY_RELEASE_URL: `file://${releaseDir}`,
+                CLOWDY_VERSION: '9.9.9',
+                TMPDIR: privateTmp,
+            }
+        );
+
+        expect(result.code).toBe(0);
+        const log = readFileSync(logFile, 'utf8');
+        expect(log).toContain('tmp=/tmp/clowdy-install.');
+        expect(log).not.toContain(privateTmp);
+        expect(log).toContain('args=-u clowdy -- env -i');
+        expect(log).toContain('/unpacked/clowdy-server-9.9.9-linux-x64/install.sh');
+    });
+
+    test('remains compatible with pages.yml wrapper insertion after line 1', () => {
+        const raw = readFileSync(script, 'utf8');
+        const lines = raw.split('\n');
+        expect(lines[0]).toBe('#!/usr/bin/env bash');
+
+        const wrapped = join(work, 'wrapped-install.sh');
+        writeFileSync(wrapped, [lines[0], "export CLOWDY_DEV_OTA_PUBLIC_KEY='test-key'", ...lines.slice(1)].join('\n'));
+
+        const syntax = Bun.spawnSync(['bash', '-n', wrapped]);
+        expect(syntax.exitCode).toBe(0);
+
+        const sourced = Bun.spawnSync(
+            ['bash', '-c', `. "${wrapped}"\nprintf 'KEY=%s\\n' "$CLOWDY_DEV_OTA_PUBLIC_KEY"`],
+            { env: { PATH: process.env.PATH ?? '', HOME: work, CLOWDY_INSTALL_SOURCE_ONLY: '1' } }
+        );
+        expect(sourced.exitCode).toBe(0);
+        expect(sourced.stdout.toString()).toBe('KEY=test-key\n');
+    });
+
+    test('reads Enter from real /dev/tty even when stdin is piped like curl | bash', () => {
+        const py = Bun.spawnSync(
+            [
+                'python3',
+                '-c',
+                `import os, pty, select, subprocess, sys
+master, slave = pty.openpty()
+stdin_r, stdin_w = os.pipe()
+os.close(stdin_w)  # EOF on piped stdin, simulating curl | bash
+cmd = [
+    'bash', '-c',
+    '. "' + sys.argv[1] + '"\\n'
+    'id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }\\n'
+    'lookup_passwd() { :; }\\n'
+    'resolve_linux_install_user\\n'
+    'printf "RESULT=%s\\\\n" "$INSTALL_USER"\\n'
+]
+env = os.environ.copy()
+env['CLOWDY_INSTALL_SOURCE_ONLY'] = '1'
+env['HOME'] = sys.argv[2]
+def preexec():
+    os.setsid()
+    import fcntl, termios
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+proc = subprocess.Popen(cmd, stdin=stdin_r, stdout=slave, stderr=slave, env=env, preexec_fn=preexec)
+os.close(stdin_r)
+os.close(slave)
+buf = b''
+sent = False
+while True:
+    r, _, _ = select.select([master], [], [], 5.0)
+    if not r:
+        break
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+    if not sent and b'[Y/n]' in buf:
+        os.write(master, b'\\n')
+        sent = True
+proc.wait(timeout=5)
+os.close(master)
+sys.stdout.buffer.write(buf)
+sys.exit(proc.returncode)
+`,
+                script,
+                work,
+            ],
+            { env: process.env }
+        );
+
+        const output = py.stdout.toString();
+        expect(py.exitCode).toBe(0);
+        expect(output).toContain("Create a non-root user 'clowdy' and install Clowdy under it? [Y/n]");
+        expect(output).toContain('RESULT=clowdy');
+    });
+});
