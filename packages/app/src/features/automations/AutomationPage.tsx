@@ -559,7 +559,9 @@ function focusField(path: string): void {
     setTimeout(() => {
         const field = document.getElementById(fieldId(path));
         field?.scrollIntoView({ block: 'nearest' });
-        field?.querySelector<HTMLElement>('textarea, button')?.focus({ preventScroll: true });
+        // A list may keep a hidden input of its own before its button.
+        const control = field?.querySelector<HTMLElement>('textarea, button') ?? field?.querySelector('input');
+        control?.focus({ preventScroll: true });
     }, FOCUS_DELAY_MS);
 }
 

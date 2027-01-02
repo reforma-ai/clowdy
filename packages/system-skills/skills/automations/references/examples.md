@@ -38,6 +38,7 @@ flow:
       Read the task and find the cause of the bug. Fix it and add a test that fails without the fix. Fix small things yourself and give large ones to threads.
       If it is a question and not a bug, answer in a comment on the task and stop the run.
       If there are several good solutions, ask a person which one to take.
+      If the task does not say enough to find the bug, or you cannot reproduce it, ask a person.
       Commit the fix. Do not open a pull request yet: tests and reviews come first.
   - script: tests
     name: Tests
@@ -52,6 +53,7 @@ flow:
         do: |
           Check the changes of this run for mistakes, missed cases and missing tests. Fix serious mistakes and obvious bugs at once and commit them.
           Return what is disputable as a list with files and lines, and say what you fixed yourself.
+          Do not push and do not open a pull request: that comes after the reviews.
       - agent: security-review
         name: Security review
         role: Review
@@ -59,11 +61,13 @@ flow:
         do: |
           Check the changes of this run for security: access rights, secrets and input from outside. Change nothing.
           Return what you found as a list with files and lines, or say that there is nothing.
+          Do not push and do not open a pull request: that comes after the reviews.
   - agent: finish
     name: Close the findings
     continue: lead
     do: |
       Go through the findings of both reviews. Fix each one or say why it is not a problem.
+      Name problems that were there before this change in the pull request and do not fix them.
       If much has changed, ask the same reviewers again, three rounds of review at most.
       When all is clean, run the tests and open a pull request that names the task and says what was checked and what was not.
       If something is still open after three rounds, open a draft pull request and ask a person.
@@ -155,11 +159,15 @@ flow:
       - agent: upkeep
         name: Update and fix
         folder: own copy
-        do: Update dependencies that have safe updates, fix what breaks, commit it and name your branch in the result.
+        do: |
+          Update dependencies that have safe updates, fix what breaks, commit it and name your branch in the result.
+          Do not push and do not open a pull request: that comes in the last step.
       - agent: docs
         name: Update the docs
         folder: own copy
-        do: Find docs that no longer match the code, correct them, commit it and name your branch in the result.
+        do: |
+          Find docs that no longer match the code, correct them, commit it and name your branch in the result.
+          Do not push and do not open a pull request: that comes in the last step.
   - agent: join
     name: Bring it together
     do: |

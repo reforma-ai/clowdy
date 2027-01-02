@@ -426,7 +426,9 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
                             ? m.automation_issue_triggers()
                             : path === 'flow'
                               ? m.automation_issue_steps()
-                              : m.automation_issue_required();
+                              : path === 'name'
+                                ? m.automation_issue_name()
+                                : m.automation_issue_required();
         case 'too_long':
             return m.automation_issue_too_long();
         case 'unknown_device':

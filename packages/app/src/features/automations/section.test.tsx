@@ -474,6 +474,19 @@ describe('a ready automation that asks for what only the person knows', () => {
         expect(saved.where).toEqual({ folder: 'website', chat: 'same', device: 'Studio Mac' });
     });
 
+    it('should ask for a name by its own words when it is taken off, and lead to it', async () => {
+        await open('full', { page: 'new', template: 'bug' });
+        const [draft] = [...store.drafts.values()];
+        await act(async () => draft!.change({ ...draft!.document, name: '' }));
+
+        await ask(m.automation_issue_name());
+        await settle(300);
+
+        expect(document.activeElement).toBe(
+            container.querySelector(`input[aria-label="${m.automation_field_name()}"]`)
+        );
+    });
+
     it('should keep the list as it is while a field is typed in, and let go of it when the field is left', async () => {
         await open('full', { page: 'new', template: 'bug' });
         const [draft] = [...store.drafts.values()];
@@ -503,6 +516,7 @@ describe('a ready automation that asks for what only the person knows', () => {
         await type(command, '');
         const cleared = asked();
         await act(async () => command.blur());
+        await settle(50);
 
         const missing = [m.automation_issue_test_command()];
         expect({ typing, pressing, left, cleared }).toEqual({

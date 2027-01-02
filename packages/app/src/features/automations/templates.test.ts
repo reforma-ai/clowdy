@@ -1,4 +1,10 @@
-import { flattenAutomationSteps, isAgentStep, validateAutomationDocument } from '@clowdy/protocol';
+import { readFileSync } from 'node:fs';
+import {
+    flattenAutomationSteps,
+    isAgentStep,
+    validateAutomationDocument,
+    validateAutomationYaml,
+} from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { AUTOMATION_TEMPLATES, type TemplatePlaces } from './templates';
@@ -60,6 +66,18 @@ describe('the ready automation that fixes a bug', () => {
             ['flow[2].parallel[1]', 'lead'],
             ['flow[3]', 'lead'],
         ]);
+    });
+
+    it('should tell its agents the same as the example of the automations skill', () => {
+        const skill = readFileSync(
+            new URL('../../../../system-skills/skills/automations/references/examples.md', import.meta.url),
+            'utf8'
+        );
+        const yaml = /```yaml\n(name: Fix a bug\n[\s\S]*?)```/.exec(skill)![1]!;
+        const told = (flow: ReturnType<typeof fixABug>['flow']) =>
+            flattenAutomationSteps(flow).flatMap(({ id, step }) => (isAgentStep(step) ? [[id, step.do.trim()]] : []));
+
+        expect(told(fixABug().flow)).toEqual(told(validateAutomationYaml(yaml).document!.flow));
     });
 
     it('should leave the folder to the person when there are several', () => {
