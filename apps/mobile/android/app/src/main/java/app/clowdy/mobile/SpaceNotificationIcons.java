@@ -23,6 +23,11 @@ import java.util.Locale;
 /** Local disk cache and circular avatar fallback for Space notification icons. */
 public final class SpaceNotificationIcons {
     static final int ICON_SIZE = 128;
+    /** Top-right status indicator geometry on the 128x128 circular avatar (clear of Android's bottom-right app badge). */
+    static final float STATUS_DOT_CENTER_X = 95f;
+    static final float STATUS_DOT_CENTER_Y = 33f;
+    static final float STATUS_DOT_RADIUS = 16f;
+    static final float STATUS_DOT_HALO_RADIUS = 21f;
     static final int MAX_PNG_BYTES = 180 * 1024;
     static final int MAX_KEYS_PER_CALL = 50;
     private static final int MAX_CACHED_FILES = 500;
@@ -174,6 +179,27 @@ public final class SpaceNotificationIcons {
         Bitmap cached = loadCached(context, machineId, projectId);
         if (cached != null) return cached;
         return drawInitialFallback(spaceName);
+    }
+
+    /**
+     * Composites a crisp colored status dot onto the upper-right of a circular Space avatar with a transparent cutout
+     * halo so the dot remains distinct on both light and dark notification cards and clear of Android's bottom-right app badge.
+     */
+    public static Bitmap withStatusDot(Bitmap base, int dotColor) {
+        if (base == null) return null;
+        Bitmap output = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(output);
+        Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(base, null, new Rect(0, 0, ICON_SIZE, ICON_SIZE), bitmapPaint);
+
+        Paint cutoutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        cutoutPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        canvas.drawCircle(STATUS_DOT_CENTER_X, STATUS_DOT_CENTER_Y, STATUS_DOT_HALO_RADIUS, cutoutPaint);
+
+        Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dotPaint.setColor(dotColor);
+        canvas.drawCircle(STATUS_DOT_CENTER_X, STATUS_DOT_CENTER_Y, STATUS_DOT_RADIUS, dotPaint);
+        return output;
     }
 
     private static synchronized Bitmap loadCached(Context context, String machineId, String projectId) {
