@@ -1,0 +1,11 @@
+{
+    "source": "aaddddf97364c5b98c92a4118e8a2a6e2e0b09d3",
+    "desktop": {
+        "kind": "none"
+    },
+    "cloud": false,
+    "mobileWeb": true,
+    "android": false,
+    "ios": false,
+    "notes": "- chore(release): prepare stable from a58bd16c9d01 (96b22e4bc)\n- feat(app): stash selected files from source control (2983e1107)\n- fix(app): align hover plates and tighten card headers (07ba172fd)\n- fix(app): hide unused mascot colors and remove duplicate primary shade (bd382dc96)\n- feat(app): add an option to hide the mascot (56bd756b3)\n- fix(app): add row icons to chat settings (56c726598)\n- fix(app): keep checkout badges visible while chats load (cc0c561fb)\n- feat(app): stash changes from source control (92f6558e8)\n- fix(app): resolve the sudo approvals component on macOS (732441275)\n- fix(app): align worktree setup cards with chat banners (27de39097)\n- Keep work-progress sidebar rows the same height as other rows (4b8d5a7d3)\n- fix(app): account for device settings target lookup (4ae5327ba)\n- Show Space icons on Android and iOS chat notifications (70c68ad6a)\n- fix(app): fade mobile space switcher edges without a scrollbar (dd2ddd8f9)\n- fix(app): show signed-in MCP auth as one compact tool-style row (6a438169f)\n- fix(app): drop redundant space and machine line from MCP auth card (9a79019af)\n- fix(app): open the first tool when swiping from mobile chat (7af3be15f)\n- fix(app): place MCP auth card error inline beside Sign in button (12908aaaa)\n- fix(ssh): restore key rotation routing and capabilities (c1bab4884)\n- feat(mcp): add durable in-chat OAuth sign-in card with auto-continue (64292e604)"
+}
