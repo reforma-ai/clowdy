@@ -5052,7 +5052,6 @@
     "automation_add_script_beside": "Añadir un script al lado",
     "automation_admin_can_confirm": "Un administrador de la organización puede confirmar esta versión",
     "automation_agent": "Agente",
-    "automation_answer_when_online": "Podrás responder cuando el dispositivo vuelva a estar en línea",
     "automation_back_to_list": "Volver a las automatizaciones",
     "automation_back_to_runs": "Volver a las ejecuciones",
     "automation_can_confirm": "Pueden confirmar esta versión: {names}",
@@ -5463,5 +5462,38 @@
                 "category=*": "Mostrar {count} líneas más"
             }
         }
-    ]
+    ],
+    "automation_answer": "Responder",
+    "automation_open_chat": "Abrir el chat",
+    "automation_answer_failed": "No se pudo enviar la respuesta",
+    "automation_answer_kept": "Cloud no responde. Tu respuesta sigue aquí y puedes enviarla de nuevo.",
+    "automation_answered_by": "{name} respondió",
+    "automation_answered_on_device": "Respondida en el dispositivo",
+    "automation_answered_first": "{name} respondió antes",
+    "automation_answered_before": "Ya respondiste",
+    "automation_question_closed": "La pregunta está cerrada",
+    "automation_answer_not_sent": "El agente no recibió tu respuesta:",
+    "automation_answer_offline": "Puedes responder ahora. El agente recibirá la respuesta cuando el dispositivo vuelva a estar en línea.",
+    "automation_answer_on_its_way": "{answered}. El agente recibirá la respuesta cuando el dispositivo vuelva a estar en línea.",
+    "automation_run_space_gone": "No se pudo abrir la ejecución: no tienes acceso a su Space",
+    "automation_no_longer_waits": "Esta ejecución ya no te espera",
+    "automation_notice_failed": "La ejecución falló",
+    "automation_notice_waits": "La ejecución te espera",
+    "automation_dismiss": "Quitar {name} de esta lista",
+    "automation_dismiss_failed": "No se pudo quitar de la lista",
+    "automation_waiting_where": "{space}: {text}",
+    "automation_nothing_waits": "Nada te espera",
+    "automation_failed_times": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Falló {count} vez seguida",
+                "category=*": "Falló {count} veces seguidas"
+            }
+        }
+    ],
+    "automation_handed_to": "Falló, pasó a {name}",
+    "automation_handed_done": "Falló, se encargó {name}",
+    "automation_usage_cost_less": "Menos de {cost} a precios de API"
 }

@@ -72,6 +72,7 @@ function stepCopy(
         state: step.state,
         ...(step.chatId !== undefined && step.kind === 'agent' && { chatId: step.chatId }),
         ...(step.exitCode !== undefined && { exitCode: step.exitCode }),
+        ...(step.targetAgentId !== undefined && { handedTo: step.targetAgentId }),
         ...(step.result !== undefined && { result: short(step.result) }),
         ...(step.error !== undefined && { error: short(stepReason({ ...step, error: step.error }, stored)) }),
         attempts: step.attempts,

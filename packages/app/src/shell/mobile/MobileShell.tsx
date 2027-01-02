@@ -31,6 +31,7 @@ import { InfoEdge } from './InfoEdge';
 import { MobileListActions, MobileUpdateButton } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
+import { WaitingButton, waitingTotal } from './WaitingButton';
 
 import type { CSSProperties } from 'react';
 import type { SidebarLayoutProps } from '../../shared';
@@ -194,6 +195,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                 current={view === 'chat'}
                 onPress={() => show('chat')}
             />
+            <WaitingButton kind="tools" showLabel={showLabels} />
             <ActivePlaceProvider>
                 <PanelTabItems current={view === 'tools' ? tab : undefined} showLabels={showLabels} onPress={showTab} />
             </ActivePlaceProvider>
@@ -222,6 +224,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                         aria-label={m.desktop_settings_copy_chats()}
                         inert={view !== 'list'}
                     >
+                        {ready && view === 'list' && <WaitingButton kind="list" />}
                         {drawsFallback && <SpaceSwitcher touch />}
                         <div ref={setSlot} className={styles.slot} />
                         {drawsFallback && (
@@ -235,7 +238,13 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                     <main className={styles.chat} inert={view === 'list' || (view === 'tools' && !besideChat)}>
                         {ready && <ClientTrustNotice />}
                         <div className={styles.page} data-has-bar={ready || undefined}>
-                            {ready && <ChatBar hasTools={available && !sideNavigation} onShow={show} />}
+                            {ready && (
+                                <ChatBar
+                                    hasTools={available && !sideNavigation}
+                                    hasWaiting={!sideNavigation}
+                                    onShow={show}
+                                />
+                            )}
                             <ColumnSlotContext value={column}>
                                 <ScreenLayoutContext value={MobileScreenLayout}>
                                     <Outlet />
@@ -334,12 +343,17 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
 /** The two buttons over the top corners of the chat. The title of the conversation is between them. */
 const ChatBar = observer(function ChatBar({
     hasTools,
+    hasWaiting,
     onShow,
 }: {
     hasTools: boolean;
+    /** The rail at the side has the button otherwise. */
+    hasWaiting: boolean;
     onShow: (view: MobileView) => void;
 }) {
-    const { activity, selectedProjectId } = useRootStore();
+    const root = useRootStore();
+    const { activity, selectedProjectId } = root;
+    const showsWaiting = hasWaiting && waitingTotal(root) > 0;
     // The page of a new chat has no title, so the limits of the provider picked there stand in the bar itself.
     const draftEngine = selectedProjectId ? composerEngine(newChatDraftKey(selectedProjectId)) : undefined;
     const spaces = activity.status === 'ready' ? activity.spaces : [];
@@ -360,10 +374,11 @@ const ChatBar = observer(function ChatBar({
                     <ActivityIndicator
                         working={false}
                         unread={spaces.some(space => space.unread)}
-                        attention={spaces.some(space => space.attention)}
+                        attention={!showsWaiting && spaces.some(space => space.attention)}
                     />
                 </span>
             </div>
+            {showsWaiting && <WaitingButton kind="bar" />}
             {draftEngine && (
                 <div className={styles.usage}>
                     <ChatUsageStatus engine={draftEngine} />

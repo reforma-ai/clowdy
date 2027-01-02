@@ -1,6 +1,7 @@
 import { autorun } from 'mobx';
 import { useEffect } from 'react';
 
+import { waitingRunsOf } from '../features/automations/runNotifications';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { interceptExternalLinks } from '../platform/externalLinkClicks';
@@ -17,6 +18,7 @@ export function useShellServices(): void {
 
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => interceptExternalLinks(), []);
+    useEffect(() => waitingRunsOf(root)?.watch(), [root, root.backends]);
     useEffect(() => (root.isWebPage ? connectBrowserBack(root.history) : undefined), [root]);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);

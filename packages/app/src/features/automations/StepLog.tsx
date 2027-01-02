@@ -86,7 +86,6 @@ export const StepLog = observer(function StepLog({
         <Scrollable
             className={styles.log}
             containerRef={viewport}
-            horizontal
             onScroll={() => {
                 const element = viewport.current;
                 if (element) isAtEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;

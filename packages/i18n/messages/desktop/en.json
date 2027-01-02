@@ -5049,7 +5049,6 @@
     "automation_add_script_beside": "Add a script beside",
     "automation_admin_can_confirm": "An organization admin can confirm this version",
     "automation_agent": "Agent",
-    "automation_answer_when_online": "You can answer when the device is back online",
     "automation_back_to_list": "Back to automations",
     "automation_back_to_runs": "Back to runs",
     "automation_can_confirm": "{names} can confirm this version",
@@ -5460,5 +5459,38 @@
                 "category=*": "Show {count} more lines"
             }
         }
-    ]
+    ],
+    "automation_answer": "Answer",
+    "automation_open_chat": "Open the chat",
+    "automation_answer_failed": "Couldn't send the answer",
+    "automation_answer_kept": "Cloud does not answer. Your answer is still here, so you can send it again.",
+    "automation_answered_by": "{name} answered",
+    "automation_answered_on_device": "Answered on the device",
+    "automation_answered_first": "{name} answered first",
+    "automation_answered_before": "You have already answered",
+    "automation_question_closed": "The question is closed",
+    "automation_answer_not_sent": "The agent did not get your answer:",
+    "automation_answer_offline": "You can answer now. The agent gets the answer when the device is back online.",
+    "automation_answer_on_its_way": "{answered}. The agent gets the answer when the device is back online.",
+    "automation_run_space_gone": "Couldn't open the run: you have no access to its Space",
+    "automation_no_longer_waits": "This run no longer waits for you",
+    "automation_notice_failed": "The run failed",
+    "automation_notice_waits": "The run waits for you",
+    "automation_dismiss": "Take {name} off this list",
+    "automation_dismiss_failed": "Couldn't take it off the list",
+    "automation_waiting_where": "{space}: {text}",
+    "automation_nothing_waits": "Nothing waits for you",
+    "automation_failed_times": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Failed {count} time in a row",
+                "category=*": "Failed {count} times in a row"
+            }
+        }
+    ],
+    "automation_handed_to": "Failed, passed to {name}",
+    "automation_handed_done": "Failed, handled by {name}",
+    "automation_usage_cost_less": "Less than {cost} at API prices"
 }

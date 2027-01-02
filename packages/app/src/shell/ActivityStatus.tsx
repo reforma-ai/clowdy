@@ -11,15 +11,24 @@ import {
 } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, Broom, EditPen, Robot2 } from '@clowdy/icons/14';
-import { use, useState } from 'react';
+import { AttentionCircle, Broom, EditPen, Robot2, Workflow } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
+import { type ComponentProps, use, useState } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
+import { refusalText } from '../features/automations/actions';
+import { waitingRunsOf } from '../features/automations/runNotifications';
+import { runLine } from '../features/automations/text';
+import { openRun } from '../features/automations/waitingRuns';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { AutoAnswerDot } from '../shared/AutoAnswerDot';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { StatusDot } from '../shared/StatusDot';
+import { formatMessageTime } from '../shared/time';
+import { useNow } from '../shared/useNow';
 import { WorkProgressPill, WorkProgressTooltip } from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
@@ -28,13 +37,44 @@ import { activitySections } from './activitySections';
 import { activitySummary } from './activitySummary';
 
 import type { Project } from '@clowdy/protocol';
+import type { WaitingRun, WaitingRuns } from '../features/automations/waitingRuns';
 import type { ActivityEntry } from '../stores/ActivityStore';
 
+/** A press on a control in a row does not open the row, and Shift+Tab goes back to it. */
+const rowControls: Omit<ComponentProps<typeof RowControls>, 'children'> = {
+    onMouseUp: event => event.stopPropagation(),
+    onKeyDown: event => {
+        if (event.key === 'Tab' && event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.closest<HTMLElement>('[role="menuitem"]')?.focus();
+        }
+    },
+    onKeyUp: event => event.stopPropagation(),
+};
+
+async function dismissRun(waitingRuns: WaitingRuns, item: WaitingRun): Promise<void> {
+    try {
+        await waitingRuns.dismiss(item);
+    } catch (error) {
+        toast.error({ title: m.automation_dismiss_failed(), message: refusalText(error) });
+    }
+}
+
 /** Shared activity menu sections and rows used by both the header badge popover and the native tray/notch popover. */
-export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
+export const ActivityMenuBody = observer(function ActivityMenuBody({
+    onSelect,
+    onlyWaiting = false,
+}: {
+    onSelect: () => void;
+    /** The list of a phone: what waits for the person, without the work that goes on. */
+    onlyWaiting?: boolean;
+}) {
     const root = useRootStore();
     const { activity } = root;
     const sections = activitySections(root);
+    const waitingRuns = waitingRunsOf(root);
+    const runs = waitingRuns?.items ?? [];
+    const now = useNow();
     const waiting = sections.flatMap(({ project, waiting }) => waiting.map(entry => ({ project, entry })));
 
     const row = (project: Project, entry: ActivityEntry, spaceName?: string) => {
@@ -58,16 +98,7 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                             </span>
                         )}
                         {entry.unread && (
-                            <RowControls
-                                onMouseUp={event => event.stopPropagation()}
-                                onKeyDown={event => {
-                                    if (event.key === 'Tab' && event.shiftKey) {
-                                        event.preventDefault();
-                                        event.currentTarget.closest<HTMLElement>('[role="menuitem"]')?.focus();
-                                    }
-                                }}
-                                onKeyUp={event => event.stopPropagation()}
-                            >
+                            <RowControls {...rowControls}>
                                 <RowActionButton
                                     icon={<Broom />}
                                     data-show={listBoxItemDataShow.itemHover}
@@ -139,6 +170,89 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
         );
     };
 
+    const runRow = (item: WaitingRun) => {
+        const { run, kind, since, spaceName, failures } = item;
+        const isFailed = kind === 'failed';
+        const state = isFailed
+            ? failures
+                ? m.automation_failed_times({ count: failures })
+                : m.automation_state_failed()
+            : m.desktop_settings_activity_waiting();
+        return (
+            <MenuItem
+                key={run.id}
+                id={`run:${run.id}`}
+                className={cn(styles.row, styles.run)}
+                stacked
+                text={run.automation.name}
+                description={m.automation_waiting_where({ space: spaceName, text: failures ? state : runLine(run) })}
+                icon={<Workflow />}
+                endAffix={
+                    <span className={styles.end}>
+                        {isFailed && (
+                            <RowControls {...rowControls}>
+                                <RowActionButton
+                                    icon={<Broom />}
+                                    data-show={listBoxItemDataShow.itemHover}
+                                    label={m.automation_dismiss({ name: run.automation.name })}
+                                    onPress={() => {
+                                        // Keep the row mounted until the pointer click finishes.
+                                        setTimeout(() => void dismissRun(waitingRuns!, item), 0);
+                                    }}
+                                />
+                            </RowControls>
+                        )}
+                        <Text variant="sm" color="secondary">
+                            {formatMessageTime(since, now)}
+                        </Text>
+                        <span role="img" aria-label={state}>
+                            <StatusDot tone={isFailed ? 'danger' : 'accent'} className={styles.rowDot} />
+                        </span>
+                    </span>
+                }
+                onAction={() => {
+                    onSelect();
+                    openRun(root, { spaceId: run.spaceId, runId: run.id });
+                }}
+            />
+        );
+    };
+    const lists = (
+        <>
+            {(waiting.length > 0 || runs.length > 0) && (
+                <MenuSection
+                    key="waiting"
+                    aria-label={m.desktop_settings_activity_need_attention()}
+                    className={styles.space}
+                >
+                    <MenuHeader className={styles.heading}>
+                        <AttentionCircle className={styles.waitingIcon} />
+                        <Text weight="medium" truncate>
+                            {m.desktop_settings_activity_need_attention()}
+                        </Text>
+                    </MenuHeader>
+                    {waiting.map(({ project, entry }) => row(project, entry, project.name))}
+                    {runs.map(runRow)}
+                </MenuSection>
+            )}
+            {!onlyWaiting &&
+                sections.map(
+                    ({ project, rest }) =>
+                        rest.length > 0 && (
+                            <MenuSection key={project.id} aria-label={project.name} className={styles.space}>
+                                <MenuHeader className={styles.heading}>
+                                    <ProjectIcon project={project} />
+                                    <Text weight="medium" truncate>
+                                        {project.name}
+                                    </Text>
+                                </MenuHeader>
+                                {rest.map(entry => row(project, entry))}
+                            </MenuSection>
+                        )
+                )}
+        </>
+    );
+
     return (
         <div
             className={styles.panel}
@@ -155,7 +269,11 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
             }}
         >
             <Menu aria-label={m.desktop_settings_copy_activity()} size="sm">
-                {activity.status === 'loading' && !activity.draftTotal ? (
+                {runs.length > 0 || (onlyWaiting && waiting.length > 0) ? (
+                    lists
+                ) : onlyWaiting ? (
+                    <MenuItem key="empty" id="empty" text={m.automation_nothing_waits()} isDisabled />
+                ) : activity.status === 'loading' && !activity.draftTotal ? (
                     <MenuItem key="loading" id="loading" text={m.desktop_settings_activity_loading()} isDisabled />
                 ) : activity.status === 'unavailable' && !activity.draftTotal ? (
                     <MenuItem
@@ -171,42 +289,12 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                   sections.length === 0 ? (
                     <MenuItem key="empty" id="empty" text={m.desktop_settings_activity_empty()} isDisabled />
                 ) : (
-                    <>
-                        {waiting.length > 0 && (
-                            <MenuSection
-                                key="waiting"
-                                aria-label={m.desktop_settings_activity_need_attention()}
-                                className={styles.space}
-                            >
-                                <MenuHeader className={styles.heading}>
-                                    <AttentionCircle className={styles.waitingIcon} />
-                                    <Text weight="medium" truncate>
-                                        {m.desktop_settings_activity_need_attention()}
-                                    </Text>
-                                </MenuHeader>
-                                {waiting.map(({ project, entry }) => row(project, entry, project.name))}
-                            </MenuSection>
-                        )}
-                        {sections.map(
-                            ({ project, rest }) =>
-                                rest.length > 0 && (
-                                    <MenuSection key={project.id} aria-label={project.name} className={styles.space}>
-                                        <MenuHeader className={styles.heading}>
-                                            <ProjectIcon project={project} />
-                                            <Text weight="medium" truncate>
-                                                {project.name}
-                                            </Text>
-                                        </MenuHeader>
-                                        {rest.map(entry => row(project, entry))}
-                                    </MenuSection>
-                                )
-                        )}
-                    </>
+                    lists
                 )}
             </Menu>
         </div>
     );
-}
+});
 
 /** A window-wide view of active agents, kept separate from the selected Space. */
 function ActivityPopover() {
@@ -226,16 +314,20 @@ function ActivityPopover() {
     );
 }
 
-export function ActivityStatus() {
-    const { activity } = useRootStore();
+export const ActivityStatus = observer(function ActivityStatus() {
+    const root = useRootStore();
+    const { activity } = root;
     const [isOpen, setOpen] = useState(false);
-    const status = activity.status;
+    const waitingRuns = waitingRunsOf(root)?.count ?? 0;
+    // Runs wait in Cloud, so there is something to show with every device away.
+    const status = waitingRuns > 0 ? 'ready' : activity.status;
+    const isRead = activity.status === 'ready';
     const counts =
         status === 'ready'
             ? {
-                  working: activity.total,
-                  unread: activity.unreadTotal,
-                  attention: activity.attentionTotal,
+                  working: isRead ? activity.total : 0,
+                  unread: isRead ? activity.unreadTotal : 0,
+                  attention: (isRead ? activity.attentionTotal : 0) + waitingRuns,
                   drafts: activity.draftTotal,
               }
             : undefined;
@@ -276,4 +368,4 @@ export function ActivityStatus() {
             <ActivityPopover />
         </MenuTrigger>
     );
-}
+});

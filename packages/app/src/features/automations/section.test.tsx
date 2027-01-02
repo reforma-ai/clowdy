@@ -494,8 +494,43 @@ describe('the button under the chats', () => {
 
         expect({ onlyHere, inCloud: label() }).toEqual({
             onlyHere: null,
-            inCloud: m.automations_button_waiting({ count: 1 }),
+            inCloud: m.automations_button_waiting({ count: 2 }),
         });
         root.dispose();
+    });
+});
+
+describe('a script that failed and went to an agent', () => {
+    const card = () => container.querySelector('[data-node="tests"]')!.getAttribute('aria-label');
+
+    it('should say that it failed and who has it while the agent works', async () => {
+        await open('full', { page: 'run', runId: 'run_working' });
+        expect(card()).toContain(m.automation_handed_to({ name: 'Build' }));
+    });
+
+    it('should not read as done when the agent has ended', async () => {
+        await open('full', { page: 'run', runId: 'run_repaired' });
+        expect(card()).toContain(m.automation_handed_done({ name: 'Build' }));
+        expect(card()).not.toContain(m.automation_state_succeeded());
+
+        await press(container.querySelector<HTMLElement>('[data-node="tests"]')!);
+        const sheet = container.querySelector('[data-side-sheet]')!.textContent;
+        expect(sheet).toContain(m.automation_handed_done({ name: 'Build' }));
+        expect(sheet).not.toContain(m.automation_state_succeeded());
+    });
+});
+
+describe('a question in a chat that cannot be read', () => {
+    it('should still be there to answer, as Cloud takes the answer', async () => {
+        const request = Backends.prototype.request;
+        vi.spyOn(Backends.prototype, 'request').mockImplementation(function (this: Backends, ...args) {
+            return args[2].includes('/chats/') ? Promise.reject(new Error('Not for you')) : request.apply(this, args);
+        } as typeof request);
+        await open('full', { page: 'run', runId: 'run_waiting' });
+        await settle(50);
+
+        const sheet = container.querySelector('[data-side-sheet]')!.textContent;
+        expect(sheet).toContain(m.automation_chat_failed());
+        expect(sheet).toContain('Redirect them');
     });
 });

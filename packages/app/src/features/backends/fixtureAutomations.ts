@@ -1,5 +1,7 @@
 import {
     AUTOMATION_CLOSE_AFTER_MS,
+    type AutomationAnswer,
+    type AutomationAnswerCopy,
     type AutomationDetail,
     type AutomationDocument,
     type AutomationPlace,
@@ -13,6 +15,8 @@ import {
     type AutomationUsage,
     type AutomationValidationIssue,
     type AutomationVersionDetail,
+    type AutomationWaitingItem,
+    type AutomationWaitingList,
     type BackendMachineView,
     changesBetween,
     flattenAutomationSteps,
@@ -366,6 +370,7 @@ export function fixtureAutomations({
             projectId: 'project_fixture',
             document,
             steps,
+            answers: [],
             ...rest,
         };
         runs.push(run);
@@ -377,6 +382,7 @@ export function fixtureAutomations({
         title: 'How should old links behave?',
         questions: [
             {
+                id: 'q1',
                 prompt: 'The new addresses differ from the old ones. What happens to the old ones?',
                 options: ['Redirect them', 'Show a page that says it moved'],
             },
@@ -427,10 +433,24 @@ export function fixtureAutomations({
                 },
             ]),
         };
-        makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'running', 'succeeded', 'running'], {
+        const working = makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'running', 'succeeded', 'running'], {
             id: 'run_working',
             startedAgo: 31 * MINUTE,
             logs: { tests: TEST_LOG, install: 'bun install v1.3.0\n\n 1284 packages installed [2.41s]\n' },
+        });
+        Object.assign(working.steps[5]!, { exitCode: 1, handedTo: 'build' });
+        const repaired = makeRun(task, Array<AutomationStepState>(7).fill('succeeded'), {
+            id: 'run_repaired',
+            startedAgo: 2 * DAY,
+            state: 'succeeded',
+            finishedAt: now - 2 * DAY + 28 * MINUTE,
+            result: 'The pages moved, and the old links lead to the new ones.',
+            logs: { tests: `${TEST_LOG}\n 3 failed, 212 passed\nerror: script "test" exited with code 1\n` },
+        });
+        Object.assign(repaired.steps[5]!, {
+            exitCode: 1,
+            handedTo: 'build',
+            result: 'Fixed the three tests of the old links.',
         });
         makeRun(
             big,
@@ -452,6 +472,42 @@ export function fixtureAutomations({
                 pullRequests: [{ text: 'http://git.internal/acme/blog/pulls/7', number: 7, provider: 'github' }],
             }
         );
+        makeRun(release, ['succeeded', 'waiting_user'], {
+            id: 'run_away',
+            startedAgo: 3 * HOUR,
+            state: 'waiting_user',
+            trigger: { type: 'manual', at: now - 3 * HOUR, by: MAX },
+            wait: {
+                for: 'person',
+                since: now - 2 * HOUR,
+                text: 'Publish the release?',
+                stepId: RELEASE.flow.flatMap(step => ('agent' in step ? [step.agent] : [])).at(-1),
+                question: {
+                    questionId: 'question_away',
+                    title: 'Publish the release?',
+                    questions: [
+                        {
+                            id: 'q1',
+                            prompt: 'Publish the release?',
+                            description: 'The notes are ready and the tests pass.',
+                            options: ['Publish now', 'Wait until Monday'],
+                        },
+                        {
+                            id: 'q2',
+                            prompt: 'Who should hear about it?',
+                            options: ['Everyone', 'Customers', 'Nobody'],
+                            multiSelect: true,
+                        },
+                    ],
+                },
+            },
+            device: {
+                machineId: machines[1]?.id ?? 'machine_linux',
+                name: machines[1]?.name ?? 'Build box',
+                online: false,
+            },
+            reportedAt: now - HOUR,
+        });
         makeRun(upkeep, [], {
             id: 'run_device',
             startedAgo: 9 * MINUTE,
@@ -534,6 +590,30 @@ export function fixtureAutomations({
         run.revision++;
         revision = { ...revision, runs: revision.runs + 1 };
     };
+    /** The device takes an answer at once when it is there. */
+    const takeAnswer = (run: StoredRun, questionId: string, by: typeof MAX | typeof ANNA, words = 'Redirect them') => {
+        const given: AutomationAnswerCopy = {
+            questionId,
+            by: { userId: by.userId, name: by.name },
+            source: 'app',
+            at: Date.now(),
+            state: run.device.online ? 'delivered' : 'waiting',
+        };
+        run.answers = [given, ...run.answers];
+        if (run.device.online) {
+            run.state = 'running';
+            run.wait = undefined;
+            for (const step of run.steps) if (step.state === 'waiting_user') step.state = 'running';
+            for (const items of Object.values(run.items ?? {}))
+                for (const item of items)
+                    if (item.body.kind === 'question')
+                        Object.assign(item.body, { answer: words, answeredBy: given.by });
+        } else {
+            run.state = 'waiting_device';
+            run.wait = { for: 'answer', since: Date.now(), answer: given };
+        }
+        touch(run);
+    };
     const refuse = (status: number, refusal: AutomationRefusal): BackendResponse => ({
         ok: false,
         status,
@@ -541,6 +621,26 @@ export function fixtureAutomations({
         ...(refusal.message && { message: refusal.message }),
         details: { ...refusal },
     });
+    const dismissed = new Set<string>();
+    const waitingList = (): AutomationWaitingList => {
+        const items = runs
+            .flatMap((run): AutomationWaitingItem[] => {
+                const kind = run.state === 'failed' ? 'failed' : run.wait?.for === 'person' ? 'question' : undefined;
+                if (!kind || dismissed.has(run.id)) return [];
+                const since = run.wait?.since ?? run.finishedAt ?? run.createdAt;
+                return [
+                    {
+                        kind,
+                        spaceName: 'Website',
+                        since,
+                        run: listItem(run),
+                        ...(run.id === 'run_late' && { failures: 3 }),
+                    },
+                ];
+            })
+            .sort((a, b) => a.since - b.since);
+        return { items, count: items.length, revision: `${revision.runs}:${items.map(({ run }) => run.id).join()}` };
+    };
     const answer = (body: unknown): BackendResponse => ({ ok: true, status: 200, body: structuredClone(body) });
     const forbidden = () =>
         refuse(403, { error: 'forbidden', message: 'Only an administrator can change automations' });
@@ -676,6 +776,18 @@ export function fixtureAutomations({
         );
         if (daemon) return device(decodeURIComponent(daemon[1]!), method, `${daemon[2]}${url.search}`, body);
 
+        const waiting = /^\/v1\/automations\/waiting(?:\/(.*))?$/.exec(url.pathname);
+        if (waiting) {
+            if (mode === 'loading') return new Promise(() => {});
+            if (mode === 'offline') return { ok: false, status: 0, error: 'unreachable' };
+            const [runId, action] = (waiting[1] ?? '').split('/');
+            if (action === 'dismiss') {
+                dismissed.add(decodeURIComponent(runId!));
+                touch(runs[0]!);
+            }
+            const list = waitingList();
+            return answer(waiting[1] ? { revision: list.revision, count: list.count } : list);
+        }
         const own = new RegExp(`^/v1/spaces/${spaceId}/(automations|automation-runs)(?:/(.*))?$`).exec(url.pathname);
         if (!own) return undefined;
         if (mode === 'loading') return new Promise(() => {});
@@ -715,6 +827,18 @@ export function fixtureAutomations({
             if (!parts[1]) {
                 const { items: _i, logs: _l, ...detail } = run;
                 return answer(detail);
+            }
+            if (parts[1] === 'answer') {
+                const given = input as unknown as AutomationAnswer;
+                // In the conflict mode Anna answers a moment before the person does.
+                if (mode === 'conflict' && !run.answers.some(({ questionId }) => questionId === given.questionId))
+                    takeAnswer(run, given.questionId, ANNA);
+                const first = run.answers.find(({ questionId }) => questionId === given.questionId);
+                if (first) return refuse(409, { error: 'conflict', reason: 'answered', answer: first });
+                if (run.wait?.for !== 'person' || run.wait.question?.questionId !== given.questionId)
+                    return refuse(409, { error: 'conflict', reason: 'question_closed' });
+                takeAnswer(run, given.questionId, MAX, Object.values(given.answers).join(', '));
+                return answer(listItem(run));
             }
             if (parts[1] === 'cancel') {
                 if (isTerminalAutomationRunState(run.state))
