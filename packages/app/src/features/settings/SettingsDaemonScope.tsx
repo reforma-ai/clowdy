@@ -7,7 +7,7 @@ import { type ReactNode, useEffect } from 'react';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type RootStore, type SettingsPage, useRootStore } from '../../stores';
 import { DevicePicker } from '../backends/DevicePicker';
-import { connectedTransport, deviceChoices, useDevice } from '../backends/useDevice';
+import { connectedTransport, type DeviceChoice, deviceChoices, useDevice } from '../backends/useDevice';
 import { ReadFailed } from './ReadFailed';
 
 /** Global settings pages whose whole state belongs to the daemon of the device chosen in the header. A page with preferences of this window as well scopes its own part. */
@@ -30,6 +30,12 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     const { devices, chosenId } = settingsDevice(root);
     return <DevicePicker devices={devices} chosenId={chosenId} onChoose={id => root.ui.setSettingsDaemonId(id)} />;
 });
+
+/** The device Settings currently act on, if one is connected or chosen. */
+export function selectedSettingsDevice(root: RootStore): DeviceChoice | undefined {
+    const { devices, chosenId } = settingsDevice(root);
+    return devices.find(device => device.daemonId === chosenId);
+}
 
 /** The transport of the device chosen in Settings, or `undefined` while it is not connected. */
 export function selectedSettingsTransport(root: RootStore) {

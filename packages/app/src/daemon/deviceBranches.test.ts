@@ -54,8 +54,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Carries the answer to the card header, and keys worktree names by the machine in the ID of a device.',
     ],
     'features/backends/useDevice.ts': [
-        8,
-        'A window without a daemon has no such device; other devices are opened through an account or a direct SSH tunnel.',
+        9,
+        'A window without a daemon has no such device; other devices are marked remote and opened through an account or a direct SSH tunnel.',
     ],
     'features/browser/HostedBrowserPage.tsx': [1, 'localhost of another device needs a tunnel.'],
     'features/browser/deviceBrowser.ts': [2, 'Pages of another device open on its network, never in the local tabs.'],
