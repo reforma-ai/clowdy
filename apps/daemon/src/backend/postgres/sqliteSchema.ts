@@ -394,7 +394,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
     },
     {
         type: 'table',
@@ -1289,6 +1289,11 @@ export const TABLES: {
             },
             {
                 name: 'questionId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'askedIds',
                 type: 'TEXT',
                 pk: 0,
             },

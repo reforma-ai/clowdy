@@ -13,7 +13,7 @@ import {
 import { type DatabaseBinding, queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { readSpaceFolders } from '../tasks/folders';
-import { answerById, answerCopy, answerRun, answersOf, takeAnswered } from './answers';
+import { answerById, answerCopy, answerRun, answersOf, takeAnswered, withAsked } from './answers';
 import {
     automationOf,
     type BackendAutomationStore,
@@ -81,6 +81,8 @@ export interface RunRow {
     askedAt: number | null;
     /** The card it waits with. */
     questionId: string | null;
+    /** The last cards it waited with, as JSON: an answer that a device tells of counts only for one of them. */
+    askedIds: string | null;
     /** The answer to that card, which the device has yet to take. */
     answerId: string | null;
     /** What a person is wanted for now (`callKeyOf`). */
@@ -172,6 +174,7 @@ const ENDED = {
     nextTryAt: null,
     askedAt: null,
     questionId: null,
+    askedIds: null,
 } as const;
 
 /** Lets as many runs out of the line as may work at once, the oldest first. `waited`: they stood behind others, so their hour begins with their turn. */
@@ -703,13 +706,15 @@ export class BackendAutomationRuns {
         const asked = waits
             ? (report.wait ?? (report.state === 'waiting_user' ? { since: now } : undefined))
             : undefined;
+        const questionId = (asked && 'question' in asked && asked.question?.questionId) || null;
         await changeRun(
             tx,
             run,
             {
                 state: isCancelled ? 'cancelled' : report.state,
                 askedAt: asked ? within(asked.since) : null,
-                questionId: (asked && 'question' in asked && asked.question?.questionId) || null,
+                questionId,
+                askedIds: withAsked(run, questionId),
                 deviceSeq: report.seq,
                 report: JSON.stringify(report),
                 reportedAt: now,

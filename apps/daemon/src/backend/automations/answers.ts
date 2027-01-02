@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { MAX_AUTOMATION_ANSWERS_SHOWN } from '@clowdy/protocol';
 
+import { spaceAccessSql } from '../access';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { refusal } from './refusal';
@@ -25,6 +26,11 @@ export interface AnswerRow {
     state: AutomationAnswerCopy['state'];
     answeredAt: number;
 }
+
+/** Questions of a run that Cloud remembers, to believe a device about their answers. */
+const MAX_ASKED = 20;
+/** Answers of a run that Cloud keeps on the word of its device. */
+const MAX_KEPT = 200;
 
 type Author = NonNullable<AutomationAnswerCopy['by']>;
 
@@ -114,28 +120,55 @@ export async function answerRun(
     await changeRun(tx, run, {}, now);
 }
 
-/** What a report says about answers: Cloud's own ones that arrived, and the ones given on the device, which were first there. */
+/**
+ * What the device says became of the answers. It is believed only about a question that the run was known to ask before this report, and only about a person who can see the
+ * Space, by the name Cloud has for them: a device that lies can neither fill the history nor put a stranger in it.
+ */
 export async function takeAnswered(tx: BackendTransaction, run: RunRow, report: AutomationRunReport, now: number) {
     for (const { questionId, answerId, by, at } of report.answered ?? []) {
         const first = await firstAnswer(tx, run.id, questionId);
+        if (!first && !askedIdsOf(run).includes(questionId)) continue;
         if (first && first.id === answerId) {
             if (first.state === 'waiting') await settle(tx, first.id, 'delivered');
             continue;
         }
         if (first && first.state === 'delivered') continue;
         if (first) await settle(tx, first.id, 'not_taken');
+        const kept = await queryOne<{ n: number }>(
+            tx,
+            'SELECT COUNT(*) AS n FROM automation_answers WHERE "runId"=$1',
+            [run.id]
+        );
+        if (kept!.n >= MAX_KEPT) continue;
+        const author = by && (await memberOf(tx, run.spaceId, by.userId));
         await insert(tx, {
-            id: answerId ?? randomUUID(),
+            id: randomUUID(),
             runId: run.id,
             questionId,
             answer: null,
-            answeredBy: by ? JSON.stringify(by) : null,
+            answeredBy: author ? JSON.stringify(author) : null,
             source: 'chat',
             state: 'delivered',
             answeredAt: Math.min(now, Math.max(run.createdAt, at)),
         });
     }
 }
+
+const askedIdsOf = (run: RunRow): string[] => (run.askedIds === null ? [] : (JSON.parse(run.askedIds) as string[]));
+
+/** The questions of a run with the one it asks now, for `askedIds`. Only the last ones, so a device cannot make the list grow. */
+export const withAsked = (run: RunRow, questionId: string | null): string | null =>
+    questionId === null || askedIdsOf(run).includes(questionId)
+        ? run.askedIds
+        : JSON.stringify([...askedIdsOf(run), questionId].slice(-MAX_ASKED));
+
+const memberOf = (tx: BackendTransaction, spaceId: string, userId: string): Promise<Author | null> =>
+    queryOne<Author>(
+        tx,
+        `SELECT u.id AS "userId", u.name FROM users u JOIN spaces s ON s.id=$1
+         WHERE u.id=$2 AND ${spaceAccessSql('u.id', 's.id', 's."teamId"')}`,
+        [spaceId, userId]
+    );
 
 const settle = (tx: BackendTransaction, id: string, state: 'delivered' | 'not_taken') =>
     tx.execute('UPDATE automation_answers SET state=$2 WHERE id=$1', [id, state]);

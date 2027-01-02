@@ -2,7 +2,7 @@
  * v54: automations with their versions and the next times of their schedules, the runs Cloud made of them, and the stops a device has yet to hear of.
  * `automation_versions.document` names devices, folders and roles by their IDs, and `names` has what they were called then.
  * `automation_stops` names no Space: a run is stopped on its device also after the Space is gone.
- * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, and `"answerId"` the answer to it that the device has yet to take.
+ * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, `"askedIds"` the last ones it asked with, and `"answerId"` the answer to it that the device has yet to take.
  * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, whether their phone shows it and what they took off their list.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
  */
@@ -66,6 +66,7 @@ export const AUTOMATIONS_SCHEMA = `
         "reportedAt" INTEGER,
         "askedAt" INTEGER,
         "questionId" TEXT,
+        "askedIds" TEXT,
         "answerId" TEXT,
         "callKey" TEXT,
         error TEXT,
@@ -183,6 +184,7 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "reportedAt" BIGINT,
     "askedAt" BIGINT,
     "questionId" TEXT COLLATE "C",
+    "askedIds" TEXT COLLATE "C",
     "answerId" TEXT COLLATE "C",
     "callKey" TEXT COLLATE "C",
     "error" TEXT COLLATE "C",
