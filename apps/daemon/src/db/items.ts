@@ -222,6 +222,16 @@ export function listOpenQuestions(db: Database, runId: string): StreamItem[] {
     ).map(row => toItem(row, false));
 }
 
+/** The question a run asked last, whatever became of it. */
+export function lastQuestion(db: Database, runId: string): StreamItem | undefined {
+    const row = db
+        .query(
+            `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'question')} ORDER BY seq DESC LIMIT 1`
+        )
+        .get(runId) as ItemRow | null;
+    return row ? toItem(row, false) : undefined;
+}
+
 /** Answered durable questions whose continuation has not completed. */
 export function listPendingQuestionAnswers(db: Database, runId: string): StreamItem[] {
     return (

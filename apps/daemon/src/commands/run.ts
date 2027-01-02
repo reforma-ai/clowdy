@@ -4,12 +4,15 @@ import { setRunArchived } from '../domain/runArchive';
 import type { CommandOf, Handlers, Services } from './context';
 
 function answerQuestion(
-    { runs, automations, actor }: Services,
+    { store, runs, automations, actor }: Services,
     command: CommandOf<'run.answer' | 'run.answerWithNote'>
 ) {
     const { chatId } = runs.require(command.runId);
-    runs.answerQuestion(command.runId, command.questionId, command, actor?.automation?.person);
-    if (chatId) automations.personWrote(chatId);
+    const by = actor?.automation?.person;
+    store.tx(() => {
+        runs.answerQuestion(command.runId, command.questionId, command, by);
+        if (chatId) automations.personAnswered(chatId, { questionId: command.questionId, by });
+    });
     return { runId: command.runId };
 }
 

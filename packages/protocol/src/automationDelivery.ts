@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
-import { AUTOMATION_START_WINDOW_MS, MAX_AUTOMATION_COPY_TEXT } from './automationStore';
+import {
+    AUTOMATION_START_WINDOW_MS,
+    MAX_AUTOMATION_ANSWER_TEXT,
+    MAX_AUTOMATION_ANSWERS_SHOWN,
+    MAX_AUTOMATION_COPY_TEXT,
+    MAX_AUTOMATION_QUESTIONS,
+} from './automationStore';
 import {
     AUTOMATION_RUN_ID_PATTERN,
     AUTOMATION_RUN_STATES,
@@ -9,6 +15,8 @@ import {
     MAX_AUTOMATION_STEPS,
 } from './automations';
 
+import type { MessageAuthor } from './domain';
+
 /**
  * What Cloud and a device say to each other about a run. Cloud always asks and the device answers, over the connection of `automationDevices.ts`, so a report can
  * only come from the device Cloud asked. Nothing is kept for a device that is away: a start reaches it live or not at all.
@@ -16,6 +24,7 @@ import {
 
 export const AUTOMATION_RUN_START_OPERATION = 'automation-run-start';
 export const AUTOMATION_RUN_RETRY_OPERATION = 'automation-run-retry';
+export const AUTOMATION_RUN_ANSWER_OPERATION = 'automation-run-answer';
 export const AUTOMATION_RUNS_PROGRESS_OPERATION = 'automation-runs-progress';
 /** The only one that works after the access of the Organization to the device is gone. */
 export const AUTOMATION_RUNS_STOP_OPERATION = 'automation-runs-stop';
@@ -33,6 +42,8 @@ export const MAX_AUTOMATION_ANSWER_BYTES = {
     command: 1024 * 1024,
 } as const;
 export const MAX_AUTOMATION_RUNS_ASKED = 600;
+/** An answer with every text at its longest and each character escaped. */
+export const MAX_AUTOMATION_ANSWER_BODY_BYTES = 3 * 1024 * 1024;
 
 const runId$ = z.string().regex(AUTOMATION_RUN_ID_PATTERN);
 const stepId$ = z.string().regex(AUTOMATION_STEP_ID_PATTERN);
@@ -42,6 +53,20 @@ const count$ = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** A longer text is cut and never a reason to refuse the report it came in. */
 const text$ = z.string().transform(text => text.slice(0, MAX_AUTOMATION_COPY_TEXT));
 const name$ = z.string().transform(name => name.slice(0, 200));
+
+/** The person behind a request of a `member` or an answer, as Cloud knows them. A name is shown and told to an agent, so it has no control character. */
+export const messageAuthorSchema = z.object({
+    userId: z.string().min(1).max(200),
+    name: z
+        .string()
+        .transform(name =>
+            name
+                .replace(/\p{Cc}+/gu, ' ')
+                .trim()
+                .slice(0, 200)
+        )
+        .pipe(z.string().min(1)),
+}) satisfies z.ZodType<MessageAuthor>;
 
 export const automationRunStartSchema = z.strictObject({
     /** Cloud's ID of the run. The same one starts nothing twice. */
@@ -65,6 +90,19 @@ export type AutomationRunStart = z.infer<typeof automationRunStartSchema>;
 
 export const automationRunRetrySchema = z.strictObject({ runId: runId$ });
 export type AutomationRunRetry = z.infer<typeof automationRunRetrySchema>;
+
+/** What a person answered to a question card. It is sent until the device has said what became of it, and the same `answerId` is taken once. */
+export const automationRunAnswerSchema = z.strictObject({
+    answerId: id$,
+    runId: runId$,
+    questionId: id$,
+    answers: z
+        .record(id$, z.string().min(1).max(MAX_AUTOMATION_ANSWER_TEXT))
+        .refine(answers => Object.keys(answers).length <= MAX_AUTOMATION_QUESTIONS),
+    note: z.string().max(MAX_AUTOMATION_ANSWER_TEXT).optional(),
+    by: messageAuthorSchema,
+});
+export type AutomationRunAnswer = z.infer<typeof automationRunAnswerSchema>;
 
 const usage$ = z.object({
     inputTokens: count$,
@@ -110,10 +148,25 @@ export const automationRunReportSchema = z.object({
                 .object({
                     questionId: id$,
                     title: text$,
-                    questions: z.array(z.object({ prompt: text$, options: z.array(name$).max(20) })).max(20),
+                    questions: z
+                        .array(
+                            z.object({
+                                id: id$,
+                                prompt: text$,
+                                description: text$.optional(),
+                                options: z.array(name$).max(20),
+                                multiSelect: z.literal(true).optional(),
+                            })
+                        )
+                        .max(MAX_AUTOMATION_QUESTIONS),
                 })
                 .optional(),
         })
+        .optional(),
+    /** The newest answers that counted, wherever they were given. `answerId` is Cloud's own, and `by` is absent when somebody answered on the device itself. */
+    answered: z
+        .array(z.object({ questionId: id$, answerId: id$.optional(), by: messageAuthorSchema.optional(), at: time$ }))
+        .max(MAX_AUTOMATION_ANSWERS_SHOWN)
         .optional(),
     result: text$.optional(),
     error: text$.optional(),
@@ -146,6 +199,21 @@ export const automationRunTakenSchema = z.union([
     }),
 ]);
 export type AutomationRunTaken = z.infer<typeof automationRunTakenSchema>;
+
+/**
+ * What became of an answer. `later`: it is to be sent again. `answered`: somebody was first on the device. `closed`: nothing waits for it any more. The report comes with it
+ * when the device has the run, so nobody has to wait for the next question about progress.
+ */
+export const automationRunAnsweredSchema = z.union([
+    z.object({ taken: z.literal(true), report: automationRunReportSchema }),
+    z.object({
+        taken: z.literal(false),
+        later: z.boolean(),
+        reason: z.enum(['answered', 'closed', 'invalid', 'busy', 'not_found']),
+        report: automationRunReportSchema.optional(),
+    }),
+]);
+export type AutomationRunAnswered = z.infer<typeof automationRunAnsweredSchema>;
 
 export const automationRunsProgressSchema = z.strictObject({
     /** `after`: the last number Cloud has of each. */

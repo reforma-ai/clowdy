@@ -1,73 +1,24 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { AUTOMATION_ACCESS_REVISION, MAX_AUTOMATION_ANSWER_BYTES } from '@clowdy/protocol';
+import { MAX_AUTOMATION_ANSWER_BYTES } from '@clowdy/protocol';
 
 import { readinessOfDevice } from '../src/backend/automationDevices/readiness';
 import { startAutomationChat } from '../src/backend/automationDevices/start';
 import { DeviceRuns, NoAnswer } from '../src/backend/automations/deviceRuns';
 import { Turns } from '../src/backend/automations/turns';
+import { playDevice, ready, reportOf } from './automation-played-device';
 import { type AutomationStoreFixture, automationStore, DIALECTS, HOUR } from './automation-store-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 import { waitFor } from './helpers';
 
 import type { AutomationRunReport } from '@clowdy/protocol';
-import type { AutomationRunnerTimes } from '../src/backend/automations/runner';
 import type { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
 
 afterEach(closeFixtures);
 
 type Asked = { runs: { runId: string; after: number }[]; waitMs: number };
-type Play = (rest: string, body: any, signal: AbortSignal) => unknown;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const never = () => new Promise<never>(() => {});
-const check = { answer: 'yes', reason: 'ready', fixedBy: 'nobody' };
-const ready = { agents: check, project: check, git: check, agentList: [], pullRequestAccounts: [] };
-const reportOf = (runId: string, more: Record<string, unknown> = {}) => ({
-    runId,
-    seq: 1,
-    state: 'running',
-    projectId: 'prj_1',
-    steps: [{ stepId: 'work', kind: 'script', state: 'running', attempts: 1 }],
-    pullRequests: [],
-    workMs: 0,
-    ...more,
-});
-
-/** Puts a device on the tunnel that answers whatever the test says, and nothing else of it is real. */
-async function playDevice(c: AutomationStoreFixture, play: Play, times: Partial<AutomationRunnerTimes> = {}) {
-    await c.store.db.write(tx => tx.execute('UPDATE machines SET "controllerRequired"=1 WHERE id=$1', [c.laptop.id]));
-    const runner = c.server.automationRunner as unknown as {
-        times: AutomationRunnerTimes;
-        services: { tunnel: BackendDaemonTunnel };
-    };
-    Object.assign(runner.times, {
-        notReadyMs: 100,
-        noAnswerMs: 40,
-        accessMs: 200,
-        progressWaitMs: 1000,
-        progressGapMs: 10,
-        ...times,
-    });
-    const asked: { rest: string; body: any }[] = [];
-    const device = { isOnline: true };
-    Object.assign(runner.services.tunnel, {
-        deviceRevision: (id: string) =>
-            device.isOnline && id === c.laptop.id ? AUTOMATION_ACCESS_REVISION : undefined,
-        ensureSpace: async () => ({ projectId: 'prj_1', folders: [] }),
-        request: async (_connection: unknown, _machine: string, request: Request, rest: string) => {
-            const body = await request.json();
-            asked.push({ rest, body });
-            const answer = await play(rest, body, request.signal);
-            return answer instanceof Response ? answer : Response.json(answer);
-        },
-    });
-    return {
-        asked: (what: string) => asked.filter(({ rest }) => rest.endsWith(what)),
-        device,
-        wake: () => c.server.automationRunner.wake(),
-    };
-}
-
 /** How many times Cloud writes while `work` goes on. */
 async function writesDuring(c: AutomationStoreFixture, work: () => Promise<unknown>): Promise<number> {
     const { db } = c.store;
@@ -183,6 +134,7 @@ describe('an answer without an end is read up to its limit', () => {
     for (const [what, limit] of [
         ['start', MAX_AUTOMATION_ANSWER_BYTES.taken],
         ['retry', MAX_AUTOMATION_ANSWER_BYTES.taken],
+        ['answer', MAX_AUTOMATION_ANSWER_BYTES.taken],
         ['progress', MAX_AUTOMATION_ANSWER_BYTES.progress],
         ['stop', MAX_AUTOMATION_ANSWER_BYTES.stopped],
     ] as const)
@@ -250,7 +202,9 @@ describe('an answer without an end is read up to its limit', () => {
                     questionId: 'q',
                     title: long,
                     questions: Array.from({ length: 20 }, () => ({
+                        id: '\u0001'.repeat(200),
                         prompt: long,
+                        description: long,
                         options: Array.from({ length: 20 }, () => '\u0001'.repeat(200)),
                     })),
                 },

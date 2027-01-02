@@ -1677,4 +1677,21 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        // Who answered the questions of a run. `answer_id` is Cloud's, so an answer that it sends again is taken once.
+        version: 92,
+        up(db) {
+            db.run(`
+                CREATE TABLE automation_answers (
+                    run_id TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+                    question_id TEXT NOT NULL,
+                    answer_id TEXT,
+                    user_id TEXT,
+                    user_name TEXT,
+                    answered_at INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, question_id)
+                );
+            `);
+        },
+    },
 ];

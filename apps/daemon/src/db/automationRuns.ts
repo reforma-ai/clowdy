@@ -61,6 +61,8 @@ export interface AutomationActiveStepState {
     scriptHandedOff?: boolean;
     /** Per-step waiting reason (used to derive run-level waiting fields without one lane clobbering another). */
     waitingReason?: string;
+    /** Epoch ms when this step began to wait for a person, good while it does. */
+    waitingSince?: number;
     /** Epoch ms when this step first entered `waiting_background` (so background commands expire after `script_minutes`). */
     backgroundSince?: number;
     /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */

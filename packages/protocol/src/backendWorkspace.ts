@@ -3,14 +3,17 @@ import { z } from 'zod';
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
+    AUTOMATION_RUN_ANSWER_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
+    automationRunAnswerSchema,
     automationRunRetrySchema,
     automationRunStartSchema,
     automationRunsProgressSchema,
     automationRunsStopSchema,
+    MAX_AUTOMATION_ANSWER_BODY_BYTES,
 } from './automationDelivery';
 import { AUTOMATION_READINESS_OPERATION, automationReadinessRequestSchema } from './automationDevices';
 import { AUTOMATION_RUN_ID_PATTERN, MAX_AUTOMATION_YAML_BYTES } from './automations';
@@ -1067,6 +1070,13 @@ const OPERATION_SPECS = [
         method: 'POST',
         path: '/v1/automations/cloud-runs/retry',
         bodySchema: automationRunRetrySchema,
+    }),
+    defineOp({
+        operation: AUTOMATION_RUN_ANSWER_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/cloud-runs/answer',
+        maxBodyBytes: MAX_AUTOMATION_ANSWER_BODY_BYTES,
+        bodySchema: automationRunAnswerSchema,
     }),
     defineOp({
         operation: AUTOMATION_RUNS_PROGRESS_OPERATION,

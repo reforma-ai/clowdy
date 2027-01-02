@@ -6,5 +6,5 @@ import type { AutomationRefusal, AutomationRefusalReason } from '@clowdy/protoco
 export const refusal = (
     reason: AutomationRefusalReason,
     message: string,
-    more: Pick<AutomationRefusal, 'problems' | 'warnings' | 'currentVersion'> = {}
+    more: Pick<AutomationRefusal, 'problems' | 'warnings' | 'currentVersion' | 'answer'> = {}
 ) => new BackendError(reason === 'document_invalid' ? 'invalid' : 'conflict', message, undefined, { reason, ...more });
