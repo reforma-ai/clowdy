@@ -311,7 +311,7 @@ Chat chips: 20px tall, `sm` squircle, muted stone fill, 11px type (`text-xs`); a
 
 Two layouts cover a small card with a head. Start from the one that fits instead of adding up paddings by eye.
 
-- **Card with pressable rows** (Shortcuts of a new browser tab, `BrowserServers.module.css`): 4px of card padding around the plates of the rows, 8px of inline padding in the head and in each row, a head 40px high with its text and button centred, `sm` (30px) icon buttons in the head. Each further section repeats the 40px head under a 1px line.
+- **Card with pressable rows** (Shortcuts of a new browser tab, `BrowserServers.module.css`; checkout summary, `CheckoutOverview.module.css`): 4px of card padding around the plates of the rows (`--radius-md` inside `--radius-xl`), 8px of inline padding in the head and in each row, a head 30px high with 4px below it so an `sm` (30px) icon button in the head sits 4px from the top, right and first row. Each further section repeats the 30px head 4px under a 1px line (8px below the previous section's last row).
 - **Card to read** (Space card, work progress; `ProjectCard.module.css`, `WorkProgressPill.module.css`): 12px on every side, 1px line under the head with 12px above and below it, rows 6–8px apart. One line, under the head; the rows after it are not divided.
 
 In both:

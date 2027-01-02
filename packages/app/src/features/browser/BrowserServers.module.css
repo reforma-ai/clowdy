@@ -40,6 +40,7 @@
 }
 
 .section + .recent {
+    padding-block-start: var(--spacing-4);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
@@ -47,7 +48,8 @@
 .recentHeading {
     display: flex;
     align-items: center;
-    height: var(--spacing-40);
+    height: var(--spacing-30);
+    margin-block-end: var(--spacing-4);
     padding-inline: var(--spacing-8);
 }
 
@@ -56,15 +58,17 @@
     gap: var(--spacing-8);
 }
 
-/* As far from the right edge of the card as from its top: the room the head leaves above the button, without the padding that the head has for its text. */
+/* Flush with the card's 4px padding on the top, right and bottom, matching the row plates below. */
 .header > .edit {
-    margin-inline-end: calc((var(--spacing-40) - var(--spacing-30)) / 2 - var(--spacing-8));
+    margin-inline-end: calc(var(--spacing-8) * -1);
 }
 
 .list {
-    /* The 30px buttons of the servers stand over the same middle as the 24px ones of the recent pages and the button of the head. */
-    --server-row-end-inset: calc(var(--spacing-8) - (var(--spacing-30) - var(--spacing-24)) / 2);
-    --clowdy-listbox-item-end-inset: var(--spacing-8);
+    /* Concentric with the card's `--radius-xl` (12px) minus its 4px padding, matching the `sm` button in the head. */
+    --clowdy-listbox-item-radius: var(--radius-md);
+    /* The 30px server buttons sit 4px inside the 38px row plate on every side; the 24px recent-page buttons share the same centre line. */
+    --server-row-end-inset: var(--spacing-4);
+    --clowdy-listbox-item-end-inset: calc(var(--spacing-4) + (var(--spacing-30) - var(--spacing-24)) / 2);
     --clowdy-listbox-item-padding-inline: var(--spacing-8);
     --clowdy-listbox-item-stacked-padding-block: var(--spacing-4);
 }

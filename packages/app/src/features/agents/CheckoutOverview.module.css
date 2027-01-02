@@ -76,6 +76,7 @@
 }
 
 .summary {
+    --clowdy-listbox-item-radius: var(--radius-md);
     --clowdy-listbox-item-padding-inline: var(--spacing-8);
     --clowdy-listbox-item-end-inset: var(--spacing-8);
     --clowdy-listbox-item-start-gap: var(--spacing-8);
@@ -92,14 +93,15 @@
 
 .summary .section + .section {
     margin-block-start: 0;
+    padding-block-start: var(--spacing-4);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
 .sectionHeader {
     display: flex;
     align-items: center;
-    height: var(--spacing-40);
-    margin-block-end: calc(-1 * var(--clowdy-listbox-gap));
+    height: var(--spacing-30);
+    margin-block-end: calc(var(--spacing-4) - var(--clowdy-listbox-gap));
     padding: 0 var(--spacing-8);
     color: var(--color-text);
 }
