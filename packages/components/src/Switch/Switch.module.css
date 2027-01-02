@@ -157,6 +157,11 @@
         cursor: not-allowed;
     }
 
+    /* As tall as the switch: a line of text around it would lift it off the middle. */
+    .unavailable > span {
+        display: flex;
+    }
+
     /* ============================================
    READONLY
    ============================================ */
