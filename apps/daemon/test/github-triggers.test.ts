@@ -104,7 +104,7 @@ describe.each(DIALECTS)('starts from GitHub on %s', dialect => {
         await d.send(reviewEvent(`${TAG} fix what I found`));
         await d.send(lineCommentEvent(`${TAG} why?`));
         expect(await d.starts()).toHaveLength(3);
-        expect((await d.started())[2]!.trigger.event!.text).toBe(`src/login.ts:7\n${TAG} why?`);
+        expect((await d.started())[2]!.trigger.event!.text).toBe(`${TAG} why?\n\nAbout "src/login.ts" line 7`);
     });
 
     test('an outsider starts nothing, and with Anyone a run that is marked', async () => {
@@ -120,6 +120,37 @@ describe.each(DIALECTS)('starts from GitHub on %s', dialect => {
         await d.automate({ ...ON_TAG, ...ANYONE }, { name: 'Open to all' });
         await d.send(commentEvent(`${TAG} please`, { by: EVE, number: 14 }));
         expect((await d.starts()).at(-1)).toEqual({ by: 'eve', outsider: true });
+    });
+
+    test('a draft or a label of an outsider’s run is not the team’s, also while nobody says so', async () => {
+        const d = await fixture(dialect);
+        await d.automate({ ...ON_TAG, ...ANYONE }, { name: 'Answer' });
+        const review = await d.automate({ when: { labels: ['review'] } });
+        const ready = await d.automate({}, { name: 'Ready' });
+        await d.send(commentEvent(`${TAG} go`, { by: EVE, number: 11 }));
+        const [outside] = await d.started();
+        await d.take(outside!.id);
+        // The run works with the account of Ann, and has not reported anything yet.
+        await d.send(pullRequestEvent('ready_for_review'));
+        expect(await d.started()).toHaveLength(1);
+        await d.report(outside!.id, { pullRequests: [{ number: 12, url: PULL, state: 'open' }] } as never);
+        await d.pass(6_000);
+        expect(await d.runs(`?automation=${ready.id}`)).toMatchObject([{ failure: 'starter_unknown' }]);
+        await d.send(pullRequestEvent('labeled', { labels: ['review'] }, { label: { name: 'review' } }));
+        expect(await d.runs(`?automation=${review.id}`)).toMatchObject([{ failure: 'starter_unknown' }]);
+    });
+
+    test('one that was made ready while it was closed starts once, when it is reopened', async () => {
+        const d = await fixture(dialect);
+        await d.automate();
+        await d.send(pullRequestEvent('ready_for_review', { state: 'closed' }));
+        expect(await d.starts()).toEqual([]);
+        await d.send(pullRequestEvent('reopened'));
+        const [run] = await d.started();
+        await d.take(run!.id);
+        await d.report(run!.id, { state: 'succeeded' });
+        await d.send(pullRequestEvent('reopened', { title: 'Once more' }));
+        expect(await d.starts()).toHaveLength(1);
     });
 
     test('chosen people start by who they are, whatever they may do in the repository', async () => {

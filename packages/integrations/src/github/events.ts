@@ -75,6 +75,8 @@ export const gitHubShared = ({ webhookSecret }: Pick<GitHubApp, 'webhookSecret'>
     },
 });
 
+const MAX_PATH = 300;
+
 const IGNORE: IntegrationReading = { kind: 'ignore' };
 
 /** Reads what starts something: a pull request that could begin to fit, and words that tag the agent. */
@@ -97,7 +99,12 @@ export function readGitHubEvent(request: IntegrationRequest, app: Pick<GitHubApp
             case 'pull_request_review_comment': {
                 if (payload.action !== 'created') return undefined;
                 const { comment } = payload;
-                return said(payload, comment, app, `${comment.path}${comment.line ? `:${comment.line}` : ''}`);
+                return said(
+                    payload,
+                    comment,
+                    app,
+                    quoted(comment.path) + (comment.line ? ` line ${comment.line}` : '')
+                );
             }
             default:
                 return undefined;
@@ -143,7 +150,8 @@ function opened(payload: Payload, app: Pick<GitHubApp, 'slug'>): Read | undefine
     let before: Read['before'];
     if (action === 'labeled' && label) before = { ...facts, labels: facts.labels.filter(name => name !== label.name) };
     else if (action === 'edited' && from !== undefined) before = { ...facts, base: [from] };
-    else if (action !== 'opened' && action !== 'ready_for_review') return undefined;
+    // It can have been made ready while it was closed.
+    else if (action !== 'opened' && action !== 'ready_for_review' && action !== 'reopened') return undefined;
     // Who can start is about the author, whoever added the label.
     const author = actorOf(pull.user, app);
     return {
@@ -158,6 +166,13 @@ function opened(payload: Payload, app: Pick<GitHubApp, 'slug'>): Read | undefine
         ...(pull.body && { text: pull.body }),
     };
 }
+
+/** A name that strangers chose, as one line that cannot be taken for words of the person who wrote. */
+const quoted = (name = '') =>
+    `"${name
+        .replace(/[\p{Cc}\p{Zl}\p{Zp}"]+/gu, ' ')
+        .trim()
+        .slice(0, MAX_PATH)}"`;
 
 function said(
     payload: Payload,
@@ -183,6 +198,6 @@ function said(
         ...(by && {
             by: { ...by, ...(comment.performed_via_github_app?.id === app.id && { isOwn: true as const }) },
         }),
-        text: place ? `${place}\n${body}` : body,
+        text: place ? `${body}\n\nAbout ${place}` : body,
     };
 }

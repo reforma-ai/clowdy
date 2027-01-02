@@ -222,10 +222,11 @@ export class AutomationEventStarts {
         if (page === undefined) return { onTeam: by?.isOwn ? undefined : true, isRun: false, chain: chainOf([]) };
         // The name of the connection's own account says even less than that of a person: only the run does.
         const isOwn = Boolean(by?.isOwn);
-        const isOpened = Boolean(by?.opened);
+        // A run can also open a draft and make it ready later, or add the label: each time the name is that of the author and not of the run.
+        const isAuthors = Boolean(by?.opened || by?.isAuthor);
         const { teamId } = (await connectionById(tx, connectionId))!;
         // A run opens something before it ends. One that only says so could otherwise keep what the team opens later from starting anything.
-        const since = isOpened ? Math.min(at, receivedAt) - HOLD_MS : 0;
+        const since = by?.opened ? Math.min(at, receivedAt) - HOLD_MS : 0;
         const makers = await queryAll<OriginRun>(
             tx,
             `SELECT ${ORIGIN_FIELDS} FROM automation_run_links l JOIN automation_runs r ON r.id=l."runId" JOIN spaces s ON s.id=r."spaceId"
@@ -244,7 +245,7 @@ export class AutomationEventStarts {
                 [teamId, `${connectionId}:${subject.id}`, page]
             );
             const isQuiet = !newest || (newest.finishedAt !== null && receivedAt - newest.finishedAt > QUIET_MS);
-            const isOutsiders = (isOpened || isOwn) && outsider;
+            const isOutsiders = (isAuthors || isOwn) && outsider;
             return {
                 // The word of an outsider's run is no proof, so people see that nothing started and can start it.
                 onTeam: isOutsiders ? undefined : true,
@@ -253,7 +254,7 @@ export class AutomationEventStarts {
             };
         }
         // A run that waits for a person opens nothing meanwhile, and nobody may keep the team waiting with a question.
-        const hold = isOpened ? HOLD_MS : SHORT_HOLD_MS;
+        const hold = isAuthors ? HOLD_MS : SHORT_HOLD_MS;
         const working = (
             await queryAll<Pick<RunRow, 'outsider'>>(
                 tx,
@@ -261,10 +262,10 @@ export class AutomationEventStarts {
                  WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND r.state<>'waiting_user' AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
                 [teamId, receivedAt - hold]
             )
-        ).filter(({ outsider }) => isOpened || isOwn || outsider);
+        ).filter(({ outsider }) => isAuthors || isOwn || outsider);
         if (working.length > 0 && Math.abs(this.now() - receivedAt) < hold) return 'wait';
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
-        const isUnsure = isOwn || (isOpened && working.some(({ outsider }) => Boolean(outsider)));
+        const isUnsure = isOwn || (isAuthors && working.some(({ outsider }) => Boolean(outsider)));
         return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, chain: chainOf([]) };
     }
 

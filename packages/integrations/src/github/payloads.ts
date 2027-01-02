@@ -159,7 +159,12 @@ export const reviewEvent = (
 
 export const lineCommentEvent = (
     body: string,
-    { drafted, line = 7, ...options }: CommentOptions & { drafted?: string; line?: number | null } = {},
+    {
+        drafted,
+        line = 7,
+        path = 'src/login.ts',
+        ...options
+    }: CommentOptions & { drafted?: string; line?: number | null; path?: string } = {},
     of: Frame = {}
 ) => ({
     event: 'pull_request_review_comment',
@@ -169,7 +174,7 @@ export const lineCommentEvent = (
             ...comment(body, options),
             ...(drafted && { created_at: drafted, updated_at: drafted }),
             pull_request_review_id: 5000,
-            path: 'src/login.ts',
+            path,
             line,
             diff_hunk: '@@ -1 +1 @@',
         },
