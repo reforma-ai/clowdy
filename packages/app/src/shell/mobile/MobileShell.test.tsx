@@ -409,6 +409,10 @@ describe('MobileShell', () => {
         });
 
         it('opens the tools from the right half of the chat and darkens the chat during the swipe', async () => {
+            await press(m.desktop_conversation_tools());
+            await press('Files', tools());
+            await press('Chat', tools());
+
             const shade = track().querySelector<HTMLElement>(':scope > button')!;
             const chat = container.querySelector('main')!;
             const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
@@ -431,21 +435,23 @@ describe('MobileShell', () => {
             expect(track().style.transform).toBe('translate3d(-196px, 0, 0)');
             expect(Number(shade.style.opacity)).toBe(196 / 300);
             expect(tools().querySelector('nav')).not.toBeNull();
+            expect(tools().querySelector('[data-tool-pane="info"]:not([inert])')).not.toBeNull();
             await act(() => touch(chat, 'touchend', 60, 100, 0));
             expect(view()).toBe('tools');
+            expect(toolTab()).toBe('info');
         });
 
         it('swipes between visible tools in bar order and back to the chat from the first tab', async () => {
             const order = panelOrder.order;
             try {
-                await act(async () => panelOrder.setOrder(['info', 'changes', 'files']));
-                await press(m.desktop_conversation_tools());
-                await press('Info', tools());
+                await act(async () => panelOrder.setOrder(['changes', 'info', 'files']));
+                await swipe(260, 60, { count: 1 });
+                expect(toolTab()).toBe('changes');
 
                 await swipe(260, 60, { count: 1, target: tools() });
-                expect(toolTab()).toBe('changes');
-                await swipe(40, 240, { count: 1, target: tools() });
                 expect(toolTab()).toBe('info');
+                await swipe(40, 240, { count: 1, target: tools() });
+                expect(toolTab()).toBe('changes');
                 await swipe(40, 240, { count: 1, target: tools() });
                 expect(view()).toBe('chat');
             } finally {
