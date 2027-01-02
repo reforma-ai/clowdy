@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -67,15 +68,16 @@ export const AutomationChatView = observer(function AutomationChatView({
             />
         );
 
-    const run = async (input: CommandInput): Promise<boolean> => {
+    const tried = async (work: Promise<void>): Promise<boolean> => {
         try {
-            await chat.command(input);
+            await work;
             return true;
         } catch (error) {
             toast.error({ title: m.automation_send_failed(), message: reasonOf(error) });
             return false;
         }
     };
+    const run = (input: CommandInput) => tried(chat.command(input));
     const runId = chat.stream?.runId ?? '';
 
     return (
@@ -115,7 +117,21 @@ export const AutomationChatView = observer(function AutomationChatView({
                     emptyState={<PanelEmptyState label={m.automation_chat_empty()} />}
                 />
             </PlaceTransportProvider>
-            <ChatBox isSending={chat.isSending} onSend={text => run({ type: 'chat.send', chatId, text })} />
+            {isActive && chat.waiting.length > 0 && (
+                <ul className={styles.waiting} aria-label={m.automation_chat_waiting()}>
+                    {chat.waiting.map((text, index) => (
+                        <li key={index}>
+                            <Text variant="sm" wrap="anywhere">
+                                {text}
+                            </Text>
+                            <Text variant="sm" color="secondary">
+                                {m.automation_chat_waiting()}
+                            </Text>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <ChatBox isSending={chat.isSending} onSend={text => tried(chat.send(text))} />
         </div>
     );
 });

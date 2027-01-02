@@ -20,11 +20,14 @@ export const StepLog = observer(function StepLog({
     runId,
     stepId,
     isWorking,
+    finishedAt,
 }: {
     machineId: string;
     runId: string;
     stepId: string;
     isWorking: boolean;
+    /** A retry that was over between two reads of the run shows only in this. */
+    finishedAt: number | undefined;
 }) {
     const { store } = useAutomations();
     const [log, setLog] = useState<AutomationStepLog>();
@@ -52,7 +55,7 @@ export const StepLog = observer(function StepLog({
             isOpen = false;
             clearTimeout(timer);
         };
-    }, [store, machineId, runId, stepId, isWorking, turn]);
+    }, [store, machineId, runId, stepId, isWorking, finishedAt, turn]);
 
     useLayoutEffect(() => {
         const element = viewport.current;

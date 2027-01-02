@@ -484,6 +484,22 @@
     min-height: 0;
 }
 
+.waiting {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: var(--spacing-md);
+    margin: 0;
+    padding: var(--spacing-md) var(--spacing-xl) 0;
+    list-style: none;
+}
+
+.waiting li {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
 .box {
     display: flex;
     flex-shrink: 0;

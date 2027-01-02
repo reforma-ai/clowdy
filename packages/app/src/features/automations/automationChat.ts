@@ -27,6 +27,8 @@ export class AutomationChat {
     /** The first answer is in, also when the chat is still empty. */
     isRead = false;
     isSending = false;
+    /** What was written here, with the newest item of the chat at that moment. */
+    private sent: { text: string; after: number }[] = [];
     #timer: ReturnType<typeof setTimeout> | undefined;
     #isReading = false;
     #stopEvents: (() => void) | undefined;
@@ -47,6 +49,16 @@ export class AutomationChat {
 
     get items(): StreamItem[] {
         return this.stream?.items ?? [];
+    }
+
+    /** Messages the agent has not taken yet: it reads them when it comes to rest, and only then are they in the chat. */
+    get waiting(): string[] {
+        return this.sent
+            .filter(
+                ({ text, after }) =>
+                    !this.items.some(({ seq, body }) => seq > after && body.kind === 'user' && body.text.includes(text))
+            )
+            .map(({ text }) => text);
     }
 
     /** Keeps the chat current until the page that shows it goes away. */
@@ -157,6 +169,13 @@ export class AutomationChat {
     }
 
     /* -------------------------------- Answers ------------------------------- */
+
+    /** Writes to the agent. */
+    async send(text: string): Promise<void> {
+        const after = this.items.at(-1)?.seq ?? 0;
+        await this.command({ type: 'chat.send', chatId: this.place.chatId, text });
+        runInAction(() => this.sent.push({ text, after }));
+    }
 
     /** Sends a command to the device, and reads what came of it. Throws with the words of the refusal. */
     async command(input: CommandInput): Promise<void> {

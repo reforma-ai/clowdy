@@ -5426,5 +5426,6 @@
         }
     ],
     "automation_made_by": "Made by {name}",
-    "automation_made_by_agent": "Made by an agent of {name}"
+    "automation_made_by_agent": "Made by an agent of {name}",
+    "automation_chat_waiting": "The agent reads this when it finishes its turn"
 }

@@ -5614,5 +5614,6 @@
         }
     ],
     "automation_made_by": "Автор: {name}",
-    "automation_made_by_agent": "Автор: агент {name}"
+    "automation_made_by_agent": "Автор: агент {name}",
+    "automation_chat_waiting": "Агент прочитает это, когда закончит ход"
 }

@@ -172,14 +172,16 @@ export function ChangeList({
                                 {fields ? `${changeWord(change)}: ${fields}` : changeWord(change)}
                             </Text>
                         </span>
-                        {kind === 'changed' &&
+                        {(kind === 'changed' || isPlainText(change)) &&
                             change.fields?.map(({ field, from, to }) => (
                                 <span key={field} className={styles.values}>
-                                    <del>
-                                        <Text variant="sm" color="secondary" wrap="anywhere">
-                                            {changeValue(from)}
-                                        </Text>
-                                    </del>
+                                    {kind === 'changed' && (
+                                        <del>
+                                            <Text variant="sm" color="secondary" wrap="anywhere">
+                                                {changeValue(from)}
+                                            </Text>
+                                        </del>
+                                    )}
                                     <ins>
                                         <Text variant="sm" wrap="anywhere">
                                             {changeValue(to)}
@@ -193,6 +195,10 @@ export function ChangeList({
         </ul>
     );
 }
+
+/** A text that is new, such as a description. What else was added is on the graph and in the settings. */
+const isPlainText = ({ kind, fields }: AutomationChange) =>
+    kind === 'added' && fields?.length === 1 && typeof fields[0]!.to === 'string';
 
 /** The people who can confirm, for somebody who cannot. */
 function useAdminNames(store: AutomationsStore): string[] {

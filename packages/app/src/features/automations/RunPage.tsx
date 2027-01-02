@@ -361,7 +361,13 @@ const StepOfRun = observer(function StepOfRun({
                     )}
                 </Scrollable>
             ) : step.kind === 'script' ? (
-                <StepLog machineId={run.device.machineId} runId={run.id} stepId={step.stepId} isWorking={isWorking} />
+                <StepLog
+                    machineId={run.device.machineId}
+                    runId={run.id}
+                    stepId={step.stepId}
+                    isWorking={isWorking}
+                    finishedAt={step.finishedAt}
+                />
             ) : step.chatId ? (
                 <AutomationChatView
                     machineId={run.device.machineId}
