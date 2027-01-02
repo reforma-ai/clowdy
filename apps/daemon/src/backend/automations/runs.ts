@@ -490,8 +490,10 @@ export class BackendAutomationRuns {
         const ended = isTerminalAutomationRunState(report.state);
         // The clock of a device can be wrong, and how long a run is kept must not hang on it.
         const within = (time: number) => Math.min(now, Math.max(run.createdAt, time));
+        // A script that broke off with the restart of its device fails there before the stop arrives. Somebody had cancelled the run by then, and that is how it ended.
+        const isCancelled = report.state === 'failed' && run.cancelRequestedAt !== null;
         await changeRun(tx, run, {
-            state: report.state,
+            state: isCancelled ? 'cancelled' : report.state,
             deviceSeq: report.seq,
             report: JSON.stringify(report),
             reportedAt: now,

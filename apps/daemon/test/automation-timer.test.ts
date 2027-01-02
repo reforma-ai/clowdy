@@ -242,6 +242,22 @@ for (const dialect of DIALECTS) {
             });
         });
 
+        test('a cancelled run that fails before its stop arrives is a cancelled one', async () => {
+            const c = await automationStore(dialect);
+            const { id } = await c.create();
+            const [cancelled, other] = [await c.startRun(id), await c.startRun(id)];
+            await c.settle();
+            for (const run of [cancelled, other]) await c.take(run.id);
+            await c.alice('POST', `automation-runs/${cancelled.id}/cancel`, {});
+            for (const run of [cancelled, other])
+                await c.report(run.id, { seq: 5, state: 'failed', error: 'Broke off' });
+            expect(await read(c, cancelled.id)).toMatchObject({ state: 'cancelled', error: 'Broke off' });
+            expect(await read(c, other.id)).toMatchObject({ state: 'failed' });
+            expect((await c.alice('POST', `automation-runs/${cancelled.id}/retry`, {})).body).toMatchObject({
+                reason: 'run_state',
+            });
+        });
+
         test('access that is taken away ends the runs of the device with the reason, and the stop is kept', async () => {
             const c = await automationStore(dialect);
             const { id } = await c.create();
