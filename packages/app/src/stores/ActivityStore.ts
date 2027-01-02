@@ -14,6 +14,7 @@ import { replyQuoteOf, subscribeReplyQuotes } from '../features/chats/composerQu
 import { existingState } from '../features/chats/existingChatJournal';
 import { hasQuestionDraftForChat } from '../features/chats/questionDraftStatus';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
+import { AutomationChats } from './automationChats';
 
 import type {
     ActivityChat,
@@ -155,6 +156,7 @@ export class ActivityStore {
     }
     draftRevision = 0;
     readonly #announcedCompletions = new Set<string>();
+    readonly #automationChats = new AutomationChats();
     readonly #sources = observable.map<string, ActivitySource>();
     readonly #pausedPeers = new Map<string, PausedPeerActivity>();
     readonly #unsubscribeDrafts: () => void;
@@ -401,12 +403,13 @@ export class ActivityStore {
      */
     missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): MissedActivity[] {
         if (!snapshot || !this.#sources.get(daemonId)?.supported) return [];
+        const chats = this.#automationChats.without(snapshot.chats);
         const completions = snapshot.chatCompletions === true;
         const runs = Map.groupBy(
             snapshot.runs.filter(run => run.parentRunId === undefined),
             run => run.chatId
         );
-        return snapshot.chats.flatMap((chat): MissedActivity[] => {
+        return chats.flatMap((chat): MissedActivity[] => {
             const before = this.chats.get(chat.id);
             if (before?.archivedAt !== undefined || chat.archivedAt !== undefined) return [];
             const ui = this.context.projectUi(chat.projectId);
@@ -461,9 +464,10 @@ export class ActivityStore {
         daemonId?: string,
         peerReadStates?: Map<ProjectId, ChatReadState>
     ): void {
+        const chats = this.#automationChats.without(snapshot.chats);
         if (snapshot.readStates !== undefined) {
             const chatsByProject = new Map<ProjectId, ActivityChat[]>();
-            for (const chat of snapshot.chats) {
+            for (const chat of chats) {
                 let list = chatsByProject.get(chat.projectId);
                 if (!list) {
                     list = [];
@@ -498,7 +502,7 @@ export class ActivityStore {
                 }
             }
         }
-        for (const chat of snapshot.chats) {
+        for (const chat of chats) {
             this.chats.set(chat.id, chat);
             chatIds.add(chat.id);
             const ui = this.context.projectUi(chat.projectId);
@@ -513,6 +517,7 @@ export class ActivityStore {
                 ui.markChatCompletionSeen(reply, undefined, true, { sync: false });
         }
         for (const run of snapshot.runs) {
+            if (this.#automationChats.ownsRun(run)) continue;
             this.runs.set(run.id, run);
             runIds.add(run.id);
         }
@@ -638,6 +643,7 @@ export class ActivityStore {
                 newChatDraftIds.delete(data.draftId);
                 break;
             case 'chat.upserted': {
+                if (this.#automationChats.owns(data.chat)) break;
                 const before = this.chats.get(data.chat.id);
                 if (
                     before &&
@@ -673,6 +679,7 @@ export class ActivityStore {
                 break;
             }
             case 'run.upserted':
+                if (this.#automationChats.ownsRun(data.run)) break;
                 this.runs.set(data.run.id, data.run);
                 runIds.add(data.run.id);
                 break;

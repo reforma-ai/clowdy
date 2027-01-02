@@ -4,6 +4,7 @@ import { TransportError } from '../daemon/transport';
 import { type BackendTaskExtras, claimRun, type MappedBoard } from '../features/backends/taskMapping';
 import { keepEqual } from '../features/changes/keepEqual';
 import { displayError } from '../shared/i18nDaemon';
+import { AutomationChats } from './automationChats';
 
 import type {
     Chat,
@@ -87,6 +88,7 @@ export class ProjectState implements TaskHost {
     /** The create event can arrive before the draft receives the newly created chat ID. */
     chatCreationRequests = new Map<string, ChatId>();
     readonly #deletedChats = new Set<ChatId>();
+    readonly #automationChats = new AutomationChats();
     tasks = new Map<TaskId, Task>();
     runs = new Map<RunId, Run>();
     chatTaskLinks = new Map<string, ChatTaskLink>();
@@ -263,7 +265,7 @@ export class ProjectState implements TaskHost {
 
     /** A first-send response can arrive before the chat and run events. */
     rememberCreatedChat(chat: Chat, runId?: RunId): void {
-        if (chat.projectId !== this.id || this.#deletedChats.has(chat.id)) return;
+        if (chat.projectId !== this.id || this.#deletedChats.has(chat.id) || this.#automationChats.owns(chat)) return;
         const current = this.chats.get(chat.id);
         const known = current ?? chat;
         if (runId && !known.orchestratorRunId) this.chats.set(chat.id, { ...known, orchestratorRunId: runId });
@@ -274,7 +276,7 @@ export class ProjectState implements TaskHost {
         this.project = keepEqual(this.project, snapshot.project);
         this.chats = keepMap(
             this.chats,
-            snapshot.chats.map(chat => [chat.id, chat] as const)
+            this.#automationChats.without(snapshot.chats).map(chat => [chat.id, chat] as const)
         );
         for (const [requestId, chatId] of this.chatCreationRequests) {
             if (!this.chats.has(chatId)) this.chatCreationRequests.delete(requestId);
@@ -302,7 +304,7 @@ export class ProjectState implements TaskHost {
         this.#snapshots++;
         this.runs = keepMap(
             this.runs,
-            snapshot.runs.map(run => [run.id, run] as const)
+            snapshot.runs.filter(run => !this.#automationChats.ownsRun(run)).map(run => [run.id, run] as const)
         );
         this.chatTaskLinks = keepMap(
             this.chatTaskLinks,
@@ -375,6 +377,7 @@ export class ProjectState implements TaskHost {
                 this.labels = this.labels.filter(label => label.id !== data.labelId);
                 break;
             case 'chat.upserted': {
+                if (this.#automationChats.owns(data.chat)) break;
                 // An earlier create event must not clear a run ID already confirmed by Send.
                 const runId = data.creationRequestId && this.chats.get(data.chat.id)?.orchestratorRunId;
                 this.chats.set(
@@ -461,6 +464,7 @@ export class ProjectState implements TaskHost {
                 this.chatCiRevisions.set(data.chatId, (this.chatCiRevisions.get(data.chatId) ?? 0) + 1);
                 break;
             case 'run.upserted':
+                if (this.#automationChats.ownsRun(data.run)) break;
                 this.runs.set(data.run.id, data.run);
                 break;
             case 'stream.truncated': {
