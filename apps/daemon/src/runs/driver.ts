@@ -4,6 +4,7 @@ import {
     autopilotPermissionTier,
     deniedClaudeTools,
     deniedToolNames,
+    isTerminalAutomationRunState,
     isTerminalRunStatus,
     mergeContextPolicy,
     STOPPED_TOOL,
@@ -203,6 +204,8 @@ interface LiveRun {
     told?: { open: boolean; seq: number };
     /** The settings this turn's prompt or system prompt tells, until the agent says something: only then they are recorded as told. */
     toldPolicy?: ToldPolicy;
+    /** Active automation run/step key when this session opened; a change requires a fresh session for updated prompt/tools. */
+    automationStepKey?: string;
 }
 
 /** Why a turn has to be repeated after a wait. */
@@ -1238,6 +1241,7 @@ export class RunDriver {
         live.told = undefined;
         live.toldPolicy = toldPolicy;
         live.promptSuggestion = undefined;
+        live.automationStepKey = this.automationStepKeyOf(run.chatId);
 
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
         const incoming = [prompt];
@@ -1749,8 +1753,16 @@ export class RunDriver {
             return;
         }
 
+        const currentRun = runs.require(runId);
+        // An automation step transition needs a fresh session so its system prompt and step tools match.
+        if (live.automationStepKey !== this.automationStepKeyOf(currentRun.chatId)) {
+            this.refuse(live);
+
+            return;
+        }
+
         const work = getRunWork(store.db, runId);
-        const { prompt, lost, told } = this.composeTurn(runs.require(runId), work);
+        const { prompt, lost, told } = this.composeTurn(currentRun, work);
 
         // The session takes a turn: it counts toward `maxProcesses` again (it is running already, so the cap cannot refuse it).
         this.sessions++;
@@ -1807,6 +1819,15 @@ export class RunDriver {
         live.restart = true;
         live.delivering = false;
         void live.close?.().catch(() => undefined);
+    }
+
+    private automationStepKeyOf(chatId: string | undefined): string {
+        if (!chatId) return '';
+        const chat = getChat(this.deps.store.db, chatId);
+        if (!chat?.automationRunId) return '';
+        const run = getAutomationRun(this.deps.store.db, chat.automationRunId);
+        if (!run || isTerminalAutomationRunState(run.state)) return '';
+        return `${chat.automationRunId}:${chat.automationStepId ?? ''}`;
     }
 
     /**

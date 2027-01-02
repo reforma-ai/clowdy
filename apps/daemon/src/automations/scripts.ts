@@ -33,6 +33,7 @@ import {
     deliverAutomationMessageInTx,
     drainPendingReportsForChat,
     resumeInterruptedChatIfNeeded,
+    unarchiveChatChain,
     waitForRootOrContinueStep,
 } from './agent-steps';
 import { scriptFailurePrompt } from './prompts';
@@ -685,9 +686,34 @@ async function handleScriptFailure(
         throw new Error(outcome.failureMessage);
     }
 
-    await runtime.withChatLock(live, targetRef.chatId, async () => {
+    // Persist the script's finished outcome (exit code, log, output tail) BEFORE waiting for the chat lock,
+    // so a daemon restart while waiting for the lock knows the script already exited with this exact result.
+    runtime.deps.store.tx(() => {
+        const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+        const row = current?.run.steps.find(candidate => candidate.stepId === step.script);
+        if (!current || !row) return;
+        row.exitCode = outcome.exitCode ?? undefined;
+        if (outcome.logPath) row.logPath = outcome.logPath;
+        row.outputTail = outcome.outputTail;
+        row.targetAgentId = tellAgentId;
+        updateAutomationStep(runtime.deps.store.db, runId, row);
+        const active = current.runtimeState.activeSteps[step.script] ?? {
+            stepId: step.script,
+            kind: 'script',
+            phase: 'running',
+            folderPath: lane.folderPath,
+            ...(lane.workspaceId && { workspaceId: lane.workspaceId }),
+        };
+        delete active.process;
+        active.scriptOutcome = outcome;
+        active.targetAgentId = tellAgentId;
+        current.runtimeState.activeSteps[step.script] = active;
+        updateAutomationRun(runtime.deps.store.db, current);
+    });
+
+    await runtime.withChatLock(live, targetRef.chatId, signal, async () => {
         runtime.checkSignal(live, signal);
-        await drainPendingReportsForChat(runtime, live, targetRef.chatId, signal);
+        await drainPendingReportsForChat(runtime, live, step.script, targetRef.chatId, signal);
         runtime.checkSignal(live, signal);
         const prompt = scriptFailurePrompt(latest.run, step, {
             exitCode: outcome.exitCode,
@@ -700,6 +726,7 @@ async function handleScriptFailure(
             const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
             const row = current.run.steps.find(candidate => candidate.stepId === step.script)!;
             const at = runtime.now();
+            unarchiveChatChain(runtime.deps.store, targetRef.chatId, at);
             setChatAutomation(runtime.deps.store.db, targetRef.chatId, runId, step.script);
             const delivery = deliverAutomationMessageInTx(
                 runtime.deps,
@@ -722,6 +749,7 @@ async function handleScriptFailure(
                 kind: 'script',
                 phase: 'telling_agent',
                 scriptHandedOff: true,
+                scriptOutcome: outcome,
                 chatId: targetRef.chatId,
                 targetAgentId: tellAgentId,
                 folderPath: lane.folderPath,
@@ -756,7 +784,7 @@ export async function executeScriptStep(
 
     if (stepRow.state === 'succeeded') return;
 
-    // Resuming a script failure already handed off to an agent before restart, regardless of whether the step
+    // 1. Resuming a script failure already handed off to an agent before restart, regardless of whether the step
     // is currently waiting for a person, between crash retries, or waiting on a durable question.
     const existingActive = stored.runtimeState.activeSteps[step.script];
     if (
@@ -765,15 +793,23 @@ export async function executeScriptStep(
         existingActive.chatId
     ) {
         resumeInterruptedChatIfNeeded(runtime, runId, step.script, existingActive.chatId, existingActive);
-        await runtime.withChatLock(live, existingActive.chatId, () =>
+        await runtime.withChatLock(live, existingActive.chatId, signal, () =>
             waitForRootOrContinueStep(runtime, live, step.script, existingActive.chatId!, signal)
         );
         return;
     }
 
-    // Script was running when the daemon restarted: NEVER rerun it silently.
+    // 2. Resuming a script that already finished with a recorded failure outcome before restart while waiting
+    // for its target chat lock: tell the agent that recorded outcome without rerunning or marking interrupted.
+    if (existingActive?.scriptOutcome) {
+        await handleScriptFailure(runtime, live, step, lane, signal, existingActive.scriptOutcome);
+        return;
+    }
+
+    // 3. Script was running when the daemon restarted: NEVER rerun it silently.
     // Stop any surviving process tree first, never clearing `process` while it may still be alive.
     if (existingActive && !existingActive.scriptHandedOff) {
+        let reportedProcessWait = false;
         if (existingActive.process) {
             const killed = await killInterruptedScript(
                 existingActive.process,
@@ -782,13 +818,19 @@ export async function executeScriptStep(
                     signal: live.forceStopController.signal,
                     pollMs: runtime.stoppingPollMs,
                     liveness: runtime.processLiveness,
-                    onWaiting: pid => runtime.reportWaitingForStop(runId, `Waiting for the process ${pid} to end`),
+                    onWaiting: pid => {
+                        reportedProcessWait = true;
+                        runtime.setWaitingReason(runId, `Waiting for the process ${pid} to end`);
+                    },
                 }
             );
             if (!killed.stopped) {
                 // Daemon shutting down or explicit force-cancel: keep `active.process` persisted.
                 if (runtime.isShuttingDown(live)) throw runtime.shutdownError();
                 throw runtime.cancelledError('Stopped waiting for process');
+            }
+            if (reportedProcessWait) {
+                runtime.setWaitingReason(runId, undefined);
             }
             runtime.deps.store.tx(() => {
                 const current = getStoredAutomationRun(runtime.deps.store.db, runId);
@@ -850,6 +892,7 @@ export async function executeScriptStep(
     const timeoutMs = runtime.scriptTimeoutMsOverride ?? timeoutMinutes * 60_000;
 
     let scriptResult: RunScriptResult;
+    let reportedProcessWait = false;
     try {
         scriptResult = await runAutomationScript({
             dataDir: runtime.deps.config.dataDir,
@@ -872,7 +915,10 @@ export async function executeScriptStep(
             forceStopSignal: live.forceStopController.signal,
             stoppingPollMs: runtime.stoppingPollMs,
             processLiveness: runtime.processLiveness,
-            onWaitingProcess: pid => runtime.reportWaitingForStop(runId, `Waiting for the process ${pid} to end`),
+            onWaitingProcess: pid => {
+                reportedProcessWait = true;
+                runtime.setWaitingReason(runId, `Waiting for the process ${pid} to end`);
+            },
             onSpawn: handle => {
                 live.activeScripts.set(step.script, { kill: handle.kill });
                 if (handle.process) {
@@ -888,6 +934,9 @@ export async function executeScriptStep(
         });
     } finally {
         live.activeScripts.delete(step.script);
+        if (reportedProcessWait) {
+            runtime.setWaitingReason(runId, undefined);
+        }
     }
 
     if (runtime.isShuttingDown(live)) throw runtime.shutdownError();
