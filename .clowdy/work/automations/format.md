@@ -22,51 +22,40 @@ who_can_start: team
 where: { device: build-server, folder: clowdy, checkout: new worktree, chat: same }
 work: { ask: true, tests: true, result: pull request }
 
-orchestrator:
-  do: |
-    Find the cause and describe it in two sentences. Do not change code yet.
+flow:
+  - agent: lead
+    name: Orchestrator
+    do: |
+      Find the cause and fix it. Fix small things yourself and give large ones to threads.
+      If it is a question and not a bug, answer in the task and end the run.
+      If the solution is disputable, ask a person.
 
-steps:
-  - id: size
-    name: What kind of task is it?
-    choose:
-      by: orchestrator
-      branches:
-        - name: Small
-          when: One file, and the cause is clear
-          steps:
-            - { id: small, name: Fix it, agent: Coder, do: Fix the cause and add a test for it. }
-        - name: Question
-          when: Nothing to fix, an answer is enough
-          steps:
-            - { id: answer, name: Answer, agent: orchestrator, do: Answer briefly with links to the docs. }
-            - { id: answered, finish: comment }
-        - name: Large
-          otherwise: true
-          steps:
-            - id: look
-              name: Study at once
-              parallel:
-                - { id: code, name: Code, agent: Researcher, do: Find every place that computes the discount. }
-                - { id: history, name: History, agent: Researcher, do: Find when and why it broke. }
-            - { id: plan, name: Plan, agent: orchestrator, do: At most five points., approval: true }
-            - { id: build, name: Build, agent: Coder, do: Follow the plan. Add a test that failed before. }
-  - { id: tests, name: Tests, script: bun run test --affected, if_fails: return }
-  - id: review
-    name: Review
-    review:
-      may_fix: true
-      rules: Fix serious mistakes and obvious bugs yourself, return what is disputable.
-      reviewers:
-        - { id: code-review, name: Code, agent: Reviewer }
-        - { id: security, name: Security, agent: Security }
+  - script: tests
+    run: bun run test --affected
+    if_fails: { tell: lead }        # or: stop
+
+  - parallel:
+      - agent: code-review
+        role: Review
+        thread_of: lead
+        do: Check the changes. Fix obvious bugs yourself, return what is disputable.
+      - agent: security
+        role: Security
+        thread_of: lead
+        do: Check access, secrets and input. Change nothing, return a list.
+
+  - agent: close
+    continue: lead
+    do: |
+      Close the findings. Ask the reviewers again if much has changed, three rounds at most.
+      When all is clean, run the tests and open a PR. Otherwise open a draft PR and ask a person.
 ```
 
-A parallel lane that needs more than one step is written as `{ id, name, steps: [...] }`, like a branch.
+Steps in a list run in order. A lane that is a list is a chain: `- [ {agent: ...}, {script: ...} ]`. An agent without `thread_of` and `continue` gets a root chat. `folder: own copy` gives an agent its own worktree.
 
 The names of fields are a draft. Stage 3 fixes them together with the validator.
 
-**Checking.** One validator in Cloud serves the form, the command and applying. It returns every problem at once with the line and the path, for example `steps[1].review.reviewers: at most 5`. It also returns warnings that do not block, such as a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is needed.
+**Checking.** One validator in Cloud serves the form, the command and applying. It returns every problem at once with the line and the path, for example `flow[2].parallel[0].thread_of: no agent called "led" before this step`. It also returns warnings that do not block, such as a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is needed.
 
 ## Commands
 
@@ -86,7 +75,9 @@ Each command of the group is declared once, and its flags, help and agent tool c
 | `automation runs`, `automation run-get <run>`, `automation log <run> <step>` | Runs, the state of each step, the log | Runs, run |
 | `automation cancel`, `retry`, `again <run>` | The same as the buttons | Run |
 
-Two things are on purpose not for agents: **approving** a step and **answering** a question for a person. An agent can see that a run waits and say so.
+Inside a run an agent also has `automation end --done|--failed "<reason>"`.
+
+One thing is on purpose not for agents: **answering** a question for a person. An agent can see that a run waits and say so.
 
 Commands work in the shell of an agent's chat, as `clowdy task` does today. A plain terminal has no such commands yet.
 
@@ -109,14 +100,14 @@ Today an agent's request is refused wherever an admin is required, since only a 
 
 `packages/system-skills/skills/automations/`, listed to every agent of a chat like the others:
 
-- `SKILL.md`, about 100 lines: when an automation fits and when a workflow script or an ordinary chat does, the order of work (read, change, check, draft, tell the user what to press), the kinds of steps, what not to do
+- `SKILL.md`, about 100 lines: when an automation fits and when a workflow script or an ordinary chat does, the order of work (read, change, check, draft, tell the user what to press), the four blocks, whose thread an agent should be, what not to do
 - `references/format.md`: each field, with limits
 - `references/examples.md`: the ready automations and three changes to them. They run through the real validator in tests, as the workflow examples do
 
 Rules it must teach:
 
 - Start from a ready automation or the existing document, never from memory. Keep the `id` of steps.
-- Prefer the smallest graph. The orchestrator can hand out work by itself, so a step is for what must always happen.
+- Prefer the smallest graph. The orchestrator can hand out work by itself, so a step is for what must always happen. Conditions, rounds and approvals are sentences in an instruction.
 - Write instructions for an agent that sees only the task. Put the project's own test command in a Script.
 - Ask the user about the device, who can start and where the result goes. Never choose "anyone" or merging unasked.
 - After a draft, say in plain words what will change and that it is not applied yet.

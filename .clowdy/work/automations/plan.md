@@ -2,7 +2,7 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [document and commands](format.md), mockups of the [graph](mockup-graph.html) and the [lists](mockup.html).
 
-Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 42, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
+Status: approved by the user on 2027-01-01, then put on hold by them until the structure of a run is settled (decisions 36 to 46, open points at the end of `decisions.md`). No code is written before they say so. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
 ## Rules for every stage
 
@@ -17,10 +17,10 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 | Stage | Task | Needs | Owns |
 | --- | --- | --- | --- |
 | 1. Account and chat access | `CLO-1348` | | `backend/store/serviceUsers.ts`, `backend/resourceAccess.ts`, `backend/machines/`, `actor.ts`, chat routes |
-| 2. Git identity and delivery | `CLO-1350` | 1 | `backend/github*.ts`, `backend/http/routes/githubExecution.ts`, `git/`, `runs/git-tools.ts` |
+| 2. Git and PR from automation chats | `CLO-1350` | 1 | `backend/github*.ts`, `backend/http/routes/githubExecution.ts`, `git/`, `runs/git-tools.ts` |
 | 3. Run state in Cloud | `CLO-1351` | 1 | a new `backend/automations/` |
 | 4. Steps on the device | `CLO-1352` | 2, 3 | a new `apps/daemon/src/automations/`, `runs/prompts.ts` |
-| 5. Cancel, overlap, returns, recovery | `CLO-1354` | 4 | both automation folders |
+| 5. Cancel, overlap, recovery | `CLO-1354` | 4 | both automation folders |
 | 6. Automations section | `CLO-1353` | 3 | a new `packages/app/src/features/automations/`, `ProjectSidebar.tsx`, navigation |
 | 7. Schedule | `CLO-282` | 5, 6 | the schedule module and its form section |
 | 8. Waiting for a person | `CLO-1356` | 5, 6 | the question store, question card in the chat, `shell/activity*`, notifications |
@@ -30,40 +30,27 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
    - [ ] Separate grant for automation chats and the threads under them, with no terminal, files or other chats
    - [ ] Note on the device's settings that Space members direct agents there
 2. - [ ] Commit name of the account
-   - [ ] Push, PR, comment and merge through the Organization's connection with no person signed in
-   - [ ] Check of the chosen delivery when saving
-3. - [ ] Definitions, snapshots, runs, steps, attempts and the state machine
+   - [ ] An agent's ordinary push, PR, comment and merge work in such a chat through the Organization's connection, with no person signed in
+   - [ ] Check of the chosen result when saving
+3. - [ ] The automation document: four blocks with step ids, one validator that returns all problems at once, versions
+   - [ ] Runs with their snapshot, steps and states
    - [ ] Manual start, run again, retry step, parallel limit, retention, admin rights
-   - [ ] Returns with their limit, waiting for approval, checks and usage of each attempt
-   - [ ] The automation document with step ids, branches and parallel work, one validator that returns all problems at once, versions
-   - [ ] Delivery as its own last action, with its own retry
-4. - [ ] Worktree per run, Script and Agent steps, context and results
-   - [ ] One orchestrator chat per run that knows all steps, other agents as its threads, step events in its chat
-   - [ ] The orchestrator wakes when the agents of a step have finished, and closes the step
-   - [ ] Branches: choice by the orchestrator or a Script, Finish with its own result. Parallel lanes with any steps in their own copies, events to the orchestrator one at a time
-   - [ ] Review step: reviewers at once on one commit, findings as data, on a worker layer shared with `workflows/workers.ts`
-   - [ ] Explicit report with one reminder, modeled on `workflow_result`
-   - [ ] Automation mode instructions, retry, time limits, durable progress stream
-   - [ ] Checks in the report, screenshots on the device, Checks section in the PR
-   - [ ] Delivery by Clowdy after the steps, tokens and cost with threads and sub-agents, incomplete cost marked
+4. - [ ] Worktree per run, Script, Agent with an own chat, a thread or a continued chat, in order and at the same time
+   - [ ] Agents start through the layer of `workflows/workers.ts`, and threads report through the existing notices
+   - [ ] A step is over when its agents and the one they report to are at rest. A failed Script tells its agent or stops the run
+   - [ ] `automation end`, instructions of automation chats, time limits, durable progress stream, tokens and cost
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
-   - [ ] Return to the orchestrator with the reason, in a branch too, draft PR after the third
-   - [ ] Rounds of review: answers to findings, fixes by reviewers in turn, the same reviewers again, early stop on a dispute or no change
 6. - [ ] `mockup-graph.html` accepted by the user before the code
-   - [ ] One graph view shared with CI (`features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`): cards of different heights, branch names, the line back
-   - [ ] Graph with settings at the side for an automation, the same graph with states for a run
+   - [ ] One graph view shared with CI (`features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`)
+   - [ ] Graph with settings at the side for an automation, the same graph with states and cost for a run
    - [ ] Entry button, runs list, phone layout
    - [ ] Automation chats out of the main list and search
-   - [ ] Review step in the form and its rounds and findings on the run
-   - [ ] Settings for return and approval, passes, checks and cost on the run
    - [ ] Ready automations: the choice and the filled-in form
 7. - [ ] Times with a time zone, one run after missed times, offline retry
    - [ ] Ready automation: scheduled upkeep
 8. - [ ] Questions in Cloud, one inbound path, first answer wins, agent resumes
-   - [ ] Approval of an exact commit with its changes shown: approve, send back, cancel
-   - [ ] A choice of branch by a person
    - [ ] Answers kept in Cloud while the device is offline
    - [ ] Runs in "Waiting for you" from Cloud, a new list on the phone, who is called
 17. - [ ] Commands for everything the interface does, with the effective user checked and no fallback to the device's owner
@@ -100,7 +87,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
     - [ ] Form drawn from the module, Who can start, a test module that needs no core change
 13. - [ ] Connection with proof of control, PR conditions, one automatic run, tags
     - [ ] The PR's own commit, trust carried by a run, replies as the Clowdy App
-    - [ ] Follow-up runs in the same chat after failed CI, a conflict or a tag
+    - [ ] A tag in a PR that a run opened reaches its chat as a message. CI wakes the chat as it does today
     - [ ] Ready automation: review a PR
 14. - [ ] GitLab.com and own servers by the same rules, with the ready PR review
 15. - [ ] Mention and channel message, a thread as the subject, results in the thread
@@ -134,8 +121,8 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - Stage 1 changes who can read chats. A mistake exposes private work, so nothing builds on it before its security review.
 - Whoever writes in an automation chat directs an agent with full rights on that device.
 - "Anyone" gives strangers the same. The warning informs and does not protect.
-- Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work, and each round of review costs one agent per reviewer. The run shows it, and no spending limit stops it.
+- Agents decide how many rounds they need, so a run can go in circles. Its time limit is the only guard, and the run shows its tokens and cost.
 - Checks are the agent's own words. The project's test command and CI are the facts beside them.
-- Branches and parallel work make stages 3 to 6 larger. Branches and lanes are both lists inside a step. Parallel lanes with their own returns, reviews and approvals are the hardest part of stages 4 and 5, and lanes that change the same code can conflict when brought together.
-- Stage 13 grew with follow-up runs. If it becomes too large, they move to a stage of their own.
+- An agent can ignore a finding or a failed test that was told to it. Only a Script that stops the run, CI and branch protection cannot be talked past.
+- Lanes that change the same code can conflict when brought together.
 - Terms of AI providers for unattended use of subscriptions were not checked.

@@ -25,12 +25,9 @@ button:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in oklab
 .plane{position:relative;margin:0 auto}
 .plane svg.lines{position:absolute;inset:0;pointer-events:none;overflow:visible}
 .lines path{fill:none;stroke:var(--line);stroke-width:1.5}
-.lines .back{stroke:var(--accent);stroke-dasharray:4 4}
-.lines .off{opacity:.35}
 .node{position:absolute;display:flex;flex-direction:column;background:var(--float);border:1px solid var(--border);border-radius:10px;overflow:hidden}
 .node:hover{border-color:var(--line)}
 .node[aria-pressed=true]{border-color:var(--accent)}
-.node.off{opacity:.45}
 .node.new{border-color:var(--ok)}
 .top{display:flex;gap:10px;padding:10px 12px;align-items:flex-start;height:56px;flex:none}
 .ico{width:16px;height:16px;flex:none;margin-top:1px;color:var(--muted)}
@@ -38,21 +35,15 @@ button:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in oklab
 .tx{flex:1;min-width:0}
 .tl{display:flex;align-items:center;gap:8px;height:18px}.t{flex:1;min-width:0;display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .s{display:block;font-size:12px;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sub{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 38px;border-top:1px solid var(--border);font-size:12px}
-.sub.new{background:color-mix(in oklab,var(--ok) 14%,transparent)}
 .chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;background:var(--fill);font-size:11px;white-space:nowrap;color:var(--text);font-weight:400}
 .chip.g{background:color-mix(in oklab,var(--ok) 20%,transparent)}
 .chip.a{background:color-mix(in oklab,var(--warn) 24%,transparent)}
-.tag{position:absolute;transform:translate(-50%,-50%);height:20px;padding:0 8px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:11px;line-height:18px;white-space:nowrap}
-.tag.off{opacity:.5}
-.tag.back{color:var(--accent);border-color:color-mix(in oklab,var(--accent) 45%,var(--border))}
 .plus{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:var(--surface);border:1px solid var(--border);display:grid;place-items:center;color:var(--muted)}
 .plus:hover{color:var(--text);border-color:var(--line)}
 .st{width:16px;height:16px;flex:none;margin-top:1px;border-radius:50%;display:grid;place-items:center;font-size:10px;line-height:1}
 .st.ok{color:var(--ok);border:1px solid}
 .st.todo{border:1px dashed var(--muted)}
 .st.run{border:2px solid var(--border);border-top-color:var(--accent);animation:r 1s linear infinite}
-.sub .st{margin:0;width:14px;height:14px}
 @keyframes r{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.st.run{animation:none}}
 .side{width:320px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
@@ -64,10 +55,6 @@ button:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in oklab
 .in.code{font:11px/18px Menlo,monospace}
 .sel{display:flex;align-items:center;height:36px}
 .sel:after{content:"";width:5px;height:5px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-2px,-1px);margin-left:auto}
-.row{display:flex;align-items:center;gap:12px;min-height:20px}
-.sw{width:30px;height:18px;border-radius:9px;background:var(--line);padding:2px;flex:none}
-.sw i{display:block;width:14px;height:14px;border-radius:50%;background:#fff}
-.sw[aria-pressed=true]{background:var(--accent)}.sw[aria-pressed=true] i{transform:translateX(12px)}
 .box{background:var(--fill);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;width:100%}
 .me{align-self:flex-end;max-width:88%;background:color-mix(in oklab,var(--accent) 14%,transparent);border-radius:10px;padding:8px 12px}
 .ev{display:flex;gap:8px;font-size:12px;line-height:16px;color:var(--muted)}
@@ -79,7 +66,7 @@ button:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in oklab
 </style>
 <div class="win">
   <header class="head"><span class="h" id="ttl"></span><span id="state"></span><span class="grow"></span>
-    <span class="seg" role="group" aria-label="Экран"><button data-mode="edit">Схема</button><button data-mode="chat">Правка через чат</button><button data-mode="run">Запуск</button></span>
+    <span class="seg" role="group" aria-label="Экран"><button data-mode="edit">Схема</button><button data-mode="chains">С цепочками</button><button data-mode="chat">Правка через чат</button><button data-mode="run">Запуск</button></span>
     <span id="acts" style="display:flex;gap:8px"></span></header>
   <div class="split"><div class="view" id="view"><div class="plane" id="plane"></div></div><aside class="side" id="side"></aside></div>
 </div>
@@ -89,82 +76,72 @@ const P={
  fork:'M8 14V9M8 9C8 6 4 7 4 3M8 9c0-3 4-2 4-6M2.500 4.500 4 3l1.500 1.500M10.500 4.500 12 3l1.500 1.500',script:'M3 5l3 3-3 3M8 11.500h5',
  review:'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.800 10.800 14 14M5 7l1.500 1.500L9.300 5.600',par:'M4 3v10M8 3v10M12 3v10',out:'M4.500 5.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM4.500 5.500v5M4.500 13.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM11.500 13.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM11.500 10.500V6c0-1.500-1-2-2-2H8M9.500 2.500 8 4l1.500 1.500'};
 const icon=k=>`<svg class="ico ${k=='lead'?'lead':''}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[k]}"/></svg>`;
-const S={mode:'edit',sel:'review',sw:{fix:true,ok:false,planok:true},by:0,fail:0};
-const flow=()=>[
+const S={mode:'edit',sel:'lead',chat:{},fold:0,fail:0};
+const sub='Субтред оркестратора';
+const bug=()=>[
  {id:'start',k:'bolt',t:'Когда запускать',s:'Метка bug или вручную',r:'ok'},
- {id:'lead',k:'lead',t:'Оркестратор',s:'Находит причину',r:'ok'},
- {id:'size',k:'fork',t:'Что это за задача?',s:'Решает оркестратор',r:'ok',branches:[
-  {n:'Мелочь',off:1,steps:[{id:'small',k:'agent',t:'Исправить сразу',s:'Coder'}]},
-  {n:'Большая',steps:[
-   {id:'look',k:'par',t:'Изучить одновременно',s:'Ждём обоих',r:'ok',subs:[['Код','ok'],['История правок','ok']]},
-   {id:'plan',k:'lead',t:'План',s:'Оркестратор',chip:'Согласование',r:'ok'},
-   {id:'build',k:'agent',t:'Сделать по плану',s:'Coder',r:'ok'}]},
-  {n:'Это вопрос',off:1,steps:[{id:'answer',k:'lead',t:'Ответить в задаче',s:'На этом всё',end:1}]}]},
- {id:'tests',k:'script',t:'Тесты',s:S.mode=='chat'?'bun run test':'bun run test --affected',r:'ok',back:1,chg:S.mode=='chat'},
- {id:'review',k:'review',t:'Ревью',s:S.mode=='run'?'Круг 2 из 3':'До 3 кругов',r:'run',back:1,subs:[['Код','ok'],['Безопасность','run'],...(S.mode=='chat'?[['Дизайн','todo',1]]:[])]},
- {id:'out',k:'out',t:'Pull request',s:'Открывает Clowdy',r:'todo'}];
-const W=212,GX=28,GY=44,hOf=n=>56+(n.subs?n.subs.length*28:0)+2;
-const wOf=l=>Math.max(W,...l.map(n=>n.branches?n.branches.reduce((a,b)=>a+wOf(b.steps)+GX,-GX):W));
-let nodes,lines,tags,pluses;
+ {id:'lead',k:'lead',t:'Оркестратор',s:'Свой чат',r:'ok'},
+ {id:'tests',k:'script',t:'Тесты',s:S.mode=='chat'?'bun run test':'bun run test --affected',r:'ok',chg:S.mode=='chat'},
+ {par:[[{id:'code',k:'agent',t:'Ревью кода',s:sub,r:'ok'}],[{id:'sec',k:'agent',t:'Безопасность',s:sub,r:'run'}],...(S.mode=='chat'?[[{id:'des',k:'agent',t:'Дизайн',s:sub,nw:1}]]:[])]},
+ {id:'close',k:'lead',t:'Закрыть замечания',s:'Тот же чат оркестратора',r:'todo'}];
+const feature=()=>[
+ {id:'start',k:'bolt',t:'Когда запускать',s:'Метка feature'},
+ {id:'lead',k:'lead',t:'Оркестратор',s:'Свой чат'},
+ {par:[[{id:'back',k:'agent',t:'Бэкенд',s:sub},{id:'btest',k:'script',t:'Тесты бэкенда',s:'bun run test:api'},{id:'brev',k:'agent',t:'Ревью бэкенда',s:sub}],[{id:'front',k:'agent',t:'Интерфейс',s:sub},{id:'des',k:'agent',t:'Ревью дизайна',s:sub}]]},
+ {id:'close',k:'lead',t:'Собрать и открыть PR',s:'Тот же чат оркестратора'}];
+const flow=()=>S.mode=='chains'?feature():bug();
+const W=212,H=58,GX=28,GY=44;
+const wOf=l=>Math.max(W,...l.map(n=>n.par?n.par.reduce((a,b)=>a+wOf(b)+GX,-GX):W));
+let nodes,lines,pluses;
 const arc=(x1,y1,x2,y2,ty)=>{if(Math.abs(x1-x2)<1)return`M${x1} ${y1}V${y2}`;const d=x2>x1?1:-1,r=10;return`M${x1} ${y1}V${ty-r}Q${x1} ${ty} ${x1+d*r} ${ty}H${x2-d*r}Q${x2} ${ty} ${x2} ${ty+r}V${y2}`};
-/** Places a list of steps under (cx,y). `from` holds the open ends that lead into the first one. */
-function put(list,cx,y,from,off,top){
- for(const n of list){const h=hOf(n);
-  if(from.length>1)y+=8;
-  for(const f of from)lines.push({d:arc(f.x,f.y,cx,y,f.x==cx?0:y-20),off:off||f.off});
-  if(from.length&&!from[0].tagged)pluses.push({x:cx,y:from.length>1?y-10-0:(from[0].y+y)/2,hide:from.length>1||n.id=='lead'||from[0].plused});
-  nodes.push({...n,x:cx-W/2,y,h,off});
-  let b=y+h;
-  if(n.branches){const total=wOf([n]);let x=cx-total/2,ends=[],low=0;
-   for(const br of n.branches){const w=wOf(br.steps),c=x+w/2,o=S.mode=='run'&&br.off,ty=b+22,ny=b+74;
-    lines.push({d:arc(cx,b,c,ny,ty),off:o});tags.push({x:c,y:b+46,t:br.n,off:o});
-    const e=put(br.steps,c,ny,[],o);low=Math.max(low,e.y);if(!br.steps.at(-1).end)ends.push(...e.ends.map(q=>({...q,off:o})));x+=w+GX}
-   from=ends;y=low+GY}
-  else{from=n.end?[]:[{x:cx,y:b,off}];y=b+GY}}
- if(!top&&from.length==1){pluses.push({x:cx,y:from[0].y+22});from[0].plused=1}
- return{ends:from,y:y-GY}}
+const plus=(x,y)=>pluses.push({x,y});
+/** Places a list of steps under (cx,y) and returns its open ends. */
+function put(list,cx,y,from){
+ for(const n of list){
+  if(n.par){let x=cx-wOf([n])/2,ends=[],low=0;const top=from[0].y,ny=top+72;plus(cx,top+20);
+   for(const lane of n.par){const w=wOf(lane),c=x+w/2;lines.push(arc(cx,top,c,ny,top+46));const e=put(lane,c,ny,[]);low=Math.max(low,e.y);ends.push(...e.ends);plus(c,e.y+22);x+=w+GX}
+   from=ends;y=low+72;continue}
+  for(const f of from)lines.push(arc(f.x,f.y,cx,y,y-22));
+  if(from.length==1&&n.id!='lead')plus(cx,(from[0].y+y)/2);
+  nodes.push({...n,x:cx-W/2,y});from=[{x:cx,y:y+H}];y+=H+GY}
+ return{ends:from,y:Math.max(...from.map(f=>f.y))}}
 function st(r){return r=='run'?'<span class="st run"></span>':r=='ok'?'<span class="st ok">✓</span>':'<span class="st todo"></span>'}
 function graph(){
- nodes=[];lines=[];tags=[];pluses=[];const f=flow(),L=64,w=wOf(f)+L*2,end=put(f,w/2,24,[],0,1),run=S.mode=='run';
- const lead=nodes.find(n=>n.id=='lead'),bs=nodes.filter(n=>n.back),bx=26;
- const last=bs.at(-1),ly=last.y+28,ty=lead.y+28;
- lines.push({d:`M${last.x} ${ly}H${bx+10}Q${bx} ${ly} ${bx} ${ly-10}V${ty+10}Q${bx} ${ty} ${bx+10} ${ty}H${lead.x-2}`,c:'back'});
- for(const n of bs.slice(0,-1))lines.push({d:`M${n.x} ${n.y+28}H${bx}`,c:'back'});
- tags.push({x:lead.x/2+20,y:ty,t:'Вернуть на доработку',c:'back'});
- const el=document.getElementById('plane');el.style.cssText=`width:${w}px;height:${end.y+24}px`;
- el.innerHTML=`<svg class="lines" width="${w}" height="${end.y+24}"><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 7 4 1 7" style="stroke:var(--accent);stroke-dasharray:none"/></marker></defs>${lines.map((l,i)=>`<path d="${l.d}" class="${l.c||''} ${l.off?'off':''}" ${l.c&&l.d.includes('V')?'marker-end="url(#a)"':''}/>`).join('')}</svg>`+
- nodes.map(n=>{const r=n.off?'todo':n.r||'todo';return`<button class="node ${n.off?'off':''}" style="left:${n.x}px;top:${n.y}px;width:${W}px;height:${n.h}px" data-n="${n.id}" aria-pressed="${S.sel==n.id}"><span class="top">${run&&!n.off?st(r):icon(n.k)}<span class="tx"><span class="tl"><span class="t">${n.t}</span>${n.chg?'<span class="chip a">Изменено</span>':n.chip&&!run?`<span class="chip">${n.chip}</span>`:''}</span><span class="s">${n.s}</span></span></span>${(n.subs||[]).map(([t,q,nw])=>`<span class="sub ${nw?'new':''}"><span class="grow">${t}</span>${nw?'<span class="chip g">Новый</span>':run?st(q):''}</span>`).join('')}</button>`}).join('')+
- tags.map(t=>`<span class="tag ${t.c||''} ${t.off?'off':''}" style="left:${t.x}px;top:${t.y}px">${t.t}</span>`).join('')+
- (run?'':pluses.filter(p=>!p.hide).map(p=>`<button class="plus" aria-label="Добавить шаг" style="left:${p.x}px;top:${p.y}px"><svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.300"><path d="M5 1v8M1 5h8"/></svg></button>`).join(''))}
+ nodes=[];lines=[];pluses=[];const f=flow(),w=wOf(f)+64,end=put(f,w/2,24,[]),run=S.mode=='run',h=end.y+72;
+ if(!run)plus(w/2,end.y+22);
+ const el=document.getElementById('plane');el.style.cssText=`width:${w}px;height:${h}px`;
+ el.innerHTML=`<svg class="lines" width="${w}" height="${h}">${lines.map(d=>`<path d="${d}"/>`).join('')}${run?'':`<path d="M${w/2} ${end.y}v22"/>`}</svg>`+
+ nodes.map(n=>`<button class="node ${n.nw?'new':''}" style="left:${n.x}px;top:${n.y}px;width:${W}px;height:${H}px" data-n="${n.id}" aria-pressed="${S.mode!='chat'&&S.sel==n.id}"><span class="top">${run?st(n.r):icon(n.k)}<span class="tx"><span class="tl"><span class="t">${n.t}</span>${n.nw?'<span class="chip g">Новый</span>':n.chg?'<span class="chip a">Изменено</span>':''}</span><span class="s">${n.s}</span></span></span></button>`).join('')+
+ (run?'':pluses.map(p=>`<button class="plus" aria-label="Добавить шаг" style="left:${p.x}px;top:${p.y}px"><svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.300"><path d="M5 1v8M1 5h8"/></svg></button>`).join(''))}
 const F=(l,c)=>`<div class="f"><span class="l">${l}</span>${c}</div>`,T=(t,r=3,c='')=>`<textarea class="in ${c}" rows="${r}">${t}</textarea>`,SEL=t=>`<button class="in sel">${t}</button>`;
-const SW=(k,t,s)=>`<div class="row"><span class="grow">${t}${s?`<span class="l" style="display:block">${s}</span>`:''}</span><button class="sw" aria-label="${t}" aria-pressed="${S.sw[k]}" data-sw="${k}"><i></i></button></div>`;
-const SEG=(k,a)=>`<span class="seg" style="align-self:flex-start">${a.map((t,i)=>`<button aria-pressed="${S[k]==i}" data-k="${k}" data-v="${i}">${t}</button>`).join('')}</span>`;
+const SEG=(k,a,v)=>`<span class="seg" style="align-self:flex-start">${a.map((t,i)=>`<button aria-pressed="${v==i}" data-k="${k}" data-v="${i}">${t}</button>`).join('')}</span>`;
 const BOX=(t,s)=>`<button class="box"><span>${t}</span><span class="l">${s}</span></button>`;
-const ask=k=>SW(k,'Согласование после шага','Запуск подождёт человека');
+const AG=(role,text,c,fold='Как у прошлого шага')=>{const v=S.chat[S.sel]??c;return F('Что сделать',T(text,8))+F('Роль',SEL(role))+F('Чат',SEG('chat',['Свой','Субтред','Продолжить'],v))+(v?F(v==1?'Чей субтред':'Какой чат продолжить',SEL('Оркестратор')):'')+(v==1?F('Папка',SEL(fold)):'')};
+const SC=(cmd)=>F('Команда',T(cmd,2,'code'))+F('Если упала',SEG('fail',['Сказать агенту','Остановить запуск'],S.fail))+(S.fail?'':F('Какому агенту',SEL('Оркестратор')));
 const panels={
- start:['Когда запускать',()=>F('Любой из триггеров',BOX('Задача','Статус To do, метка bug')+BOX('Вручную','Кнопка «Запустить»'))+'<div><button class="btn">Добавить триггер</button></div>'+F('Кто может запускать',SEL('Свои'))],
- lead:['Оркестратор',()=>F('Агент',SEL('Codex, high'))+F('Что сделать сначала',T('Найди причину бага и опиши её в двух предложениях. Код пока не меняй.',4))+'<div class="l">Корневой чат запуска. Все остальные агенты работают под ним, и он просыпается, когда они закончили</div>'],
- size:['Что это за задача?',()=>F('Кто решает',SEG('by',['Оркестратор','Скрипт','Человек']))+(S.by==1?F('Команда печатает имя ветки',T('./scripts/size.sh',2,'code')):'')+F('Ветки',BOX('Мелочь','Один файл и причина понятна')+BOX('Это вопрос','Чинить нечего, нужен ответ')+BOX('Большая','Если ничего не подошло'))+'<div><button class="btn">Добавить ветку</button></div>'],
- look:['Изучить одновременно',()=>F('Кто работает',BOX('Код','Researcher. Найди все места, где считается скидка')+BOX('История правок','Researcher. Когда и почему это сломалось'))+'<div><button class="btn">Добавить</button></div><div class="l">У каждого своя копия проекта. Когда закончат все, оркестратор соберёт результат</div>'],
- plan:['План',()=>F('Кто делает',SEL('Оркестратор'))+F('Что сделать',T('Составь план не длиннее пяти пунктов.'))+ask('planok')],
- build:['Сделать по плану',()=>F('Кто делает',SEL('Coder'))+F('Что сделать',T('Сделай по плану. Добавь тест, который падал до правки.'))+ask('ok')],
- small:['Исправить сразу',()=>F('Кто делает',SEL('Coder'))+F('Что сделать',T('Исправь причину и добавь тест на неё.'))+ask('ok')],
- answer:['Ответить в задаче',()=>F('Кто делает',SEL('Оркестратор'))+F('Что сделать',T('Ответь коротко и дай ссылки на документацию.'))+F('После шага',SEL('Закончить, результат – комментарий'))],
- tests:['Тесты',()=>F('Команда',T('bun run test --affected',2,'code'))+F('Если упала',SEG('fail',['Вернуть на доработку','Остановить']))],
- review:['Ревью',()=>F('Проверяют одновременно',BOX('Код','Reviewer. Ошибки, лишнее, тесты')+BOX('Безопасность','Security. Доступы, секреты, ввод'))+'<div><button class="btn">Добавить ревьюера</button></div>'+SW('fix','Могут чинить сами')+F('Правила',T('Серьёзные косяки и очевидные баги чини сам. Спорное возвращай.'))+ask('ok')],
- out:['Результат',()=>F('Куда сдать',SEL('Pull request'))+'<div class="l">Открывает сам Clowdy, когда все шаги пройдены</div>']};
+ start:['Когда запускать',()=>F('Любой из триггеров',BOX('Задача','Статус To do, нужная метка')+BOX('Вручную','Кнопка «Запустить»'))+'<div><button class="btn">Добавить триггер</button></div>'+F('Кто может запускать',SEL('Свои'))],
+ lead:['Оркестратор',()=>AG('Default','Найди причину и исправь.\nМелочь чини сам, большое раздай субтредам.\nЕсли это вопрос, а не баг, ответь в задаче и закончи запуск.\nЕсли решение спорное, спроси человека.',0)],
+ tests:['Тесты',()=>SC('bun run test --affected')],
+ btest:['Тесты бэкенда',()=>SC('bun run test:api')],
+ code:['Ревью кода',()=>AG('Review','Проверь изменения: ошибки, лишнее, тесты.\nОчевидные баги чини сам, спорное верни оркестратору.',1)],
+ sec:['Безопасность',()=>AG('Security','Проверь доступы, секреты и ввод.\nСам ничего не меняй, верни список.',1)],
+ des:['Ревью дизайна',()=>AG('Design','Если менялся интерфейс, открой его и проверь.\nЕсли не менялся, так и скажи.',1)],
+ back:['Бэкенд',()=>AG('Code','Сделай серверную часть по плану оркестратора.',1,'Своя копия')],
+ front:['Интерфейс',()=>AG('Code','Сделай интерфейс по плану оркестратора.',1,'Своя копия')],
+ brev:['Ревью бэкенда',()=>AG('Review','Проверь серверную часть.',1)],
+ close:['Оркестратор, продолжение',()=>AG('Default','Закрой замечания. Если правок много, попроси ревьюеров посмотреть ещё раз.\nКогда всё чисто, прогони тесты и открой PR.\nЗа три захода не вышло, открой черновик PR и позови человека.',2)]};
 function side(){const el=document.getElementById('side');
- if(S.mode=='edit'){const[t,f]=panels[S.sel];el.innerHTML=`<div class="sh"><span class="h grow">${t}</span>${['start','lead','out'].includes(S.sel)?'':'<button class="btn quiet" aria-label="Ещё">•••</button>'}</div><div class="sb">${f()}</div>`}
- if(S.mode=='chat')el.innerHTML=`<div class="sh"><span class="h grow">Правка через чат</span></div><div class="sb"><div class="me">Добавь ревью дизайна и гоняй все тесты, а не только затронутые</div><div>Готово, изменения отмечены на схеме. Дизайнер проверит только правки интерфейса, на остальных сразу скажет, что всё чисто.</div><div class="box" style="gap:10px"><span style="font-weight:500">Что изменится</span><span class="diff"><b>+</b><span>Ревью: третий ревьюер «Дизайн»</span></span><span class="diff"><b class="c">~</b><span>Тесты: bun run test вместо bun run test --affected</span></span><span style="display:flex;gap:8px;margin-top:2px"><button class="btn pri">Применить</button><button class="btn" style="background:var(--float)">Отменить</button></span></div></div><div class="comp">Что ещё поменять?</div>`;
- if(S.mode=='run')el.innerHTML=`<div class="sh"><span class="h grow">Оркестратор</span><button class="btn quiet">Открыть чат</button></div><div class="sb"><div>Причина: пустой купон уходит в расчёт скидки. Задача большая, меняется общий расчёт цены.</div><div class="ev">${st('ok')}<span>Макс согласовал план</span></div><div class="ev">${st('ok')}<span>Coder закончил</span></div><div>Проверил его работу, тест на пустой купон есть. Шаг закрываю.</div><div class="ev">${st('ok')}<span>Тесты прошли</span></div><div class="ev">${st('ok')}<span>Ревью, круг 1: одно замечание вернули</span></div><div>Безопасность права: сумму можно подделать с клиента. Отдал Coder, он исправил.</div><div class="ev">${st('run')}<span>Ревью, круг 2: код чистый, ждём безопасность</span></div></div><div class="comp">Написать оркестратору</div>`}
+ if(S.mode=='edit'||S.mode=='chains'){const[t,f]=panels[S.sel];el.innerHTML=`<div class="sh"><span class="h grow">${t}</span>${S.sel=='start'?'':'<button class="btn quiet" aria-label="Ещё">•••</button>'}</div><div class="sb">${f()}</div>`}
+ if(S.mode=='chat')el.innerHTML=`<div class="sh"><span class="h grow">Правка через чат</span></div><div class="sb"><div class="me">Добавь ревью дизайна и гоняй все тесты, а не только затронутые</div><div>Готово, изменения отмечены на схеме. Дизайнер смотрит только правки интерфейса и отчитывается оркестратору, как и остальные ревьюеры.</div><div class="box" style="gap:10px"><span style="font-weight:500">Что изменится</span><span class="diff"><b>+</b><span>Агент «Дизайн», параллельно с ревью</span></span><span class="diff"><b class="c">~</b><span>Тесты: bun run test вместо bun run test --affected</span></span><span style="display:flex;gap:8px;margin-top:2px"><button class="btn pri">Применить</button><button class="btn" style="background:var(--float)">Отменить</button></span></div></div><div class="comp">Что ещё поменять?</div>`;
+ if(S.mode=='run')el.innerHTML=`<div class="sh"><span class="h grow">Оркестратор</span><button class="btn quiet">Открыть чат</button></div><div class="sb"><div>Причина: пустой купон уходит в расчёт скидки. Меняется общий расчёт, поэтому отдаю субтреду Coder.</div><div class="ev">${st('ok')}<span>Coder отчитался</span></div><div>Проверил, тест на пустой купон есть.</div><div class="ev">${st('ok')}<span>Тесты прошли</span></div><div class="ev">${st('ok')}<span>Ревью кода отчиталось: починил опечатку, одно замечание</span></div><div>Замечание дельное. Жду безопасность, чтобы исправить всё разом.</div><div class="ev">${st('run')}<span>Безопасность проверяет</span></div></div><div class="comp">Написать оркестратору</div>`}
 function draw(){graph();side();document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode==S.mode));
- const run=S.mode=='run';document.getElementById('ttl').textContent=run?'CLO-412 Оплата падает на пустом купоне':'Починить баг';
+ const run=S.mode=='run';document.getElementById('ttl').textContent=run?'CLO-412 Оплата падает на пустом купоне':S.mode=='chains'?'Сделать фичу':'Починить баг';
  document.getElementById('state').innerHTML=run?'<span class="chip">Работает</span>':S.mode=='chat'?'<span class="chip a">Черновик</span>':'<span class="chip">Включена</span>';
  document.getElementById('acts').innerHTML=run?'<button class="btn">Отменить</button>':S.mode=='chat'?'':'<button class="btn">Запустить</button><button class="btn pri">Сохранить</button>'}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.mode)S.mode=d.mode;else if(d.n){S.sel=d.n;if(S.mode!='edit'){graph();return}}else if(d.sw)S.sw[d.sw]=!S.sw[d.sw];else if(d.k)S[d.k]=+d.v;else return;draw()});
+ if(d.mode){S.mode=d.mode;S.sel=d.mode=='chains'?'back':'lead'}else if(d.n){S.sel=d.n;if(S.mode=='chat'||S.mode=='run'){graph();return}}else if(d.k=='chat')S.chat[S.sel]=+d.v;else if(d.k)S[d.k]=+d.v;else return;draw()});
 const v=document.getElementById('view');v.addEventListener('pointerdown',e=>{if(e.target.closest('button')||e.pointerType!='mouse')return;const a=[e.clientX,e.clientY,v.scrollLeft,v.scrollTop],m=q=>{v.scrollLeft=a[2]-q.clientX+a[0];v.scrollTop=a[3]-q.clientY+a[1]};addEventListener('pointermove',m);addEventListener('pointerup',()=>removeEventListener('pointermove',m),{once:true})});
-if(location.hash)S.mode=location.hash.slice(1);
+if(location.hash){S.mode=location.hash.slice(1);S.sel=S.mode=='chains'?'back':S.mode=='run'?'sec':'lead'}
 draw();
 </script>
 </html>

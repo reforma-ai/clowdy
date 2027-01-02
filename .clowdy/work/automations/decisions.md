@@ -48,12 +48,14 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 42 | Everything the interface changes or starts is also a `clowdy` command, and a system skill teaches agents to create and edit automations | To be designed now, see `format.md` |
 | 43 | Parallel lanes may hold whole chains of steps | We proposed single steps only. The user expects the flow to run the way it is set up |
 | 44 | Automations live in Cloud as JSON and belong to a Space, not as files in a repository. YAML is only what an agent reads and writes | |
+| 45 | Clowdy gives only blocks: start an agent, run a script, in order, at the same time. The rest is the agents' own judgment and what chats can already do | The user's rule against an overcomplicated system. Replaces the built-in rules of 7, 23, 24, 30, 34, 35, 37, 38 and the conditions of 39. What they asked for lives on as text in the instructions of the ready automations |
+| 46 | Each agent of a flow is a root chat or a thread of an agent before it. A thread reports to its parent when it stops, as now | Replaces 36. Continuing an earlier agent's chat stays from 15 |
 
-Open, with what we propose. The question card closed by itself after 5 minutes, so these are not the user's answers:
+Open, with what we propose:
 
-- Who applies a change made by an agent. Proposed: the agent prepares a draft, an admin presses Apply.
+- Who applies a change made by an agent. Proposed: the agent prepares a draft, an admin presses Apply. The question card closed by itself, so this is not the user's answer.
 - The look of the graph in `mockup-graph.html`.
 
-Proposed on the question of running automations through agent-written workflow scripts: share the layer that runs workers as threads and checks their structured results (`apps/daemon/src/workflows/workers.ts`), and keep the steps of a run as Clowdy's own state. The script engine has no wait for a person, no return to an existing chat and no shell. It allows 24 hours per run and 1 hour per agent, and a restart begins an interrupted agent from scratch.
+Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
 
 Smaller defaults are in `spec.md`, marked as defaults the user can change.
