@@ -94,7 +94,7 @@ export async function repository(d: AutomationDeviceFixture, at = 'https://githu
 
 /** Plays the agents of the device and its GitHub account, which a test daemon does not have. */
 export function play(
-    d: AutomationDeviceFixture,
+    d: Pick<AutomationDeviceFixture, 'h'>,
     agents: Record<string, { status?: string; signIn?: unknown }>,
     account: unknown = { state: 'ready', host: 'github.com', login: 'acme-bot', organizations: [] }
 ) {

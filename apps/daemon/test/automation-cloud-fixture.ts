@@ -9,6 +9,7 @@ import type {
     AutomationRunListItem,
     AutomationsRevision,
 } from '@clowdy/protocol';
+import type { DeviceRuns } from '../src/backend/automations/deviceRuns';
 import type { AutomationRunnerTimes } from '../src/backend/automations/runner';
 import type { Script } from './helpers';
 
@@ -103,8 +104,32 @@ export async function cloudAutomations({
         }
     };
 
+    const device = (runner as unknown as { services: { device: DeviceRuns } }).services.device;
+    const open = d.tunnel.open.bind(d.tunnel);
+    /** Cuts the device off and keeps it off: every connection it makes is closed again. */
+    const leave = () => {
+        d.tunnel.open = peer => peer.close(1001);
+        const peer = d.wires.peers.get(d.machineId);
+        if (peer) {
+            d.tunnel.close(peer);
+            peer.close(1001);
+        }
+    };
+    const comeBack = async () => {
+        d.tunnel.open = open;
+        await waitFor(() => device.isOnline(d.machineId), 'the device to come back', 15_000);
+    };
+    /** What the device itself has of a run. */
+    const onDevice = (id: string) => d.h.daemon.services.automations.getRun(id);
+
     return {
         ...d,
+        device,
+        /** A command of a person to the chats of automations on the device. */
+        command: d.run,
+        leave,
+        comeBack,
+        onDevice,
         runner,
         store,
         workerAccount: worker,
