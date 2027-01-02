@@ -7,6 +7,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { machine } from '../features/backends/testing';
 import { RootStore, RootStoreProvider } from '../stores';
 import { BANNER_DELAY_MS } from '../stores/RootStore';
 import { DeviceStatusToast, LOADING_DELAY_MS, MIN_SHOWN_MS } from './DeviceStatusToast';
@@ -19,6 +21,7 @@ import type { DaemonMachineChoice, DaemonProjectBinding } from '../stores/RootSt
 let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
+let backends: Backends;
 
 const remote = (id: string, name: string, status: DaemonMachineChoice['status']): DaemonMachineChoice => ({
     daemonId: `enrolled:cloud:${id}`,
@@ -51,7 +54,11 @@ beforeEach(async () => {
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
-    store = new RootStore(new FixtureTransport(), { storage: { getItem: () => null, setItem: () => undefined } });
+    backends = new Backends();
+    store = new RootStore(new FixtureTransport(), {
+        backends,
+        storage: { getItem: () => null, setItem: () => undefined },
+    });
     await store.load();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 });
@@ -165,12 +172,16 @@ describe('the toast of a device that is not ready', () => {
     it.each([
         ['has its chats already', true],
         ['is tried again after it failed', false],
-    ])('waits before it names a device that %s', async (_, loaded) => {
+    ])('waits for Cloud presence before naming a reconnecting device that %s', async (_, loaded) => {
         const daemonId = 'enrolled:cloud:one';
+        const device = machine({ id: 'one', name: 'Docker 1', online: false });
+        runInAction(() => backends.directories.set('cloud', { machines: [device], teams: [] }));
         store.daemons.applyWorkspaceStatus({ daemonId, status: loaded ? 'connected' : 'connecting' });
         store.daemons.entryOf(daemonId)!.retryAt = loaded ? undefined : 1;
         vi.spyOn(store, 'daemonLabel').mockReturnValue('Docker 1');
         vi.spyOn(store, 'isEnrolledDaemonConnecting').mockReturnValue(true);
+        // A Space can still report loading during a retry. A known device should never show the generic loading toast.
+        vi.spyOn(store, 'isSpaceDevicesLoading').mockReturnValue(true);
         vi.spyOn(store, 'spaceMachineChoices').mockReturnValue(loaded ? [] : [remote('one', 'Docker 1', 'connecting')]);
         if (loaded) {
             const local = store.projectBindings(store.selectedProjectId!)[0]!;
@@ -179,24 +190,49 @@ describe('the toast of a device that is not ready', () => {
             await binding.state!.load();
         }
         await draw();
+        pass(BANNER_DELAY_MS * 2);
+        expect(deviceStatusText()).toBeUndefined();
+
+        act(() =>
+            runInAction(() => backends.directories.set('cloud', { machines: [{ ...device, online: true }], teams: [] }))
+        );
         pass(BANNER_DELAY_MS - 1);
         expect(deviceStatusText()).toBeUndefined();
         pass(1);
         expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Docker 1' }));
+
+        act(() => runInAction(() => backends.directories.set('cloud', { machines: [device], teams: [] })));
+        pass(MIN_SHOWN_MS);
+        expect(deviceStatusText()).toBeUndefined();
     });
 
     it.each([
-        ['connecting', true],
-        ['offline', false],
-    ] as const)('with the open chat on a lost device that is %s, shows it: %s', async (status, shown) => {
-        const daemonId = 'enrolled:cloud:one';
-        store.daemons.applyWorkspaceStatus({ daemonId, status });
-        const local = store.projectBindings(store.selectedProjectId!)[0]!;
-        vi.spyOn(store, 'activePlaceBinding').mockReturnValue({ ...local, daemonId, isLocal: false, status });
-        act(() => runInAction(() => store.daemons.sessions.set(daemonId, store.primarySession!)));
-        vi.spyOn(store, 'daemonLabel').mockReturnValue('Docker 1');
-        await draw();
-        setBanner(true);
-        expect(deviceStatusText()).toBe(shown ? m.desktop_reconnecting_name({ name: 'Docker 1' }) : undefined);
-    });
+        { status: 'connecting', presence: 'online', shown: true },
+        { status: 'connecting', presence: 'offline', shown: false },
+        { status: 'connecting', presence: 'unknown', shown: false },
+        { status: 'connecting', presence: 'stale', shown: false },
+        { status: 'offline', presence: 'online', shown: false },
+    ] as const)(
+        'with the open chat on a $status device and $presence Cloud presence, shows reconnecting: $shown',
+        async ({ status, presence, shown }) => {
+            const daemonId = 'enrolled:cloud:one';
+            if (presence !== 'unknown') {
+                runInAction(() =>
+                    backends.directories.set('cloud', {
+                        machines: [machine({ id: 'one', name: 'Docker 1', online: presence !== 'offline' })],
+                        teams: [],
+                        machinesError: presence === 'stale' ? 'Cloud did not answer' : undefined,
+                    })
+                );
+            }
+            store.daemons.applyWorkspaceStatus({ daemonId, status });
+            const local = store.projectBindings(store.selectedProjectId!)[0]!;
+            vi.spyOn(store, 'activePlaceBinding').mockReturnValue({ ...local, daemonId, isLocal: false, status });
+            runInAction(() => store.daemons.sessions.set(daemonId, store.primarySession!));
+            vi.spyOn(store, 'daemonLabel').mockReturnValue('Docker 1');
+            await draw();
+            setBanner(true);
+            expect(deviceStatusText()).toBe(shown ? m.desktop_reconnecting_name({ name: 'Docker 1' }) : undefined);
+        }
+    );
 });

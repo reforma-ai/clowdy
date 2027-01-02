@@ -104,8 +104,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
     'shell/deviceStatusLabel.ts': [
-        2,
-        'Names the other devices that are connecting; this computer out of reach has a message of its own.',
+        4,
+        'Names the other devices that are connecting, checks backend presence for enrolled devices, and gives this computer a message of its own.',
     ],
     'stores/ActivityStore.ts': [16, 'Whose notifications and read marks a call without a device means.'],
     'stores/devicePreferences.ts': [

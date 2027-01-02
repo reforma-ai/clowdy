@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useLasting } from '../shared/useLasting';
 import { useRootStore } from '../stores';
 import { BANNER_DELAY_MS } from '../stores/RootStore';
-import { deviceStatusLabel, spaceSyncingDevices } from './deviceStatusLabel';
+import { deviceStatusLabel, spaceDeviceStatus } from './deviceStatusLabel';
 
 /** How long a Space's devices load before the toast says so: opening a Space that is close at hand takes less, and the toast would only flash. */
 export const LOADING_DELAY_MS = 1500;
@@ -22,22 +22,21 @@ export const DeviceStatusToast = observer(function DeviceStatusToast() {
         root.phase === 'ready' && !root.isWebInitialLoading && !root.remoteDevicesPaused
             ? root.selectedProjectId
             : null;
-    const devices = spaceSyncingDevices(root, projectId);
+    const space = spaceDeviceStatus(root, projectId);
     const loadingLasts = useLasting(
-        devices.some(device => device.phase !== 'reconnecting') ||
-            (projectId !== null && devices.length === 0 && root.isSpaceDevicesLoading(projectId)),
+        space.loadingUnnamedDevice || space.devices.some(device => device.phase !== 'reconnecting'),
         LOADING_DELAY_MS,
         projectId
     );
     const reconnectingLasts = useLasting(
-        devices.some(device => device.phase === 'reconnecting'),
+        space.devices.some(device => device.phase === 'reconnecting'),
         BANNER_DELAY_MS,
         projectId
     );
 
     const label =
         root.phase === 'ready' && !root.isWebInitialLoading
-            ? deviceStatusLabel(root, projectId, { devices, loadingLasts, reconnectingLasts })
+            ? deviceStatusLabel(root, projectId, { space, loadingLasts, reconnectingLasts })
             : undefined;
 
     const shown = useRef<ReturnType<typeof toast.status> & { at: number }>(undefined);
