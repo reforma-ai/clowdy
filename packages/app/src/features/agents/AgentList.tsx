@@ -509,7 +509,9 @@ export function AgentList({
                       used: true,
                       actual: bWorktrees
                           ?.find(entry => entry.folderId === group.folder.id)
-                          ?.worktrees.find(tree => tree.main && !tree.missing),
+                          ?.worktrees.find(
+                              tree => tree.main && !tree.missing && samePath(tree.path, group.folder.path)
+                          ),
                       roots: group.roots.filter(chat => !chat.workspace),
                       linkedChats: [...bState.chats.values()].filter(
                           chat =>
