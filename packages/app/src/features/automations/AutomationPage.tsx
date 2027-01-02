@@ -480,7 +480,11 @@ const NewerVersion = observer(function NewerVersion({ draft }: { draft: Automati
                     </Button>
                 </div>
             </div>
-            {changes && changes.length > 0 && <ChangeList changes={changes} document={newer.document} />}
+            {changes && changes.length > 0 && (
+                <Scrollable className={styles.barList} edgeFade>
+                    <ChangeList changes={changes} document={newer.document} />
+                </Scrollable>
+            )}
         </section>
     );
 });

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight, CircleWarning } from '@clowdy/icons/14';
@@ -65,7 +66,15 @@ export const NotVerified = observer(function NotVerified({
             </div>
             <Collapsible open={isOpen} onOpenChange={setOpen}>
                 <CollapsibleMotionContent>
-                    <ChangeList changes={changes} document={document} isNew={isNew} onSelect={onSelect} />
+                    <Scrollable className={styles.barList} edgeFade>
+                        <ChangeList
+                            // The name of a new one is the title of the page.
+                            changes={isNew ? changes.filter(({ part }) => part !== 'name') : changes}
+                            document={document}
+                            isNew={isNew}
+                            onSelect={onSelect}
+                        />
+                    </Scrollable>
                 </CollapsibleMotionContent>
             </Collapsible>
         </section>
@@ -193,7 +202,12 @@ export function ChangeList({
                             )}
                         </span>
                         {changeRows(change, names).map(row => (
-                            <div key={row.field} className={styles.changeRow} data-field={row.field}>
+                            <div
+                                key={row.field}
+                                className={styles.changeRow}
+                                data-field={row.field}
+                                data-short={isShort(row) || undefined}
+                            >
                                 {row.label && (
                                     <Text variant="sm" color="secondary">
                                         {row.label}
@@ -219,6 +233,10 @@ export function ChangeList({
         </ul>
     );
 }
+
+/** One value of a few words stands beside its name. */
+const isShort = ({ label, field, from, to, canFold }: ChangeRow) =>
+    label !== undefined && from === undefined && field !== 'run' && !canFold && !to?.includes('\n');
 
 function ChangeText({ row, text, color }: { row: ChangeRow; text: string; color?: 'secondary' }) {
     const words = (
