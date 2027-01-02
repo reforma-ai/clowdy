@@ -5297,7 +5297,7 @@
     "automation_show_runs": "Ver sus ejecuciones",
     "automation_started_by": "Iniciada por {name}",
     "automation_started_by_schedule": "Iniciada según el horario",
-    "automation_started_by_task": "Iniciada por un cambio en la tarea",
+    "automation_started_by_task": "Cambió la tarea",
     "automation_starts": "Inicio",
     "automation_state_cancelled": "Cancelada",
     "automation_state_failed": "Con error",
@@ -5308,7 +5308,7 @@
     "automation_state_stopping": "Deteniendo",
     "automation_state_succeeded": "Terminada",
     "automation_state_waiting_device": "Esperando al dispositivo",
-    "automation_state_waiting_user": "Espera tu respuesta",
+    "automation_state_waiting_user": "Espera a una persona",
     "automation_step_actions": "Acciones del paso {name}",
     "automation_step_did_not_run": "Este paso no se ejecutó",
     "automation_step_not_started": "Este paso aún no ha empezado",
@@ -5428,8 +5428,8 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Automatizaciones, {count} ejecución espera tu respuesta",
-                "category=*": "Automatizaciones, {count} ejecuciones esperan tu respuesta"
+                "category=one": "Automatizaciones, {count} ejecución espera a una persona",
+                "category=*": "Automatizaciones, {count} ejecuciones esperan a una persona"
             }
         }
     ],
@@ -5566,5 +5566,11 @@
     "automation_failure_switched_off": "La automatización se desactivó antes de empezar la ejecución",
     "automation_problem_trigger_broken": "El inicio desde tareas no funciona, desactiva la automatización y actívala de nuevo",
     "automation_problem_unreadable": "No se puede leer la automatización: guárdala de nuevo o restaura una versión anterior",
-    "automation_ended_runs": "Ejecuciones en espera canceladas: {count}"
+    "automation_ended_runs": "Ejecuciones en espera canceladas: {count}",
+    "org_roles_models_need_device": "Conecta un dispositivo para elegir modelos",
+    "automation_turn_on": "Activar",
+    "automation_is_off": "Está desactivada, así que no se inicia sola",
+    "automation_started_by_agent_change": "Un agente de {name} cambió la tarea",
+    "automation_started_by_agent": "Iniciada por un agente de {name}",
+    "automation_state_waiting_you": "Espera tu respuesta"
 }

@@ -393,6 +393,10 @@ interface RoleListProps {
     onRestore?: () => void;
     /** What else can be done with the list, after Add. */
     actions?: ReactNode;
+    /** Whose models are offered, when there is a choice. */
+    modelsDevice?: ReactNode;
+    /** No device can be reached that would say which models there are. */
+    hasNoDevice?: boolean;
     /** Said under the models of a role. */
     modelsNote?: string;
     /** Tasks can be assigned to the roles of this list, those that allow it. */
@@ -406,6 +410,8 @@ export const RoleList = observer(function RoleList({
     onRemove,
     onRestore,
     actions,
+    modelsDevice,
+    hasNoDevice,
     modelsNote,
     canBeAssigned,
 }: RoleListProps) {
@@ -489,6 +495,8 @@ export const RoleList = observer(function RoleList({
                         role={editing}
                         now={roles?.find(({ id }) => id === editing.id)}
                         providers={providers}
+                        modelsDevice={modelsDevice}
+                        hasNoDevice={hasNoDevice}
                         modelsNote={modelsNote}
                         canBeAssigned={canBeAssigned}
                         onSave={onSave}
@@ -505,12 +513,14 @@ const RoleEditor = observer(function RoleEditor({
     role,
     now,
     providers,
+    modelsDevice,
+    hasNoDevice,
     modelsNote,
     canBeAssigned,
     onSave,
     onRemove,
     onClose,
-}: Pick<RoleListProps, 'modelsNote' | 'canBeAssigned' | 'onSave' | 'onRemove'> & {
+}: Pick<RoleListProps, 'modelsDevice' | 'hasNoDevice' | 'modelsNote' | 'canBeAssigned' | 'onSave' | 'onRemove'> & {
     role: DelegationRoleProfile;
     /** The role as the list has it now: others can change it while it is edited. Absent for a new one, and for one that was removed. */
     now: DelegationRoleProfile | undefined;
@@ -672,6 +682,7 @@ const RoleEditor = observer(function RoleEditor({
                         </>
                     )}
                 </FormField.Description>
+                {!isReadOnly && modelsDevice}
                 {(!isReadOnly || !!draft.models?.length) && (
                     <RoleModels
                         label={draft.label}
@@ -684,7 +695,13 @@ const RoleEditor = observer(function RoleEditor({
                         }}
                     />
                 )}
+                {!isReadOnly && hasNoDevice && providers.length === 0 && (
+                    <Text variant="xs" color="secondary">
+                        {m.org_roles_models_need_device()}
+                    </Text>
+                )}
                 {status === 'ready' &&
+                    providers.length > 0 &&
                     draft.models?.some(model => !providers.some(provider => provider.id === model.engine)) && (
                         <Text variant="xs" color="secondary">
                             {m.desktop_settings_delegation_provider_unavailable()}

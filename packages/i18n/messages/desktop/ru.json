@@ -5464,7 +5464,7 @@
     "automation_show_runs": "Показать запуски",
     "automation_started_by": "Запуск: {name}",
     "automation_started_by_schedule": "По расписанию",
-    "automation_started_by_task": "Запущено изменением задачи",
+    "automation_started_by_task": "Задача изменилась",
     "automation_starts": "Старт",
     "automation_state_cancelled": "Отменён",
     "automation_state_failed": "Ошибка",
@@ -5475,7 +5475,7 @@
     "automation_state_stopping": "Останавливается",
     "automation_state_succeeded": "Готово",
     "automation_state_waiting_device": "Ждёт устройство",
-    "automation_state_waiting_user": "Ждёт тебя",
+    "automation_state_waiting_user": "Ждёт человека",
     "automation_step_actions": "Действия с шагом: {name}",
     "automation_step_did_not_run": "Этот шаг не выполнялся",
     "automation_step_not_started": "Этот шаг ещё не начался",
@@ -5609,10 +5609,10 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Автоматизации, {count} запуск ждёт тебя",
-                "category=few": "Автоматизации, {count} запуска ждут тебя",
-                "category=many": "Автоматизации, {count} запусков ждут тебя",
-                "category=*": "Автоматизации, {count} запуска ждут тебя"
+                "category=one": "Автоматизации, {count} запуск ждёт человека",
+                "category=few": "Автоматизации, {count} запуска ждут человека",
+                "category=many": "Автоматизации, {count} запусков ждут человека",
+                "category=*": "Автоматизации, {count} запуска ждут человека"
             }
         }
     ],
@@ -5757,5 +5757,11 @@
     "automation_failure_switched_off": "Автоматизацию выключили до начала запуска",
     "automation_problem_trigger_broken": "Запуск от задач не работает, выключи автоматизацию и включи снова",
     "automation_problem_unreadable": "Автоматизацию не удаётся прочитать, сохрани её заново или верни прежнюю версию",
-    "automation_ended_runs": "Отменено ожидавших запусков: {count}"
+    "automation_ended_runs": "Отменено ожидавших запусков: {count}",
+    "org_roles_models_need_device": "Подключи устройство, чтобы выбрать модели",
+    "automation_turn_on": "Включить",
+    "automation_is_off": "Сейчас выключена и сама не запустится",
+    "automation_started_by_agent_change": "Задачу изменил агент ({name})",
+    "automation_started_by_agent": "Запуск: агент ({name})",
+    "automation_state_waiting_you": "Ждёт тебя"
 }

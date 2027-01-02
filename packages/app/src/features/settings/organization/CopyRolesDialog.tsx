@@ -70,6 +70,9 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
         };
     }, [sourceId]);
 
+    const toggle = (id: string) =>
+        setChosen(now => (now.includes(id) ? now.filter(each => each !== id) : [...now, id]));
+
     const copy = async () => {
         if (pending || !offered) return;
         setPending(true);
@@ -112,6 +115,7 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
                         aria-label={m.org_roles_title()}
                         className={listStyles.memberList}
                         items={offered}
+                        onAction={id => !pending && toggle(String(id))}
                     >
                         {role => {
                             const replaced = replacedBy(role);
@@ -122,11 +126,7 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
                                             aria-label={labelOf(role)}
                                             isDisabled={pending}
                                             isSelected={chosen.includes(role.id)}
-                                            onChange={next =>
-                                                setChosen(
-                                                    next ? [...chosen, role.id] : chosen.filter(id => id !== role.id)
-                                                )
-                                            }
+                                            onChange={() => toggle(role.id)}
                                         >
                                             <span className={styles.role}>
                                                 <Text wrap="anywhere">{labelOf(role)}</Text>
