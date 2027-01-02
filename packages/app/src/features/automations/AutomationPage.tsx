@@ -7,12 +7,14 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { CircleWarning, List, Message, More, Trash } from '@clowdy/icons/14';
+import { CircleWarning, Layers, List, Message, More, Trash } from '@clowdy/icons/14';
 import { writeClipboardText } from '@clowdy/lib/clipboard';
 import { flattenAutomationSteps, formatAutomationYaml, MAX_AUTOMATION_STEPS } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { PickerPopover } from '../../shared/PickerPopover';
+import { taskOptions } from '../tasks/pickerOptions';
 import styles from './Automations.module.css';
 import { AutomationSwitch } from './AutomationsList';
 import { removeAutomation, runAutomation } from './actions';
@@ -26,6 +28,7 @@ import { SettingsForm } from './SettingsForm';
 import { SideSheet } from './SideSheet';
 import { StepForm } from './StepForm';
 import { TriggerForm } from './TriggerForm';
+import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { templateOf } from './templates';
 import { changeWord, issueText, stepTitle } from './text';
 import { useSpaceChoices } from './useSpaceChoices';
@@ -103,10 +106,15 @@ const Editor = observer(function Editor({
     const { store, go, openChat, isChatOpen } = useAutomations();
     const choices = useSpaceChoices(store);
     const [isStarting, setStarting] = useState(false);
+    const [isPickingTask, setPickingTask] = useState(false);
+    const runButton = useRef<HTMLButtonElement>(null);
     const { document, base, selection } = draft;
     const isReadOnly = !store.isAdmin;
     const steps = flattenAutomationSteps(document.flow);
     const step = selection?.on === 'step' ? steps.find(({ id }) => id === selection.stepId) : undefined;
+    const taskChoices = useTaskChoices(store, isPickingTask || document.triggers.some(({ type }) => type === 'task'));
+    // Only tasks start it, so a start by hand is about one too.
+    const needsTask = base?.triggers.every(({ type }) => type === 'task') ?? false;
     const isVerified = base ? base.version === base.verifiedVersion : true;
     const hasUnsaved = draft.isChanged && !isReadOnly;
     // The role was taken away, or the automation is gone, with work of the person still in the fields.
@@ -124,10 +132,11 @@ const Editor = observer(function Editor({
         const [first] = draft.problems;
         if (first && !draft.failure && !draft.newer) openProblem(draft, first.path);
     };
-    const start = async () => {
+    const cannotStart = !isVerified || (base?.problem !== undefined && base.problem !== 'condition_missing');
+    const start = async (taskId?: string) => {
         if (!base) return;
         setStarting(true);
-        const run = await runAutomation(store, base);
+        const run = await runAutomation(store, base, taskId);
         setStarting(false);
         if (run) go({ page: 'run', runId: run.id });
     };
@@ -227,18 +236,40 @@ const Editor = observer(function Editor({
                             <>
                                 <AutomationSwitch automation={base} />
                                 <Button
+                                    ref={runButton}
                                     size="sm"
                                     variant="filled"
                                     color={isVerified ? 'primary' : 'secondary'}
                                     isPending={isStarting}
-                                    isDisabled={!isVerified || base.problem !== undefined}
+                                    isDisabled={cannotStart}
+                                    aria-haspopup={needsTask ? 'dialog' : undefined}
                                     disabledReason={
                                         isVerified ? m.automation_cannot_start() : m.automation_confirm_first()
                                     }
-                                    onPress={() => void start()}
+                                    onPress={() => (needsTask ? setPickingTask(true) : void start())}
                                 >
                                     {m.automation_run()}
                                 </Button>
+                                {isPickingTask && (
+                                    <PickerPopover
+                                        anchor={runButton.current}
+                                        placement="bottom end"
+                                        options={taskOptions(
+                                            taskChoices?.value?.tasks ?? [],
+                                            taskChoices?.value?.statuses ?? []
+                                        )}
+                                        loading={!taskChoices?.value && !taskChoices?.failure}
+                                        empty={
+                                            !taskChoices?.value && taskChoices?.failure
+                                                ? m.automation_conditions_failed()
+                                                : undefined
+                                        }
+                                        aria-label={m.automation_run_choose_task()}
+                                        placeholder={m.desktop_workspace_find_a_task()}
+                                        onPick={taskId => void start(taskId)}
+                                        onClose={() => setPickingTask(false)}
+                                    />
+                                )}
                             </>
                         )
                     )}
@@ -257,10 +288,16 @@ const Editor = observer(function Editor({
                                 <Menu
                                     aria-label={m.automation_actions({ name: base.name })}
                                     onAction={key => {
-                                        if (key === 'runs') go({ page: 'runs', automationId: base.id });
+                                        if (key === 'task') setPickingTask(true);
+                                        else if (key === 'runs') go({ page: 'runs', automationId: base.id });
                                         else removeAutomation(store, base, () => go({ page: 'list' }));
                                     }}
                                 >
+                                    {!needsTask && !cannotStart && !hasUnsaved && (
+                                        <MenuItem id="task" icon={<Layers />}>
+                                            {m.automation_run_with_task()}
+                                        </MenuItem>
+                                    )}
                                     <MenuItem id="runs" icon={<List />}>
                                         {m.automation_show_runs()}
                                     </MenuItem>
@@ -326,6 +363,7 @@ const Editor = observer(function Editor({
                                 draft.select(id === TRIGGERS_NODE ? { on: 'triggers' } : { on: 'step', stepId: id })
                             }
                             edits={isReadOnly ? undefined : edits}
+                            nameOf={nameOfChoice(taskChoices?.value)}
                             viewOf={node => {
                                 const problem = draft.problemsUnder(
                                     node.kind === 'triggers' ? 'triggers' : node.path
@@ -482,7 +520,7 @@ const NewerVersion = observer(function NewerVersion({ draft }: { draft: Automati
             </div>
             {changes && changes.length > 0 && (
                 <Scrollable className={styles.barList} edgeFade>
-                    <ChangeList changes={changes} document={newer.document} />
+                    <ChangeList changes={changes} document={newer.document} store={store} />
                 </Scrollable>
             )}
         </section>

@@ -19,6 +19,8 @@ import type {
     AutomationsRevision,
     AutomationValidationIssue,
     AutomationVersionDetail,
+    BackendTaskBoard,
+    TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendMethod } from '../../bridge/backends';
 import type { Backends } from '../backends/backendsStore';
@@ -116,11 +118,23 @@ export class AutomationsApi {
     remove = (automationId: string): Promise<{ automationId: string }> =>
         this.#space('DELETE', `automations/${id(automationId)}`);
 
-    run = (automationId: string, idempotencyKey: string): Promise<AutomationRunListItem> =>
-        this.#space('POST', `automations/${id(automationId)}/runs`, { idempotencyKey });
+    /** `task`: what the run is about, by ID. */
+    run = (automationId: string, idempotencyKey: string, task?: string): Promise<AutomationRunListItem> =>
+        this.#space('POST', `automations/${id(automationId)}/runs`, { idempotencyKey, ...(task && { task }) });
+
+    /** The tasks of the Space with its statuses and labels. */
+    board = (): Promise<BackendTaskBoard> => this.#space('GET', 'tasks');
+
+    /** Who a task can be assigned to. A server from before AI roles lists people and does not say so. */
+    assignees = async (): Promise<TaskAssignee[]> =>
+        (await this.#space<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>('GET', 'assignees')).map(item => ({
+            kind: 'user',
+            ...item,
+        }));
 
     runs = (query: {
         automation?: string;
+        task?: string;
         filter?: AutomationRunFilter;
         cursor?: string;
         limit?: number;

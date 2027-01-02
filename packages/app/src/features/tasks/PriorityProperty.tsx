@@ -84,7 +84,7 @@ export interface PriorityPropertyProps {
 export function PriorityProperty({ priority, onChange }: PriorityPropertyProps) {
     return (
         <ChoiceProperty
-            name="Priority"
+            name={m.desktop_workspace_priority()}
             value={priority}
             text={value => PRIORITY_NAMES[value]}
             icon={<PriorityIcon priority={priority} />}

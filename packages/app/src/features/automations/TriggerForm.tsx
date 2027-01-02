@@ -16,7 +16,10 @@ import {
 import { observer } from 'mobx-react-lite';
 
 import styles from './Automations.module.css';
+import { useAutomations } from './context';
 import { ChoiceField, Field, NumberField } from './fields';
+import { TaskConditions } from './TaskConditions';
+import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { dayName, issueText, offsetName, offsetOf, ownTimezone, triggerText } from './text';
 
 import type { AutomationDraft } from './draft';
@@ -57,6 +60,7 @@ export function scheduleOf(mode: ScheduleMode, timezone = ownTimezone()): Automa
 /** What can be added as a start. Starts of other kinds go in this list, each with its own form below. */
 const KINDS: readonly { id: AutomationTrigger['type']; label: () => string; make: () => AutomationTrigger }[] = [
     { id: 'schedule', label: m.automation_trigger_schedule, make: () => scheduleOf('days') },
+    { id: 'task', label: m.automation_trigger_task, make: () => ({ type: 'task', when: {} }) },
     { id: 'manual', label: m.automation_trigger_manual, make: () => ({ type: 'manual' }) },
 ];
 
@@ -73,6 +77,12 @@ export const TriggerForm = observer(function TriggerForm({
     const set = (next: AutomationTrigger[]) => draft.change({ ...document, triggers: next });
     const kinds = KINDS.filter(({ id }) => id !== 'manual' || !triggers.some(({ type }) => type === 'manual'));
     const problem = draft.problemAt('triggers');
+    const { store } = useAutomations();
+    const choices = useTaskChoices(
+        store,
+        triggers.some(({ type }) => type === 'task')
+    );
+    const nameOf = (trigger: AutomationTrigger) => triggerText(trigger, false, nameOfChoice(choices?.value));
 
     return (
         <div className={styles.form}>
@@ -84,7 +94,7 @@ export const TriggerForm = observer(function TriggerForm({
                 <div key={index} className={styles.trigger}>
                     <div className={styles.triggerHead}>
                         <Text variant="sm" weight="medium" className={styles.headTitle}>
-                            {triggerText(trigger)}
+                            {nameOf(trigger)}
                         </Text>
                         {!isReadOnly && triggers.length > 1 && (
                             <Button
@@ -92,13 +102,22 @@ export const TriggerForm = observer(function TriggerForm({
                                 variant="filling"
                                 color="secondary"
                                 iconOnly
-                                aria-label={m.automation_trigger_remove({ name: triggerText(trigger) })}
+                                aria-label={m.automation_trigger_remove({ name: nameOf(trigger) })}
                                 onPress={() => set(triggers.toSpliced(index, 1))}
                             >
                                 <Trash />
                             </Button>
                         )}
                     </div>
+                    {trigger.type === 'task' && (
+                        <TaskConditions
+                            draft={draft}
+                            path={`triggers[${index}]`}
+                            trigger={trigger}
+                            isReadOnly={isReadOnly}
+                            onChange={next => set(triggers.with(index, next))}
+                        />
+                    )}
                     {trigger.type === 'schedule' && (
                         <ScheduleFields
                             draft={draft}

@@ -12,7 +12,7 @@ import type { Added } from './flowEdit';
 const CHECK_DELAY_MS = 600;
 
 /** Something is not filled in yet. It is no news while the person is still at it, so it waits for Save. */
-const UNFINISHED = new Set(['required', 'empty']);
+const UNFINISHED = new Set(['required', 'empty', 'no_conditions']);
 
 /** What the side of the editor shows: the triggers, the settings of the whole automation, or a step by its ID. */
 export type EditorSelection = { on: 'triggers' } | { on: 'settings' } | { on: 'step'; stepId: string } | null;

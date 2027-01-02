@@ -3,6 +3,7 @@ import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx
 
 import { AutomationsApi, type AutomationsFailure, failureOf } from './automationsApi';
 import { AutomationDraft } from './draft';
+import { type TaskChoices, taskChoicesOf } from './taskChoices';
 
 import type {
     AutomationDetail,
@@ -20,6 +21,8 @@ import type { UnusedAnswer } from './answers';
 const ONLINE_POLL_MS = 30_000;
 const PAGE = 50;
 const MAX_PAGE = 100;
+/** The page of a task shows this many of its runs before the person asks for the rest. */
+const TASK_RUNS = 3;
 
 export type LoadState = 'loading' | 'ready' | 'failed';
 
@@ -63,9 +66,15 @@ export class RunsList {
 
     constructor(
         private readonly api: AutomationsApi,
-        readonly query: { automation?: string; filter: AutomationRunFilter }
+        readonly query: { automation?: string; task?: string; filter?: AutomationRunFilter },
+        private readonly firstPage = PAGE
     ) {
-        makeAutoObservable<RunsList, 'api'>(this, { api: false, query: false, runs: observableRef });
+        makeAutoObservable<RunsList, 'api' | 'firstPage'>(this, {
+            api: false,
+            query: false,
+            firstPage: false,
+            runs: observableRef,
+        });
     }
 
     get hasMore(): boolean {
@@ -75,7 +84,7 @@ export class RunsList {
     /** Reads everything that is shown again, so a run that moved to the other list leaves this one. */
     async read(): Promise<void> {
         const turn = ++this.#reads;
-        const wanted = Math.max(PAGE, this.runs.length);
+        const wanted = Math.max(this.firstPage, this.runs.length);
         try {
             const runs: AutomationRunListItem[] = [];
             let cursor: string | null = null;
@@ -149,6 +158,8 @@ export class AutomationsStore {
     automations: AutomationListItem[] = [];
     listState: LoadState = 'loading';
     listFailure: AutomationsFailure | undefined;
+    /** What the conditions of a start can name, and the tasks a run can be about. */
+    taskChoices: Entry<TaskChoices> = {};
     /** The latest question about the revision got no answer. */
     isAway = false;
     readonly details = observable.map<string, Entry<AutomationDetail>>({}, { deep: false });
@@ -171,6 +182,7 @@ export class AutomationsStore {
     #timer: ReturnType<typeof setTimeout> | undefined;
     #onlineAt = 0;
     #isAsking = false;
+    #choices: Promise<unknown> | undefined;
     readonly #listAnswers = new AnswersInOrder();
     readonly #answers = new Map<string, AnswersInOrder>();
     /** How far the clock of Cloud is ahead of the one here. */
@@ -200,6 +212,7 @@ export class AutomationsStore {
             draftOf: false,
             runsOf: false,
             automations: observableRef,
+            taskChoices: observableRef,
             revision: observableRef,
         });
     }
@@ -257,6 +270,29 @@ export class AutomationsStore {
         return list;
     }
 
+    /** The runs about a task, the newest first. */
+    runsOfTask(task: string): RunsList {
+        const key = `task:${task}`;
+        let list = this.#runLists.get(key);
+        if (!list) {
+            list = new RunsList(this.api, { task }, TASK_RUNS);
+            this.#runLists.set(key, list);
+        }
+        return list;
+    }
+
+    async readTaskChoices(): Promise<void> {
+        this.#choices ??= Promise.all([this.api.board(), this.api.assignees()])
+            .then(
+                ([board, assignees]) =>
+                    runInAction(() => (this.taskChoices = { value: taskChoicesOf(board, assignees) })),
+                error =>
+                    runInAction(() => (this.taskChoices = { value: this.taskChoices.value, failure: failureOf(error) }))
+            )
+            .finally(() => (this.#choices = undefined));
+        await this.#choices;
+    }
+
     /* ----------------------------- Kept current ----------------------------- */
 
     /** Keeps the numbers of the button current, or the whole section. Returns the way to stop. */
@@ -292,7 +328,7 @@ export class AutomationsStore {
 
     followRuns(list: RunsList): () => void {
         return this.#follow(
-            `runs:${list.query.filter}:${list.query.automation ?? ''}`,
+            `runs:${list.query.filter}:${list.query.automation ?? ''}:${list.query.task ?? ''}`,
             'runs',
             () => list.read(),
             () => list.failure

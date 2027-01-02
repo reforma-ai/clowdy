@@ -16,6 +16,7 @@ import {
     type AutomationScheduleTrigger,
     type AutomationStep,
     type AutomationStepState,
+    type AutomationTaskConditions,
     type AutomationTrigger,
     type AutomationUsage,
     type AutomationValidationIssue,
@@ -27,6 +28,7 @@ import {
 
 import { formatDuration, formatMessageTime, formatTime } from '../../shared/time';
 import { formatTokens } from '../../shared/tokens';
+import { PRIORITY_NAMES } from '../tasks/taskPriority';
 
 import type { ChipTone } from '@clowdy/components/Chip';
 
@@ -120,22 +122,55 @@ function scheduleText(trigger: AutomationScheduleTrigger, isZoneNamed = false): 
     return withZone(text, trigger.timezone, isZoneNamed);
 }
 
+/** The word for a value of a condition. A document has names, and an ID where two things share one. */
+export type NameOf = (field: keyof AutomationTaskConditions, value: string) => string;
+
+export const CONDITIONS: readonly { id: keyof AutomationTaskConditions; label: () => string }[] = [
+    { id: 'status', label: m.desktop_workspace_status },
+    { id: 'labels', label: m.desktop_workspace_labels },
+    { id: 'priority', label: m.desktop_workspace_priority },
+    { id: 'assignees', label: m.desktop_workspace_assignee },
+];
+
+/** The values of one condition. Any of them is enough, so there is an "or" between them. */
+function conditionText(when: AutomationTaskConditions, field: keyof AutomationTaskConditions, nameOf?: NameOf): string {
+    const values = (when[field] ?? []).map(value =>
+        field === 'priority'
+            ? (PRIORITY_NAMES[value as keyof typeof PRIORITY_NAMES] ?? value)
+            : inPlainSight(nameOf?.(field, value) ?? value)
+    );
+    return values.length > 0
+        ? new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(values)
+        : m.automation_condition_any();
+}
+
+/** What a task has to be, in a few words: every condition that has values. */
+export const conditionsText = (when: AutomationTaskConditions, nameOf?: NameOf): string =>
+    CONDITIONS.filter(({ id }) => when[id]?.length)
+        .map(({ id }) => conditionText(when, id, nameOf))
+        .join(', ');
+
+function taskText(when: AutomationTaskConditions, nameOf?: NameOf): string {
+    const conditions = conditionsText(when, nameOf);
+    return conditions ? m.automation_trigger_task_when({ conditions }) : m.automation_trigger_task();
+}
+
 /** `isZoneNamed`: with the zone also when it is the person's own. */
-export const triggerText = (trigger: AutomationTrigger, isZoneNamed = false): string =>
+export const triggerText = (trigger: AutomationTrigger, isZoneNamed = false, nameOf?: NameOf): string =>
     trigger.type === 'schedule'
         ? scheduleText(trigger, isZoneNamed)
         : trigger.type === 'task'
-          ? m.automation_trigger_task()
+          ? taskText(trigger.when, nameOf)
           : m.automation_trigger_manual();
 
 /** What starts an automation, in one line: the first trigger that does it by itself, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
-export function triggersText(triggers: readonly AutomationTrigger[]): string {
+export function triggersText(triggers: readonly AutomationTrigger[], nameOf?: NameOf): string {
     const own = triggers.filter(trigger => trigger.type !== 'manual');
     const [first] = own;
     if (!first) return m.automation_trigger_manual();
     return own.length === 1
-        ? triggerText(first)
-        : m.automation_trigger_and_more({ trigger: triggerText(first), count: own.length - 1 });
+        ? triggerText(first, false, nameOf)
+        : m.automation_trigger_and_more({ trigger: triggerText(first, false, nameOf), count: own.length - 1 });
 }
 
 /* ---------------------------------- Steps ---------------------------------- */
@@ -223,6 +258,15 @@ const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => stri
     task_missing: m.automation_failure_task_missing,
 };
 
+/** The reasons that nothing on the device adds to. */
+const OWN_REASONS: ReadonlySet<AutomationRunFailure> = new Set([
+    'chain_limit',
+    'line_full',
+    'place_missing',
+    'replaced',
+    'task_missing',
+]);
+
 const NOTES: Record<AutomationRunNote, (input: { device: string }) => string> = {
     may_still_run: m.automation_note_may_still_run,
     report_unreadable: m.automation_note_report_unreadable,
@@ -238,7 +282,8 @@ const firstLine = (text: string | undefined) => text?.trim().split('\n')[0];
 export function failureText({ failure, error, device }: AutomationRunListItem): string | undefined {
     if (!failure) return error;
     const reason = FAILURES[failure]({ device: device.name });
-    return error ? m.automation_failure_with_detail({ reason, detail: error }) : reason;
+    // Cloud says of its own reasons the same again, in English.
+    return error && !OWN_REASONS.has(failure) ? m.automation_failure_with_detail({ reason, detail: error }) : reason;
 }
 
 /** What a run does, waits for or ended with, in one line. */
@@ -292,8 +337,9 @@ export const offlineText = ({ device, reportedAt }: AutomationRunListItem): stri
 
 export function runTriggerText({ trigger }: AutomationRunListItem): string {
     if (trigger.type === 'schedule') return m.automation_started_by_schedule();
-    if (trigger.by) return m.automation_started_by({ name: trigger.by.name });
-    return trigger.type === 'task' ? m.automation_started_by_task() : m.automation_trigger_manual();
+    if (trigger.type === 'task')
+        return trigger.by ? m.automation_started_by_change({ name: trigger.by.name }) : m.automation_started_by_task();
+    return trigger.by ? m.automation_started_by({ name: trigger.by.name }) : m.automation_trigger_manual();
 }
 
 const money = (usd: number) =>
@@ -371,6 +417,20 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
         case 'ambiguous_folder':
         case 'ambiguous_role':
             return m.automation_issue_ambiguous();
+        case 'ambiguous_status':
+        case 'ambiguous_label':
+        case 'ambiguous_assignee':
+            return m.automation_issue_ambiguous();
+        case 'unknown_status':
+        case 'unknown_label':
+        case 'unknown_assignee':
+            return m.automation_problem_condition_missing();
+        case 'no_conditions':
+            return m.automation_issue_conditions();
+        case 'duplicate_value':
+            return m.automation_issue_twice();
+        case 'too_many':
+            return m.automation_issue_too_many_values();
         case 'unknown_agent':
             return m.automation_issue_agent();
         case 'thread_depth':
@@ -470,16 +530,45 @@ export interface ChangeRow {
 const FOLDS = new Set(['do', 'description']);
 
 /** Everything a change holds, in words. `names` are the names of the steps by ID. */
-export function changeRows(change: AutomationChange, names: ReadonlyMap<string, string>): ChangeRow[] {
+export function changeRows(change: AutomationChange, names: ReadonlyMap<string, string>, nameOf?: NameOf): ChangeRow[] {
     const { part, kind, fields = [] } = change;
+    /** Each condition on its own line. A side that has no start has nothing to say, and a condition without values lets every task through. */
+    const conditionRows = (from?: AutomationTaskConditions, to?: AutomationTaskConditions): ChangeRow[] =>
+        CONDITIONS.flatMap(({ id, label }): ChangeRow[] => {
+            const before = from && conditionText(from, id, nameOf);
+            const after = to && conditionText(to, id, nameOf);
+            const isSaid = from && to ? before !== after : (from ?? to)?.[id]?.length;
+            return isSaid
+                ? [
+                      {
+                          field: id,
+                          label: label(),
+                          ...(before !== undefined && { from: before }),
+                          ...(after !== undefined && { to: after }),
+                          canFold: false,
+                      },
+                  ]
+                : [];
+        });
     // A start that came or went is said whole. One that changed is said by its fields.
     if (part === 'trigger' && kind !== 'changed') {
         const side = kind === 'removed' ? 'from' : 'to';
         const trigger = Object.fromEntries(
             fields.map(each => [each.field, each[side]])
         ) as unknown as AutomationTrigger;
+        if (trigger.type === 'task')
+            return [
+                { field: 'type', [side]: m.automation_trigger_task(), canFold: false },
+                ...conditionRows(side === 'from' ? trigger.when : undefined, side === 'to' ? trigger.when : undefined),
+            ];
         return [{ field: 'type', [side]: triggerText(trigger, true), canFold: false }];
     }
+    const when = part === 'trigger' ? fields.find(({ field }) => field === 'when') : undefined;
+    if (when)
+        return conditionRows(
+            (when.from ?? {}) as AutomationTaskConditions,
+            (when.to ?? {}) as AutomationTaskConditions
+        );
     // The name of a step is the title of its change, and so is an ID without a name.
     const isTitle = (field: string) =>
         field === 'agent' ||
@@ -503,7 +592,11 @@ const WHERE_VALUES: Record<string, Record<string, () => string>> = {
     overlap: { alongside: m.automation_overlap_alongside, cancel: m.automation_overlap_cancel },
     folder: { 'own copy': m.automation_own_copy },
     if_fails: { stop: m.automation_if_fails_stop },
-    type: { manual: m.automation_trigger_manual, schedule: m.automation_trigger_schedule },
+    type: {
+        manual: m.automation_trigger_manual,
+        schedule: m.automation_trigger_schedule,
+        task: m.automation_trigger_task,
+    },
     result: RESULT_LABELS,
 };
 

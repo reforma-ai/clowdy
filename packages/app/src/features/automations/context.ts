@@ -16,6 +16,8 @@ export interface AutomationsContextValue {
     isChatOpen: boolean;
     /** Opens an ordinary new chat that begins with a request for a new automation. */
     describeInChat: () => void;
+    /** Shows a task beside the section. */
+    openTask: (taskId: string) => void;
 }
 
 export const AutomationsContext = createContext<AutomationsContextValue | null>(null);

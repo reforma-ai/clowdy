@@ -12,6 +12,7 @@ import { Clamp } from '../../stream/Clamp';
 import styles from './Automations.module.css';
 import { confirmAutomation, putBackAutomation } from './actions';
 import { useAutomations } from './context';
+import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { type ChangeRow, changeRows, changeTitle, changeWord, stepTitle } from './text';
 
 import type { AutomationChange, AutomationDetail, AutomationDocument, AutomationListItem } from '@clowdy/protocol';
@@ -71,6 +72,7 @@ export const NotVerified = observer(function NotVerified({
                             // The name of a new one is the title of the page.
                             changes={isNew ? changes.filter(({ part }) => part !== 'name') : changes}
                             document={document}
+                            store={store}
                             isNew={isNew}
                             onSelect={onSelect}
                         />
@@ -158,19 +160,26 @@ const TEXT_LINES = 6;
  * Each difference: what it is about, what was done to it, and every value before and after. This is what an administrator confirms, so nothing is left out: only the long
  * texts are folded, and they say how much is hidden.
  */
-export function ChangeList({
+export const ChangeList = observer(function ChangeList({
     changes,
     document,
+    store,
     isNew = false,
     onSelect,
 }: {
     changes: readonly AutomationChange[];
     /** Where the steps have their names. */
     document: AutomationDocument;
+    /** With it an ID that stands for one of two things with the same name is said by its name. */
+    store?: AutomationsStore;
     /** There is nothing to compare with, so "Added" says nothing. */
     isNew?: boolean;
     onSelect?: (stepId: string) => void;
 }) {
+    const choices = useTaskChoices(
+        store,
+        changes.some(({ part, fields }) => part === 'trigger' && fields?.some(({ field }) => field === 'when'))
+    )?.value;
     const names = new Map(flattenAutomationSteps(document.flow).map(({ id, step }) => [id, stepTitle(step)]));
     return (
         <ul className={styles.changes}>
@@ -201,7 +210,7 @@ export function ChangeList({
                                 </Text>
                             )}
                         </span>
-                        {changeRows(change, names).map(row => (
+                        {changeRows(change, names, nameOfChoice(choices)).map(row => (
                             <div
                                 key={row.field}
                                 className={styles.changeRow}
@@ -232,7 +241,7 @@ export function ChangeList({
             })}
         </ul>
     );
-}
+});
 
 /** One value of a few words stands beside its name. */
 const isShort = ({ label, field, from, to, canFold }: ChangeRow) =>

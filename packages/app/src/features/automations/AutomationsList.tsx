@@ -198,7 +198,10 @@ export const AutomationSwitch = observer(function AutomationSwitch({ automation 
         : automation.enabled
           ? undefined
           : isVerified
-            ? automation.problem && problemText(automation)
+            ? // The other starts go on when a condition names nothing.
+              automation.problem !== 'condition_missing' && automation.problem
+                ? problemText(automation)
+                : undefined
             : m.automation_confirm_first();
     return (
         <Switch

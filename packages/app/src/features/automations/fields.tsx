@@ -16,28 +16,32 @@ export function Field({
     path,
     label,
     hint,
+    error,
     children,
 }: {
     draft: AutomationDraft;
     path: string;
     label: string;
     hint?: ReactNode;
+    /** What is wrong, when it is not one problem at the path itself. */
+    error?: string;
     children: ReactNode;
 }) {
     const problem = draft.problemAt(path);
+    const wrong = error ?? (problem && issueText(problem));
     return (
         <FormField
             size="sm"
             layout="vertical"
             className={styles.field}
-            isInvalid={problem !== undefined}
+            isInvalid={wrong !== undefined}
             descriptionPlacement="bottom"
         >
             <FormField.Label>{label}</FormField.Label>
             {children}
             {/* One line under the field at a time: what is wrong is more urgent than the hint. */}
-            {hint && !problem && <FormField.Description>{hint}</FormField.Description>}
-            <FormField.Error>{problem && issueText(problem)}</FormField.Error>
+            {hint && !wrong && <FormField.Description>{hint}</FormField.Description>}
+            <FormField.Error>{wrong}</FormField.Error>
         </FormField>
     );
 }

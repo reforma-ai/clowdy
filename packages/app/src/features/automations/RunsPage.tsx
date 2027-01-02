@@ -129,9 +129,9 @@ export const RunsPage = observer(function RunsPage({ automationId }: { automatio
                             <GridListSection
                                 key={list.query.filter}
                                 id={list.query.filter}
-                                aria-label={SECTIONS[list.query.filter]()}
+                                aria-label={SECTIONS[list.query.filter!]()}
                             >
-                                <GridListHeader>{SECTIONS[list.query.filter]()}</GridListHeader>
+                                <GridListHeader>{SECTIONS[list.query.filter!]()}</GridListHeader>
                                 {list.runs.map(run => (
                                     <RunRow key={run.id} run={run} />
                                 ))}
@@ -164,6 +164,8 @@ const MoreRuns = observer(function MoreRuns({ list }: { list: RunsList }) {
 });
 
 function RunRow({ run }: { run: AutomationRunListItem }) {
+    const { openTask } = useAutomations();
+    const { task } = run;
     const now = useNow();
     const state = shownState(run);
     const line = runLine(run);
@@ -171,7 +173,9 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
     return (
         <GridListItem
             id={run.id}
-            textValue={`${run.automation.name}, ${RUN_STATES[state].label()}, ${line}`}
+            textValue={[run.automation.name, task && `${task.key} ${task.title}`, RUN_STATES[state].label(), line]
+                .filter(Boolean)
+                .join(', ')}
             icon={<StateIcon state={state} />}
             className={styles.row}
         >
@@ -189,6 +193,20 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
                         {line}
                     </Text>
                 </span>
+                {task && (
+                    <Chip
+                        className={styles.still}
+                        aria-label={
+                            task.deleted
+                                ? m.automation_run_task_deleted({ task: `${task.key} ${task.title}` })
+                                : m.automation_run_open_task({ task: `${task.key} ${task.title}` })
+                        }
+                        tooltip={task.deleted ? m.automation_run_task_deleted({ task: task.title }) : task.title}
+                        onPress={task.deleted ? undefined : () => openTask(task.id)}
+                    >
+                        {task.key}
+                    </Chip>
+                )}
                 {run.pullRequests.map(({ number, url, text }) => (
                     <Chip key={url ?? text} icon={<MergeInto />} className={styles.still}>
                         {`#${number}`}

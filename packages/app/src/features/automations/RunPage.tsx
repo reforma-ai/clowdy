@@ -28,6 +28,7 @@ import { SideSheet } from './SideSheet';
 import { StepLog } from './StepLog';
 import {
     answeredText,
+    conditionsText,
     failureText,
     handedText,
     noteText,
@@ -111,7 +112,9 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         ? m.automation_deleted_cannot_run()
         : store.listState === 'ready' && !isVerified
           ? m.automation_confirm_first()
-          : undefined;
+          : run.task?.deleted
+            ? m.automation_task_deleted()
+            : undefined;
     // On a phone the drawer stands over the graph, so nothing opens by itself there.
     const selected = chosen === undefined ? firstStep(run) : (chosen ?? undefined);
     const step = run.steps.find(({ stepId }) => stepId === selected);
@@ -123,6 +126,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         setActing(undefined);
         if (action === 'again' && next) go({ page: 'run', runId: next.id });
     };
+    const cause = run.trigger.causedBy;
     const isStopping = run.cancelRequestedAt !== undefined;
     const canClose = isStopping && store.now() - run.cancelRequestedAt! > AUTOMATION_CLOSE_AFTER_MS;
     const askClose = () =>
@@ -155,7 +159,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                             size="sm"
                             variant="bordered"
                             isPending={acting === 'retry'}
-                            isDisabled={Boolean(cannotRepeat) || !run.device.online || run.failure === 'device_offline'}
+                            isDisabled={Boolean(cannotRepeat) || !run.device.online || run.projectId === undefined}
                             disabledReason={
                                 cannotRepeat ??
                                 (run.projectId === undefined
@@ -233,6 +237,21 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                             <Text variant="sm" color="secondary">
                                 {runTriggerText(run)}
                             </Text>
+                            {run.trigger.when && (
+                                <Text variant="sm" color="secondary" wrap="anywhere">
+                                    {m.automation_started_fits({ conditions: conditionsText(run.trigger.when) })}
+                                </Text>
+                            )}
+                            {cause !== undefined && (
+                                <Button
+                                    size="sm"
+                                    variant="filled"
+                                    color="secondary"
+                                    onPress={() => go({ page: 'run', runId: cause })}
+                                >
+                                    {m.automation_open_cause()}
+                                </Button>
+                            )}
                         </div>
                     ) : null}
                 </SideSheet>
@@ -289,6 +308,8 @@ function RunFacts({
     onShow?: () => void;
 }) {
     const now = useNow();
+    const { openTask } = useAutomations();
+    const { task } = run;
     const isOver = isTerminalAutomationRunState(run.state);
     const text = run.state === 'failed' ? failureText(run) : isOver ? run.result : undefined;
     const line = runLine(run);
@@ -336,8 +357,25 @@ function RunFacts({
             <Text variant="sm" color="secondary">
                 {m.automation_who_reads()}
             </Text>
-            {run.pullRequests.length > 0 && (
+            {(task || run.pullRequests.length > 0) && (
                 <div className={styles.links}>
+                    {task &&
+                        (task.deleted ? (
+                            <Text variant="sm" color="secondary" wrap="anywhere">
+                                {m.automation_run_task_deleted({ task: `${task.key} ${task.title}` })}
+                            </Text>
+                        ) : (
+                            <Button
+                                size="sm"
+                                variant="filled"
+                                color="secondary"
+                                truncate
+                                aria-label={m.automation_run_open_task({ task: `${task.key} ${task.title}` })}
+                                onPress={() => openTask(task.id)}
+                            >
+                                {`${task.key} ${task.title}`}
+                            </Button>
+                        ))}
                     {run.pullRequests.map(({ url, text, number, repo }) =>
                         url ? (
                             <Button

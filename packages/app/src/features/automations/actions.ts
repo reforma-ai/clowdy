@@ -16,6 +16,8 @@ const REASONS: Partial<Record<NonNullable<AutomationError['reason']>, () => stri
     run_state: m.automation_run_state_changed,
     name_taken: m.automation_name_taken,
     too_many: m.automation_too_many_short,
+    task_needed: m.automation_task_needed,
+    task_missing: m.automation_task_deleted,
 };
 
 /** A refusal in the person's words. What an older app does not pass on is told in Cloud's. */
@@ -50,9 +52,12 @@ export async function switchAutomation(
 
 export async function runAutomation(
     store: AutomationsStore,
-    { id }: AutomationListItem
+    { id }: AutomationListItem,
+    task?: string
 ): Promise<AutomationRunListItem | undefined> {
-    return attempt(m.automation_run_failed(), () => store.once(`run:${id}`, key => store.api.run(id, key)));
+    return attempt(m.automation_run_failed(), () =>
+        store.once(`run:${id}:${task ?? ''}`, key => store.api.run(id, key, task))
+    );
 }
 
 export async function confirmAutomation(store: AutomationsStore, { id, version }: AutomationDetail): Promise<void> {

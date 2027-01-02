@@ -9,6 +9,7 @@ import {
     type AutomationRunDetail,
     type AutomationRunListItem,
     type AutomationRunStepCopy,
+    type AutomationRunTask,
     type AutomationStepState,
     type AutomationsRevision,
     type AutomationTrigger,
@@ -194,6 +195,25 @@ const BIG: AutomationDocument = {
         })),
     ],
 };
+
+/** Starts from tasks only. The label `Old site` is gone from the board. */
+const FROM_TASKS: AutomationDocument = {
+    name: 'Task to pull request',
+    triggers: [
+        {
+            type: 'task',
+            when: {
+                status: ['Todo', 'In progress'],
+                labels: ['Design', 'Old site'],
+                priority: ['urgent', 'high'],
+                assignees: ['Ana', 'Review'],
+            },
+        },
+    ],
+    where: { ...where, chat: 'same' },
+    flow: [{ agent: 'work', name: 'Do the task', do: 'Do the task and open a pull request.' }],
+};
+const LANDING: AutomationRunTask = { id: 'task_1', key: 'WEB-1', title: 'Redesign the landing page' };
 
 const nextOf = (triggers: AutomationTrigger[], now: number): number | undefined => {
     const schedule = triggers.find(trigger => trigger.type === 'schedule');
@@ -397,7 +417,9 @@ export function fixtureAutomations({
         seed('auto_links', [LONG], 1);
         const big = seed('auto_big', [BIG], 1, { enabled: false });
 
+        const fromTasks = seed('auto_from_tasks', [FROM_TASKS], 1);
         const waiting = makeRun(task, ['succeeded', 'waiting_user'], {
+            task: LANDING,
             id: 'run_waiting',
             startedAgo: 48 * MINUTE,
             state: 'waiting_user',
@@ -435,12 +457,14 @@ export function fixtureAutomations({
         };
         const working = makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'running', 'succeeded', 'running'], {
             id: 'run_working',
+            task: LANDING,
             startedAgo: 31 * MINUTE,
             logs: { tests: TEST_LOG, install: 'bun install v1.3.0\n\n 1284 packages installed [2.41s]\n' },
         });
         Object.assign(working.steps[5]!, { exitCode: 1, handedTo: 'build' });
         const repaired = makeRun(task, Array<AutomationStepState>(7).fill('succeeded'), {
             id: 'run_repaired',
+            task: LANDING,
             startedAgo: 2 * DAY,
             state: 'succeeded',
             finishedAt: now - 2 * DAY + 28 * MINUTE,
@@ -546,6 +570,7 @@ export function fixtureAutomations({
         });
         makeRun(task, ['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded', 'failed'], {
             id: 'run_failed',
+            task: LANDING,
             startedAgo: DAY + 2 * HOUR,
             state: 'failed',
             finishedAt: now - DAY,
@@ -558,6 +583,23 @@ export function fixtureAutomations({
             state: 'failed',
             failure: 'device_offline',
             finishedAt: now - DAY - 6 * HOUR,
+            startedAt: undefined,
+            projectId: undefined,
+        });
+        makeRun(fromTasks, [], {
+            id: 'run_chain',
+            startedAgo: DAY + 3 * HOUR,
+            state: 'failed',
+            failure: 'chain_limit',
+            error: 'The chain of runs is too long',
+            finishedAt: now - DAY - 3 * HOUR,
+            trigger: {
+                type: 'task',
+                at: now - DAY - 3 * HOUR,
+                when: { status: ['In progress'], labels: ['Design'] },
+                causedBy: 'run_done',
+            },
+            task: { id: 'task_gone', key: 'WEB-9', title: 'Move the old pages', deleted: true },
             startedAt: undefined,
             projectId: undefined,
         });
@@ -670,8 +712,9 @@ export function fixtureAutomations({
             item =>
                 item.id !== except && item.versions.at(-1)!.document.name.toLowerCase() === name.trim().toLowerCase()
         );
-    const start = (stored: Stored, againOf?: string) => {
+    const start = (stored: Stored, { againOf, task }: { againOf?: string; task?: AutomationRunTask } = {}) => {
         const run = makeRun(stored, ['running'], {
+            ...(task && { task }),
             id: `run_new_${++ids}`,
             trigger: { type: 'manual', at: Date.now(), by: MAX, ...(againOf && { againOf }) },
             createdAt: Date.now(),
@@ -801,10 +844,12 @@ export function fixtureAutomations({
             if (parts.length === 0) {
                 const filter = url.searchParams.get('filter');
                 const automation = url.searchParams.get('automation');
+                const task = url.searchParams.get('task');
                 const limit = Number(url.searchParams.get('limit') ?? 50);
                 const from = Number(url.searchParams.get('cursor') ?? 0);
                 const found = runs
                     .filter(run => !automation || run.automation.id === automation)
+                    .filter(run => !task || run.task?.id === task)
                     .filter(run =>
                         filter === 'active'
                             ? !isTerminalAutomationRunState(run.state)
@@ -855,7 +900,7 @@ export function fixtureAutomations({
             }
             const stored = automations.find(({ id }) => id === run.automation.id);
             if (!stored || verifiedOf(stored)?.version !== stored.versions.at(-1)!.version) return notVerified();
-            if (parts[1] === 'again') return start(stored, run.id);
+            if (parts[1] === 'again') return start(stored, { againOf: run.id, task: run.task });
             if (run.state !== 'failed')
                 return refuse(409, {
                     error: 'conflict',
@@ -918,7 +963,14 @@ export function fixtureAutomations({
         const stored = automations.find(({ id }) => id === parts[0]);
         if (!stored) return notFound();
         const newest = stored.versions.at(-1)!;
-        if (parts[1] === 'runs') return verifiedOf(stored)?.version === newest.version ? start(stored) : notVerified();
+        if (parts[1] === 'runs') {
+            if (verifiedOf(stored)?.version !== newest.version) return notVerified();
+            if (input.task === undefined && newest.document.triggers.every(({ type }) => type === 'task'))
+                return refuse(409, { error: 'conflict', reason: 'task_needed', message: 'Name a task' });
+            return start(stored, {
+                ...(input.task !== undefined && { task: { ...LANDING, id: String(input.task) } }),
+            });
+        }
         if (method === 'GET') {
             if (!parts[1]) return answer(detailOf(stored));
             if (parts[1] === 'changes') {

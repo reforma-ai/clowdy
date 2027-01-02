@@ -101,6 +101,7 @@ const Card = observer(function Card({
                                 isNew ? automation.changes.filter(({ part }) => part !== 'name') : automation.changes
                             }
                             document={automation.document}
+                            store={store}
                             isNew={isNew}
                         />
                     </div>

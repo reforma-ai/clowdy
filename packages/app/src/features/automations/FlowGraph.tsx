@@ -31,6 +31,7 @@ import type { TextColor } from '@clowdy/components/Text';
 import type { AutomationStep } from '@clowdy/protocol';
 import type { CSSProperties, ReactNode } from 'react';
 import type { ItemPlace, StepKind } from './flowEdit';
+import type { NameOf } from './text';
 
 export interface FlowEdits {
     onAdd: (place: ItemPlace, kind: StepKind | 'lanes') => void;
@@ -74,6 +75,7 @@ export function FlowGraph({
     onSelect,
     viewOf,
     edits,
+    nameOf,
     heading,
     actions,
 }: {
@@ -85,6 +87,8 @@ export function FlowGraph({
     viewOf: (node: Extract<FlowNode, { kind: 'step' | 'triggers' }>) => CardView;
     /** With it every line has a plus, and every card a menu. */
     edits?: FlowEdits;
+    /** The words for what the conditions of a start name. */
+    nameOf?: NameOf;
     heading?: ReactNode;
     actions?: ReactNode;
 }) {
@@ -98,7 +102,7 @@ export function FlowGraph({
     const card = (node: Extract<FlowNode, { kind: 'step' | 'triggers' }>, style: CSSProperties) => {
         const { icon, note, problem } = viewOf(node);
         const title = node.kind === 'triggers' ? m.automation_starts() : titles.get(node.id)!;
-        const own = node.kind === 'triggers' ? triggersText(document.triggers) : relationOf(node.step, titles);
+        const own = node.kind === 'triggers' ? triggersText(document.triggers, nameOf) : relationOf(node.step, titles);
         const Kind = node.kind === 'triggers' ? Oclock : isAgentStep(node.step) ? Message : Terminal;
         return (
             <GraphCard

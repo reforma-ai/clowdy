@@ -6,6 +6,7 @@ import {
     type AutomationLimits,
     type AutomationParallelBlock,
     type AutomationScriptStep,
+    type AutomationTaskConditions,
     type AutomationTrigger,
     type AutomationWhere,
     type AutomationWork,
@@ -93,6 +94,13 @@ const TRIGGERS: [AutomationTrigger, string][] = [
     [{ type: 'manual' }, 'By hand'],
     [{ type: 'schedule', every: { minutes: 1 } }, 'Every minute'],
     [{ type: 'schedule', days: ['mon', 'sun'], at: '03:05', timezone: 'Asia/Tokyo' }, 'Mon, Sun at 03:05 (Asia/Tokyo)'],
+    [
+        {
+            type: 'task',
+            when: { status: ['To do', 'Doing'], labels: ['bug'], priority: ['urgent'], assignees: ['Ana'] },
+        },
+        'When a task fitsStatusTo do or DoingLabelsbugPriorityUrgentAssigneesAna',
+    ],
     [{ type: 'schedule', once: '2031-02-03T04:05-07:00' }, 'Once, Feb 3, 2031, 04:05 (UTC-07:00)'],
 ];
 const DOCUMENT: Required<AutomationDocument> = {
@@ -186,14 +194,31 @@ describe('what an administrator confirms', () => {
                 field.querySelector('ins')?.textContent,
             ]),
             tests: change('work')?.querySelector('[data-field="tests"] ins')?.textContent,
-            removed: change('triggers[3]')?.querySelector('del')?.textContent,
+            removed: change('triggers[4]')?.querySelector('del')?.textContent,
         }).toEqual({
             step: [
                 ['bun test', 'true'],
                 ['Stop the run', 'None'],
             ],
             tests: 'Off',
-            removed: TRIGGERS[3]![1],
+            removed: TRIGGERS[4]![1],
         });
+    });
+
+    it('should say that a condition without values lets every task through', () => {
+        const at = (when: AutomationTaskConditions): AutomationDocument => ({
+            ...DOCUMENT,
+            triggers: [{ type: 'task', when }],
+        });
+        show(at({ status: ['To do'], labels: ['bug'] }), at({ status: ['To do'] }));
+
+        const rows = [...container.querySelectorAll<HTMLElement>('[data-field]')];
+        expect(
+            rows.map(row => [
+                row.dataset.field,
+                row.querySelector('del')?.textContent,
+                row.querySelector('ins')?.textContent,
+            ])
+        ).toEqual([['labels', 'bug', 'Any']]);
     });
 });
