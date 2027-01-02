@@ -12,6 +12,7 @@ import type {
     AutomationDetail,
     AutomationDocument,
     AutomationRunListItem,
+    AutomationsRevision,
     AutomationTaskConditions,
     AutomationWaitingList,
     BackendTask,
@@ -55,8 +56,10 @@ async function withTasks(dialect: (typeof DIALECTS)[number]) {
     return { ...c, c, automate, add, change, started, waiting, agentIn };
 }
 
-/** The roles of the Organization that tasks can have, and no other. */
-async function allowRoles({ c }: Awaited<ReturnType<typeof withTasks>>, ...ids: string[]) {
+async function changeRoles(
+    { c }: Awaited<ReturnType<typeof withTasks>>,
+    change: (role: OrganizationRoles['roles'][number]) => OrganizationRoles['roles'][number]
+) {
     const call = async <T>(method: string, body?: unknown) => {
         const response = await fetch(`http://127.0.0.1:${c.server.port}/v1/organizations/${c.org.id}/roles`, {
             method,
@@ -71,11 +74,12 @@ async function allowRoles({ c }: Awaited<ReturnType<typeof withTasks>>, ...ids: 
         return (await response.json()) as T;
     };
     const { roles, revision } = await call<OrganizationRoles>('GET');
-    await call('PUT', {
-        roles: roles.map(role => ({ ...role, assignable: ids.includes(role.id) || undefined })),
-        revision,
-    });
+    await call('PUT', { roles: roles.map(change), revision });
 }
+
+/** The roles of the Organization that tasks can have, and no other. */
+const allowRoles = (d: Awaited<ReturnType<typeof withTasks>>, ...ids: string[]) =>
+    changeRoles(d, role => ({ ...role, assignable: ids.includes(role.id) || undefined }));
 
 const states = (runs: AutomationRunListItem[]) => runs.map(({ state }) => state);
 
@@ -144,6 +148,27 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
         await d.change(task.id, { removeAssignees: [bob] });
         await d.change(task.id, { addAssignees: [bob] });
         expect(await d.started()).toHaveLength(2);
+    });
+
+    test('a condition has the name of its role now, also when the role may not be assigned any more', async () => {
+        const d = await withTasks(dialect);
+        await allowRoles(d, 'research');
+        const id = await d.automate({ assignees: ['research'] });
+        const named = async () => {
+            const { automations } = d.ok(await d.alice<AutomationsRevision>('GET', 'automations/revision'));
+            const trigger = (await d.get(id)).triggers[0];
+            return { automations, assignees: trigger?.type === 'task' && trigger.when.assignees };
+        };
+        const rename = (label: string, assignable: true | undefined) =>
+            changeRoles(d, role => (role.id === 'research' ? { ...role, label, assignable } : role));
+        const before = await named();
+        await rename('Scout', true);
+        const renamed = await named();
+        await rename('Explorer', undefined);
+
+        expect([renamed.assignees, (await named()).assignees]).toEqual([['Scout'], ['Explorer']]);
+        // An open app reads the automations again.
+        expect(renamed.automations).toBeGreaterThan(before.automations);
     });
 
     test('a role that cannot be assigned any more is a condition that is gone', async () => {

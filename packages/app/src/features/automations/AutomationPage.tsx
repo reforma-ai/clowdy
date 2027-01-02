@@ -22,7 +22,7 @@ import { useAutomations } from './context';
 import { AutomationDraft } from './draft';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { addBeside, addLane, addLanes, addStep, moveStep, removeStep } from './flowEdit';
-import { ChangeList, NotVerified } from './NotVerified';
+import { ChangeList, isLeftOff, NotVerified, TurnOnButton } from './NotVerified';
 import { FailedState, HeadTitle, PageNote, SectionHead } from './parts';
 import { SettingsForm } from './SettingsForm';
 import { SideSheet } from './SideSheet';
@@ -346,6 +346,14 @@ const Editor = observer(function Editor({
                         onSelect={stepId => draft.select({ on: 'step', stepId })}
                     />
                 )
+            )}
+            {/* Its parts are empty here, and nobody took them out. */}
+            {base?.problem === 'unreadable' && !draft.newer && (
+                <PageNote color="warning" title={m.automation_problem_unreadable()} />
+            )}
+            {/* One that has run is off because somebody wants it so. */}
+            {base && !isStranded && !hasUnsaved && !base.lastRun && isLeftOff(base) && (
+                <PageNote title={m.automation_is_off()} action={<TurnOnButton store={store} automation={base} />} />
             )}
             <div className={styles.body}>
                 <div className={styles.main}>

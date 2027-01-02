@@ -323,6 +323,11 @@
     text-align: end;
 }
 
+/* Long words are cut here and do not lie over the chip of the task. */
+.runMeta > * {
+    max-width: 100%;
+}
+
 .more {
     align-self: center;
     margin-top: var(--spacing-md);

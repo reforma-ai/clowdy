@@ -5294,7 +5294,7 @@
     "automation_show_runs": "Show its runs",
     "automation_started_by": "Started by {name}",
     "automation_started_by_schedule": "Started on schedule",
-    "automation_started_by_task": "Started by a change of the task",
+    "automation_started_by_task": "The task changed",
     "automation_starts": "Starts",
     "automation_state_cancelled": "Cancelled",
     "automation_state_failed": "Failed",
@@ -5305,7 +5305,7 @@
     "automation_state_stopping": "Stopping",
     "automation_state_succeeded": "Done",
     "automation_state_waiting_device": "Waiting for the device",
-    "automation_state_waiting_user": "Waiting for you",
+    "automation_state_waiting_user": "Waiting for a person",
     "automation_step_actions": "Actions for step {name}",
     "automation_step_did_not_run": "This step did not run",
     "automation_step_not_started": "This step has not started yet",
@@ -5425,8 +5425,8 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Automations, {count} run waits for you",
-                "category=*": "Automations, {count} runs wait for you"
+                "category=one": "Automations, {count} run waits for a person",
+                "category=*": "Automations, {count} runs wait for a person"
             }
         }
     ],
@@ -5509,7 +5509,7 @@
     "automation_run_space_gone": "Couldn't open the run: you have no access to its Space",
     "automation_no_longer_waits": "This run no longer waits for you",
     "automation_notice_failed": "The run failed",
-    "automation_notice_waits": "The run waits for you",
+    "automation_notice_waits": "The run waits for a person",
     "automation_dismiss": "Take {name} off this list",
     "automation_dismiss_failed": "Couldn't take it off the list",
     "automation_waiting_where": "{space}: {text}",
@@ -5563,5 +5563,11 @@
     "automation_failure_switched_off": "The automation was switched off before the run began",
     "automation_problem_trigger_broken": "Starts from tasks do not work, switch the automation off and on",
     "automation_problem_unreadable": "The automation cannot be read, save it anew or restore an earlier version",
-    "automation_ended_runs": "Waiting runs cancelled: {count}"
+    "automation_ended_runs": "Waiting runs cancelled: {count}",
+    "org_roles_models_need_device": "Connect a device to choose models",
+    "automation_turn_on": "Turn on",
+    "automation_is_off": "It is off, so nothing starts it by itself",
+    "automation_started_by_agent_change": "An agent of {name} changed the task",
+    "automation_started_by_agent": "Started by an agent of {name}",
+    "automation_state_waiting_you": "Waiting for you"
 }

@@ -68,7 +68,7 @@ export async function rolesOfOrganization(tx: BackendTransaction, teamId: string
     };
 }
 
-/** Tasks keep the last name of a role, and clients read who can be assigned again when the revision of a Space moves. */
+/** Tasks keep the last name of a role. Clients read who can be assigned, and the automations that name a role, again when their revision in a Space moves. */
 async function followOnTasks(
     tx: BackendTransaction,
     teamId: string,
@@ -85,6 +85,10 @@ async function followOnTasks(
             );
     await tx.execute(
         'UPDATE task_spaces SET revision=revision+1 WHERE "spaceId" IN (SELECT id FROM spaces WHERE "teamId"=$1)',
+        [teamId]
+    );
+    await tx.execute(
+        'UPDATE automation_spaces SET automations=automations+1 WHERE "spaceId" IN (SELECT id FROM spaces WHERE "teamId"=$1)',
         [teamId]
     );
 }

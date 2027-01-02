@@ -6,7 +6,9 @@ import * as m from '@clowdy/i18n/messages';
 import { removedRoles } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RoleList } from '../roles/RoleList';
+import { MachineHeaderSelect, useSettingsDevice } from '../SettingsDaemonScope';
 import { openCopyRolesDialog } from './CopyRolesDialog';
 import styles from './Organization.module.css';
 import { useOrganizationRoles } from './useOrganizationRoles';
@@ -23,6 +25,8 @@ export const OrganizationRoles = observer(function OrganizationRoles({
     organizations: readonly BackendBrowserOrganization[];
 }) {
     const { list, status, load, save, read, current } = useOrganizationRoles(organization.id);
+    // The models of the roles have their names from a device. The roles are there without one.
+    const device = useSettingsDevice();
     const canEdit = list?.canEdit === true;
     const sources = organizations.filter(({ id, role }) => id !== organization.id && role === 'admin');
 
@@ -69,23 +73,27 @@ export const OrganizationRoles = observer(function OrganizationRoles({
             }
         >
             {list ? (
-                <RoleList
-                    roles={list.roles}
-                    modelsNote={m.org_roles_models_note()}
-                    canBeAssigned
-                    {...(canEdit && {
-                        onSave: saveRole,
-                        onRemove: id => change(roles => roles.filter(role => role.id !== id)),
-                        onRestore: removedRoles(list.roles).length
-                            ? () => void change(roles => [...roles, ...removedRoles(roles)])
-                            : undefined,
-                        actions: sources.length > 0 && (
-                            <Button size="sm" onPress={copy}>
-                                {m.org_roles_copy()}
-                            </Button>
-                        ),
-                    })}
-                />
+                <PlaceTransportProvider value={device.transport ?? null}>
+                    <RoleList
+                        roles={list.roles}
+                        modelsDevice={<MachineHeaderSelect />}
+                        hasNoDevice={device.status === 'none' || device.status === 'failed'}
+                        modelsNote={m.org_roles_models_note()}
+                        canBeAssigned
+                        {...(canEdit && {
+                            onSave: saveRole,
+                            onRemove: id => change(roles => roles.filter(role => role.id !== id)),
+                            onRestore: removedRoles(list.roles).length
+                                ? () => void change(roles => [...roles, ...removedRoles(roles)])
+                                : undefined,
+                            actions: sources.length > 0 && (
+                                <Button size="sm" onPress={copy}>
+                                    {m.org_roles_copy()}
+                                </Button>
+                            ),
+                        })}
+                    />
+                </PlaceTransportProvider>
             ) : status === 'failed' ? (
                 <div className={styles.state}>
                     <Text role="alert" color="danger">

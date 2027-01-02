@@ -666,6 +666,7 @@ describe('starting from a task', () => {
             )!
         );
         await settle(50);
+        expect(container.textContent).toContain(m.automation_problem_unreadable());
         expect(isOff(button(m.automation_run()))).toBe(true);
         expect(isOff(container.querySelector<HTMLElement>('[role="switch"]')!)).toBe(false);
     });

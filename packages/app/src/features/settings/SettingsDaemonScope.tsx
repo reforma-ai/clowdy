@@ -31,6 +31,12 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     return <DevicePicker devices={devices} chosenId={chosenId} onChoose={id => root.ui.setSettingsDaemonId(id)} />;
 });
 
+/** The connection to the device chosen in Settings, for a part of a page that is there without it too. */
+export function useSettingsDevice() {
+    const root = useRootStore();
+    return useDevice(root, settingsDevice(root).chosenId);
+}
+
 /** The transport of the device chosen in Settings, or `undefined` while it is not connected. */
 export function selectedSettingsTransport(root: RootStore) {
     return connectedTransport(root, settingsDevice(root).chosenId);

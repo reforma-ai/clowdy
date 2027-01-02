@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 
 import { formatDuration, formatMessageTime } from '../../shared/time';
 import { useNow } from '../../shared/useNow';
+import { useOptionalRootStore } from '../../stores/hooks';
 import { QuestionOfRun, UnusedAnswerNote, useTypedAnswers } from './AnswerParts';
 import { AutomationChatView } from './AutomationChatView';
 import styles from './Automations.module.css';
@@ -24,6 +25,7 @@ import { askedOf } from './answers';
 import { useAutomations } from './context';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { FailedState, HeadTitle, PageNote, RunStateChip, SectionHead, StateIcon } from './parts';
+import { waitingRunsOf } from './runNotifications';
 import { SideSheet } from './SideSheet';
 import { StepLog } from './StepLog';
 import {
@@ -77,6 +79,7 @@ function answeredStep({ wait, steps }: AutomationRunDetail): AutomationRunStepCo
 /** One run: its graph with what each step does, and the chat or the log of the chosen one. */
 export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const { store, go } = useAutomations();
+    const root = useOptionalRootStore();
     useEffect(() => store.followRun(id), [store, id]);
     const { value, failure } = store.runDetails.get(id) ?? {};
     const machineId = value?.device.machineId;
@@ -105,6 +108,8 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         );
 
     const state = shownState(run);
+    const isForYou =
+        root !== null && waitingRunsOf(root)?.items.some(item => item.run.id === run.id && item.kind !== 'failed');
     const isOver = isTerminalAutomationRunState(run.state);
     const automation = store.automations.find(item => item.id === run.automation.id);
     const isVerified = automation ? automation.version === automation.verifiedVersion : false;
@@ -152,7 +157,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         <>
             <SectionHead onBack={back} backLabel={m.automation_back_to_runs()}>
                 <HeadTitle>{run.automation.name}</HeadTitle>
-                <RunStateChip state={state} />
+                <RunStateChip state={state} isForYou={isForYou} />
                 <div className={styles.headActions}>
                     {run.state === 'failed' && (
                         <Button

@@ -341,9 +341,14 @@ export const offlineText = ({ device, reportedAt }: AutomationRunListItem): stri
 
 export function runTriggerText({ trigger }: AutomationRunListItem): string {
     if (trigger.type === 'schedule') return m.automation_started_by_schedule();
-    if (trigger.type === 'task')
-        return trigger.by ? m.automation_started_by_change({ name: trigger.by.name }) : m.automation_started_by_task();
-    return trigger.by ? m.automation_started_by({ name: trigger.by.name }) : m.automation_trigger_manual();
+    const { by } = trigger;
+    const isAgent = by?.kind === 'agent';
+    if (trigger.type === 'task') {
+        if (!by) return m.automation_started_by_task();
+        return (isAgent ? m.automation_started_by_agent_change : m.automation_started_by_change)({ name: by.name });
+    }
+    if (!by) return m.automation_trigger_manual();
+    return (isAgent ? m.automation_started_by_agent : m.automation_started_by)({ name: by.name });
 }
 
 const money = (usd: number) =>

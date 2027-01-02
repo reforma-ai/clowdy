@@ -80,11 +80,12 @@ export function StateIcon({ state }: { state: ShownState }) {
     );
 }
 
-export function RunStateChip({ state }: { state: AutomationRunState }) {
+/** `isForYou`: the run waits, and calls this person. */
+export function RunStateChip({ state, isForYou }: { state: AutomationRunState; isForYou?: boolean }) {
     const { label, tone } = RUN_STATES[state];
     return (
         <Chip tone={tone} shape="pill" className={styles.still}>
-            {label()}
+            {isForYou && state === 'waiting_user' ? m.automation_state_waiting_you() : label()}
         </Chip>
     );
 }

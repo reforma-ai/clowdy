@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { costText, failureText, offsetOf, triggersText } from './text';
+import { costText, failureText, offsetOf, runTriggerText, triggersText } from './text';
 
 import type { AutomationRunListItem, AutomationScheduleEvery } from '@clowdy/protocol';
 
@@ -33,6 +33,17 @@ describe('a one-time start', () => {
     it('should know every way an offset is written', () => {
         const ends = ['Z', '+0530', '-07:00', ''];
         expect(ends.map(end => offsetOf(`2031-02-03T04:05${end}`))).toEqual(['+00:00', '+05:30', '-07:00', undefined]);
+    });
+});
+
+describe('who started a run', () => {
+    it.each([
+        ['task', 'agent', 'An agent of Bob changed the task'],
+        ['task', 'person', 'Bob changed the task'],
+        ['manual', 'agent', 'Started by an agent of Bob'],
+    ])('should tell an agent from its person: %s by %s', (type, kind, text) => {
+        const trigger = { type, at: 0, by: { kind, userId: 'bob', name: 'Bob' } };
+        expect(runTriggerText({ trigger } as AutomationRunListItem)).toBe(text);
     });
 });
 

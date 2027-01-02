@@ -53,9 +53,12 @@ async function draw({
     organizations = [studio],
     others = {},
     answer = () => ok(kept),
+    cloudOnly = false,
 }: {
     organizations?: BackendBrowserOrganization[];
     others?: Record<string, RolesOfOrganization>;
+    /** The browser, where no device is there by itself. */
+    cloudOnly?: boolean;
     answer?: () => unknown;
 } = {}) {
     const bridge = mockBackends([CLOUD_IN], {
@@ -83,7 +86,8 @@ async function draw({
     const started = backends.start(bridge, mockDaemon().transport);
     stop = started.stop;
     await started.loaded;
-    store = new RootStore(new FixtureTransport(), { storage: undefined, backends });
+    store = new RootStore(new FixtureTransport(), { storage: undefined, backends, cloudOnly });
+    if (!cloudOnly) await store.load();
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
@@ -152,6 +156,37 @@ describe('OrganizationRoles', () => {
         const switches = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"], [role="switch"]')];
         expect(switches.length).toBeGreaterThan(0);
         expect(switches.every(item => item.disabled)).toBe(true);
+    });
+
+    it('offers the models of a device, and without one says what is needed instead of a warning', async () => {
+        kept = listOf({
+            roles: [...builtinRoles(), { ...docs, models: [{ kind: 'model', engine: 'claude', model: 'haiku' }] }],
+        });
+        const seen = [];
+        for (const cloudOnly of [false, true]) {
+            await draw({ cloudOnly });
+            await press(buttonNamed(container, configure('Docs')));
+            await settle();
+            const add = [...dialog()!.querySelectorAll('button')].find(({ textContent }) =>
+                textContent?.includes(m.desktop_settings_delegation_add_model())
+            )!;
+            seen.push({
+                canAdd: !add.disabled && add.ariaDisabled !== 'true',
+                isWarned: dialog()!.textContent!.includes(m.desktop_settings_delegation_provider_unavailable()),
+                needsDevice: dialog()!.textContent!.includes(m.org_roles_models_need_device()),
+            });
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            act(() => root.render(null));
+            if (!cloudOnly) {
+                store.dispose();
+                stop();
+            }
+        }
+
+        expect(seen).toEqual([
+            { canAdd: true, isWarned: false, needsDevice: false },
+            { canAdd: false, isWarned: false, needsDevice: true },
+        ]);
     });
 
     it('keeps the draft when someone else saved first, and saves it over their list', async () => {
