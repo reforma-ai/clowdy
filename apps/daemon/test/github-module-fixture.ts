@@ -2,6 +2,8 @@ import { createHash, createHmac } from 'node:crypto';
 import { gitHubIntegration } from '@clowdy/integrations';
 
 import { TEST_APP } from '../../../packages/integrations/src/github/payloads';
+import { BackendAuth } from '../src/backend/auth';
+import { buildAuthCookieNames } from '../src/backend/auth/schemas';
 import { BackendSecretBox } from '../src/backend/secretBox';
 import { automationStore, type Dialect } from './automation-store-fixture';
 
@@ -189,10 +191,49 @@ export class GitHubServiceFake {
 /** Cloud with the GitHub module. An installation is connected in the database alone: how a person connects one has its own test. */
 export async function withGitHub(dialect: Dialect) {
     const github = new GitHubServiceFake();
-    const c = await automationStore(dialect, undefined, {
-        modules: [gitHubIntegration(github.app)],
-        fetch: github.fetch,
-    });
+    const c = await automationStore(
+        dialect,
+        undefined,
+        { modules: [gitHubIntegration(github.app)], fetch: github.fetch },
+        { web: { respond: () => undefined } }
+    );
+    /** A browser where the person is signed in to Cloud. */
+    const browser = async (userId: string) => {
+        const origin = `http://127.0.0.1:${c.server.port}`;
+        const session = await c.store.db.write(tx => new BackendAuth(c.store).openSession(tx, userId, origin));
+        const { sessionName } = buildAuthCookieNames(c.store.backendId, origin, false);
+        return async <T = any>(path: string, body?: object, headers: Record<string, string> = {}) => {
+            const response = await fetch(`${origin}/auth/connect${path}`, {
+                method: body ? 'POST' : 'GET',
+                headers: {
+                    origin,
+                    cookie: `${sessionName}=${session.token}`,
+                    'x-clowdy-proof': session.proof,
+                    'x-clowdy-csrf': session.csrf,
+                    ...(body && { 'content-type': 'application/json' }),
+                    ...headers,
+                },
+                ...(body && { body: JSON.stringify(body) }),
+            });
+            return { status: response.status, body: (await response.json()) as T };
+        };
+    };
+    /** As an administrator in the app. */
+    const api = async <T = any>(token: string, method: string, path = '', teamId = c.org.id) => {
+        const response = await fetch(
+            `http://127.0.0.1:${c.server.port}/v1/organizations/${teamId}/integrations${path}`,
+            {
+                method,
+                headers: {
+                    authorization: `Bearer ${token}`,
+                    'x-clowdy-backend-protocol': '1',
+                    'content-type': 'application/json',
+                },
+                ...(method === 'POST' && { body: '{}' }),
+            }
+        );
+        return { status: response.status, body: (await response.json()) as T };
+    };
     let count = 0;
     const deliver = async (
         { event, payload }: { event: string; payload: object },
@@ -224,8 +265,8 @@ export async function withGitHub(dialect: Dialect) {
         await c.store.db.write(tx =>
             tx.execute(
                 `INSERT INTO integration_connections (id, "teamId", service, name, "nameKey", account, address, "values", "createdAt", "accountKey")
-                 VALUES ($1,$2,'github',$3,$3,$3,'',$4,1,$5)`,
-                [id, teamId, name, values, String(installation)]
+                 VALUES ($1,$2,'github',$3,$6,$3,'',$4,1,$5)`,
+                [id, teamId, name, values, String(installation), name.toLowerCase()]
             )
         );
         return id;
@@ -252,5 +293,5 @@ export async function withGitHub(dialect: Dialect) {
         await c.settle();
     };
     const started = async () => (await c.runs('?limit=100')).toReversed();
-    return { ...c, c, github, deliver, bind, folder, automate, send, started };
+    return { ...c, c, github, browser, api, deliver, bind, folder, automate, send, started };
 }

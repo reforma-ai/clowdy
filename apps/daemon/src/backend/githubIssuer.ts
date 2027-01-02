@@ -128,6 +128,9 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         const { installation, installationId, repositoryId } = found;
         return { installationId, repositoryId, permissions: installation.permissions ?? {} };
     }
+    get id(): number {
+        return Number(this.appId);
+    }
     /** An installation as GitHub has it now, or nothing when it is gone. */
     async installation(id: number): Promise<GitHubInstallation | undefined> {
         try {

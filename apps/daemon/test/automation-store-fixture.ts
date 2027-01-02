@@ -59,7 +59,8 @@ export interface Answer<T = any> {
 export async function automationStore(
     dialect: Dialect,
     push?: PushProviders,
-    integrations?: BackendServeOptions['integrations']
+    integrations?: BackendServeOptions['integrations'],
+    more: Pick<BackendServeOptions, 'web'> = {}
 ) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-automations-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -72,6 +73,7 @@ export async function automationStore(
             automations: { now: () => clock.now },
             ...(push && { push }),
             ...(integrations && { integrations }),
+            ...more,
         });
     let store = await open();
     let server = serve(store);

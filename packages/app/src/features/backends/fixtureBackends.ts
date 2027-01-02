@@ -33,6 +33,8 @@ import type {
     BackendTaskComment,
     BackendTaskInput,
     BackendTeam,
+    IntegrationConnection,
+    IntegrationDescription,
     MemoryNote,
     MemoryNoteInput,
     OrganizationRoles,
@@ -785,6 +787,101 @@ function fixtureMcpServers() {
     };
 }
 
+/** The connected services of the fixture team. `&services=none`: none yet, and `member`: as a member sees them. */
+function fixtureServices(mode: string | null) {
+    const names = (en: string, es: string, ru: string) => ({ en, es, ru });
+    const services: IntegrationDescription[] = [
+        {
+            id: 'github',
+            name: 'GitHub',
+            signIn: true,
+            fields: [],
+            triggers: [
+                {
+                    id: 'opened',
+                    label: names('Pull request opened', 'Pull request abierto', 'Открыт pull request'),
+                    hint: names(
+                        'Once for each pull request, when it is ready and fits. New commits start nothing.',
+                        'Una vez por pull request, cuando está listo y encaja. Los commits nuevos no inician nada.',
+                        'Один раз для каждого pull request, когда он готов и подходит. Новые коммиты ничего не запускают.'
+                    ),
+                    once: true,
+                    repository: true,
+                    conditions: [
+                        { id: 'base', label: names('Base branch', 'Rama base', 'Базовая ветка'), values: 'text' },
+                        { id: 'labels', label: names('Labels', 'Etiquetas', 'Метки'), values: 'text' },
+                    ],
+                },
+                {
+                    id: 'tagged',
+                    label: names('Agent tagged', 'Agente mencionado', 'Агент упомянут'),
+                    hint: names(
+                        'Write this in a comment or a review of a pull request',
+                        'Escribe esto en un comentario o una revisión de un pull request',
+                        'Напиши это в комментарии или ревью pull request'
+                    ),
+                    repository: true,
+                    write: '@clowdy',
+                    conditions: [],
+                },
+            ],
+        },
+    ];
+    const isAdmin = mode !== 'member';
+    let connections: IntegrationConnection[] =
+        mode === 'none'
+            ? []
+            : [
+                  {
+                      id: 'int_acme',
+                      service: 'github',
+                      name: 'acme',
+                      createdAt: 1,
+                      ...(isAdmin && { account: 'acme', lastEventAt: Date.now() - 120_000 }),
+                  },
+                  ...(mode === 'two'
+                      ? [
+                            {
+                                id: 'int_long',
+                                service: 'github',
+                                name: 'a-company-with-the-longest-name-on-github',
+                                createdAt: 2,
+                                account: 'a-company-with-the-longest-name-on-github',
+                            },
+                        ]
+                      : []),
+              ];
+    return (method: string, path: string) => {
+        const url = new URL(path, 'https://fixture.invalid');
+        const match = /^\/v1\/organizations\/([^/]+)\/integrations(?:\/([^/]+)(\/check|\/find)?)?$/.exec(url.pathname);
+        if (!match || decodeURIComponent(match[1]!) !== TEAM.id) return undefined;
+        const [, , id, what] = match;
+        if (what === '/check')
+            return {
+                ok: false,
+                message: 'The Clowdy app is suspended there',
+                words: names(
+                    'The Clowdy app is suspended there',
+                    'La aplicación de Clowdy está suspendida allí',
+                    'Приложение Clowdy там приостановлено'
+                ),
+            };
+        if (what === '/find') {
+            const name = url.searchParams.get('text') ?? '';
+            return { found: name.length > 2 ? [{ id: `id_${name}`, name }] : [] };
+        }
+        if (id && method === 'DELETE') {
+            connections = connections.filter(each => each.id !== id);
+            return { id, told: false };
+        }
+        return {
+            services,
+            connections,
+            ...(isAdmin && { connectAt: { github: 'https://cloud.clowdy.app/connect/github?organization=team' } }),
+        };
+    };
+}
+
 const ME: NonNullable<BackendConnection['user']> = { id: 'user_max', name: 'Max' };
 
 /** Seven months of a device that is gone, as Clowdy Cloud has them. */
@@ -864,6 +961,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const team: BackendTeam = automationsMode === 'member' ? { ...TEAM, role: 'member' } : TEAM;
     let syncsUsage = true;
     const organizationsMode = params.get('organizations');
+    const services = fixtureServices(params.get('services'));
     const { organizations, rolesOf, answer: answerRoles } = fixtureOrganizations(organizationsMode);
     let connections = isSignedOut ? CONNECTIONS.filter(connection => connection.id === 'cloud') : CONNECTIONS;
     if (organizationsMode !== null)
@@ -887,6 +985,8 @@ export function fixtureBackends(search = ''): BackendsBridge {
             mcp = fixtureMcpServers();
             mcps.set(connectionId, mcp);
         }
+        const servicesAnswer = services(method, path);
+        if (servicesAnswer !== undefined) return answer(structuredClone(servicesAnswer));
         const mcpAnswer = mcp(method, path, body);
         if (mcpAnswer === 'invalid') return { ok: false, status: 400, error: 'invalid' };
         if (mcpAnswer === 'not_found') return { ok: false, status: 404, error: 'not_found' };

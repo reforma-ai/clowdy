@@ -16,12 +16,12 @@ import { SQL } from 'bun';
 import { acquireLock } from '../instance';
 import { readBackendAttachmentQuota } from './attachmentQuota';
 import { PostgresBackendDatabase } from './database';
-import { configuredGitHubIssuer } from './githubExecution';
+import { configuredGitHubApp, configuredGitHubIssuer } from './githubExecution';
 import { readBackendLimits } from './limitOptions';
 import { createBackendMailer } from './mail';
 import { readBackendTLS } from './network';
 import { migratePostgres } from './postgres/schema';
-import { readBackendPublicAuth } from './publicAuthConfig';
+import { backendAuthMode, readBackendPublicAuth } from './publicAuthConfig';
 import { createPushProviders, readBackendPush } from './push/config';
 import { ensureWebPushProvider } from './push/web';
 import { startBackend } from './server';
@@ -165,6 +165,12 @@ try {
                 (error as { responseCode?: unknown })?.responseCode ?? ''
             )
         );
+    const githubIssuer = configuredGitHubIssuer(store);
+    const githubApp = configuredGitHubApp(githubIssuer);
+    // An administrator proves the account on a page of Cloud, which needs accounts in the browser.
+    const isOffered = githubApp && web && publicAuth.publicOrigin && backendAuthMode(publicAuth) !== 'token';
+    if (githubApp && !isOffered)
+        console.warn('GitHub cannot be connected here: that needs web pages, CLOWDY_BACKEND_PUBLIC_URL and accounts');
     server = startBackend(store, {
         port,
         hostname,
@@ -172,7 +178,8 @@ try {
         allowedHosts,
         trustProxy,
         requestLimits,
-        githubIssuer: configuredGitHubIssuer(store),
+        githubIssuer,
+        ...(isOffered && { githubApp }),
         web,
         publicAuth: { config: publicAuth, ...(mailer && { mailer }) },
         push,

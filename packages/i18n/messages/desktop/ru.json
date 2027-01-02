@@ -5831,5 +5831,18 @@
     "automation_started_by_event": "Событие из {connection}",
     "automation_started_by_event_person": "{name} в {connection}",
     "automation_failure_starter_unknown": "Сервис не ответил, есть ли этот человек в команде, поэтому запустить должен человек",
-    "automation_problem_connection_missing": "Сервис, от которого идёт запуск, больше не подключён"
+    "automation_problem_connection_missing": "Сервис, от которого идёт запуск, больше не подключён",
+    "org_services_title": "Подключённые сервисы",
+    "org_services_empty": "Подключи сервис, и события в нём смогут запускать автоматизации",
+    "org_services_member_empty": "Сервисы не подключены",
+    "org_services_connect": "Подключить {service}",
+    "org_services_last_event": "Последнее событие {time}",
+    "org_services_no_events": "Событий ещё не было",
+    "org_services_works": "{name} подключён и работает",
+    "org_services_check_failed": "Не удалось проверить {name}",
+    "org_services_load_failed": "Не удалось загрузить подключённые сервисы",
+    "org_services_disconnect_title": "Отключить {name}?",
+    "org_services_disconnect_message": "Автоматизации перестанут узнавать, что там происходит",
+    "org_services_disconnect_repositories": "Автоматизации перестанут узнавать, что там происходит, и потеряют доступ к репозиториям во всех Space. Чтобы подключить снова, владельцу нужно будет ещё раз это подтвердить.",
+    "desktop_folder_github_not_connected": "GitHub не подключён к этой организации"
 }

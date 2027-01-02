@@ -5637,5 +5637,18 @@
     "automation_started_by_event": "An event from {connection}",
     "automation_started_by_event_person": "{name} in {connection}",
     "automation_failure_starter_unknown": "The service did not say whether this person is on the team, so a person has to start this run",
-    "automation_problem_connection_missing": "The service of a start is not connected any more"
+    "automation_problem_connection_missing": "The service of a start is not connected any more",
+    "org_services_title": "Connected services",
+    "org_services_empty": "Connect a service, and what happens there can start automations",
+    "org_services_member_empty": "No services are connected",
+    "org_services_connect": "Connect {service}",
+    "org_services_last_event": "Last event {time}",
+    "org_services_no_events": "No events yet",
+    "org_services_works": "{name} is connected and works",
+    "org_services_check_failed": "Couldn’t check {name}",
+    "org_services_load_failed": "Couldn’t load the connected services",
+    "org_services_disconnect_title": "Disconnect {name}?",
+    "org_services_disconnect_message": "Automations no longer hear what happens there",
+    "org_services_disconnect_repositories": "Automations no longer hear what happens there and lose the access to its repositories in every Space. To connect it again, an owner has to confirm it once more.",
+    "desktop_folder_github_not_connected": "GitHub is not connected to this Organization"
 }

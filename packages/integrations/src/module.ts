@@ -31,8 +31,8 @@ export interface IntegrationModule {
     /** Reads a verified event. Here the conditions get their values and the event its subject. */
     read(request: IntegrationRequest, connection: ConnectedIntegration): IntegrationReading;
 
-    /** Whether the repository at this address is one of the connection's account. Asked only for a trigger that follows the folder. */
-    hasRepository?(address: string, connection: ConnectedIntegration): boolean;
+    /** Whether the repository at this address belongs to the account of a connection (`IntegrationAccount.name`). Asked only for a trigger that follows the folder. */
+    hasRepository?(address: string, account: string): boolean;
 
     /* Conditions */
 
@@ -160,8 +160,10 @@ export interface IntegrationEvent {
 }
 
 export interface IntegrationActor extends IntegrationFound {
-    /** The account of the connection itself. What it writes starts nothing. */
+    /** The account of the connection itself. What it writes starts nothing. What it made does, as the work of the run behind it (`isAuthor`). */
     isOwn?: true;
+    /** The subject is theirs, and the event is about it and not about what they wrote, whoever caused it. */
+    isAuthor?: true;
     /** They opened the subject, and did not write about one that was there. A run may have done it for them. */
     opened?: true;
 }

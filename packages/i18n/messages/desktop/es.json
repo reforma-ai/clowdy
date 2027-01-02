@@ -5640,5 +5640,18 @@
     "automation_started_by_event": "Un evento de {connection}",
     "automation_started_by_event_person": "{name} en {connection}",
     "automation_failure_starter_unknown": "El servicio no indicó si esta persona es del equipo, así que alguien debe iniciar esta ejecución",
-    "automation_problem_connection_missing": "El servicio de un inicio ya no está conectado"
+    "automation_problem_connection_missing": "El servicio de un inicio ya no está conectado",
+    "org_services_title": "Servicios conectados",
+    "org_services_empty": "Conecta un servicio y lo que ocurra allí podrá iniciar automatizaciones",
+    "org_services_member_empty": "No hay servicios conectados",
+    "org_services_connect": "Conectar {service}",
+    "org_services_last_event": "Último evento {time}",
+    "org_services_no_events": "Aún no hay eventos",
+    "org_services_works": "{name} está conectada y funciona",
+    "org_services_check_failed": "No se ha podido comprobar {name}",
+    "org_services_load_failed": "No se han podido cargar los servicios conectados",
+    "org_services_disconnect_title": "¿Desconectar {name}?",
+    "org_services_disconnect_message": "Las automatizaciones dejarán de saber lo que ocurre allí",
+    "org_services_disconnect_repositories": "Las automatizaciones dejarán de saber lo que ocurre allí y perderán el acceso a sus repositorios en todos los Spaces. Para volver a conectarla, un propietario tendrá que confirmarlo otra vez.",
+    "desktop_folder_github_not_connected": "GitHub no está conectado a esta organización"
 }

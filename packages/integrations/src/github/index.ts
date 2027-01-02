@@ -4,9 +4,29 @@ import { gitHubShared, readGitHubEvent } from './events';
 import { gitHubSignIn } from './signIn';
 import { quiet } from './text';
 
+import type { IntegrationText } from '@clowdy/protocol';
+
 export type { GitHubApp, GitHubInstallation, GitHubTokenPermissions } from './app';
 
 const words = (en: string, es: string, ru: string) => ({ en, es, ru });
+
+const no = (text: IntegrationText) => ({ ok: false as const, message: text.en, words: text });
+
+const NOT_INSTALLED = words(
+    'The Clowdy app is no longer installed there',
+    'La aplicación de Clowdy ya no está instalada allí',
+    'Приложение Clowdy там больше не установлено'
+);
+const SUSPENDED = words(
+    'The Clowdy app is suspended there',
+    'La aplicación de Clowdy está suspendida allí',
+    'Приложение Clowdy там приостановлено'
+);
+const LACKING = words(
+    'The Clowdy app lacks a permission. An owner has to accept its new permissions on GitHub.',
+    'A la aplicación de Clowdy le falta un permiso. Un propietario tiene que aceptar los nuevos permisos en GitHub.',
+    'Приложению Clowdy не хватает разрешения. Владельцу нужно принять новые разрешения на GitHub.'
+);
 
 /** What the App has to have, beside what the Git of automations needs. */
 const NEEDED = { pull_requests: ['write'], issues: ['read', 'write'] } as const;
@@ -46,6 +66,11 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
                 {
                     id: 'opened',
                     label: words('Pull request opened', 'Pull request abierto', 'Открыт pull request'),
+                    hint: words(
+                        'Once for each pull request, when it is ready and fits. New commits start nothing.',
+                        'Una vez por pull request, cuando está listo y encaja. Los commits nuevos no inician nada.',
+                        'Один раз для каждого pull request, когда он готов и подходит. Новые коммиты ничего не запускают.'
+                    ),
                     once: true,
                     repository: true,
                     conditions: [
@@ -56,6 +81,11 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
                 {
                     id: 'tagged',
                     label: words('Agent tagged', 'Agente mencionado', 'Агент упомянут'),
+                    hint: words(
+                        'Write this in a comment or a review of a pull request',
+                        'Escribe esto en un comentario o una revisión de un pull request',
+                        'Напиши это в комментарии или ревью pull request'
+                    ),
                     repository: true,
                     write: `@${app.slug}`,
                     conditions: [],
@@ -68,26 +98,21 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
 
         async check({ values }) {
             const found = await app.installation(Number(values.installation));
-            if (!found) return { ok: false, message: 'The Clowdy GitHub App is no longer installed there' };
-            if (found.isSuspended) return { ok: false, message: 'The Clowdy GitHub App is suspended there' };
+            if (!found) return no(NOT_INSTALLED);
+            if (found.isSuspended) return no(SUSPENDED);
             const isLacking = Object.entries(NEEDED).some(
                 ([name, levels]) => !(levels as readonly unknown[]).includes(found.permissions[name])
             );
-            return isLacking
-                ? {
-                      ok: false,
-                      message: 'The Clowdy GitHub App lacks a permission. Accept its new permissions on GitHub',
-                  }
-                : { ok: true };
+            return isLacking ? no(LACKING) : { ok: true };
         },
 
         read: request => readGitHubEvent(request, app),
 
-        hasRepository(address, { values }) {
+        hasRepository(address, account) {
             const url = URL.canParse(address) ? new URL(address) : undefined;
             return (
-                url?.hostname === 'github.com' &&
-                url.pathname.split('/')[1]?.toLowerCase() === values.account!.toLowerCase()
+                url?.hostname.toLowerCase() === 'github.com' &&
+                url.pathname.split('/')[1]?.toLowerCase() === account.toLowerCase()
             );
         },
 

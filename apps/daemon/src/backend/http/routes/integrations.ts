@@ -27,7 +27,7 @@ export function integrationRoutes({
 }: BackendRouteServices): RouteEntry[] {
     const team = ({ tx, actor, params }: RouteContext) => [tx, actor, params[0]!] as const;
     return [
-        ['GET', at(ALL), context => integrations.list(...team(context))],
+        ['GET', at(ALL), context => integrations.list(...team(context), context.origin)],
         [
             'POST',
             at(ALL),

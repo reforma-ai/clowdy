@@ -4,7 +4,7 @@ import { makeAutoObservable, observableRef, runInAction, when } from 'mobx';
 
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { type CloneFailure, reasonOf } from '../../shell/cloneJob';
-import { pairThisComputer } from '../backends/backendActions';
+import { pairThisComputer, readConnectedServices } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
 import { portableGitUrl } from '../backends/spaceSync';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
@@ -229,6 +229,14 @@ export class SpaceFolderSetup {
     /** What the GitHub connection of the Organization can do with the repository of a folder. Fails for a member and with an older Cloud. */
     gitHubOf(folderId: string): Promise<BackendFolderGitHub> {
         return this.request('GET', `/${encodeURIComponent(folderId)}/github`);
+    }
+
+    /** Where an administrator connects the GitHub of the Organization in the browser. Nothing when this Cloud does not offer it. */
+    async gitHubConnectPage(): Promise<string | undefined> {
+        const teamId = this.root.organizationIdOfSpace(this);
+        if (!teamId) return undefined;
+        const { connectAt } = await readConnectedServices(this.root.backends!, this.connection, teamId);
+        return connectAt?.github;
     }
 
     gitHubGrants(): Promise<BackendGitHubGrant[]> {

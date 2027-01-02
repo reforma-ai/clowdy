@@ -33,6 +33,8 @@ export interface IntegrationCondition {
 export interface IntegrationTrigger {
     id: string;
     label: IntegrationText;
+    /** What a person who adds it has to know. */
+    hint?: IntegrationText;
     /** Starts an automation once for each subject, such as a review that is not repeated for every new commit. */
     once?: true;
     conditions: IntegrationCondition[];
@@ -91,7 +93,7 @@ export interface IntegrationConnection {
     name: string;
     /** Whose it is in the service, such as the workspace. For administrators. */
     account?: string;
-    /** Where the service sends its events. For administrators. */
+    /** Where the service sends its events, when this connection has an address of its own. For administrators. */
     address?: string;
     /** When the last genuine event came. For administrators. */
     lastEventAt?: number;
@@ -102,10 +104,35 @@ export interface IntegrationsList {
     /** The services this Cloud is built with. None: the app shows nothing about integrations. */
     services: IntegrationDescription[];
     connections: IntegrationConnection[];
+    /** Where an administrator connects a service with `signIn`, in the browser, by the ID of the service. */
+    connectAt?: Record<string, string>;
 }
 
-/** Whether a connection works. `message` is for the administrator. */
-export type IntegrationCheck = { ok: true } | { ok: false; message: string };
+/* The page that connects a service with `signIn`. It talks to Cloud with the session of the browser: `GET /auth/connect`, and `begin`, `finish` and `choose` below it. */
+
+export interface IntegrationSignInPage {
+    /** The name of the service. */
+    service: string;
+    /** The name of the Organization it is connected to. */
+    organization: string;
+    /** Where the app of Cloud is added to an account there. */
+    addAddress: string;
+}
+
+export interface IntegrationSignInAccounts extends IntegrationSignInPage {
+    /** For `choose`. */
+    state: string;
+    /** The accounts this person controls. `taken`: it is connected already, here or to an Organization that is not named. */
+    accounts: { key: string; name: string; taken?: 'here' | 'elsewhere' }[];
+}
+
+/** `expired`: the walk is over or belongs to another browser. `refused`: the service did not confirm it. `taken`: somebody connected the account meanwhile. */
+export interface IntegrationSignInProblem {
+    problem: 'expired' | 'refused' | 'taken';
+}
+
+/** Whether a connection works. `message` is for the administrator, and `words` is the same in their language where the module has it. */
+export type IntegrationCheck = { ok: true } | { ok: false; message: string; words?: IntegrationText };
 
 /**
  * - *Member*: everyone in the Organization, in person.
