@@ -20,7 +20,8 @@ export const colors = {
     Pink: '#ff78b4',
     Tomato: '#ff6347',
 } as const;
-type Shape = keyof typeof shapes;
+export const NO_MASCOT_SHAPE = 'None';
+type Shape = keyof typeof shapes | typeof NO_MASCOT_SHAPE;
 type Color = keyof typeof colors;
 const defaultShape: Shape = 'Tilted square';
 const defaultColor: Color = 'Bright primary';
@@ -47,7 +48,7 @@ export function useMascotAppearance() {
                 ? 'Flower'
                 : parsed.shape === 'Square' || parsed.shape === 'Diamond'
                   ? 'Tilted square'
-                  : Object.hasOwn(shapes, parsed.shape)
+                  : parsed.shape === NO_MASCOT_SHAPE || Object.hasOwn(shapes, parsed.shape)
                     ? parsed.shape
                     : defaultShape) as Shape,
             color: (typeof parsed.color === 'string' && Object.hasOwn(colors, parsed.color)

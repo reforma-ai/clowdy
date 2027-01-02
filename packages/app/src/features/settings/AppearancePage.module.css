@@ -277,6 +277,19 @@
     width: 100%;
     height: 100%;
 }
+.choice:disabled {
+    cursor: default;
+    opacity: var(--opacity-disabled);
+}
+.noMascot {
+    display: grid;
+    place-items: center;
+    color: var(--color-secondary-muted-text);
+}
+.noMascot svg {
+    width: var(--spacing-20);
+    height: var(--spacing-20);
+}
 .swatch {
     display: block;
     width: 100%;

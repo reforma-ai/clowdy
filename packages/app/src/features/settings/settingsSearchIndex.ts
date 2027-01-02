@@ -172,8 +172,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'appearance',
         targetId: 'appearance.mascot-shape',
         label: m.desktop_settings_copy_shape,
-        options: () => Object.keys(shapes),
-        keywords: 'mascot corner',
+        options: () => [...Object.keys(shapes), m.desktop_settings_copy_none()],
+        keywords: 'mascot corner hide disable',
     },
     {
         id: 'appearance.mascot-color',

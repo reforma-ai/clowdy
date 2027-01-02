@@ -190,7 +190,7 @@ describe('AppearancePage', () => {
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
     });
 
-    it('offers the five requested shapes', () => {
+    it('offers the five shapes and a no-mascot choice', () => {
         const group = container.querySelector('[role="group"][aria-label="Mascot shape"]')!;
         expect([...group.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
             'Triangle',
@@ -198,6 +198,7 @@ describe('AppearancePage', () => {
             'Tilted square',
             'Star',
             'Flower',
+            'None',
         ]);
     });
 
@@ -225,6 +226,25 @@ describe('AppearancePage', () => {
         act(() => root.render(<Settings />));
         expect(button('Star').getAttribute('aria-pressed')).toBe('true');
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('keeps the mascot off when reopened and restores its color when a shape is chosen', () => {
+        const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        act(() => {
+            button('Pink').click();
+            button('None').click();
+        });
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<Settings />));
+        expect([button('None').getAttribute('aria-pressed'), button('Pink').disabled]).toEqual(['true', true]);
+
+        act(() => button('Star').click());
+        expect([
+            button('Star').getAttribute('aria-pressed'),
+            button('Pink').getAttribute('aria-pressed'),
+            button('Pink').disabled,
+        ]).toEqual(['true', 'true', false]);
     });
 
     it.each([
