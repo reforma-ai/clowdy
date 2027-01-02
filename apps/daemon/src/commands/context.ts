@@ -10,6 +10,7 @@ import type { RemoteBrowserTurns } from '../browser/remoteBrowserTurns';
 import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
+import type { AgentIsolationService } from '../engine/agentIsolationSettings';
 import type { FilesService } from '../files/service';
 import type { FilePreviewServer } from '../fs/previewServer';
 import type { FsService } from '../fs/service';
@@ -85,6 +86,7 @@ export interface Services {
     store: Store;
     runs: RunService;
     power: PowerService;
+    agentIsolation: AgentIsolationService;
     /** Deletes the chats that stayed archived longer than the person chose, and says how many a choice would delete. */
     archiveRetention: ArchiveRetentionService;
     driver: RunDriver;

@@ -18,7 +18,9 @@ export const BRIDGE_SERVER_NAME = 'clowdy';
  * It sits beside the module that runs this line: `mcp-stdio.ts` next to this file in the sources, `mcp-stdio.js` next to
  * `main.js` in a bundle (`scripts/bundle.ts`), so its extension is this module's.
  */
-const MCP_ENTRY = fileURLToPath(new URL(`./mcp-stdio${extname(fileURLToPath(import.meta.url))}`, import.meta.url));
+export const MCP_ENTRY = fileURLToPath(
+    new URL(`./mcp-stdio${extname(fileURLToPath(import.meta.url))}`, import.meta.url)
+);
 
 interface Registration {
     tools: Map<string, ToolDefinition>;

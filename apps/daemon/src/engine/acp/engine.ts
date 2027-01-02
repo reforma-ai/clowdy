@@ -1,6 +1,7 @@
 import { AcpSession } from './session';
 
 import type { Shim } from '../../cli/shim';
+import type { AgentIsolationRunner } from '../agentIsolation';
 import type { AgentEngine, EngineFork, EngineForkOptions, EngineSession, EngineStartOptions } from '../types';
 import type { ToolBridge } from './bridge';
 import type { AgentRegistry } from './registry';
@@ -11,6 +12,7 @@ export interface AcpEngineDeps {
     bridge: ToolBridge;
     /** Where the `clowdy` command is; see `SessionDeps.shim`. */
     shim?: Shim;
+    isolation?: AgentIsolationRunner;
     /** The environment agents are built from; the daemon's own by default. */
     env?: Record<string, string | undefined>;
     /** The daemon's data directory; see `SessionDeps.dataDir`. */
@@ -60,17 +62,21 @@ export class AcpEngine implements AgentEngine {
         ref,
         cwd,
         additionalDirectories,
+        isolationScope,
         systemPrompt,
         tools,
         mcpServers,
         nativeToolDeny,
         roleContext,
+        permissionOverride,
+        permissionPreset,
         signal,
     }: EngineForkOptions): Promise<EngineFork> {
         const session = new AcpSession(
             {
                 cwd,
                 additionalDirectories,
+                isolationScope,
                 prompt: '',
                 systemPrompt,
                 resumeSessionId: sessionId,
@@ -78,6 +84,8 @@ export class AcpEngine implements AgentEngine {
                 mcpServers,
                 nativeToolDeny,
                 roleContext,
+                permissionOverride,
+                permissionPreset,
                 signal: signal ?? new AbortController().signal,
             },
             this.sessionDeps()
@@ -97,6 +105,7 @@ export class AcpEngine implements AgentEngine {
             registry: deps.registry,
             bridge: deps.bridge,
             shim: deps.shim,
+            isolation: deps.isolation,
             env: deps.env ?? process.env,
             dataDir: deps.dataDir,
             costs: this.costs,

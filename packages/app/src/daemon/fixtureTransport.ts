@@ -12,6 +12,7 @@ import {
     chatModeForAutopilotLevel,
     chatsForRemovedFolders,
     commitMessageAgent,
+    DEFAULT_AGENT_ISOLATION_POLICY,
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_GLOBAL_PERMISSION,
@@ -112,6 +113,8 @@ import {
 
 import type {
     AgentInfo,
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     AgentOverrides,
     ApprovalDecision,
@@ -226,8 +229,8 @@ import type {
     ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
-    SshKeySetup,
     SshKeyRotation,
+    SshKeySetup,
     SshKeyType,
     StreamItem,
     StreamItemBody,
@@ -280,6 +283,7 @@ export interface FixtureTransportOptions {
     data?: FixtureData;
     /** Events nobody asked for (a tool finishing, text streaming in) after the first subscription. */
     timeline?: boolean;
+    agentIsolation?: 'available' | 'unavailable';
     /** How a commit and a request for a commit message end (`fixtureGitWrites.ts`): they go through unless a script says otherwise. */
     gitWrites?: FixtureGitWritesOptions;
     /** What the folder's branches and a switch are like (`fixtureGitBranches.ts`): a plain list and a switch that goes through unless a script says otherwise. */
@@ -552,6 +556,7 @@ export class FixtureTransport implements Transport {
     constructor({
         data = createFixtureData(),
         timeline = false,
+        agentIsolation,
         gitWrites,
         branches,
         clone,
@@ -569,6 +574,19 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        if (agentIsolation) {
+            this.#agentIsolation = {
+                policy: structuredClone(DEFAULT_AGENT_ISOLATION_POLICY),
+                support:
+                    agentIsolation === 'available'
+                        ? { available: true }
+                        : {
+                              available: false,
+                              reason: 'Install Bubblewrap on this device',
+                              reasonCode: 'bubblewrap-missing',
+                          },
+            };
+        }
         this.#toolsScript = tools;
         this.#toolInstallScript = gitHub?.install;
         if (tools === 'missing') this.#installedFixtureTools.delete('node');
@@ -3768,6 +3786,7 @@ export class FixtureTransport implements Transport {
 
     #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #agentIsolation: AgentIsolationSettings | undefined;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
     #browserEnabled = true;
     #browserRevision = crypto.randomUUID();
@@ -3856,6 +3875,18 @@ export class FixtureTransport implements Transport {
 
     async getPowerSettings(): Promise<PowerSettings> {
         return { sleepMode: this.#sleepMode };
+    }
+
+    async getAgentIsolationSettings(): Promise<AgentIsolationSettings> {
+        if (!this.#agentIsolation) throw new TransportError('Unknown route', 404);
+        return structuredClone(this.#agentIsolation);
+    }
+
+    async setAgentIsolationPolicy(policy: AgentIsolationPolicy): Promise<AgentIsolationSettings> {
+        const settings = await this.getAgentIsolationSettings();
+        settings.policy = structuredClone(policy);
+        this.#agentIsolation = settings;
+        return structuredClone(settings);
     }
 
     async setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
@@ -4177,6 +4208,7 @@ export class FixtureTransport implements Transport {
             version: FIXTURE_DAEMON_VERSION,
             pid: 0,
             startedAt: this.#startedAt,
+            ...(this.#agentIsolation && { agentIsolation: true, distro: 'ubuntu' }),
         };
     }
 

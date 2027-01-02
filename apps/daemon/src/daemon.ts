@@ -51,6 +51,8 @@ import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
 import { readLoginPath } from './engine/acp/discovery';
 import { AgentRegistry } from './engine/acp/registry';
+import { AgentIsolationRunner } from './engine/agentIsolation';
+import { AgentIsolationService } from './engine/agentIsolationSettings';
 import { FilesService } from './files/service';
 import { FilePreviewServer } from './fs/previewServer';
 import { FsService } from './fs/service';
@@ -250,7 +252,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const mcp = new McpService(store, config, agents);
         // Before the engines: the agents of sessions with shell commands get the `clowdy` command on their `PATH`.
         const shim = installShimOrWarn(config.dataDir);
-        const created = options.engines ? undefined : createEngines(config, agents, process.env, shim);
+        const isolation: AgentIsolationRunner = new AgentIsolationRunner(config, () => agentIsolation.policy);
+        const agentIsolation = new AgentIsolationService(config.dataDir, () => isolation.support());
+        const created = options.engines ? undefined : createEngines(config, agents, process.env, shim, isolation);
         const engines = options.engines ?? (created as EngineRegistry);
 
         undo = () => {
@@ -695,6 +699,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             store,
             runs,
             power,
+            agentIsolation,
             archiveRetention,
             driver,
             queue,

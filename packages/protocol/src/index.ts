@@ -1,3 +1,4 @@
+export * from './agentIsolation';
 export * from './agents';
 export * from './api';
 export * from './archiveRetention';

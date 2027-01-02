@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { agentIsolationPolicySchema } from './agentIsolation';
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
@@ -1315,6 +1316,14 @@ const OPERATION_SPECS = [
     }),
 
     // --- Owner-only Settings & machine management routes (blocked for granted members at both tunnel endpoints) ---
+    defineOp({ operation: 'agent-isolation-get', method: 'GET', path: '/v1/agent-isolation', ownerOnly: true }),
+    defineOp({
+        operation: 'agent-isolation-set',
+        method: 'POST',
+        path: '/v1/agent-isolation',
+        ownerOnly: true,
+        bodySchema: agentIsolationPolicySchema,
+    }),
     defineOp({
         operation: 'agent-sign-in-terminal',
         method: 'POST',

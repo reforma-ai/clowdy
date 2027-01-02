@@ -5,6 +5,7 @@ import {
     type CommandType,
     classifyBackendWorkspaceRoute,
     commandSchema,
+    DEFAULT_AGENT_ISOLATION_POLICY,
     getBackendWorkspaceOperation,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
@@ -387,6 +388,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     finishMcpOAuth: t => t.finishMcpOAuth({ state: 'st_1', code: 'code_1' }),
     signOutMcp: t => t.signOutMcp({ id: 'linear' }),
     getPowerSettings: t => t.getPowerSettings(),
+    getAgentIsolationSettings: t => t.getAgentIsolationSettings(),
+    setAgentIsolationPolicy: t => t.setAgentIsolationPolicy(DEFAULT_AGENT_ISOLATION_POLICY),
     setSleepMode: t => t.setSleepMode('while-working'),
     hostedBrowser: t => t.hostedBrowser('prj_1', { action: 'frame', sessionId: DRAFT_UUID }),
     resolveHostedRunTarget: t => t.resolveHostedRunTarget('prj_1', { runId: 'run_1', tabId: 'tab_1', place: PLACE }),
@@ -704,4 +707,22 @@ describe('file preview capability negotiation', () => {
             transport.close();
         }
     });
+});
+
+it('exposes agent isolation through a relay that supports both policy operations', () => {
+    const transport = new TestHttpTransport({
+        url: 'http://127.0.0.1:4310',
+        token: 'test',
+        backendTunnel: true,
+        workspaceOperations: ['agent-isolation-get', 'agent-isolation-set'],
+    });
+    expect(transport.capabilities.agentIsolation).toBe(true);
+
+    transport.setAddress({
+        url: 'http://127.0.0.1:4311',
+        token: 'test',
+        workspaceOperations: ['agent-isolation-get'],
+    });
+    expect(transport.capabilities.agentIsolation).toBe(false);
+    transport.close();
 });
