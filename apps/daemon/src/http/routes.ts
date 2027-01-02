@@ -1662,6 +1662,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 services.pullRequestCi.watch(id, found.link.url);
                 const { snapshot } = await services.pullRequestCi.read(found.place, found.link, {
                     maxAgeMs: CI_AGE_MS,
+                    acceptRecentGraphs: true,
                 });
                 return json({ ci: ciRunOf(snapshot) });
             },

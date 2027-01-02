@@ -1468,8 +1468,8 @@ export class CiRuns {
         const known = this.#recordOfLink(link)?.snapshot;
         const reading = await this.#pullRequestCi.read(placeForLink(store, link), link, { maxAgeMs, known });
 
-        // The chat may have linked it after it was read.
-        this.#takeLink(link, reading);
+        // The chat may have linked it after it was read, and a graph may have arrived meanwhile.
+        this.#takeLink(link, this.#pullRequestCi.of(link.url) ?? reading);
     }
 
     /** A pull request was read, for a chat or for a row that shows it: every chat that has it shows the same. */
