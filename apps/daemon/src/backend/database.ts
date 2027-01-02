@@ -8,6 +8,8 @@ export interface BackendTransaction {
     one<Row = Record<string, unknown>>(query: string, bindings?: readonly DatabaseBinding[]): Promise<Row | null>;
     all<Row = Record<string, unknown>>(query: string, bindings?: readonly DatabaseBinding[]): Promise<Row[]>;
     execute(query: string, bindings?: readonly DatabaseBinding[]): Promise<number>;
+    /** Work that may fail on its own: then only what it wrote is undone, the error is thrown, and the transaction can go on. */
+    savepoint<T>(work: () => Promise<T>): Promise<T>;
 }
 export interface BackendDatabase {
     read<T>(work: (transaction: BackendTransaction) => Promise<T>): Promise<T>;
@@ -60,6 +62,7 @@ class Transaction implements BackendTransaction {
     private tail: Promise<unknown> = Promise.resolve();
     private failure: unknown;
     private failed = false;
+    private savepoints = 0;
     constructor(
         readonly dialect: 'sqlite' | 'postgres',
         private readonly token: object,
@@ -90,6 +93,22 @@ class Transaction implements BackendTransaction {
     }
     async execute(query: string, bindings?: readonly DatabaseBinding[]): Promise<number> {
         return (await this.query(query, bindings, true)).count;
+    }
+    async savepoint<T>(work: () => Promise<T>): Promise<T> {
+        const name = `savepoint_${++this.savepoints}`;
+        const hadFailed = this.failed;
+        await this.execute(`SAVEPOINT ${name}`);
+        try {
+            const value = await work();
+            await this.execute(`RELEASE SAVEPOINT ${name}`);
+            return value;
+        } catch (error) {
+            await this.tail;
+            this.failed = hadFailed;
+            await this.execute(`ROLLBACK TO SAVEPOINT ${name}`);
+            await this.execute(`RELEASE SAVEPOINT ${name}`);
+            throw error;
+        }
     }
     async finish() {
         this.active = false;

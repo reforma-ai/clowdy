@@ -1133,6 +1133,9 @@ function addTaskRuns(db: Database): void {
             ALTER TABLE automation_runs ADD COLUMN depth INTEGER NOT NULL DEFAULT 1;
             ALTER TABLE automation_runs ADD COLUMN "causedBy" TEXT;
         `);
+    const calls = db.query('PRAGMA table_info(automation_calls)').all() as { name: string }[];
+    // How many failures a row stands for is counted when the list is read.
+    if (calls.some(({ name }) => name === 'failures')) db.exec('ALTER TABLE automation_calls DROP COLUMN failures');
     db.exec(AUTOMATIONS_SCHEMA);
 }
 

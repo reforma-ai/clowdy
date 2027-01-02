@@ -5751,5 +5751,9 @@
     "automation_task_needed": "Эта автоматизация запускается только по задаче, выбери её",
     "automation_task_deleted": "Задача удалена",
     "desktop_workspace_priority": "Приоритет",
-    "automation_condition_find": "Найти значение…"
+    "automation_condition_find": "Найти значение…",
+    "automation_failure_limited_agent": "Задачу изменил агент с ограниченными правами, поэтому запустить должен человек",
+    "automation_failure_switched_off": "Автоматизацию выключили до начала запуска",
+    "automation_problem_trigger_broken": "Запуск от задач не работает, выключи автоматизацию и включи снова",
+    "automation_ended_runs": "Отменено ожидавших запусков: {count}"
 }

@@ -5560,5 +5560,9 @@
     "automation_task_needed": "Esta automatización solo se inicia desde una tarea, elige una",
     "automation_task_deleted": "La tarea se eliminó",
     "desktop_workspace_priority": "Prioridad",
-    "automation_condition_find": "Buscar un valor…"
+    "automation_condition_find": "Buscar un valor…",
+    "automation_failure_limited_agent": "Un agente con permisos limitados cambió la tarea, así que una persona debe iniciar esta ejecución",
+    "automation_failure_switched_off": "La automatización se desactivó antes de empezar la ejecución",
+    "automation_problem_trigger_broken": "El inicio desde tareas no funciona, desactiva la automatización y actívala de nuevo",
+    "automation_ended_runs": "Ejecuciones en espera canceladas: {count}"
 }

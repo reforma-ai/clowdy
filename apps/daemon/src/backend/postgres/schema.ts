@@ -1404,7 +1404,8 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     ADD COLUMN IF NOT EXISTS "taskKey" TEXT COLLATE "C",
                     ADD COLUMN IF NOT EXISTS "taskTitle" TEXT COLLATE "C",
                     ADD COLUMN IF NOT EXISTS "depth" BIGINT NOT NULL DEFAULT 1,
-                    ADD COLUMN IF NOT EXISTS "causedBy" TEXT COLLATE "C";`);
+                    ADD COLUMN IF NOT EXISTS "causedBy" TEXT COLLATE "C";
+                    ALTER TABLE "automation_calls" DROP COLUMN IF EXISTS "failures";`);
                 await tx.unsafe(POSTGRES_AUTOMATIONS_SCHEMA);
                 await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
                     ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56));

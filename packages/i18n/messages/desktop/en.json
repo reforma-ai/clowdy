@@ -5557,5 +5557,9 @@
     "automation_task_needed": "This automation starts only from a task, so choose one",
     "automation_task_deleted": "The task was deleted",
     "desktop_workspace_priority": "Priority",
-    "automation_condition_find": "Find a value…"
+    "automation_condition_find": "Find a value…",
+    "automation_failure_limited_agent": "An agent with limited permissions changed the task, so a person has to start this run",
+    "automation_failure_switched_off": "The automation was switched off before the run began",
+    "automation_problem_trigger_broken": "Starts from tasks do not work, switch the automation off and on",
+    "automation_ended_runs": "Waiting runs cancelled: {count}"
 }

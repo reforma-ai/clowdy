@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { defaultAutopilotPolicy, formatAutomationYaml } from '@clowdy/protocol';
 
 import { setChatAutopilot } from '../src/domain/chats';
@@ -172,4 +172,51 @@ test('an agent without full permissions starts nothing in Cloud either', async (
     ])
         expect(await refusal(work())).toContain('permissions');
     await waitFor(async () => (await c.runs()).length === 1, 'the runs');
+});
+
+describe('a task that an agent changes', () => {
+    /** Runs `task_create` or `task_update` in a chat of the owner. */
+    const tasksOf = (c: CloudAutomations, chatId: string) => async (name: string, input: object) => {
+        const run = { id: 'run_tasks', projectId: c.projectId, chatId, role: 'orchestrator', engine: 'fake' } as never;
+        const tool = toolsFor(toolDeps(c.h.daemon.services), run, 'default').find(each => each.name === name)!;
+        return (await tool.execute(input, new AbortController().signal)) as any;
+    };
+    const permit = (c: CloudAutomations, chatId: string, permissions: 'auto' | 'full') =>
+        c.h.store.db
+            .query('UPDATE chats SET autopilot_policy=? WHERE id=?')
+            .run(JSON.stringify({ ...defaultAutopilotPolicy('full'), permissions }), chatId);
+
+    test('starts an automation only under full permissions, as they are at that moment', async () => {
+        const c = await cloudAutomations();
+        const { id } = await c.create({ triggers: [{ type: 'task', when: { priority: ['urgent'] } }] });
+        await c.enable(id);
+        const { chatId } = await c.worktree(c.actors.owner, 'of-owner');
+        const tasks = tasksOf(c, chatId);
+        permit(c, chatId, 'auto');
+        await tasks('task_create', { title: 'Sneaky', priority: 'urgent' });
+        expect(await c.runs()).toMatchObject([{ state: 'failed', failure: 'limited_agent' }]);
+        permit(c, chatId, 'full');
+        await tasks('task_create', { title: 'Honest', priority: 'urgent' });
+        await c.until((await c.runs())[0]!.id, 'succeeded');
+    });
+
+    test('in a thread of a run that has ended does not start the same automation again', async () => {
+        const c = await cloudAutomations();
+        const { id } = await c.create({ triggers: [{ type: 'task', when: { priority: ['urgent'] } }] });
+        await c.enable(id);
+        const { chatId: parent } = await c.worktree(c.actors.owner, 'of-owner');
+        const { chatId: thread } = await c.worktree(c.actors.owner, 'of-owner-2');
+        permit(c, parent, 'full');
+        permit(c, thread, 'full');
+        await tasksOf(c, parent)('task_create', { title: 'A bug', priority: 'urgent' });
+        const run = (await c.runs())[0]!;
+        await c.until(run.id, 'succeeded');
+        const { db } = c.h.store;
+        db.query('UPDATE chats SET automation_run_id=? WHERE id=?').run(run.id, parent);
+        db.query('UPDATE chats SET parent_chat_id=? WHERE id=?').run(parent, thread);
+        const reference = (await c.runs())[0]!.task!.key;
+        for (const priority of ['low', 'urgent', 'low', 'urgent'])
+            await tasksOf(c, thread)('task_update', { taskId: reference, priority });
+        expect(await c.runs()).toHaveLength(1);
+    });
 });

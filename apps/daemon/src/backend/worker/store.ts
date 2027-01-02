@@ -63,7 +63,7 @@ export interface WorkerWrite {
     method: 'POST' | 'PATCH' | 'DELETE';
     path: string;
     body: unknown;
-    execution: { chatId?: string; runId?: string; ownerUserId?: string };
+    execution: { chatId?: string; runId?: string; ownerUserId?: string; automationRunId?: string; rights?: 'full' };
     optimistic: unknown;
     state: 'pending' | 'failed';
     error: string | null;

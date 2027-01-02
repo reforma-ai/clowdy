@@ -1,6 +1,6 @@
 import { AUTOMATION_PUSH_DELAY_MS, type AutomationAuthor } from '@clowdy/protocol';
 
-import { queryAll, queryOne } from '../database';
+import { type DatabaseBinding, queryAll, queryOne } from '../database';
 import { peopleOfTask } from './taskPeople';
 
 import type { BackendTransaction } from '../database';
@@ -36,76 +36,77 @@ export async function callPeople(tx: BackendTransaction, run: RunRow, now: numbe
 }
 
 async function callPerson(tx: BackendTransaction, run: RunRow, userId: string, now: number): Promise<void> {
-    const isFailed = run.finishedAt !== null;
     await tx.execute(
-        `INSERT INTO automation_calls ("runId", "userId", since, failed, failures, "pushAt") VALUES ($1,$2,$3,$4,1,$5)
+        `INSERT INTO automation_calls ("runId", "userId", since, failed, "pushAt") VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT ("runId", "userId") DO UPDATE SET failed=excluded.failed, "pushAt"=excluded."pushAt",
-            failures=CASE WHEN automation_calls.failures=0 THEN 1 ELSE automation_calls.failures END,
             since=CASE WHEN automation_calls."dismissedKey"=$6 THEN NULL ELSE excluded.since END`,
-        [run.id, userId, run.finishedAt ?? run.askedAt, Number(isFailed), now + AUTOMATION_PUSH_DELAY_MS, run.callKey]
-    );
-    if (isFailed) await foldFailures(tx, run, userId);
-}
-
-/**
- * The people of a task changed: its open calls go to the new ones. Whoever stays keeps their rows as they are. A row that left somebody who is called no more has no
- * failures, so it begins anew when they are called again.
- */
-export async function recallPeople(tx: BackendTransaction, taskId: string, now: number): Promise<void> {
-    const runs = await queryAll<RunRow>(
-        tx,
-        'SELECT * FROM automation_runs WHERE "taskId"=$1 AND "callKey" IS NOT NULL ORDER BY position',
-        [taskId]
-    );
-    for (const run of runs) {
-        const wanted = new Set(await peopleToCall(tx, run));
-        const called = await queryAll<{ userId: string; failures: number }>(
-            tx,
-            'SELECT "userId", failures FROM automation_calls WHERE "runId"=$1',
-            [run.id]
-        );
-        for (const { userId, failures } of called)
-            if (failures > 0 && !wanted.delete(userId))
-                await tx.execute(
-                    'UPDATE automation_calls SET since=NULL, "pushAt"=NULL, failures=0 WHERE "runId"=$1 AND "userId"=$2',
-                    [run.id, userId]
-                );
-        for (const userId of wanted) await callPerson(tx, run, userId, now);
-    }
-}
-
-const REFUSED_STARTS = `('line_full','chain_limit')`;
-
-/** Which failures are about the same thing as this one, with the value `$3` stands for. */
-function sameFailures(run: RunRow): { where: string; value: string } | undefined {
-    if (run.failure === 'line_full' || run.failure === 'chain_limit')
-        return { where: 'r.failure=$3', value: run.failure };
-    if (run.taskId !== null)
-        return { where: `r."taskId"=$3 AND COALESCE(r.failure,'') NOT IN ${REFUSED_STARTS}`, value: run.taskId };
-    return run.triggerType === 'schedule' ? { where: 'r."triggerType"=$3', value: 'schedule' } : undefined;
-}
-
-/** The failures of one schedule, or about one task, are one row: the newest stands for the others, and counts them. */
-async function foldFailures(tx: BackendTransaction, run: RunRow, userId: string): Promise<void> {
-    const same = sameFailures(run);
-    if (!same) return;
-    const open = await queryAll<{ runId: string; failures: number }>(
-        tx,
-        `SELECT c."runId", c.failures FROM automation_calls c JOIN automation_runs r ON r.id=c."runId"
-         WHERE c."userId"=$1 AND c.failed=1 AND c.since IS NOT NULL AND r."automationId"=$2 AND ${same.where}`,
-        [userId, run.automationId, same.value]
-    );
-    if (!open.some(({ runId }) => runId === run.id)) return;
-    for (const { runId, failures } of open) {
-        if (runId === run.id) continue;
-        await tx.execute('UPDATE automation_calls SET since=NULL WHERE "runId"=$1 AND "userId"=$2', [runId, userId]);
-        await tx.execute('UPDATE automation_calls SET failures=failures+$3 WHERE "runId"=$1 AND "userId"=$2', [
+        [
             run.id,
             userId,
-            failures,
-        ]);
-    }
+            run.finishedAt ?? run.askedAt,
+            Number(run.finishedAt !== null),
+            now + AUTOMATION_PUSH_DELAY_MS,
+            run.callKey,
+        ]
+    );
 }
+
+const WAITING = '"callKey" IS NOT NULL AND "finishedAt" IS NULL';
+
+/** Who has a run on their list and should not any more, and who should and has not. */
+async function wrongCalls(tx: BackendTransaction, run: RunRow): Promise<Record<'gone' | 'missing', string[]>> {
+    const wanted = new Set(await peopleToCall(tx, run));
+    const called = await queryAll<{ userId: string }>(
+        tx,
+        'SELECT "userId" FROM automation_calls WHERE "runId"=$1 AND since IS NOT NULL',
+        [run.id]
+    );
+    const gone = called.map(({ userId }) => userId).filter(userId => !wanted.delete(userId));
+    return { gone, missing: [...wanted] };
+}
+
+async function recall(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
+    const { gone, missing } = await wrongCalls(tx, run);
+    for (const userId of gone)
+        await tx.execute('UPDATE automation_calls SET since=NULL, "pushAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
+            run.id,
+            userId,
+        ]);
+    for (const userId of missing) await callPerson(tx, run, userId, now);
+}
+
+/** The people of a task changed: its runs that wait go to the new ones. Whoever stays keeps their rows as they are, and a failure stays with those who were told of it. */
+export async function recallPeople(tx: BackendTransaction, taskId: string, now: number): Promise<void> {
+    for (const run of await queryAll<RunRow>(
+        tx,
+        `SELECT * FROM automation_runs WHERE "taskId"=$1 AND ${WAITING} ORDER BY position`,
+        [taskId]
+    ))
+        await recall(tx, run, now);
+}
+
+/** The runs that wait and call the wrong people, since somebody got or lost the access to the Space. */
+export async function runsToRecall(tx: BackendTransaction): Promise<string[]> {
+    const ids: string[] = [];
+    for (const run of await queryAll<RunRow>(
+        tx,
+        `SELECT * FROM automation_runs WHERE "taskId" IS NOT NULL AND ${WAITING} ORDER BY position`
+    )) {
+        const { gone, missing } = await wrongCalls(tx, run);
+        if (gone.length > 0 || missing.length > 0) ids.push(run.id);
+    }
+    return ids;
+}
+
+export async function recallRun(tx: BackendTransaction, id: string, now: number): Promise<void> {
+    const run = await queryOne<RunRow>(tx, `SELECT * FROM automation_runs WHERE id=$1 AND ${WAITING}`, [id]);
+    if (run) await recall(tx, run, now);
+}
+
+/** Whether a task began to fit and the run failed before any work, for a query that names the runs `r`. A mass change makes many of these at once. */
+export const IS_FAILED_START = `(r."triggerType"='task' AND r."takenAt" IS NULL)`;
+/** Failures of one automation with the same word here are one row of a person: those of its schedules, its starts that failed for one reason, and the others about one task. */
+export const SAME_FAILURES = `CASE WHEN r."triggerType"='schedule' THEN 'schedule' WHEN ${IS_FAILED_START} THEN r.failure ELSE COALESCE(r."taskId", r.id) END`;
 
 /** Whether a later run of the same automation about the same task, or both about none, succeeded, so nobody is wanted for this failure. */
 export const isMended = async (
@@ -118,15 +119,26 @@ export const isMended = async (
         [automationId, position, taskId]
     )) !== null;
 
-/** A run succeeded: nobody is wanted for the failures before it any more. */
-export async function mendEarlier(
+/** Nobody is wanted any more for the failed runs that `where` names. */
+async function letGo(tx: BackendTransaction, where: string, bindings: readonly DatabaseBinding[]): Promise<void> {
+    const failed = `${where} AND state='failed' AND "callKey" IS NOT NULL`;
+    await tx.execute(
+        `UPDATE automation_calls SET since=NULL, "pushAt"=NULL WHERE "runId" IN (SELECT id FROM automation_runs WHERE ${failed})`,
+        bindings
+    );
+    await tx.execute(`UPDATE automation_runs SET "callKey"=NULL WHERE ${failed}`, bindings);
+}
+
+/** A run succeeded, which makes up for the failures before it. */
+export const mendEarlier = (
     tx: BackendTransaction,
     { automationId, position, taskId }: Pick<RunRow, 'automationId' | 'position' | 'taskId'>
-): Promise<void> {
-    const earlier = `"automationId"=$1 AND position<$2 AND state='failed' AND "callKey" IS NOT NULL AND "taskId" IS NOT DISTINCT FROM $3`;
-    await tx.execute(
-        `UPDATE automation_calls SET since=NULL, "pushAt"=NULL WHERE "runId" IN (SELECT id FROM automation_runs WHERE ${earlier})`,
-        [automationId, position, taskId]
-    );
-    await tx.execute(`UPDATE automation_runs SET "callKey"=NULL WHERE ${earlier}`, [automationId, position, taskId]);
-}
+) =>
+    letGo(tx, '"automationId"=$1 AND position<$2 AND "taskId" IS NOT DISTINCT FROM $3', [
+        automationId,
+        position,
+        taskId,
+    ]);
+
+/** The task is gone, and with it what its failures were about. */
+export const forgetFailures = (tx: BackendTransaction, taskId: string) => letGo(tx, '"taskId"=$1', [taskId]);

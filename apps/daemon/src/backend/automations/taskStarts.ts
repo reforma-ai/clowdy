@@ -4,7 +4,7 @@ import { queryAll, queryOne } from '../database';
 import { findServiceUserKind } from '../store/serviceUsers';
 import { spacePrefix } from '../tasks/context';
 import { type AutomationRow, grow, versionOf } from './automations';
-import { recallPeople } from './calls';
+import { forgetFailures, recallPeople } from './calls';
 import { chainLimit, chainOf, originOf } from './origin';
 import { missingPlace, PLACE_TEXT, placesOf, shown } from './places';
 import { createRun, failRun, type NewRun, type RunRow, replaces } from './runs';
@@ -20,7 +20,7 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
-import type { TaskRow, TaskWatcher } from '../tasks/context';
+import type { TaskChange, TaskRow, TaskWatcher } from '../tasks/context';
 import type { StoredVersion } from './automations';
 import type { SpacePlaces } from './places';
 
@@ -43,36 +43,83 @@ export const fits = (facts: Facts, when: AutomationTaskConditions): boolean =>
             values.length === 0 || values.some((value: string) => facts[field as keyof Facts].includes(value))
     );
 
-interface Fired {
-    position: number;
-    automation: AutomationRow;
+const FIELDS: readonly string[] = [
+    'status',
+    'labels',
+    'priority',
+    'assignees',
+] satisfies (keyof AutomationTaskConditions)[];
+
+/** Conditions as they are kept, or nothing when they are not what was written there. Too little must never read as "every task". */
+function readConditions(text: string): AutomationTaskConditions | undefined {
+    try {
+        const when: unknown = JSON.parse(text);
+        if (when === null || typeof when !== 'object') return undefined;
+        const fields = Object.entries(when);
+        const isKnown = fields.every(([field, values]) => FIELDS.includes(field) && Array.isArray(values));
+        return isKnown && fields.some(([, values]) => values.length > 0)
+            ? (when as AutomationTaskConditions)
+            : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
-/** The automations with a trigger that begins to fit, each once with the first such trigger. */
+interface TriggerRow {
+    automationId: string;
+    position: number;
+    conditions: string;
+    broken: number;
+}
+
+/** The triggers that begin to fit, the first one of each automation, and those that cannot be read. */
 async function firedBy(
     tx: BackendTransaction,
     spaceId: string,
     before: Facts | undefined,
     after: Facts
-): Promise<Fired[]> {
-    const triggers = await queryAll<{ automationId: string; position: number; conditions: string }>(
+): Promise<{ fired: TriggerRow[]; unreadable: TriggerRow[] }> {
+    const triggers = await queryAll<TriggerRow>(
         tx,
-        'SELECT "automationId", position, conditions FROM automation_task_triggers WHERE "spaceId"=$1 ORDER BY "automationId", position',
+        'SELECT "automationId", position, conditions, broken FROM automation_task_triggers WHERE "spaceId"=$1 ORDER BY "automationId", position',
         [spaceId]
     );
-    const first = new Map<string, number>();
-    for (const { automationId, position, conditions } of triggers) {
-        if (first.has(automationId)) continue;
-        const when = JSON.parse(conditions) as AutomationTaskConditions;
-        if (fits(after, when) && !(before && fits(before, when))) first.set(automationId, position);
+    const fired = new Map<string, TriggerRow>();
+    const unreadable: TriggerRow[] = [];
+    for (const trigger of triggers) {
+        const when = readConditions(trigger.conditions);
+        if (!when) unreadable.push(trigger);
+        else if (!fired.has(trigger.automationId) && fits(after, when) && !(before && fits(before, when)))
+            fired.set(trigger.automationId, trigger);
     }
-    const fired: Fired[] = [];
-    for (const [id, position] of first)
-        fired.push({
-            position,
-            automation: (await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [id]))!,
-        });
-    return fired;
+    return { fired: [...fired.values()], unreadable };
+}
+
+/** People see at the automation whether its trigger works. */
+async function markTrigger(
+    tx: BackendTransaction,
+    spaceId: string,
+    { automationId, position, broken }: TriggerRow,
+    isBroken: boolean
+): Promise<void> {
+    if (Boolean(broken) === isBroken) return;
+    await tx.execute('UPDATE automation_task_triggers SET broken=$3 WHERE "automationId"=$1 AND position=$2', [
+        automationId,
+        position,
+        Number(isBroken),
+    ]);
+    await grow(tx, spaceId, 'automations');
+}
+
+/** Does something for automations while a task changes. Its failure undoes only itself: the board works whatever automations do. Answers whether it was done. */
+async function aside(tx: BackendTransaction, what: string, work: () => Promise<unknown>): Promise<boolean> {
+    try {
+        await tx.savepoint(work);
+        return true;
+    } catch (error) {
+        console.error(what, error instanceof Error ? error.name : 'unknown');
+        return false;
+    }
 }
 
 /** Whoever changed the task. Nobody for an agent of the Automations account. */
@@ -91,8 +138,9 @@ async function whyNot(
     tx: BackendTransaction,
     { document }: StoredVersion,
     places: SpacePlaces,
-    { automationId, taskId, depth }: { automationId: string; taskId: string; depth: number }
+    { automationId, taskId, depth, mayRun }: { automationId: string; taskId: string; depth: number; mayRun: boolean }
 ): Promise<{ failure: AutomationRunFailure; error: string } | undefined> {
+    if (!mayRun) return { failure: 'limited_agent', error: 'An agent with limited permissions changed this task' };
     const missing = missingPlace(document, places);
     if (missing) return { failure: 'place_missing', error: PLACE_TEXT[missing] };
     const tooDeep = chainLimit(depth);
@@ -108,59 +156,84 @@ async function whyNot(
     return { failure: 'line_full', error: `${MAX_TASK_RUNS_IN_LINE} runs of this automation were in line already` };
 }
 
-/** What automations do when a task changes. It is called inside the transaction of the change, so both are written or neither is. */
+/** What automations do when a task changes. It is called inside the transaction of the change, and never makes that fail. */
 export function automationTaskWatcher(store: BackendStore, clock: () => number = Date.now): TaskWatcher {
+    const startAll = async (
+        tx: BackendTransaction,
+        { spaceId, after, actor, execution }: TaskChange,
+        { fired, unreadable }: Awaited<ReturnType<typeof firedBy>>
+    ) => {
+        for (const trigger of unreadable) {
+            if (!trigger.broken) console.error(`A trigger of ${trigger.automationId} cannot be read`);
+            await markTrigger(tx, spaceId, trigger, true);
+        }
+        if (fired.length === 0) return;
+        const origin =
+            actor.kind === 'agent' ? await originOf(tx, { ...actor, automationRunId: execution?.automationRunId }) : [];
+        const chain = chainOf(origin);
+        const by = await authorOf(tx, actor);
+        const places = await placesOf(tx, store, spaceId);
+        const mayRun = actor.kind === 'user' || execution?.rights === 'full';
+
+        const start = async ({ automationId, position }: TriggerRow) => {
+            const automation = (await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [
+                automationId,
+            ]))!;
+            const version = await versionOf(tx, automationId, automation.version);
+            const trigger = shown(version.document, places, version.names).triggers[position] as AutomationTaskTrigger;
+            const run: NewRun = {
+                trigger: { type: 'task', at: clock(), ...(by && { by }), when: trigger.when },
+                task: after,
+                ...chain,
+            };
+            const about = { automationId, taskId: after.id, depth: chain.depth, mayRun };
+            await createRun(tx, automation, version, run, clock(), await whyNot(tx, version, places, about));
+        };
+        for (const trigger of fired) {
+            const { automationId } = trigger;
+            if (origin.some(run => run.automationId === automationId && run.taskId === after.id)) continue;
+            const isDone = await aside(tx, `A task could not start ${automationId}:`, () => start(trigger));
+            await markTrigger(tx, spaceId, trigger, !isDone);
+        }
+    };
+
     return {
-        async changed(tx, { spaceId, before, after, actor }) {
+        async changed(tx, change) {
+            const { spaceId, before, after } = change;
             const [old, now] = [before && factsOf(before), factsOf(after)];
-            if (old && !isSame(old.assignees, now.assignees)) await recallPeople(tx, after.id, clock());
+            if (old && !isSame(old.assignees, now.assignees))
+                await aside(tx, 'The people of a task could not be called:', () => recallPeople(tx, after.id, clock()));
             if (after.archivedAt !== null) return;
             if (old && (Object.keys(now) as (keyof Facts)[]).every(field => isSame(old[field], now[field]))) return;
-            const fired = await firedBy(tx, spaceId, old, now);
-            if (fired.length === 0) return;
-
-            const origin = actor.kind === 'agent' ? await originOf(tx, actor) : [];
-            const chain = chainOf(origin);
-            const by = await authorOf(tx, actor);
-            const places = await placesOf(tx, store, spaceId);
-            for (const { automation, position } of fired) {
-                if (origin.some(run => run.automationId === automation.id && run.taskId === after.id)) continue;
-                const version = await versionOf(tx, automation.id, automation.version);
-                const trigger = shown(version.document, places, version.names).triggers[
-                    position
-                ] as AutomationTaskTrigger;
-                const start: NewRun = {
-                    trigger: { type: 'task', at: clock(), ...(by && { by }), when: trigger.when },
-                    task: after,
-                    ...chain,
-                };
-                const no = await whyNot(tx, version, places, {
-                    automationId: automation.id,
-                    taskId: after.id,
-                    depth: chain.depth,
-                });
-                await createRun(tx, automation, version, start, clock(), no);
-            }
+            await aside(tx, 'A task could not start automations:', async () =>
+                startAll(tx, change, await firedBy(tx, spaceId, old, now))
+            );
         },
 
-        /** The runs of the task keep its last words. One that no device has would have nothing to work on. */
+        /** The runs of the task keep its last words. One that no device has would have nothing to work on, and nobody is wanted for a failure about it. */
         async removed(tx, row: TaskRow) {
-            const runs = await queryAll<RunRow>(
-                tx,
-                'SELECT * FROM automation_runs WHERE "taskId"=$1 ORDER BY position',
-                [row.id]
-            );
-            if (runs.length === 0) return;
-            await tx.execute('UPDATE automation_runs SET "taskKey"=$2, "taskTitle"=$3, revision=$4 WHERE "taskId"=$1', [
-                row.id,
-                `${await spacePrefix(tx, row.spaceId)}-${row.number}`,
-                row.title,
-                await grow(tx, row.spaceId, 'runs'),
-            ]);
-            for (const run of runs)
-                if (run.finishedAt === null && run.takenAt === null)
-                    await failRun(tx, run, 'task_missing', 'The task was deleted', clock(), 'cancelled');
-            await recallPeople(tx, row.id, clock());
+            await aside(tx, 'The runs of a deleted task could not be changed:', async () => {
+                const runs = await queryAll<RunRow>(
+                    tx,
+                    'SELECT * FROM automation_runs WHERE "taskId"=$1 ORDER BY position',
+                    [row.id]
+                );
+                if (runs.length === 0) return;
+                await tx.execute(
+                    'UPDATE automation_runs SET "taskKey"=$2, "taskTitle"=$3, revision=$4 WHERE "taskId"=$1',
+                    [
+                        row.id,
+                        `${await spacePrefix(tx, row.spaceId)}-${row.number}`,
+                        row.title,
+                        await grow(tx, row.spaceId, 'runs'),
+                    ]
+                );
+                for (const run of runs)
+                    if (run.finishedAt === null && run.takenAt === null)
+                        await failRun(tx, run, 'task_missing', 'The task was deleted', clock(), 'cancelled');
+                await forgetFailures(tx, row.id);
+                await recallPeople(tx, row.id, clock());
+            });
         },
     };
 }

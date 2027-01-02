@@ -65,7 +65,9 @@ export type AutomationProblem =
     | 'folder_missing'
     | 'role_missing'
     /** One field of a task trigger names nothing that is still there, so that trigger starts nothing. The others and a start by hand work. */
-    | 'condition_missing';
+    | 'condition_missing'
+    /** A task trigger could not be read, or its last start failed for a fault of Cloud. Tasks go on working. Switching the automation off and on repairs a trigger that cannot be read, and the next start that works ends the other. */
+    | 'trigger_broken';
 
 /** What the names of a document stand for. They are found when a version is saved, and the IDs are kept, so a later rename changes nothing. */
 export interface AutomationPlace {
@@ -199,10 +201,12 @@ export type AutomationRunFailure =
     | 'start_refused'
     /** Automations may no longer use the device or the Space, or the folder left the Space. The run is stopped on the device, now or when it is back. */
     | 'access_lost'
-    /** The person who started it lost access to the Space before it began. The run is `cancelled`. */
+    /** The person who started it by hand lost access to the Space before it began. The run is `cancelled`. */
     | 'starter_lost_access'
     /** The automation was deleted or stopped being verified while the run waited in line or for the device. */
     | 'automation_changed'
+    /** The automation was switched off before a device had the run, which one of its triggers had started. The run is `cancelled`. */
+    | 'switched_off'
     /** The device no longer knows the run. */
     | 'run_lost'
     /** A newer run about the same task took its place. The run is `cancelled`. */
@@ -214,7 +218,9 @@ export type AutomationRunFailure =
     /** The task was changed by the last run of a chain of `MAX_AUTOMATION_CHAIN`. */
     | 'chain_limit'
     /** The device, the folder or a role was gone when the task began to fit. */
-    | 'place_missing';
+    | 'place_missing'
+    /** An agent that may not start automations changed the task, or one on a device too old to say what its agents may do. Run again by a person starts it. */
+    | 'limited_agent';
 
 /** Something to know about the copy of a run, beside its state. */
 export type AutomationRunNote =
@@ -572,10 +578,10 @@ export interface AutomationStoreRoutes {
         body: { version: number };
         response: AutomationDetail;
     };
-    /** Admin. Turning on needs a verified version and a place that is there. Turning off stops no run. */
+    /** Admin. Turning on needs a verified version and a place that is there. Turning off stops no run that a device has, and ends the others that a trigger started: `endedRuns` says how many. */
     'PUT /v1/spaces/:space/automations/:automation/enabled': {
         body: { enabled: boolean };
-        response: AutomationDetail;
+        response: AutomationDetail & { endedRuns?: number };
     };
     /**
      * Admin. An agent deletes only one that was never verified. The schedule and the runs in line stop at once, runs on a device go on, and the runs stay

@@ -30,6 +30,10 @@ A task that did not fit and now does starts a run in the transaction that change
 
 The app has no other way: undo, drag on the board and the batch actions are updates one by one. A task that moves to another Space is made there and deleted here.
 
+**Who may start.** A person always does. An agent does when its chat has full permissions, which is the same check as for `clowdy automation run` (decision 70). Otherwise the start is kept as a `failed` run with `limited_agent`, which a person starts with Run again. The task is changed in both cases.
+
+**A fault never stops a task.** Triggers that cannot be read are skipped, and each start is written in a savepoint, so its failure undoes only that start (decision 73). The automation then has the problem `trigger_broken` until the next start works, or until it is turned off and on, which writes its triggers anew. The log has the ID of the automation and the name of the error, no text of a task.
+
 Every write in Cloud waits for the one before it, so of two changes at once the second sees the first. A change sent again after a lost answer, with its key, changes nothing and starts nothing.
 
 ## The run
@@ -38,17 +42,18 @@ Every write in Cloud waits for the one before it, so of two changes at once the 
 - **Line.** Three at once, as before. Up to 500 starts by tasks wait in line (`MAX_TASK_RUNS_IN_LINE`). The next one is kept as a `failed` run with `line_full`, with its task, so it is seen and Run again starts it. Runs by hand have their own 50.
 - **No place.** A start whose device, folder or role is gone is a `failed` run with `place_missing`.
 - **Task.** The run keeps the last known key and title. Deleting a task cancels runs that no device has (`task_missing`) and leaves the others. Moving and archiving cancel nothing.
-- **Who started it** is whoever changed the task. For a change by an agent of the Automations account it is nobody, and `causedBy` names the run.
-- **Who is called:** all people among the assignees who have access to the Space, otherwise whoever started the run, otherwise nobody. A role is nobody to call. New people of a task take over its open calls. Repeated failures about one task are one row, and `line_full` and `chain_limit` are one row for the automation. A success mends the failures about the same task.
+- **Off.** Turning the automation off cancels its runs that a trigger started and no device has (`switched_off`). Runs on a device and runs by hand go on (decision 71).
+- **Who started it** is whoever changed the task. The run does not depend on their access later (decision 72). For a change by an agent of the Automations account it is nobody, and `causedBy` names the run.
+- **Who is called:** all people among the assignees who have access to the Space, otherwise whoever started the run, otherwise nobody. A role is nobody to call. New people of a task take over its runs that wait, and a failure stays with those who were told of it. When somebody assigned loses the access while a run waits, the next look of the loop calls the others. Each failure is open by itself, and the list counts them when it is read: failures about one task are one row, and starts that failed before any work are one row for each automation and reason, with one push while the row is there. When the newest leaves, the next one stands for the rest. A success mends the failures about the same task, and deleting the task ends its failures.
 - **Agents** get the key, the title and the conditions that fired, marked as data, and read the rest with `clowdy task get`. There is no address of a task yet, so they get no link.
 
 ## Loops
 
 A change made by a run never starts the same automation on the same task. Any other start it causes is one deeper, and the sixth in a chain is a `failed` run with `chain_limit`. A start by hand from a chat of a run counts too.
 
-Cloud finds the run of a change by the device that asks and the chat it names. It knows the chats from the reports of the run, threads included, and a chat stays the run's after the run ended. When it does not know the chat and the owner of the chat is the Automations account, the change counts as made by every run that works on that device for the Organization.
+Cloud finds the run of a change by the device that asks and the chat it names. The device also names the run of the chat, or of the nearest chat above it that has one (`x-clowdy-automation-run`), which counts when Cloud sent that run to this device. So a thread that opens after the run ended is still part of it. Without that word Cloud looks for the chat in the reports of the runs, threads included, and a chat stays the run's after the run ended. When it does not know the chat and the owner of the chat is the Automations account, the change counts as made by every run that works on that device for the Organization.
 
-**Where this ends.** The chat and its owner are headers written by the device. A device can name another chat, and then the chain begins anew. In a Personal organization the chats of a run belong to the person, so a chat that no report has named yet, for a moment after it begins, looks like any chat of theirs. Both need a token for a run, which the headers do not have.
+**Where this ends.** The chat, its owner, its run and its rights (`x-clowdy-chat-rights: full`) are headers written by the device. Cloud checks that the run belongs to the device, and nothing else of them. A device that lies can leave the run out, and then the chain begins anew, or say that a limited agent has full rights. An agent cannot do that through its commands, and one that can read the credential of the device has more than a task trigger gives. A token for each run would close this. A device that does not know the two newer headers sends none: its agents count as limited.
 
 ## Devices
 

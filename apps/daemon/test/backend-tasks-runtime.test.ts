@@ -704,6 +704,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                         boardQueries++;
                         return tx.execute(q, b);
                     },
+                    savepoint: work => tx.savepoint(work),
                 };
                 return tasks.board(counted, boot.client.principal, spaceId, { readOnly: true });
             });

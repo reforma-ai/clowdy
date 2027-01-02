@@ -105,7 +105,12 @@ export async function askerOf(
     return {
         author: { kind: 'agent', ...(await nameOf(tx, userId)), chatId: execution.chatId },
         inPerson: false,
-        agent: { machineId: machine.id, chatId: execution.chatId, ownerUserId: userId },
+        agent: {
+            machineId: machine.id,
+            chatId: execution.chatId,
+            ownerUserId: userId,
+            automationRunId: execution.automationRunId,
+        },
     };
 }
 

@@ -1711,6 +1711,20 @@ test('v55 lets a task start automations, keeps the runs there are and ends with 
         DROP TABLE automation_chats;
         DROP TABLE automation_task_triggers;
         DROP INDEX automation_runs_task;
+        DROP TABLE automation_calls;
+        CREATE TABLE automation_calls (
+            "runId" TEXT NOT NULL REFERENCES automation_runs(id),
+            "userId" TEXT NOT NULL REFERENCES users(id),
+            since INTEGER,
+            failed INTEGER NOT NULL,
+            failures INTEGER NOT NULL,
+            "pushAt" INTEGER,
+            "pushedKey" TEXT,
+            "shownAt" INTEGER,
+            "dismissedKey" TEXT,
+            PRIMARY KEY("runId", "userId")
+        );
+        INSERT INTO automation_calls ("runId","userId",since,failed,failures) VALUES ('run','user',1,1,3);
         ${['triggerWhen', 'taskId', 'taskKey', 'taskTitle', 'depth', 'causedBy'].map(name => `ALTER TABLE automation_runs DROP COLUMN "${name}";`).join('')}
         INSERT INTO automation_runs (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal","deviceSeq","createdAt",revision)
             VALUES ('run','space','automation',1,'Nightly',1,'machine','succeeded','schedule',1,1,1,1,1);
@@ -1724,6 +1738,9 @@ test('v55 lets a task start automations, keeps the runs there are and ends with 
     expect(versionOf(store.upgradeBackup!)).toBe(55);
     expect(withSqlite(store, db => db.query('SELECT id, depth, taskId FROM automation_runs').all())).toEqual([
         { id: 'run', depth: 1, taskId: null },
+    ]);
+    expect(withSqlite(store, db => db.query('SELECT userId, since FROM automation_calls').all())).toEqual([
+        { userId: 'user', since: 1 },
     ]);
     expect(withSqlite(store, schemaOf)).toEqual(fresh);
 });

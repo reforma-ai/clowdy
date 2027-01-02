@@ -118,6 +118,8 @@ export function executionHeaders(request: Request): BackendExecution {
         chatId: executionHeader(request, 'x-clowdy-chat'),
         runId: executionHeader(request, 'x-clowdy-run'),
         ownerUserId: executionHeader(request, 'x-clowdy-chat-owner'),
+        automationRunId: executionHeader(request, 'x-clowdy-automation-run'),
+        rights: executionHeader(request, 'x-clowdy-chat-rights') === 'full' ? 'full' : undefined,
     };
 }
 

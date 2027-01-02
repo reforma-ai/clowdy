@@ -802,6 +802,18 @@ export function threadAutomationRunForChat(db: Database, chat: Chat): Automation
     return activeAutomationRunForChat(db, chat);
 }
 
+/** The automation run a chat belongs to, or the nearest chat above it that has one. Also after that run has ended, and for a thread a person opened between its steps. */
+export function automationRunOfChat(db: Database, chatId: string): AutomationRunId | undefined {
+    const seen = new Set<string>();
+    for (let id: string | undefined = chatId; id !== undefined && !seen.has(id); ) {
+        seen.add(id);
+        const chat = getChat(db, id);
+        if (chat?.automationRunId) return chat.automationRunId;
+        id = chat?.parentChatId;
+    }
+    return undefined;
+}
+
 /** Records that `workflowRunId` was started by automation run `runId`. */
 export function recordAutomationWorkflow(db: Database, runId: AutomationRunId, workflowRunId: string): void {
     const stored = getStoredAutomationRun(db, runId);

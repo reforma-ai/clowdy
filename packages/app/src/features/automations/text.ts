@@ -252,9 +252,11 @@ const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => stri
     run_lost: m.automation_failure_run_lost,
     starter_lost_access: m.automation_failure_starter_lost_access,
     chain_limit: m.automation_failure_chain_limit,
+    limited_agent: m.automation_failure_limited_agent,
     line_full: m.automation_failure_line_full,
     place_missing: m.automation_failure_place_missing,
     replaced: m.automation_failure_replaced,
+    switched_off: m.automation_failure_switched_off,
     task_missing: m.automation_failure_task_missing,
 };
 
@@ -378,6 +380,7 @@ const PROBLEMS: Record<AutomationProblem, () => string> = {
     folder_missing: m.automation_problem_folder_missing,
     role_missing: m.automation_problem_role_missing,
     condition_missing: m.automation_problem_condition_missing,
+    trigger_broken: m.automation_problem_trigger_broken,
 };
 
 /** Why an automation does not start, when it does not. */

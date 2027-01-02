@@ -400,7 +400,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_calls',
         tbl_name: 'automation_calls',
-        sql: 'CREATE TABLE automation_calls (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "userId" TEXT NOT NULL REFERENCES users(id),\n        since INTEGER,\n        failed INTEGER NOT NULL,\n        failures INTEGER NOT NULL,\n        "pushAt" INTEGER,\n        "pushedKey" TEXT,\n        "shownAt" INTEGER,\n        "dismissedKey" TEXT,\n        PRIMARY KEY("runId", "userId")\n    )',
+        sql: 'CREATE TABLE automation_calls (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "userId" TEXT NOT NULL REFERENCES users(id),\n        since INTEGER,\n        failed INTEGER NOT NULL,\n        "pushAt" INTEGER,\n        "pushedKey" TEXT,\n        "shownAt" INTEGER,\n        "dismissedKey" TEXT,\n        PRIMARY KEY("runId", "userId")\n    )',
     },
     {
         type: 'table',
@@ -424,7 +424,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_task_triggers',
         tbl_name: 'automation_task_triggers',
-        sql: 'CREATE TABLE automation_task_triggers (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        conditions TEXT NOT NULL,\n        PRIMARY KEY("automationId", position)\n    )',
+        sql: 'CREATE TABLE automation_task_triggers (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        conditions TEXT NOT NULL,\n        broken INTEGER NOT NULL DEFAULT 0,\n        PRIMARY KEY("automationId", position)\n    )',
     },
     {
         type: 'table',
@@ -1160,11 +1160,6 @@ export const TABLES: {
                 pk: 0,
             },
             {
-                name: 'failures',
-                type: 'INTEGER',
-                pk: 0,
-            },
-            {
                 name: 'pushAt',
                 type: 'INTEGER',
                 pk: 0,
@@ -1487,6 +1482,11 @@ export const TABLES: {
             {
                 name: 'conditions',
                 type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'broken',
+                type: 'INTEGER',
                 pk: 0,
             },
         ],

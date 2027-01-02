@@ -75,6 +75,12 @@ export interface StoredVersion {
     names: KnownNames;
 }
 
+/** When its schedules start it next, and whether one of its task triggers could not do its work. */
+interface Clock {
+    nextAt: number | null;
+    broken: number | null;
+}
+
 interface Checked {
     problems: AutomationValidationIssue[];
     warnings: AutomationValidationIssue[];
@@ -180,10 +186,11 @@ export class BackendAutomationStore {
     ) {}
 
     async list(tx: BackendTransaction, spaceId: string): Promise<{ automations: AutomationListItem[] }> {
-        const rows = await queryAll<AutomationRow & Pick<VersionRow, 'document' | 'names'> & { nextAt: number | null }>(
+        const rows = await queryAll<AutomationRow & Pick<VersionRow, 'document' | 'names'> & Clock>(
             tx,
             `SELECT a.*, v.document, v.names,
-                (SELECT MIN(s."nextAt") FROM automation_schedules s WHERE s."automationId"=a.id) AS "nextAt"
+                (SELECT MIN(s."nextAt") FROM automation_schedules s WHERE s."automationId"=a.id) AS "nextAt",
+                (SELECT MAX(t.broken) FROM automation_task_triggers t WHERE t."automationId"=a.id) AS broken
              FROM automations a JOIN automation_versions v ON v."automationId"=a.id AND v.version=a.version
              WHERE a."spaceId"=$1 AND a."deletedAt" IS NULL ORDER BY a."nameKey"`,
             [spaceId]
@@ -194,17 +201,17 @@ export class BackendAutomationStore {
             tx,
             rows.map(({ id }) => id)
         );
-        return { automations: rows.map(row => this.item(row, storedOf(row), places, row.nextAt, last.get(row.id))) };
+        return { automations: rows.map(row => this.item(row, storedOf(row), places, row, last.get(row.id))) };
     }
 
     private item(
         row: AutomationRow,
         { document, names }: StoredVersion,
         places: SpacePlaces,
-        nextAt: number | null,
+        { nextAt, broken }: Clock,
         lastRun: AutomationListItem['lastRun']
     ): AutomationListItem {
-        const problem = this.problem(row, document, places);
+        const problem = this.problem(row, document, places, Boolean(broken));
         const place = placeOf(document, places, names);
         return {
             id: row.id,
@@ -217,7 +224,7 @@ export class BackendAutomationStore {
             triggers: shown(document, places, names).triggers,
             ...(place && { place }),
             ...(problem && { problem }),
-            nextRunAt: problem && problem !== 'condition_missing' ? null : nextAt,
+            nextRunAt: problem && problem !== 'condition_missing' && problem !== 'trigger_broken' ? null : nextAt,
             ...(lastRun && { lastRun }),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
@@ -228,21 +235,26 @@ export class BackendAutomationStore {
     private problem(
         row: Pick<AutomationRow, 'version' | 'verifiedVersion'>,
         document: AutomationDocument,
-        places: SpacePlaces
+        places: SpacePlaces,
+        isBroken: boolean
     ): AutomationProblem | undefined {
         if (!isVerified(row)) return 'not_verified';
-        return missingPlace(document, places) ?? (hasDeadCondition(document, places) ? 'condition_missing' : undefined);
+        const missing = missingPlace(document, places);
+        if (missing) return missing;
+        if (isBroken) return 'trigger_broken';
+        return hasDeadCondition(document, places) ? 'condition_missing' : undefined;
     }
 
     async detail(tx: BackendTransaction, spaceId: string, id: string): Promise<AutomationDetail> {
         const row = await automationOf(tx, spaceId, id);
         const places = await placesOf(tx, this.store, spaceId);
         const current = await versionOf(tx, id, row.version);
-        const next = await queryOne<{ nextAt: number | null }>(
+        const clock = (await queryOne<Clock>(
             tx,
-            'SELECT MIN("nextAt") AS "nextAt" FROM automation_schedules WHERE "automationId"=$1',
+            `SELECT (SELECT MIN("nextAt") FROM automation_schedules WHERE "automationId"=$1) AS "nextAt",
+                (SELECT MAX(broken) FROM automation_task_triggers WHERE "automationId"=$1) AS broken`,
             [id]
-        );
+        ))!;
         const versions = await queryAll<VersionRow>(
             tx,
             `SELECT ${INFO} FROM automation_versions WHERE "automationId"=$1 ORDER BY version DESC LIMIT ${LISTED_VERSIONS}`,
@@ -252,7 +264,7 @@ export class BackendAutomationStore {
         const verified = row.verifiedVersion === null ? undefined : await versionOf(tx, id, row.verifiedVersion);
         const { problems, warnings } = check(current.document, places, current.names);
         return {
-            ...this.item(row, current, places, next?.nextAt ?? null, (await lastRunsOf(tx, [id])).get(id)),
+            ...this.item(row, current, places, clock, (await lastRunsOf(tx, [id])).get(id)),
             document,
             versions: versions.map(infoOf),
             changes: isVerified(row)
@@ -436,7 +448,13 @@ export class BackendAutomationStore {
         return this.detail(tx, spaceId, id);
     }
 
-    async enable(tx: BackendTransaction, spaceId: string, id: string, enabled: boolean): Promise<AutomationDetail> {
+    /** Switching off also ends what its triggers started and no device has yet. */
+    async enable(
+        tx: BackendTransaction,
+        spaceId: string,
+        id: string,
+        enabled: boolean
+    ): Promise<AutomationDetail & { endedRuns?: number }> {
         const row = await automationOf(tx, spaceId, id);
         if (enabled) await this.assertReady(tx, row);
         if (Boolean(row.enabled) !== enabled) {
@@ -444,7 +462,9 @@ export class BackendAutomationStore {
             await this.syncTriggers(tx, id);
             await grow(tx, spaceId, 'automations');
         }
-        return this.detail(tx, spaceId, id);
+        if (enabled) return this.detail(tx, spaceId, id);
+        const endedRuns = await endWaitingRuns(tx, id, 'switched_off', this.now());
+        return { ...(await this.detail(tx, spaceId, id)), endedRuns };
     }
 
     /** Refuses an automation that nothing may start: not confirmed, or without its device, folder or a role. Answers the version to run. */
@@ -468,7 +488,7 @@ export class BackendAutomationStore {
         const at = this.now();
         await tx.execute('UPDATE automations SET "deletedAt"=$2, enabled=0 WHERE id=$1', [id, at]);
         await this.syncTriggers(tx, id);
-        await endWaitingRuns(tx, id, 'The automation was deleted', at);
+        await endWaitingRuns(tx, id, 'deleted', at);
         await grow(tx, spaceId, 'automations');
         return { automationId: id };
     }

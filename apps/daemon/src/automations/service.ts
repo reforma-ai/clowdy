@@ -44,8 +44,8 @@ import {
     updateAutomationRun,
     updateAutomationStep,
 } from '../db/automationRuns';
-import { getChat, listChatDescendants, listChildChats } from '../db/chats';
-import { lastUserItemOfChat, listItems } from '../db/items';
+import { getChat, listChatDescendants } from '../db/chats';
+import { listItems } from '../db/items';
 import { getRun } from '../db/runs';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { requireProject } from '../domain/projects';
@@ -53,7 +53,7 @@ import { queueOf } from '../domain/queue';
 import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
-import { chatsOfOtherSteps, executeAgentStep, isChatWorking, keepThreadReport } from './agent-steps';
+import { chatsOfOtherSteps, executeAgentStep, isChatWorking, keepThreadReport, threadsBelow } from './agent-steps';
 import { runStepDisplayName, stepDisplayName } from './prompts';
 import { automationRunReport, chatIdsOfSteps } from './report';
 import {
@@ -1349,6 +1349,11 @@ export class AutomationService implements AutomationRunController {
             await this.finishStoppingRun(live, { kind: 'timeout', reason: stored.runtimeState.timedOutReason });
             return true;
         }
+        if (stored.run.state === 'stopping') {
+            const reason = stored.run.error ?? 'Stopped';
+            await this.finishStoppingRun(live, { kind: 'error', reason });
+            return true;
+        }
         const maxMs = this.runLimitMsOf(stored.run);
         const activeMs =
             stored.run.workMs + (stored.run.state === 'waiting_user' ? 0 : this.workSinceSaved(stored.run, this.now()));
@@ -1356,11 +1361,6 @@ export class AutomationService implements AutomationRunController {
             const reason = `Automation run exceeded its work time limit of ${maxMs} ms`;
             this.persistTimeoutIntention(live.runId, reason);
             await this.finishStoppingRun(live, { kind: 'timeout', reason });
-            return true;
-        }
-        if (stored.run.state === 'stopping') {
-            const reason = stored.run.error ?? 'Stopped';
-            await this.finishStoppingRun(live, { kind: 'error', reason });
             return true;
         }
         return false;
@@ -1991,6 +1991,8 @@ export class AutomationService implements AutomationRunController {
         this.deps.store.tx(() => {
             const current = getStoredAutomationRun(this.deps.store.db, runId);
             if (current && !isTerminalAutomationRunState(current.run.state)) {
+                // The other reasons are saved by whoever asked for the stop.
+                if (intention.kind === 'error') current.run.error = intention.reason;
                 this.enterStoppingStateInTx(current, at);
             }
         });
@@ -2196,29 +2198,14 @@ export class AutomationService implements AutomationRunController {
         return firstLiveRunId;
     }
 
-    /** The threads of the run below a chat, without those another open step works in or a person asked for, and without all below these. */
-    private ownThreadsBelow(runId: AutomationRunId, chatId: string): string[] {
-        const { db } = this.deps.store;
-        const open = Object.values(getStoredAutomationRun(db, runId)?.runtimeState.activeSteps ?? {});
-        const own: string[] = [];
-        const walk = (parentId: string) => {
-            for (const thread of listChildChats(db, parentId)) {
-                if (thread.automationRunId !== runId || open.some(step => step.chatId === thread.id)) continue;
-                const asked = lastUserItemOfChat(db, parentId, thread.createdAt)?.body;
-                if (asked?.kind === 'user' && asked.from === undefined) continue;
-                own.push(thread.id);
-                walk(thread.id);
-            }
-        };
-        walk(chatId);
-        return own;
-    }
-
     private async stopThreadsBelow(live: LiveAutomationRun, chatId: string, signal: AbortSignal): Promise<void> {
         const reason = 'The thread above it failed';
         for (;;) {
             this.checkSignal(live, signal);
-            const working = this.cancelAndFindLiveSession(live.runId, this.ownThreadsBelow(live.runId, chatId), reason);
+            const stored = getStoredAutomationRun(this.deps.store.db, live.runId);
+            if (!stored) return;
+            const { own } = threadsBelow(this.deps.store.db, stored, chatId);
+            const working = this.cancelAndFindLiveSession(live.runId, own, reason);
             // A report of theirs would set the failed thread to work again.
             this.purgePendingNoticesAndWorkflows(live.runId, [chatId], reason);
             if (!working) return;
