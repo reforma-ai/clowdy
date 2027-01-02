@@ -62,16 +62,16 @@ Every run begins with the orchestrator (38). Then steps run from top to bottom, 
 - Clowdy moves the run from step to step and starts the configured agents and reviewers (37). The orchestrator cannot skip a step, call a Script or Review passed, or message or stop a reviewer that Clowdy started.
 - Every start, end and result of a step appears in the orchestrator's chat as it happens, for people and for the agent.
 
-**When the orchestrator wakes** (38). Clowdy wakes it with one message when the agents of a step have all ended, failed ones included. In between it is not disturbed.
+**When the orchestrator wakes** (38). Clowdy wakes it with one message when the agents of a step have all ended, failed ones included. Parallel lanes count separately. In between it is not disturbed.
 
 | A step ended | The orchestrator |
 | --- | --- |
 | An agent's | Looks at the work, then closes the step with its report or sends that agent back to finish |
-| Several agents at once | Brings their results together, then closes the step |
+| All parallel lanes | Brings their results together, then closes the step |
 | A Script or a Review that returns work | Gets the reason or the findings, and fixes them itself or gives them to the agent that did the work, which still has its memory |
 | A Script or a Review that passed | Is not woken. The result waits in its chat |
 
-The next step starts only when its turn is over, so two never work in one folder.
+The next step starts only when its turn is over, so two never work in one folder. Parallel lanes have folders of their own.
 
 **Script** runs in the run's folder with the rights of the daemon's user. Exit code 0 is success. It reads the context from a JSON file named in `CLOWDY_CONTEXT` and may write its result as JSON to the file named in `CLOWDY_OUTPUT`.
 
@@ -87,11 +87,13 @@ An Agent step ends with an explicit report of the orchestrator (7): success, fai
 - After a branch the run continues with the step below the choice. A branch can also end the run with **Finish** and its own result, for example a comment instead of a pull request.
 - A return does not choose again. The run stays in its branch.
 
-**Parallel** (39) starts two to five agents or Scripts at once and waits for all of them.
+**Parallel** (39, 43) starts two to five lanes at once and waits for all of them. A lane is a list of steps of any kind, often a single one, and what is set up is what runs.
 
-- Each is a single step, not a chain. **Proposed, not confirmed.** One orchestrator closes every step, so parallel chains would interrupt each other and mix returns and approvals. Work that needs its own chain can be handed out by the orchestrator.
-- Each works in its own copy of the run's folder from the same commit. When all have finished, the orchestrator brings their changes together. **Default**
-- One that fails does not stop the others. When all have ended, the step fails with the list of what failed.
+- Each lane works in its own copy of the run's folder from the same commit. When all have finished, the orchestrator brings their changes together and closes the step. Steps below then check the combined result. **Default**
+- Events from lanes reach the orchestrator one at a time, each naming its lane and folder. While it deals with one, another lane that needs it waits, and the run shows that. Agents, Scripts and reviewers of other lanes keep working.
+- A return, a round of review and an approval belong to their lane and do not stop the others. The run counts as waiting for a person only when no lane can go on.
+- A lane that fails does not stop the others. When all have ended, the step fails with the list of what failed. Retry continues only the failed lanes.
+- **Finish** is not allowed inside a lane, since it would end the work of the others. The validator says so. **Default**
 
 An automation has at most 30 steps, counted with all branches. Lines never go back up, apart from a return, so every run ends.
 
@@ -256,7 +258,7 @@ Three ready automations are offered on the empty screen and when adding a new on
 - **Entry**: a labeled button at the left of the bar under the chat list, with the number of runs waiting for a person (20). On a phone it is in the same bar.
 - **Runs**: the main screen. Active runs first, then history, with filters by automation and state.
 - **Configure**: the list of automations and the graph of each. Choosing a ready automation shows its graph first.
-- **Graph** (40): from top to bottom, with zoom and dragging of the view. Triggers and the orchestrator come first, the result last. Reviewers and parallel agents are rows inside one card. A dashed line leads back to the orchestrator. A press on a card opens its settings at the side, on a phone in a drawer.
+- **Graph** (40): from top to bottom, with zoom and dragging of the view. Triggers and the orchestrator come first, the result last. Reviewers, and parallel lanes of one step each, are rows inside one card. Longer lanes stand side by side and meet again below. A dashed line leads back to the orchestrator. A press on a card opens its settings at the side, on a phone in a drawer.
 - The picture is arranged by itself. Steps are added with a plus on a line, and moved or removed in the card's menu. Cards and lines are not dragged by hand, so a change by an agent never spoils the layout. **Default**
 - **Run**: the same graph with the state of each step, branches not taken faded, and the orchestrator's chat, a step's agent or the log at the side.
 - **Editing by chat** (42): beside the graph, with changes marked and listed before they apply. See [format](format.md).
@@ -264,4 +266,4 @@ Three ready automations are offered on the empty screen and when adding a new on
 
 ## Not in the first version
 
-Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, parallel chains of steps, loops other than a return, placing cards by hand, a check that decides whether a schedule should start at all, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, loops other than a return, placing cards by hand, a check that decides whether a schedule should start at all, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.

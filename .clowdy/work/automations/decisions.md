@@ -46,11 +46,12 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 40 | The automation is drawn as a graph, not as a flat list | Zoom, dragging and layout exist for CI (`packages/app/src/features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`) |
 | 41 | No separate requirements on an approval | It is ordinary text of a rule, and the user can write anything there |
 | 42 | Everything the interface changes or starts is also a `clowdy` command, and a system skill teaches agents to create and edit automations | To be designed now, see `format.md` |
+| 43 | Parallel lanes may hold whole chains of steps | We proposed single steps only. The user expects the flow to run the way it is set up |
+| 44 | Automations live in Cloud as JSON and belong to a Space, not as files in a repository. YAML is only what an agent reads and writes | |
 
 Open, with what we propose. The question card closed by itself after 5 minutes, so these are not the user's answers:
 
 - Who applies a change made by an agent. Proposed: the agent prepares a draft, an admin presses Apply.
-- What runs in parallel. Proposed: single agents or Scripts, not chains of steps.
 - The look of the graph in `mockup-graph.html`.
 
 Proposed on the question of running automations through agent-written workflow scripts: share the layer that runs workers as threads and checks their structured results (`apps/daemon/src/workflows/workers.ts`), and keep the steps of a run as Clowdy's own state. The script engine has no wait for a person, no return to an existing chat and no shell. It allows 24 hours per run and 1 hour per agent, and a restart begins an interrupted agent from scratch.

@@ -40,7 +40,7 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
 4. - [ ] Worktree per run, Script and Agent steps, context and results
    - [ ] One orchestrator chat per run that knows all steps, other agents as its threads, step events in its chat
    - [ ] The orchestrator wakes when the agents of a step have finished, and closes the step
-   - [ ] Branches: choice by the orchestrator or a Script, Finish with its own result. Parallel agents and Scripts in their own copies
+   - [ ] Branches: choice by the orchestrator or a Script, Finish with its own result. Parallel lanes with any steps in their own copies, events to the orchestrator one at a time
    - [ ] Review step: reviewers at once on one commit, findings as data, on a worker layer shared with `workflows/workers.ts`
    - [ ] Explicit report with one reminder, modeled on `workflow_result`
    - [ ] Automation mode instructions, retry, time limits, durable progress stream
@@ -136,6 +136,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 - "Anyone" gives strangers the same. The warning informs and does not protect.
 - Returns and follow-ups multiply usage: one run can repeat its steps up to 3 times for each step that returns work, and each round of review costs one agent per reviewer. The run shows it, and no spending limit stops it.
 - Checks are the agent's own words. The project's test command and CI are the facts beside them.
-- Branches and parallel work make stages 3 to 6 larger. A branch is a list inside a step and parallel work is single steps, which keeps the state of a run simple.
+- Branches and parallel work make stages 3 to 6 larger. Branches and lanes are both lists inside a step. Parallel lanes with their own returns, reviews and approvals are the hardest part of stages 4 and 5, and lanes that change the same code can conflict when brought together.
 - Stage 13 grew with follow-up runs. If it becomes too large, they move to a stage of their own.
 - Terms of AI providers for unattended use of subscriptions were not checked.

@@ -62,6 +62,8 @@ steps:
         - { id: security, name: Security, agent: Security }
 ```
 
+A parallel lane that needs more than one step is written as `{ id, name, steps: [...] }`, like a branch.
+
 The names of fields are a draft. Stage 3 fixes them together with the validator.
 
 **Checking.** One validator in Cloud serves the form, the command and applying. It returns every problem at once with the line and the path, for example `steps[1].review.reviewers: at most 5`. It also returns warnings that do not block, such as a repository without branch protection. Bun's own YAML writer puts long texts on one line with `\n` and its errors carry no useful line, so the `yaml` package is needed.
