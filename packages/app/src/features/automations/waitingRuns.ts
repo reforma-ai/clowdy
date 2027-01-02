@@ -3,6 +3,7 @@ import { makeAutoObservable, observable, runInAction, when } from 'mobx';
 
 import { enrolledDaemonId } from '../../bridge/daemons';
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
+import { isConnected } from '../backends/backendsView';
 import { errorOf, failureOf } from './automationsApi';
 
 import type {
@@ -29,7 +30,7 @@ interface Account extends AutomationWaitingList {
 }
 
 /** What a row is about. The same run that asks again, or fails again, is news. */
-const newsKey = ({ run, kind, since }: AutomationWaitingItem) => `${run.id}:${kind}:${since}`;
+export const newsKey = ({ run, kind, since }: AutomationWaitingItem) => `${run.id}:${kind}:${since}`;
 
 /** The runs that wait for this person, in every Space of their accounts. Cloud has them, so no device is needed. */
 export class WaitingRuns {
@@ -41,8 +42,8 @@ export class WaitingRuns {
 
     constructor(
         private readonly backends: Pick<Backends, 'connections' | 'connected' | 'request'>,
-        /** Hears of rows that came while the app was open. */
-        private readonly onNews: (run: WaitingRun) => void = () => {}
+        /** Hears of the rows that came together while the app was open. */
+        private readonly onNews: (runs: WaitingRun[]) => void = () => {}
     ) {
         makeAutoObservable<WaitingRuns, 'backends' | 'onNews'>(this, { backends: false, onNews: false });
     }
@@ -128,8 +129,8 @@ export class WaitingRuns {
         for (const { run } of before.items)
             if (!left.has(run.id)) removeRunNotification(connectionId, run.id, run.device.machineId);
         const known = new Set(before.items.map(newsKey));
-        for (const item of this.items)
-            if (item.connectionId === connectionId && !known.has(newsKey(item))) this.onNews(item);
+        const news = this.items.filter(item => item.connectionId === connectionId && !known.has(newsKey(item)));
+        if (news.length > 0) this.onNews(news);
     }
 
     /** Takes a failed run off the person's own list. Throws when Cloud did not. */
@@ -177,27 +178,51 @@ export function projectOfSpace(root: RootStore, spaceId: string): ProjectId | un
     return undefined;
 }
 
+/** Every account that is signed in has told its Spaces. */
+function areSpacesRead({ backends }: RootStore): boolean {
+    const accounts = backends?.connections.filter(({ status }) => status !== 'signedOut') ?? [];
+    return (
+        accounts.length > 0 &&
+        accounts.every(connection => {
+            const directory = backends!.directories.get(connection.id);
+            return isConnected(connection) && directory && !directory.cached && !directory.error;
+        })
+    );
+}
+
 /**
- * Opens a run in its Space. A push can start the app before its Spaces are read, so it waits for them. Returns the way to give up, and `onGone` hears that the Space did
- * not come.
+ * Opens a run in its Space. A push can start the app before the person is signed in and the Spaces are read, so it waits for them. Returns the way to give up, and `onGone`
+ * hears that the person has no such Space.
  */
 export function openRun(
     root: RootStore,
     { spaceId, runId }: { spaceId: string; runId: string },
     { onOpen, onGone }: { onOpen?: (projectId: ProjectId) => void; onGone?: () => void } = {}
 ): () => void {
-    return when(
-        () => root.phase === 'ready' && projectOfSpace(root, spaceId) !== undefined,
-        () => {
-            const projectId = projectOfSpace(root, spaceId)!;
-            root.selectProject(projectId, {
-                after: () => {
-                    root.ui.closeSettings();
-                    root.ui.forProject(projectId).openAutomations({ page: 'run', runId });
-                    onOpen?.(projectId);
-                },
-            });
-        },
-        { timeout: 30_000, onError: onGone }
+    let isGivenUp = false;
+    const open = (): boolean => {
+        const projectId = projectOfSpace(root, spaceId);
+        if (!projectId) return false;
+        root.selectProject(projectId, {
+            after: () => {
+                root.ui.closeSettings();
+                root.ui.forProject(projectId).openAutomations({ page: 'run', runId });
+                onOpen?.(projectId);
+            },
+        });
+        return true;
+    };
+    const stop = when(
+        () => root.phase === 'ready' && (projectOfSpace(root, spaceId) !== undefined || areSpacesRead(root)),
+        async () => {
+            if (open()) return;
+            // The Space can be newer than what was read.
+            await Promise.all(root.backends!.connected.map(connection => root.backends!.refreshDirectory(connection)));
+            if (!isGivenUp && !open()) onGone?.();
+        }
     );
+    return () => {
+        isGivenUp = true;
+        stop();
+    };
 }

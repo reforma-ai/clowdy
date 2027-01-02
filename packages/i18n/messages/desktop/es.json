@@ -5511,5 +5511,15 @@
     ],
     "automation_handed_to": "Falló, pasó a {name}",
     "automation_handed_done": "Falló, se encargó {name}",
-    "automation_usage_cost_less": "Menos de {cost} a precios de API"
+    "automation_usage_cost_less": "Menos de {cost} a precios de API",
+    "automation_notice_several": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} ejecución requiere tu atención",
+                "category=*": "{count} ejecuciones requieren tu atención"
+            }
+        }
+    ]
 }
