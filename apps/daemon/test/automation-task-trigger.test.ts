@@ -356,6 +356,54 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
             }
         );
 
+        test.each(['broken', 'null', '{}', '{"triggers":[null],"flow":[]}'])(
+            'a document that reads %s is a row of its own, and can be switched off, replaced and deleted',
+            async text => {
+                const d = await withTasks(dialect);
+                const id = await d.automate(
+                    {},
+                    {
+                        triggers: [
+                            { type: 'task', when: { status: ['To do'] } },
+                            { type: 'schedule', every: { hours: 1 } },
+                        ],
+                    }
+                );
+                const other = await d.automate({ status: ['To do'] }, { name: 'Other' });
+                await write(d, 'UPDATE automation_versions SET document=$1 WHERE "automationId"=$2', text, id);
+                const listed = async () =>
+                    d.ok(await d.alice<{ automations: AutomationDetail[] }>('GET', 'automations')).automations;
+                expect((await listed()).map(each => [each.name, each.problem])).toEqual([
+                    ['Fix', 'unreadable'],
+                    ['Other', undefined],
+                ]);
+                await d.add({ status: 'To do' });
+                expect((await d.started()).map(({ automation }) => automation.id)).toEqual([other]);
+                expect(await d.get(id)).toMatchObject({ problem: 'unreadable', enabled: true });
+                expect(await d.alice('POST', `automations/${id}/runs`, {})).toMatchObject({
+                    status: 400,
+                    body: { reason: 'document_invalid' },
+                });
+                // Its schedule moves on and does not hold the loop.
+                await d.pass(2 * 60 * 60_000);
+                expect((await d.rows('SELECT "nextAt" FROM automation_schedules'))[0]!.nextAt).toBeGreaterThan(
+                    d.clock.now
+                );
+
+                expect(await d.enable(id, false)).toMatchObject({ enabled: false, endedRuns: 0 });
+                expect((await d.alice('PUT', `automations/${id}/enabled`, { enabled: true })).status).toBe(400);
+                const document = d.document({ name: 'Fix' });
+                const saved = d.ok(
+                    await d.alice<AutomationDetail>('PUT', `automations/${id}`, { baseVersion: 1, document })
+                );
+                expect(saved).toMatchObject({ version: 2 });
+                expect(saved.problem).toBeUndefined();
+                await write(d, 'UPDATE automation_versions SET document=$1 WHERE "automationId"=$2', text, id);
+                d.ok(await d.alice('DELETE', `automations/${id}`));
+                expect(await listed()).toHaveLength(1);
+            }
+        );
+
         test('a start that cannot be written leaves the change and the starts of the others', async () => {
             const d = await withTasks(dialect);
             const ids = [

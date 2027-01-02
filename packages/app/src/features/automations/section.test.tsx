@@ -646,6 +646,30 @@ describe('starting from a task', () => {
         expect(document.body.textContent).toContain(m.automation_ended_runs({ count: 3 }));
     });
 
+    it('should show one that cannot be read, and open it so that it can be switched off', async () => {
+        await open('full', { page: 'list' });
+        const { place: _, ...rest } = await store.api.read(FROM_TASKS);
+        const unreadable = {
+            ...rest,
+            enabled: true,
+            problem: 'unreadable' as const,
+            triggers: [],
+            document: { name: rest.name, triggers: [], flow: [] },
+        };
+        store.api.read = async () => unreadable;
+        await act(async () => store.putAutomation(unreadable));
+        expect(container.textContent).toContain(m.automation_problem_unreadable());
+
+        await press(
+            [...container.querySelectorAll<HTMLElement>('[role="row"], [role="option"]')].find(row =>
+                row.textContent!.includes(rest.name)
+            )!
+        );
+        await settle(50);
+        expect(isOff(button(m.automation_run()))).toBe(true);
+        expect(isOff(container.querySelector<HTMLElement>('[role="switch"]')!)).toBe(false);
+    });
+
     it('should run one with other starts without a task, or with one from its menu', async () => {
         await open('full', { page: 'automation', automationId: UPKEEP });
 

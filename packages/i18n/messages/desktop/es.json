@@ -5565,5 +5565,6 @@
     "automation_failure_limited_agent": "Un agente con permisos limitados cambió la tarea, así que una persona debe iniciar esta ejecución",
     "automation_failure_switched_off": "La automatización se desactivó antes de empezar la ejecución",
     "automation_problem_trigger_broken": "El inicio desde tareas no funciona, desactiva la automatización y actívala de nuevo",
+    "automation_problem_unreadable": "No se puede leer la automatización: guárdala de nuevo o restaura una versión anterior",
     "automation_ended_runs": "Ejecuciones en espera canceladas: {count}"
 }

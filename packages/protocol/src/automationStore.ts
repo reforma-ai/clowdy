@@ -60,6 +60,8 @@ export type AutomationAuthor =
 export type AutomationProblem =
     /** The current version waits for an admin to confirm it. */
     | 'not_verified'
+    /** The stored document cannot be read. It is shown empty and nothing starts, a start by hand neither. Turning off, saving anew, restoring an earlier version and deleting work. */
+    | 'unreadable'
     /** Something the document names is gone from the Organization or the Space, or automations may not use it any more. */
     | 'device_missing'
     | 'folder_missing'

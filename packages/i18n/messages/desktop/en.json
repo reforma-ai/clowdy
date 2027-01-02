@@ -5562,5 +5562,6 @@
     "automation_failure_limited_agent": "An agent with limited permissions changed the task, so a person has to start this run",
     "automation_failure_switched_off": "The automation was switched off before the run began",
     "automation_problem_trigger_broken": "Starts from tasks do not work, switch the automation off and on",
+    "automation_problem_unreadable": "The automation cannot be read, save it anew or restore an earlier version",
     "automation_ended_runs": "Waiting runs cancelled: {count}"
 }

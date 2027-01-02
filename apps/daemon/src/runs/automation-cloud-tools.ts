@@ -69,6 +69,7 @@ const time = (at: number | null | undefined) => (at == null ? undefined : new Da
 
 const PROBLEMS = {
     not_verified: 'An admin has to confirm the newest version in the app first',
+    unreadable: 'The automation cannot be read. Save it anew or restore an earlier version',
     device_missing: 'The device is gone or not open to automations',
     folder_missing: 'The folder is gone from the Space',
     role_missing: 'A role is gone',

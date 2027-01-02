@@ -383,6 +383,7 @@ const PROBLEMS: Record<AutomationProblem, () => string> = {
     role_missing: m.automation_problem_role_missing,
     condition_missing: m.automation_problem_condition_missing,
     trigger_broken: m.automation_problem_trigger_broken,
+    unreadable: m.automation_problem_unreadable,
 };
 
 /** A problem that leaves the other starts and Run at work. */
@@ -394,7 +395,7 @@ export const isStopped = ({ problem }: Pick<AutomationListItem, 'problem'>) =>
 
 /** What is wrong with an automation, when something is. */
 export const problemText = (automation: Pick<AutomationListItem, 'problem' | 'version' | 'verifiedVersion'>) =>
-    automation.verifiedVersion !== automation.version
+    automation.verifiedVersion !== automation.version && automation.problem !== 'unreadable'
         ? PROBLEMS.not_verified()
         : automation.problem && PROBLEMS[automation.problem]();
 

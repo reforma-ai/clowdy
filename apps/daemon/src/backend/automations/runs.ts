@@ -20,8 +20,10 @@ import {
     type BackendAutomationStore,
     grow,
     isVerified,
+    readableVersion,
     type StoredVersion,
     versionOf,
+    versionToShow,
 } from './automations';
 import { callKeyOf, callPeople, isMended, mendEarlier } from './calls';
 import { hostOfFolder, pullRequestLink } from './links';
@@ -587,7 +589,7 @@ export class BackendAutomationRuns {
 
     async detail(tx: BackendTransaction, spaceId: string, id: string): Promise<AutomationRunDetail> {
         const run = await this.require(tx, spaceId, id);
-        const { document, names } = await versionOf(tx, run.automationId, run.version);
+        const { document, names } = await versionToShow(tx, { id: run.automationId, name: run.name }, run.version);
         const report = run.report === null ? undefined : (JSON.parse(run.report) as AutomationRunReport);
         return {
             ...(await this.item(tx, run)),
@@ -801,8 +803,9 @@ export class BackendAutomationRuns {
         ]))!;
         await grow(tx, automation.spaceId, 'automations');
         if (!automation.enabled || automation.deletedAt !== null || !isVerified(automation)) return undefined;
-        const version = await versionOf(tx, automationId, automation.version);
-        if (missingPlace(version.document, await placesOf(tx, this.store, automation.spaceId))) return undefined;
+        const version = await readableVersion(tx, automation);
+        if (!version || missingPlace(version.document, await placesOf(tx, this.store, automation.spaceId)))
+            return undefined;
         const earlier = await queryOne(
             tx,
             `SELECT 1 FROM automation_runs WHERE "automationId"=$1 AND "triggerType"='schedule' AND "finishedAt" IS NULL AND "takenAt" IS NULL`,

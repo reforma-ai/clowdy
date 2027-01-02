@@ -5756,5 +5756,6 @@
     "automation_failure_limited_agent": "Задачу изменил агент с ограниченными правами, поэтому запустить должен человек",
     "automation_failure_switched_off": "Автоматизацию выключили до начала запуска",
     "automation_problem_trigger_broken": "Запуск от задач не работает, выключи автоматизацию и включи снова",
+    "automation_problem_unreadable": "Автоматизацию не удаётся прочитать, сохрани её заново или верни прежнюю версию",
     "automation_ended_runs": "Отменено ожидавших запусков: {count}"
 }

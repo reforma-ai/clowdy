@@ -125,14 +125,40 @@ async function versionRow(tx: BackendTransaction, automationId: string, version:
     return row;
 }
 
-const storedOf = ({ document, names }: Pick<VersionRow, 'document' | 'names'>): StoredVersion => ({
-    document: JSON.parse(document) as AutomationDocument,
-    names: JSON.parse(names) as KnownNames,
-});
+/** The stored version, or nothing when its text is not what was written there. */
+function readStored({ document, names }: Pick<VersionRow, 'document' | 'names'>): StoredVersion | undefined {
+    try {
+        const stored = { document: JSON.parse(document) as AutomationDocument, names: JSON.parse(names) as KnownNames };
+        // Goes through every step and every name, as all that reads a document does.
+        renamed(stored.document, (_, id) => stored.names[id] ?? id);
+        return stored;
+    } catch {
+        return undefined;
+    }
+}
+
+/** What people see of a version that cannot be read. Nothing may run by it. */
+const emptyVersion = (name: string): StoredVersion => ({ document: { name, triggers: [], flow: [] }, names: {} });
+const toShow = (row: Pick<VersionRow, 'document' | 'names'>, name: string): StoredVersion =>
+    readStored(row) ?? emptyVersion(name);
 
 export async function versionOf(tx: BackendTransaction, automationId: string, version: number): Promise<StoredVersion> {
-    return storedOf(await versionRow(tx, automationId, version));
+    const stored = readStored(await versionRow(tx, automationId, version));
+    if (!stored)
+        throw refusal('document_invalid', 'The automation cannot be read. Save it anew or restore an earlier version');
+    return stored;
 }
+
+/** The newest version, or nothing when it cannot be read. */
+export const readableVersion = async (tx: BackendTransaction, { id, version }: Pick<AutomationRow, 'id' | 'version'>) =>
+    readStored(await versionRow(tx, id, version));
+
+/** A version for people to look at, which always answers. */
+export const versionToShow = async (
+    tx: BackendTransaction,
+    automation: { id: string; name: string },
+    version: number
+): Promise<StoredVersion> => toShow(await versionRow(tx, automation.id, version), automation.name);
 
 const infoOf = (row: VersionRow): AutomationVersionInfo => ({
     version: row.version,
@@ -201,17 +227,18 @@ export class BackendAutomationStore {
             tx,
             rows.map(({ id }) => id)
         );
-        return { automations: rows.map(row => this.item(row, storedOf(row), places, row, last.get(row.id))) };
+        return { automations: rows.map(row => this.item(row, readStored(row), places, row, last.get(row.id))) };
     }
 
     private item(
         row: AutomationRow,
-        { document, names }: StoredVersion,
+        stored: StoredVersion | undefined,
         places: SpacePlaces,
         { nextAt, broken }: Clock,
         lastRun: AutomationListItem['lastRun']
     ): AutomationListItem {
-        const problem = this.problem(row, document, places, Boolean(broken));
+        const { document, names } = stored ?? emptyVersion(row.name);
+        const problem = stored ? this.problem(row, document, places, Boolean(broken)) : 'unreadable';
         const place = placeOf(document, places, names);
         return {
             id: row.id,
@@ -248,7 +275,8 @@ export class BackendAutomationStore {
     async detail(tx: BackendTransaction, spaceId: string, id: string): Promise<AutomationDetail> {
         const row = await automationOf(tx, spaceId, id);
         const places = await placesOf(tx, this.store, spaceId);
-        const current = await versionOf(tx, id, row.version);
+        const stored = await readableVersion(tx, row);
+        const current = stored ?? emptyVersion(row.name);
         const clock = (await queryOne<Clock>(
             tx,
             `SELECT (SELECT MIN("nextAt") FROM automation_schedules WHERE "automationId"=$1) AS "nextAt",
@@ -261,10 +289,10 @@ export class BackendAutomationStore {
             [id]
         );
         const document = shown(current.document, places, current.names);
-        const verified = row.verifiedVersion === null ? undefined : await versionOf(tx, id, row.verifiedVersion);
+        const verified = row.verifiedVersion === null ? undefined : await versionToShow(tx, row, row.verifiedVersion);
         const { problems, warnings } = check(current.document, places, current.names);
         return {
-            ...this.item(row, current, places, clock, (await lastRunsOf(tx, [id])).get(id)),
+            ...this.item(row, stored, places, clock, (await lastRunsOf(tx, [id])).get(id)),
             document,
             versions: versions.map(infoOf),
             changes: isVerified(row)
@@ -297,9 +325,9 @@ export class BackendAutomationStore {
         id: string,
         version: number
     ): Promise<AutomationVersionDetail> {
-        await automationOf(tx, spaceId, id, { deleted: true });
+        const { name } = await automationOf(tx, spaceId, id, { deleted: true });
         const row = await versionRow(tx, id, version);
-        const { document, names } = storedOf(row);
+        const { document, names } = toShow(row, name);
         return { ...infoOf(row), document: shown(document, await placesOf(tx, this.store, spaceId), names) };
     }
 
@@ -310,9 +338,10 @@ export class BackendAutomationStore {
         from: number,
         to: number
     ): Promise<{ changes: AutomationChange[] }> {
-        await automationOf(tx, spaceId, id, { deleted: true });
+        const automation = await automationOf(tx, spaceId, id, { deleted: true });
         const places = await placesOf(tx, this.store, spaceId);
-        const [before, after] = [await versionOf(tx, id, from), await versionOf(tx, id, to)];
+        const before = await versionToShow(tx, automation, from);
+        const after = await versionToShow(tx, automation, to);
         return {
             changes: changesBetween(
                 shown(before.document, places, before.names),
@@ -344,7 +373,7 @@ export class BackendAutomationStore {
                 code: 'name_taken',
                 message: 'Another automation of the Space has this name',
             });
-        const current = row && (await versionOf(tx, row.id, row.version));
+        const current = row && (await versionToShow(tx, row, row.version));
         const place = placeOf(stored.document, places, stored.names);
         return {
             ok: problems.length === 0,
@@ -404,7 +433,7 @@ export class BackendAutomationStore {
             'document' in save ? checked(save.document, places) : checked(source!.document, places, source!.names);
         await this.assertNameFree(tx, spaceId, stored.document.name, id);
 
-        const current = await versionOf(tx, id, row.version);
+        const current = await versionToShow(tx, row, row.version);
         const isSame = canonicalJson(stored.document) === canonicalJson(current.document);
         // What an admin saves as it is, they have seen: it counts as confirmed like any other save of theirs.
         if (isSame && (isVerified(row) || !asker.inPerson)) return this.detail(tx, spaceId, id);
