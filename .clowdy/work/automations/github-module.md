@@ -9,7 +9,7 @@ Design of `CLO-1357`, before its code. It builds on [integrations.md](integratio
 - Two triggers: **Pull request opened** and **Agent tagged**. Both listen to the repository of the automation's folder, so there is no choice of repository.
 - A tag goes to a chat when one is responsible for the pull request, and otherwise starts a run.
 - Failed checks only wake the chat that opened the pull request. They start nothing.
-- Cloud names the exact commit of a run. Code from a fork is checked out without hooks and without setup, and nothing is pushed to a fork.
+- Cloud names the exact commit of a run. Clowdy never checks out the code of a fork: the agent reads it from a local ref, and the worktree stands on the base branch. Nothing is pushed to a fork.
 
 ## Decisions
 
@@ -91,11 +91,11 @@ The first row that fits decides, and only one thing happens.
 | The pull request | A tag by the team | A tag by an outsider | Failed checks |
 | --- | --- | --- | --- |
 | A run opened it | A message to that run's chat. Starts nothing | Nothing | A message to that chat |
-| A run about it waits in line | Added to its request | The same when **Who can start** admits them, and the run then counts as an outsider's | Nothing |
-| A run about it works, and a new one would replace it | A message to its chat | As above | Nothing |
+| A run about it waits or works, and a new one would replace it | A message to that run | The same when **Who can start** admits them, and the run then counts as an outsider's | Nothing |
 | None of these | Starts the automations that listen | Starts those that admit them | Nothing |
 
-- The two middle rows are for several tags in one review: each comes as its own event, and each would cancel the run before it. They hold only where a new run would replace the old one. With **New chat** side by side each tag starts a run.
+- The middle row is for several tags in one review: each comes as its own event, and each would cancel the run before it. It holds only where a new run would replace the old one. With **New chat** side by side each tag starts a run.
+- A message waits in Cloud until the run has a chat that can take it. There is no second way of adding to a request.
 - **A run opened it** means: it reported the link, it was at work when the pull request was made, and it is not itself about that pull request. So a review that only linked one does not own it.
 - Who is on the team is asked of GitHub at that moment: `admin` or `write`. Known outsiders leave no trace. When GitHub does not say, a start is kept as `starter_unknown`, and a message is tried again for up to an hour.
 - **The device is away.** The message waits in Cloud for up to an hour. Then it is given up and the run says so in its note. When the chat is gone, the tag is treated as in the last row.
@@ -106,16 +106,15 @@ The first row that fits decides, and only one thing happens.
 
 ### 7. The commit and the code of outsiders
 
-**Getting it.** Cloud asks GitHub for the pull request just before the start and sends `refs/pull/<n>/head` with the exact commit, and whether it comes from a fork. The run keeps the commit and shows it. The device fetches that ref from `origin`, so a fork needs no second remote and no other access. When the commit is not there any more, Cloud asks again. In a chat that goes on, a clean worktree moves to the new commit. Local changes or commits that are in the way end the run with the reason.
+**Getting it.** Cloud asks GitHub for the pull request just before the start and sends `refs/pull/<n>/head` with the exact commit, and whether it comes from a fork. The run keeps the commit and shows it. The device fetches that ref from `origin`, so a fork needs no second remote and no other access. When the commit is not there any more, Cloud asks again. In a chat that goes on, a clean worktree moves to the new commit. That of a fork stays where it is and only the ref is new. Local changes or commits that are in the way end the run with the reason.
 
-**What being checked out may do.** Two things in today's code would run a stranger's commands before any agent looks:
+**A fork is read and not checked out.** To check it out is enough to run a stranger's commands. `worktree.init` of its `.clowdy/config.json` wins over the main checkout's (`workspaceSetup.ts`, `readWorktreeConfig`), `core.hooksPath` inside the repository runs its hooks, and the agent's own program loads `.claude/settings.json`, `.mcp.json`, `.codex`, `AGENTS.md` and `CLAUDE.md` of its folder by itself, each provider in its own way. So for a fork:
 
-| Way | For a fork |
-| --- | --- |
-| `.clowdy/config.json` of the worktree has `worktree.init`, and the worktree's own file wins over the main checkout's (`workspaceSetup.ts`, `readWorktreeConfig`) | No setup at all, also not the folder's command, since `install` runs scripts of the code |
-| `core.hooksPath` inside the repository, as `.githooks`, runs `post-checkout` of the checked out code | `core.hooksPath` is switched off for making and moving the worktree |
+- The worktree stands on the newest commit of the base branch, with its setup as always. The exact commit of the pull request is fetched into a local ref.
+- The agent is told the ref and reads with `git diff <base>...<ref>` and `git show <ref>:<path>`. It is told that this is a stranger's code, and not to check it out or run it unless a person of the team asked. That part is advice, since the agent has full access (decision 21).
+- Script steps run on the base. The form and the page of the run say that the code of a fork is read and not checked out.
 
-The agent is told that the code is from a fork and was not set up, and that it should read it and not run it unless a person of the team asked. That is advice and no wall: the agent has full access (decision 21), and a Script step runs as the administrator wrote it. A branch of the repository itself is set up as always, since only people who may push can make one.
+A branch of the repository itself is checked out and set up as always, since only people who may push can make one.
 
 **Pushing.** For a branch of the same repository, `git push` in the worktree goes to the branch of the pull request, so a tag can ask for a fix. Never by force, and not to the default branch without the grant to merge. For a fork nothing can be pushed there. The agent comments, or opens a pull request of its own when asked.
 
@@ -146,7 +145,7 @@ Folder > Edit > GitHub access for automations
     Not connected yet.  Connect GitHub ↗     (today: ask the operator)
 
 Run
-    Pull request #12 Fix login   commit 3fa9c1e   from a fork
+    Pull request #12 Fix login   commit 3fa9c1e   from a fork, read and not checked out
 ```
 
 With **Anyone** the warning also says that while such a run works, what the team opens can fail to start and has to be run again.
@@ -159,7 +158,7 @@ With **Anyone** the warning also says that while such a run works, what the team
 | --- | --- |
 | A team member opens a PR that fits | One run on its commit. The review is a comment of the App. New commits start nothing |
 | A draft becomes ready, a label is added, the base changes | It begins to fit, so it starts, once for each PR |
-| An outsider opens a PR from a fork | Nothing. A team member tags: a run with the trust of the team, on the fork's commit, without setup |
+| An outsider opens a PR from a fork | Nothing. A team member tags: a run with the trust of the team, on the base branch, which reads the fork's commit from a ref |
 | The same with **Anyone** | A run with the mark of an outsider, and everything it makes has it too |
 | A team member tags with "fix this" | The same chat goes on, commits and pushes to the branch of the PR, and replies |
 | An outsider tags | Nothing, or a marked run with **Anyone** |
@@ -196,7 +195,7 @@ Each is committed alone and leaves everything before it working. All run against
 | 1 | The shared address, the module's reading of events, schema 58 | Documented payloads of every kind. Forged, oversized, flooding, unknown installation. One installation floods and another is served |
 | 2 | The proof, its page, Connected services in Settings | Each row of the table in 1, a link carried to another browser, two Organizations, an installation of the operator. Screens in three languages |
 | 3 | The two triggers, the form, who can start, replies | Every case above that starts something. Tags in code and quotes. Screens |
-| 4 | The commit, forks, pushing to the branch of the PR | Real Git: a fork with a hook and a `worktree.init` that leave a mark when they run. A forced push, local changes |
+| 4 | The commit, forks, pushing to the branch of the PR | Real Git: a fork whose hook, `worktree.init` and agent settings never land in a worktree. Its commit is readable from the ref. A forced push, local changes |
 | 5 | Messages to chats and failed checks | Two daemons and a Cloud: several tags in one review, a device that is away, a restart between, the same message twice, five wakes |
 | 6 | Review a PR, the texts, the list for the live try | The whole walk with a fake GitHub and an agent. Then the independent security review |
 
