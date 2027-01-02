@@ -871,7 +871,7 @@ export class RunDriver {
         const tools = this.deps.tools(run, mode);
 
         const snapshot = ownChat && getDelegationSnapshot(this.deps.store.db, ownChat.id);
-        const instructions = (chat?.parent || chat?.worker) && snapshot?.instructions;
+        const instructions = (chat?.parent || chat?.worker || ownChat?.automationRunId) && snapshot?.instructions;
         const denied = [...deniedToolNames(snapshot?.deny)].filter(name => !tools.some(tool => tool.name === name));
         // Claude Code's own tools the role denies (`CLAUDE_NATIVE_TOOL_CATEGORIES`), for a run on Claude Code only: another agent's tools stay as they
         // are, as the role's settings say. The engine refuses a session it cannot remove them from.

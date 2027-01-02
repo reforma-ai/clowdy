@@ -6,7 +6,7 @@ import {
 } from '@clowdy/protocol';
 
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
-import { readBranchPrefix, readThreadLimits } from '../db/appSettings';
+import { delegatedSnapshot, readBranchPrefix, readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
 import {
     type AutomationActiveStepState,
     appendAutomationRunEvent,
@@ -242,6 +242,10 @@ function startAgentChatTurn(
             parentChatId = chat.parentChatId;
             folderPath = targetRef.folderPath;
             workspaceId = targetRef.workspaceId;
+            if (step.role !== undefined || selection.profile) {
+                const snapshot = delegatedSnapshot(store.db, chat.id, roleId, selection.profile);
+                if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+            }
             setChatAutomation(store.db, chat.id, runId, step.agent);
         } else if (step.thread_of !== undefined) {
             const parentRef = current.runtimeState.agentChats[step.thread_of];
@@ -262,6 +266,7 @@ function startAgentChatTurn(
                 );
             }
             parentChatId = parentChat.id;
+            const snapshot = delegatedSnapshot(store.db, parentChat.id, roleId, selection.profile);
             chat = createChat(store, {
                 projectId: project.id,
                 title: step.name ?? step.agent,
@@ -277,6 +282,7 @@ function startAgentChatTurn(
                 automationStepId: step.agent,
                 owner: current.actAs,
             });
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
         } else {
             // Root chat: reuse `rootChatId` on first root step of a `chat: same` run if available.
             const canReuseSameChat =
@@ -291,6 +297,10 @@ function startAgentChatTurn(
                 isContinue = true;
                 folderPath = reused.workspace?.path ?? current.run.worktreePath ?? current.run.folderPath;
                 workspaceId = reused.workspace?.id ?? current.run.workspaceId;
+                if (step.role !== undefined || selection.profile) {
+                    const snapshot = delegatedSnapshot(store.db, chat.id, roleId, selection.profile);
+                    if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+                }
                 setChatAutomation(store.db, chat.id, runId, step.agent);
             } else {
                 chat = createChat(store, {
@@ -308,6 +318,7 @@ function startAgentChatTurn(
                     automationStepId: step.agent,
                     owner: current.actAs,
                 });
+                if (selection.profile) setDelegationSnapshot(store.db, chat.id, selection.profile);
                 const prevRoot = current.run.rootChatId ? getChat(store.db, current.run.rootChatId) : undefined;
                 if (!prevRoot || prevRoot.archivedAt !== undefined) {
                     current.run.rootChatId = chat.id;

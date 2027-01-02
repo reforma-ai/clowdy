@@ -39,15 +39,16 @@ const roots: string[] = [];
 const backendCleanups: (() => Promise<void>)[] = [];
 
 const ATTRIBUTION_SUFFIX = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
+const DEFAULT_ATTRIBUTION_SUFFIX = `\n\n${PROVIDER_ATTRIBUTION_OFF}${ATTRIBUTION_SUFFIX}`;
 const ATTRIBUTION_SUFFIXES = [
-    `\n\n${PROVIDER_ATTRIBUTION_OFF}${ATTRIBUTION_SUFFIX}`,
+    DEFAULT_ATTRIBUTION_SUFFIX,
     `\n\n${PROVIDER_ATTRIBUTION_ON}${ATTRIBUTION_SUFFIX}`,
     ATTRIBUTION_SUFFIX,
 ];
 
-/** A non-compact turn: the message, then the pull request attribution instruction. Compact turns stay the command alone. */
+/** A non-compact turn: the message, then the provider and pull request attribution instructions. Compact turns stay the command alone. */
 export const withAttribution = (prompt: string) =>
-    prompt.endsWith(ATTRIBUTION_SUFFIX) ? prompt : `${prompt}${ATTRIBUTION_SUFFIX}`;
+    ATTRIBUTION_SUFFIXES.some(suffix => prompt.endsWith(suffix)) ? prompt : `${prompt}${DEFAULT_ATTRIBUTION_SUFFIX}`;
 
 /** The message a turn carried, without the attribution instruction appended to every non-compact turn. */
 export const messageOf = (prompt: string) => {

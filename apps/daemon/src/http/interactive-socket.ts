@@ -74,6 +74,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read(`/v1/projects/${ID}/automation-runs`),
     read(`/v1/automation-runs/${ID}`),
     read(`/v1/automation-runs/${ID}/steps/${ID}/log`),
+    write('POST', `/v1/projects/${ID}/automations/check`),
+    write('POST', `/v1/projects/${ID}/automations/run`),
     read('/v1/power'),
     write('POST', '/v1/power'),
     read('/v1/database'),

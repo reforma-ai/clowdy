@@ -588,7 +588,22 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let input: Record<string, unknown>;
 
     try {
-        const parsed = parseCommand(tool, hideLinkCommas(rest));
+        const normalized =
+            tool.name === 'automation_check' || tool.name === 'automation_run'
+                ? (() => {
+                      const out: string[] = [];
+                      let stopped = false;
+                      for (const word of rest) {
+                          if (word === '--') stopped = true;
+                          if (!stopped && word === '--file') out.push('--content-file');
+                          else if (!stopped && word.startsWith('--file='))
+                              out.push(`--content-file=${word.slice('--file='.length)}`);
+                          else out.push(word);
+                      }
+                      return out;
+                  })()
+                : rest;
+        const parsed = parseCommand(tool, hideLinkCommas(normalized));
 
         if (parsed.help) {
             await io.stdout(helpOf(tool, tools, EXAMPLES[tool.name]));
@@ -608,15 +623,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             input.cwd ??= process.cwd();
         }
         resolveTaskFilePaths(tool.name, input, process.cwd());
-
-        if (
-            (tool.name === 'automation_check' || tool.name === 'automation_run') &&
-            typeof input.file === 'string' &&
-            input.content === undefined
-        ) {
-            input.content = await io.readText(input.file);
-            delete input.file;
-        }
 
         for (const [name, source] of Object.entries(parsed.files)) {
             const text = await io.readText(source);

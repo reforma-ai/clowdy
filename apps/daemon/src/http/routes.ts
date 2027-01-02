@@ -1285,7 +1285,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/automation-runs$/,
             handle: (request, url, [id]) => {
-                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation runs');
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation runs');
                 requireProject(store, id);
                 const stateParam = url.searchParams.get('state') ?? undefined;
                 if (stateParam && !(AUTOMATION_RUN_STATES as readonly string[]).includes(stateParam)) {
@@ -1294,6 +1295,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 return json(
                     services.automations.listRuns({
                         projectId: id,
+                        actor,
                         ...(stateParam && { states: [stateParam as (typeof AUTOMATION_RUN_STATES)[number]] }),
                         ...(url.searchParams.get('name') && { automationName: url.searchParams.get('name')! }),
                         limit: integerParam(url.searchParams.get('limit'), 'limit', 20),
@@ -1306,9 +1308,10 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/automation-runs\/([^/]+)$/,
             handle: (request, _url, [id]) => {
-                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation runs');
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation runs');
                 if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
-                const run = services.automations.getRun(id);
+                const run = services.automations.getRun(id, actor);
                 if (!run) throw notFound('Automation run', id);
                 return json(run);
             },
@@ -1317,13 +1320,14 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/automation-runs\/([^/]+)\/steps\/([^/]+)\/log$/,
             handle: (request, url, [id, stepId]) => {
-                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation logs');
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can inspect automation logs');
                 if (!isValidAutomationRunId(id)) throw invalid(`Invalid automation run ID "${id}"`);
                 if (!isValidAutomationStepId(stepId)) throw invalid(`Invalid automation step ID "${stepId}"`);
                 const tail = url.searchParams.has('tail')
                     ? integerParam(url.searchParams.get('tail'), 'tail', 200)
                     : 200;
-                return json(services.automations.getStepLog(id, stepId, { tailLines: tail }));
+                return json(services.automations.getStepLog(id, stepId, { tailLines: tail, actor }));
             },
         },
         {
@@ -1340,7 +1344,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 );
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog()),
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'check' }),
                     maxThreadDepth,
                 });
                 return json({
@@ -1367,7 +1371,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 );
                 const { maxThreadDepth } = readThreadLimits(store.db, services.config);
                 const checked = validateAutomationYaml(body.yaml, {
-                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog()),
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog(), { mode: 'run' }),
                     maxThreadDepth,
                 });
                 if (!checked.ok || !checked.document) {

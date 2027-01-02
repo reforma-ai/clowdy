@@ -197,6 +197,12 @@ describe('auth', () => {
             DROP TABLE agent_models_cache;
             DROP TABLE project_worktree_names;
             DROP TABLE member_profiles;
+            DROP INDEX chats_automation_run;
+            ALTER TABLE chats DROP COLUMN automation_run_id;
+            ALTER TABLE chats DROP COLUMN automation_step_id;
+            DROP TABLE automation_run_events;
+            DROP TABLE automation_steps;
+            DROP TABLE automation_runs;
             PRAGMA user_version = 59
         `);
         db.close();

@@ -12,6 +12,14 @@ import {
     mainFolder,
 } from '@clowdy/protocol';
 
+import {
+    type ActorContext,
+    type ChatOwner,
+    canAccessProject,
+    getChatOwner,
+    isOwnerVisible,
+    sameChatOwner,
+} from '../actor';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
 import {
@@ -61,7 +69,6 @@ import type {
     AutomationStepRun,
     AutomationTriggerData,
 } from '@clowdy/protocol';
-import type { ChatOwner } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -78,6 +85,17 @@ import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
 
 export { SCRIPT_RESTART_INTERRUPTED_REASON };
+
+/**
+ * Single visibility rule for automation runs, their steps, and their logs: matches `requireChat`
+ * (`canAccessProject` + `isOwnerVisible` on `actAs`), so a caller sees a run iff it may read its chats.
+ */
+export function isAutomationRunVisible(
+    stored: Pick<StoredAutomationRun, 'run' | 'actAs'>,
+    actor: ActorContext
+): boolean {
+    return canAccessProject(actor, stored.run.projectId) && isOwnerVisible(stored.actAs, actor);
+}
 
 export type AutomationProgressListener = (event: AutomationProgressEvent) => void;
 
@@ -103,9 +121,13 @@ export interface StartAutomationRunInput {
 export interface AutomationRunController {
     subscribe(listener: AutomationProgressListener): () => void;
     eventsSince(runId: AutomationRunId, afterSeq?: number): AutomationProgressEvent[];
-    getRun(runId: AutomationRunId): AutomationRun | undefined;
+    getRun(runId: AutomationRunId, actor?: ActorContext): AutomationRun | undefined;
     listRuns(query?: AutomationRunQuery & { limit?: number; cursor?: string }): AutomationRunsPage;
-    getStepLog(runId: AutomationRunId, stepId: string, options?: { tailLines?: number }): AutomationStepLog;
+    getStepLog(
+        runId: AutomationRunId,
+        stepId: string,
+        options?: { tailLines?: number; actor?: ActorContext }
+    ): AutomationStepLog;
     start(input: StartAutomationRunInput): Promise<AutomationRun>;
     cancel(runId: AutomationRunId, reason?: string): Promise<AutomationRun>;
     retry(runId: AutomationRunId): Promise<AutomationRun>;
@@ -379,9 +401,25 @@ export class AutomationService implements AutomationRunController {
 
     /* --------------------------------- Reads --------------------------------- */
 
-    getRun(runId: AutomationRunId): AutomationRun | undefined {
+    requireVisibleRun(runId: AutomationRunId, actor: ActorContext, projectId?: string): StoredAutomationRun {
         assertRunId(runId);
-        return getStoredAutomationRun(this.deps.store.db, runId)?.run;
+        const stored = getStoredAutomationRun(this.deps.store.db, runId);
+        if (
+            !stored ||
+            (projectId !== undefined && stored.run.projectId !== projectId) ||
+            !isAutomationRunVisible(stored, actor)
+        ) {
+            throw notFound('Automation run', runId);
+        }
+        return stored;
+    }
+
+    getRun(runId: AutomationRunId, actor?: ActorContext): AutomationRun | undefined {
+        assertRunId(runId);
+        const stored = getStoredAutomationRun(this.deps.store.db, runId);
+        if (!stored) return undefined;
+        if (actor && !isAutomationRunVisible(stored, actor)) return undefined;
+        return stored.run;
     }
 
     listRuns(query: AutomationRunQuery & { limit?: number; cursor?: string } = {}): AutomationRunsPage {
@@ -392,7 +430,11 @@ export class AutomationService implements AutomationRunController {
             ...(query.subject !== undefined && { subject: query.subject }),
             ...(query.automationName !== undefined && { automationName: query.automationName }),
             ...(query.states !== undefined && { states: query.states }),
+            ...(query.actor !== undefined && { actor: query.actor }),
         };
+        if (query.actor && query.projectId !== undefined && !canAccessProject(query.actor, query.projectId)) {
+            return { runs: [], total: 0 };
+        }
         const rows = listAutomationRuns(this.deps.store.db, filter, { limit: limit + 1, after });
         const hasMore = rows.length > limit;
         const runs = hasMore ? rows.slice(0, limit) : rows;
@@ -405,13 +447,27 @@ export class AutomationService implements AutomationRunController {
         };
     }
 
-    getStepLog(runId: AutomationRunId, stepId: string, options: { tailLines?: number } = {}): AutomationStepLog {
+    getStepLog(
+        runId: AutomationRunId,
+        stepId: string,
+        options: { tailLines?: number; actor?: ActorContext } = {}
+    ): AutomationStepLog {
         assertRunId(runId);
         assertStepId(stepId);
-        const run = this.getRun(runId);
-        if (!run) throw notFound('Automation run', runId);
+        const stored = options.actor
+            ? this.requireVisibleRun(runId, options.actor)
+            : getStoredAutomationRun(this.deps.store.db, runId);
+        if (!stored) throw notFound('Automation run', runId);
+        const run = stored.run;
         const step = run.steps.find(candidate => candidate.stepId === stepId);
         if (!step) throw notFound('Automation step', stepId);
+        if (
+            options.actor &&
+            step.chatId &&
+            !isOwnerVisible(getChatOwner(this.deps.store.db, step.chatId), options.actor)
+        ) {
+            throw notFound('Automation run', runId);
+        }
 
         if (step.kind === 'script') {
             const { content, truncated } = readScriptLog(
@@ -471,16 +527,23 @@ export class AutomationService implements AutomationRunController {
         assertRunId(input.runId);
         const { store, runs } = this.deps;
 
+        const assertIdempotentScope = (found: StoredAutomationRun): AutomationRun => {
+            if (found.run.projectId !== input.projectId || !sameChatOwner(found.actAs, input.actAs)) {
+                throw notFound('Automation run', input.runId);
+            }
+            return found.run;
+        };
+
         const existing = getStoredAutomationRun(store.db, input.runId);
         if (existing) {
-            return existing.run;
+            return assertIdempotentScope(existing);
         }
 
         runs.assertRunAdmission();
 
         const created = store.tx(() => {
             const dup = getStoredAutomationRun(store.db, input.runId);
-            if (dup) return { run: dup.run, alreadyExisted: true };
+            if (dup) return { run: assertIdempotentScope(dup), alreadyExisted: true };
 
             const project = requireProject(store, input.projectId);
             const folder = input.folderId
@@ -500,9 +563,12 @@ export class AutomationService implements AutomationRunController {
                 reminders: 0,
             }));
 
-            const activeOthers = listActiveAutomationRuns(store.db, project.id, subject).filter(
-                other => other.run.id !== input.runId
-            );
+            const activeOthers = listActiveAutomationRuns(store.db, {
+                projectId: project.id,
+                subject,
+                actAs: input.actAs,
+                matchActAs: true,
+            }).filter(other => other.run.id !== input.runId);
             const shouldCancelPrevious =
                 input.document.where?.chat === 'same' || input.document.where?.overlap === 'cancel';
             const replacesRunId = shouldCancelPrevious ? activeOthers.at(-1)?.run.id : undefined;
@@ -648,11 +714,12 @@ export class AutomationService implements AutomationRunController {
 
             const sameOrCancel =
                 stored.run.snapshot.where?.chat === 'same' || stored.run.snapshot.where?.overlap === 'cancel';
-            const blocking = listActiveAutomationRuns(
-                this.deps.store.db,
-                stored.run.projectId,
-                stored.run.subject
-            ).find(other => other.run.id !== runId && (other.createdOrder > stored.createdOrder || sameOrCancel));
+            const blocking = listActiveAutomationRuns(this.deps.store.db, {
+                projectId: stored.run.projectId,
+                subject: stored.run.subject,
+                actAs: stored.actAs,
+                matchActAs: true,
+            }).find(other => other.run.id !== runId && (other.createdOrder > stored.createdOrder || sameOrCancel));
             if (blocking) {
                 throw conflict(
                     `Cannot retry automation run ${runId} while run ${blocking.run.id} for "${stored.run.subject}" is ${blocking.run.state}`
@@ -1186,10 +1253,13 @@ export class AutomationService implements AutomationRunController {
         const myOrder = stored.createdOrder;
 
         if (shouldCancelPrevious) {
-            // Only cancel strictly older runs of this subject: an earlier run never cancels a newer one.
-            const older = listActiveAutomationRuns(this.deps.store.db, projectId, subject).filter(
-                other => other.run.id !== runId && other.createdOrder < myOrder
-            );
+            // Only cancel strictly older runs of this `(projectId, subject, actAs)`: an earlier run never cancels a newer one.
+            const older = listActiveAutomationRuns(this.deps.store.db, {
+                projectId,
+                subject,
+                actAs: stored.actAs,
+                matchActAs: true,
+            }).filter(other => other.run.id !== runId && other.createdOrder < myOrder);
             for (const other of older) {
                 this.checkSignal(live);
                 await this.raceAbort(
@@ -1200,7 +1270,7 @@ export class AutomationService implements AutomationRunController {
 
             // Even if the previous run already finished (e.g. a person is chatting in its root chat),
             // do not leave `preparing` until its whole chat tree is at rest.
-            const previousRun = latestSubjectRun(this.deps.store.db, projectId, subject, runId, myOrder);
+            const previousRun = latestSubjectRun(this.deps.store.db, projectId, subject, stored.actAs, runId, myOrder);
             if (previousRun) {
                 const prevRoots = this.rootChatIdsOfRun(previousRun);
                 for (;;) {
@@ -1219,10 +1289,21 @@ export class AutomationService implements AutomationRunController {
         let reusedWorktreePath: string | undefined;
 
         if (document.where?.chat === 'same') {
-            const previous = latestSubjectRootChat(this.deps.store.db, projectId, subject, runId, myOrder);
+            const previous = latestSubjectRootChat(
+                this.deps.store.db,
+                projectId,
+                subject,
+                stored.actAs,
+                runId,
+                myOrder
+            );
             if (previous) {
                 const prevChat = getChat(this.deps.store.db, previous.rootChatId);
-                if (prevChat && prevChat.archivedAt === undefined) {
+                if (
+                    prevChat &&
+                    prevChat.archivedAt === undefined &&
+                    sameChatOwner(getChatOwner(this.deps.store.db, prevChat.id), stored.actAs)
+                ) {
                     reusedRootChatId = prevChat.id;
                     reusedWorkspaceId = prevChat.workspace?.id ?? previous.workspaceId;
                     reusedWorktreePath = prevChat.workspace?.path ?? previous.worktreePath;
