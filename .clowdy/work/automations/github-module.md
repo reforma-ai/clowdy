@@ -167,7 +167,7 @@ With **Anyone** the warning also says that while such a run works, what the team
 | A tag in a PR that Fix a bug opened | A message in its chat with the name of the person. Review a PR stays quiet |
 | The checks of that PR fail | Its chat wakes, and repairs it |
 | The agent replies with the tag in its text | Nothing. It is the App's own comment |
-| An agent comments through `gh` of the device | It looks like the person. The chain of the subject stops it after five, as today |
+| An agent comments through `gh` of the device | It looks like the person. The chain of the subject stops new runs after five, as today. Messages to a chat stop after 30, see the known limit |
 
 ## What changes
 
@@ -216,6 +216,9 @@ Each is committed alone and leaves everything before it working. All run against
 - A run that opened a pull request answers there by a comment of its own. `clowdy automation reply` goes to where a run came from, and this run did not come from there.
 - The message about failed checks names the pull request and the commit, not the jobs. When a suite names several pull requests, only the first counts.
 - A reply keeps code as it is only where it is plainly code. In a list and after a line that begins with `<`, an invisible character also follows each `@` in code.
+- A reply typed right below a quote, without an empty line, counts as the person's own words, although GitHub shows it inside the quote.
+
+**Known limit.** An outsider's run can comment through the device's own `gh`. GitHub then names the person who is signed in there, so Cloud takes the comment for theirs. A tag in it reaches the chat of a run of the team without the mark of an outsider, and only the limit of 30 tags in a row stops it. It needs an automation that lets **Anyone** start it on a device where `gh` is signed in.
 
 The list for the first try with the real GitHub is [github-live-try.md](github-live-try.md).
 
