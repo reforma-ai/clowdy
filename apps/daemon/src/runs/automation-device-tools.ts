@@ -48,6 +48,14 @@ export function automationDeviceTools(deps: ToolDeps, run: Run): ToolDefinition[
             'Lists the devices of this Organization and whether each is ready to run automations for this Space: what is missing and who can put it right. Asks the devices now, which can take a minute. An offline device answers with what it said last, and checkedAt says when. Only for an admin of the Organization.',
             z.strictObject({
                 device: z.string().min(1).max(200).optional().describe('The ID of one device to check alone'),
+                folder: z
+                    .string()
+                    .min(1)
+                    .max(200)
+                    .optional()
+                    .describe(
+                        'The folder of the Space the automation works in. By default all of them have to be reached'
+                    ),
                 agents: z
                     .array(z.string().min(1).max(64))
                     .min(1)
@@ -55,12 +63,12 @@ export function automationDeviceTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('The agents the work needs, such as claude,codex. By default those the device would use'),
             }),
-            async ({ device, agents }) => {
+            async ({ device, folder, agents }) => {
                 const { chatId, runId, ownerUserId, ownerBackendId } = memoryExecutionOf(deps, run);
                 if (ownerBackendId !== undefined && ownerBackendId !== link.backendId)
                     throw new CommandError('unauthorized', 'This chat belongs to another collaboration backend');
                 const client = new BackendAutomationClient(link, { chatId, runId, ownerUserId });
-                const { devices } = await client.devices({ machineId: device, agents });
+                const { devices } = await client.devices({ machineId: device, folder, agents });
                 return { devices: devices.map(describe) };
             },
             { cli: {} }

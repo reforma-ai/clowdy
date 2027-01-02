@@ -179,6 +179,8 @@ const agent$ = z.object({
 });
 export type AutomationAgentReadiness = z.infer<typeof agent$>;
 
+const account$ = z.object({ host: name$, login: name$ });
+
 /** What a device says of itself. Cloud drops a field it does not know, so a newer device may add one and nothing nobody decided to send is kept. */
 export const automationDeviceReportSchema = z.object({
     agents: check$,
@@ -187,7 +189,12 @@ export const automationDeviceReportSchema = z.object({
     git: check$,
     agentList: z.array(agent$).max(50),
     /** The account whose name pull requests carry, by host. */
-    pullRequestAccounts: z.array(z.object({ host: name$, login: name$ })).max(20),
+    pullRequestAccounts: z.array(account$).max(20),
+    /** The same for each folder of the Space by itself. An automation needs only its own. */
+    folders: z
+        .array(z.object({ id: z.string().min(1).max(200), project: check$, git: check$, account: account$.optional() }))
+        .max(100)
+        .optional(),
 });
 export type AutomationDeviceReport = z.infer<typeof automationDeviceReportSchema>;
 

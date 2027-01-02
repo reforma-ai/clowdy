@@ -57,7 +57,7 @@ export class BackendAutomationDevices {
         authenticate: () => Promise<BackendPrincipal>,
         machines: BackendMachines,
         execution: BackendExecution,
-        query: { teamId?: string; spaceId?: string; machineId?: string; agents?: string[] }
+        query: { teamId?: string; spaceId?: string; machineId?: string; folder?: string; agents?: string[] }
     ): Promise<{ devices: AutomationDevice[] }> {
         const { store, tunnel, organizationGit } = this.services;
         const assertAdmin = async () => {
@@ -118,6 +118,7 @@ export class BackendAutomationDevices {
                     teamId,
                     machineId,
                     ...(query.spaceId !== undefined && { spaceId: query.spaceId }),
+                    ...(query.folder !== undefined && { folder: query.folder }),
                     ...(query.agents && { agents: query.agents }),
                 }))
         );

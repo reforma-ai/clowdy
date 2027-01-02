@@ -29,6 +29,11 @@ export interface AutomationReadinessInput {
     machineId: string;
     /** The Space the work is for. Without it nothing is said of a project. */
     spaceId?: string;
+    /**
+     * The folder the work is in, by its ID or name: the others then count for nothing. Empty for the first one, where an automation without a folder works. Without it all of them
+     * have to be fine.
+     */
+    folder?: string;
     /** The agents to check. Without it, the ones the device itself would use. */
     agents?: string[];
 }
@@ -146,7 +151,12 @@ export async function readinessOfDevice(
         name: machine.name,
         ownerName: known.ownerName,
         online: isOnline,
-        readiness: readinessOf(organization, online, kept && forAgents(kept, agents), spaceId !== undefined),
+        readiness: readinessOf(
+            organization,
+            online,
+            kept && forAgents(forFolder(kept, space?.folders, input.folder), agents),
+            spaceId !== undefined
+        ),
     };
 }
 
@@ -171,6 +181,25 @@ function readinessOf(
         pullRequestAccounts: kept?.report.pullRequestAccounts ?? [],
         ...(kept && { checkedAt: kept.checkedAt }),
     };
+}
+
+/** An answer about all folders of the Space, read for the one the work is in. The device is always asked about all, so one answer serves every automation. */
+function forFolder(
+    kept: Kept,
+    folders: readonly { id: string; name: string }[] | undefined,
+    wanted: string | undefined
+): Kept {
+    const { folders: answers, ...report } = kept.report;
+    if (wanted === undefined || !answers || !folders || folders.length === 0) return kept;
+    const folder = wanted
+        ? (folders.find(({ id }) => id === wanted) ?? folders.find(({ name }) => name.trim() === wanted.trim()))
+        : folders[0];
+    const answer = folder && answers.find(({ id }) => id === folder.id);
+    const { project, git, account } = answer ?? {
+        project: unknown('not_checked', 'nobody', folder?.name),
+        git: unknown('not_checked', 'nobody', folder?.name),
+    };
+    return { ...kept, report: { ...report, project, git, pullRequestAccounts: account ? [account] : [] } };
 }
 
 /** An answer about all the device's agents, read for the ones that are asked about. An answer already about them stays as it is. */

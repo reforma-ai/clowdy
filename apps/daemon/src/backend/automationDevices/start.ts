@@ -9,7 +9,7 @@ import { readAnswer } from './answer';
 import type { AutomationGitAccess, AutopilotPolicy, ChatMode, Command } from '@clowdy/protocol';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
-import type { OrganizationGit } from './organizationGit';
+import type { GitFolder, OrganizationGit } from './organizationGit';
 
 type ChatCreate = Extract<Command, { type: 'chat.create' }>;
 
@@ -68,7 +68,7 @@ export async function prepareSpace(
         });
         const spaceFolder = folderId === undefined ? folders[0] : folders.find(({ id }) => id === folderId);
         if (folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
-        const ensure = async () => {
+        const ensure = async (folders: GitFolder[]) => {
             const through = await organizationGit.prepare(machineId, spaceId, folders, spaceFolder?.id);
             try {
                 const ensured = await tunnel.ensureSpace(connection, machineId, {
@@ -85,11 +85,17 @@ export async function prepareSpace(
                 throw through.refused ?? error;
             }
         };
-        const { ensured, git } = await ensure().catch(error => {
-            // A clone that was there may have been deleted since.
-            if (!organizationGit.forget(machineId)) throw error;
-            return ensure();
-        });
+        const { ensured, git } = await ensure(folders)
+            .catch(error => {
+                // A clone that was there may have been deleted since.
+                if (!organizationGit.forget(machineId)) throw error;
+                return ensure(folders);
+            })
+            .catch(error => {
+                // A folder the work is not in does not hold it up.
+                if (!spaceFolder || folders.length < 2) throw error;
+                return ensure([spaceFolder]);
+            });
         return { ensured, spaceFolder, git };
     });
     const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === spaceFolder?.id);

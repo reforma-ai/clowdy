@@ -1159,11 +1159,12 @@ export class BackendAutomationClient {
         return this.ask('POST', `automation-runs/${encodeURIComponent(id)}/${what}`, {}, 60_000);
     }
 
-    devices({ machineId, agents }: { machineId?: string; agents?: string[] }): Promise<{
+    devices({ machineId, folder, agents }: { machineId?: string; folder?: string; agents?: string[] }): Promise<{
         devices: AutomationDevice[];
     }> {
         const query = new URLSearchParams({
             ...(machineId && { machineId }),
+            ...(folder !== undefined && { folder }),
             ...(agents && { agents: agents.join(',') }),
         });
         return backendFetch(

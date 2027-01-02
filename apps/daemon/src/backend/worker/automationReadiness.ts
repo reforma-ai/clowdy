@@ -98,7 +98,7 @@ async function checkAgent(
 }
 
 type Account = AutomationDeviceReport['pullRequestAccounts'][number];
-type GitReport = Pick<AutomationDeviceReport, 'git' | 'project' | 'pullRequestAccounts'>;
+type GitReport = Pick<AutomationDeviceReport, 'git' | 'project' | 'pullRequestAccounts' | 'folders'>;
 
 /** Without a Space there is no repository to ask about: only whether there is git and an account for pull requests. */
 async function checkAccounts(services: Services): Promise<GitReport> {
@@ -173,7 +173,11 @@ async function checkRepositories(
     signal: AbortSignal
 ): Promise<GitReport> {
     const repositories = space.folders.filter((folder): folder is Repository => folder.git !== null);
-    if (repositories.length === 0) return { project: YES, git: yes('no_repository'), pullRequestAccounts: [] };
+    const without = space.folders
+        .filter(({ git }) => git === null)
+        .map(({ id }) => ({ id, project: YES, git: yes('no_repository') }));
+    if (repositories.length === 0)
+        return { project: YES, git: yes('no_repository'), pullRequestAccounts: [], folders: without };
     if (!Bun.which('git'))
         return { project: no('git_missing', 'owner'), git: no('git_missing', 'owner'), pullRequestAccounts: [] };
 
@@ -188,6 +192,15 @@ async function checkRepositories(
             ))
         );
     return {
+        folders: [
+            ...without,
+            ...results.map(({ project, git, account }, index) => ({
+                id: repositories[index]!.id,
+                project,
+                git,
+                ...(typeof account === 'object' && { account }),
+            })),
+        ],
         project: worst(results.map(result => result.project)),
         git: worst(results.map(result => result.git)),
         pullRequestAccounts: uniqueAccounts(results.map(result => result.account)),

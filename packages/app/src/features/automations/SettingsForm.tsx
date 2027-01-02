@@ -92,7 +92,7 @@ export const SettingsForm = observer(function SettingsForm({
                         isDisabled={isReadOnly}
                         onChange={device => setWhere({ device })}
                     />
-                    {machine && <DeviceReadiness key={machine.id} machineId={machine.id} />}
+                    {machine && <DeviceReadiness key={machine.id} machineId={machine.id} folder={where.folder ?? ''} />}
                 </div>
                 <ChoiceField
                     draft={draft}
@@ -240,7 +240,13 @@ function FormSection({ title, children }: { title: string; children: React.React
 }
 
 /** Whether the chosen device can do the work, what is missing and who puts it right, and whose limits and GitHub the work goes on. */
-const DeviceReadiness = observer(function DeviceReadiness({ machineId }: { machineId: string }) {
+const DeviceReadiness = observer(function DeviceReadiness({
+    machineId,
+    folder,
+}: {
+    machineId: string;
+    folder: string;
+}) {
     const { store } = useAutomations();
     const { backends, connectionId, teamId = '', spaceId, isAdmin } = store;
     const connection = backends.connections.find(({ id }) => id === connectionId);
@@ -248,6 +254,7 @@ const DeviceReadiness = observer(function DeviceReadiness({ machineId }: { machi
         teamId,
         machineId,
         spaceId,
+        folder,
     });
 
     // Cloud tells the readiness only to administrators, and nobody else can change the device.

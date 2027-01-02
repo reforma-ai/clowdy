@@ -482,7 +482,7 @@ export class BackendAutomationRunner {
         }
 
         const { document, names } = await store.db.read(tx => versionOf(tx, run.automationId, run.version));
-        const missing = blockerOf(await this.readiness(machineId, spaceId), document);
+        const missing = blockerOf(await this.readiness(machineId, spaceId, run.folderId), document);
         if (missing) return this.postpone(id, missing);
 
         let prepared: Awaited<ReturnType<typeof prepareSpace>>;
@@ -608,13 +608,18 @@ export class BackendAutomationRunner {
         });
     }
 
-    private async readiness(machineId: string, spaceId: string): Promise<AutomationDevice> {
+    private async readiness(machineId: string, spaceId: string, folderId: string | null): Promise<AutomationDevice> {
         const { store, tunnel, organizationGit } = this.services;
         const space = await store.db.read(tx =>
             queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId])
         );
         if (!space) throw new BackendError('not_found', 'Space not found');
-        return readinessOfDevice(store, tunnel, organizationGit, { teamId: space.teamId, machineId, spaceId });
+        return readinessOfDevice(store, tunnel, organizationGit, {
+            teamId: space.teamId,
+            machineId,
+            spaceId,
+            folder: folderId ?? '',
+        });
     }
 
     /* -------------------------------- Progress ------------------------------- */

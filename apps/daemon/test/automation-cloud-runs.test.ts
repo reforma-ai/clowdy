@@ -287,3 +287,20 @@ describe('a retry', () => {
         expect((await retry()).body).toMatchObject({ reason: 'not_verified' });
     });
 });
+
+test('a folder of the Space that the device cannot reach holds up no automation of another folder', async () => {
+    const c = await cloudAutomations();
+    const reply = await c.f.call(c.admin, `/v1/spaces/${c.space.id}/folders`, 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'locked', gitUrl: 'https://github.com/acme/locked.git' }),
+    });
+    const { id } = (await reply.json()) as { id: string };
+    await c.store.db.write(tx =>
+        tx.execute('UPDATE space_folders SET "gitUrl"=$1 WHERE id=$2', [`${c.server.url}/acme/locked.git`, id])
+    );
+    const other = await c.create({ name: 'Other', where: { device: 'Workspace', folder: 'locked' } });
+    const { id: waiting } = await c.start(other.id);
+    await c.until(waiting, run => JSON.stringify(run.wait ?? '').includes('locked'));
+    const own = await c.create();
+    await c.until((await c.start(own.id)).id, 'succeeded');
+});
