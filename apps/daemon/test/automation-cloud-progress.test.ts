@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { NoAnswer } from '../src/backend/automations/deviceRuns';
@@ -80,6 +80,38 @@ describe('a run', () => {
                     )
                 ).toBeInstanceOf(NoAnswer);
         }
+    });
+
+    test('that the engine cannot stop while it shuts down is not told as stopped', async () => {
+        const c = await cloudAutomations();
+        const automation = await c.create(long);
+        const { id } = await c.start(automation.id);
+        await c.until(id, 'running');
+        const engine = c.h.daemon.services.automations as unknown as { stopped: boolean };
+        const stop = () => c.device.stop(c.machineId, { runs: [{ runId: id, reason: 'over' }] });
+        engine.stopped = true;
+        expect(await stop()).toEqual([]);
+        expect(c.onDevice(id)?.cancelRequestedAt).toBeUndefined();
+        await c.request(c.admin, 'POST', `automation-runs/${id}/cancel`, {});
+        await Bun.sleep(300);
+        expect(await c.store.db.read(tx => tx.all('SELECT "runId" FROM automation_stops'))).toEqual([{ runId: id }]);
+        engine.stopped = false;
+        await c.until(id, 'cancelled');
+        expect(await stop()).toEqual([id]);
+    });
+
+    test('tells why it failed in words without a place of the device, which keeps the whole error', async () => {
+        const c = await cloudAutomations();
+        const automation = await c.create();
+        const first = await c.start(automation.id);
+        await c.until(first.id, 'succeeded');
+        const folder = c.onDevice(first.id)!.folderPath;
+        rmSync(join(folder, '.git/worktrees'), { recursive: true, force: true });
+        writeFileSync(join(folder, '.git/worktrees'), '');
+        const second = await c.start(automation.id);
+        const failed = await c.until(second.id, 'failed');
+        expect(failed.error).toBe('The device could not prepare the folder');
+        expect(c.onDevice(second.id)!.error).toContain('.git/worktrees');
     });
 
     test('of a Space that is deleted stops on the device', async () => {

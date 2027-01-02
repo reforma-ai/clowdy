@@ -89,6 +89,8 @@ export interface AutomationRuntimeState {
     timedOutReason?: string;
     /** True when this run ended via explicit force-cancel while something could still be running (chat/worktree abandoned). */
     abandonedOnForceCancel?: boolean;
+    /** What an agent gave as the reason when it stopped the run as failed: words for people, unlike an error of the device. */
+    statedFailure?: string;
     /** Thread step IDs whose failure was actually delivered to their parent chat (not skipped on retry unless present here). */
     reportedFailedThreads?: string[];
     /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
