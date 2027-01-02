@@ -4,17 +4,19 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
-- Use **Stash changes** in Source Control to set aside a branch's uncommitted work without switching branches. Right-click selected rows to stash individual files. Open **Stashed changes** to review, restore or delete the snapshot (awaiting integration).
+- Ask Clowdy to publish a website through Flexbe or Reforma.ai. Clowdy can help connect the publishing service and share the live address after you ask to publish.
 
-- Authorize OAuth HTTP MCP servers directly from a durable **Sign in** card in the chat stream (shown automatically after `mcp_register` or on demand via `mcp_sign_in` for existing, organization-shared, repository, or expired servers). Completing browser sign-in settles matching pending cards and automatically continues the chat so the next turn loads the connected MCP tools (awaiting integration).
+- Use **Stash changes** in Source Control to set aside a branch's uncommitted work without switching branches. Right-click selected rows to stash individual files. Open **Stashed changes** to review, restore or delete the snapshot.
 
-- Approve `sudo` commands from coding agents and Linux installers (**Install browser**, Settings → Tools, and Providers) through a global password dialog across desktop, web, and mobile on local, SSH, and Cloud-relayed devices, with verified optional in-RAM session caching and direct daemon execution so passwords never enter agent processes or SQLite. On Linux hosts installed as `root`, `scripts/install.sh` now offers to create a non-root `clowdy` user automatically with a root-owned CLI wrapper and optional `sudo` password setup (awaiting integration).
+- Authorize OAuth HTTP MCP servers directly from a durable **Sign in** card in the chat stream (shown automatically after `mcp_register` or on demand via `mcp_sign_in` for existing, organization-shared, repository, or expired servers). Completing browser sign-in settles matching pending cards and automatically continues the chat so the next turn loads the connected MCP tools.
+
+- Approve `sudo` commands from coding agents and Linux installers (**Install browser**, Settings → Tools, and Providers) through a global password dialog across desktop, web, and mobile on local, SSH, and Cloud-relayed devices, with verified optional in-RAM session caching and direct daemon execution so passwords never enter agent processes or SQLite. On Linux hosts installed as `root`, `scripts/install.sh` now offers to create a non-root `clowdy` user automatically with a root-owned CLI wrapper and optional `sudo` password setup.
 
 - Use a device's overflow menu to open its settings. Change the name, sleep mode, database maintenance and organization access in one window. The Security tab on supported Linux devices limits new agent sessions to their Space and chosen paths, with separate access to Clowdy, selected local model ports or the device network.
 
-- Replace an unencrypted device SSH key in Settings → Security after confirming the file path. Copy the new public key from the card and revoke the old key on your Git servers (awaiting integration).
+- Replace an unencrypted device SSH key in Settings → Security after confirming the file path. Copy the new public key from the card and revoke the old key on your Git servers.
 
-- New chats can automatically pick the agent with the most available quota, using the last model you chose from each agent (awaiting integration).
+- New chats can automatically pick the agent with the most available quota, using the last model you chose from each agent.
 
 - Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.
 
