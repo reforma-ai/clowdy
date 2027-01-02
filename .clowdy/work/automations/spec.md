@@ -79,7 +79,7 @@ Everything else is written in words in an agent's instruction: how to choose a p
 - **Tell an agent** (**Default** when there is one): the exit code and the end of the output go to the chosen agent like a thread's report. The agent deals with it, and the flow goes on
 - **Stop the run** as failed. This is the one hard gate, since no agent can talk its way past it
 
-**How a step and a run end.** **Proposed.** Silence is never taken for success. An agent with a chat of its own, or one that continues, ends its step with one of three words:
+**How a step and a run end** (48). An agent with a chat of its own, or one that continues, ends its step with one of three words:
 
 | The agent | Then |
 | --- | --- |
@@ -87,7 +87,7 @@ Everything else is written in words in an agent's instruction: how to choose a p
 | `clowdy automation stop "<reason>"` | The whole run ends here, as done, or as failed with `--failed`. For example, it was not a bug |
 | Asks a person with its question card | The run waits, and after the answer the same agent goes on |
 
-- An agent at rest that said none of these is reminded, at most three times in a row. Then the run waits for a person with the reason "stopped without a result". Work of its threads, workflows and CI it waits for is not a stop.
+- An agent at rest that said none of these gets a message that its step is open and should be closed or continued, at most three times in a row. Then the run waits for a person with the reason "stopped without a result". Work of its threads, workflows and CI it waits for is not a stop.
 - This is today's rule for open tasks (`runs/autopilot.ts`: `decideContinue`, `MAX_CONTINUES`), with the step in place of a task. So an automation of one step has the same guarantee: it does not stop halfway in silence.
 - A thread needs no such word. It ends by its report, and the agent that got the report says `done` when it has dealt with it. A review as a thread is therefore a part of its parent's work.
 - An agent with a root chat of its own reports to nobody. Its result goes to the next step, so a step that continues the orchestrator has to follow if it should react.
@@ -95,7 +95,9 @@ Everything else is written in words in an agent's instruction: how to choose a p
 - An agent that crashed is retried twice in the same chat. A thread that still fails is reported to its parent, and a root agent that still fails stops the run. **Default**
 - The run ends when the PR is open. What comes later, such as CI or a tag, goes on in the same chat (see After the pull request).
 
-**A run and a task.** **Proposed.** The run is itself the record that holds the state, the log and the talk: in progress, waits for you, done, failed. It is not one more task on the board, since an hourly schedule would fill the board. When there is real work, there is a real task: the one that fired the run, or one the agent creates and links with today's commands. Then Clowdy keeps its status in step with the run.
+**A run and a task** (49). The run is itself the record that holds the state, the log and the talk: in progress, waits for you, done, failed. It is not one more task on the board, since an hourly schedule would fill the board. When there is real work, there is a real task: the one that fired the run, or one the agent creates and links with today's commands. Then Clowdy keeps its status in step with the run.
+
+A run has no comments, references or attachments of its own. Its page gathers what its chats have already: messages, Outputs, images and PRs. They live on the device, so Cloud keeps the result of each step, the links to PRs and the questions, and these can be read while the device is offline.
 
 **Folder.** A step works where the step before it worked. An agent can get a copy of its own, and the later steps of its lane stay there. After the lanes the flow is back in the run's folder, and bringing the copies together is the work of the agent that comes next, as with threads today.
 

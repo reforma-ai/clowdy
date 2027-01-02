@@ -51,10 +51,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 45 | Clowdy gives only blocks: start an agent, run a script, in order, at the same time. The rest is the agents' own judgment and what chats can already do | The user's rule against an overcomplicated system. Replaces the built-in rules of 7, 23, 24, 30, 34, 35, 37, 38 and the conditions of 39. What they asked for lives on as text in the instructions of the ready automations |
 | 46 | Each agent of a flow is a root chat or a thread of an agent before it. A thread reports to its parent when it stops, as now | Replaces 36. Continuing an earlier agent's chat stays from 15 |
 | 47 | A change by an agent makes the automation not verified. It does not work until a person confirms it by hand | Replaces our proposal of a separate draft |
+| 48 | An agent that stopped with its step open is told to close it, as Autopilot does with open tasks. A thread is done when it ends | The user would take the end of a chat as done, or a reminder. The reminder is chosen because it also covers an agent that stopped halfway. After three in a row a person is called, as Autopilot leaves it to the user |
+| 49 | A run belongs to its automation and is neither a task on the board nor a hidden kind of task | The user finds it cleaner and worried about building comments, references and attachments twice. Not needed: the chats of a run have messages, Outputs, images and PRs already (`chat_outputs`, `chat_pull_requests`). A hidden kind would have to be left out in every query of tasks, in 18 backend files |
 
 Open:
 
-- How a step and a run end, and whether a run is a task. The user asked how, and suggested a special task for each run. Proposed: the run is that record but not on the board, and an agent ends its step with done, stop or a question. Silence is reminded three times and then calls a person
 - The look of the graph in `mockup-graph.html`.
 
 Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
