@@ -15,24 +15,36 @@ How the chats of the Automations account reach GitHub with nobody signed in on t
 
 There is one way to hand out tokens: a grant (`github_grants`), a lease for one operation, and `GitHubInstallationIssuer.withToken`, which makes a token for one repository with what that operation needs and revokes it after. The device gets it only over the authenticated channel of its worker, and only for an operation that waits for it under a one-time ID.
 
+An operation is done only for a chat of a run that this device works for in this Space, whose automation was not removed (`automations/chatRun.ts`). A chat is the run's when the device reported it with the run, and it stays so after the run ended, since people may go on in it. A chat that was just opened is not reported yet, so while the run goes on the device may name the run itself. A thread is known by the nearest chat above it that has a step of the run, so one that is opened after the end works too. A chat of a run that Cloud no longer keeps gets nothing.
+
 ## Whose access is used
 
-The connection of the Organization, when all of this holds: the chat belongs to the Automations account, `origin` is a repository on GitHub.com that is a folder of the Space, and the grant of that repository in the Space names the operation. Otherwise the Git of the device, and the agent is told so. Once an operation is granted and refused, nothing else is tried in its place. In a Personal organization automations use the Git of the person's device.
+The connection of the Organization, when all of this holds: the chat belongs to the Automations account, `origin` is a repository on GitHub.com that is a folder of the Space, and the grant of that repository in the Space names the operation. Otherwise the Git of the device, and the agent is told so. Once an operation is granted and refused, nothing else is tried in its place.
 
-A repository that has any grant is merged with the connection or not at all.
+When Cloud does not say what is granted (429, 5xx, a timeout, no network), the daemon goes by what it heard last. After a restart it has heard nothing, and then the operation fails, unless the run was started with the Git of the device (`git: 'device'`).
 
-The readiness of a device, the page of a run (`git` in `AutomationRunDetail`) and the instructions of the agent say which access is used. Saving an automation answers with a warning at `work.result` when the result is not possible by the grants and by what the device said last. It stops no save.
+A granted repository that is named by `--git-dir` or `GIT_DIR`, by a remote there or by an address in the command, is refused in a chat of automations, as in App mode. In a Personal organization automations use the Git of the person's device.
+
+A repository that has any grant is merged with the connection or not at all. `pr-merge` there needs `--sha`, the commit that was checked.
+
+The default branch is changed only where `merge_pull_request` is granted. The device names the branch of each push, Cloud compares it with the default branch GitHub has at that moment, and refuses before the token leaves. That holds for Sync, for the push after a local merge and for deleting a branch. The agent is told to push a branch of its own.
+
+When `pr-create` finds a pull request that is open for the branch already, it says so and links it to the chat, so one whose answer got lost is not missed.
+
+The readiness of a device, the page of a run (`git` in `AutomationRunDetail`) and the instructions of the agent say which access is used. Saving an automation answers with a warning at `work.result` when the result is not possible by the grants and by what the device said last. It stops no save. A grant that was taken back shows there at once.
+
+The readiness asks GitHub for the installation of the repository, and makes a token for the granted repository ID with Metadata read alone to learn the name behind the ID. That token stays in Cloud and is revoked at once. A repository that was renamed, moved or made again under its name has to be granted again. A missing permission counts only for what needs it: Contents read for a clone that is not there yet, Contents write for a push or a merge, Pull requests write for a pull request (`connection_no_pull_requests`).
 
 ## Refusals
 
-The reasons and their words are in `backend/githubRefusal.ts`: the App is not set up on the server, the repository has no grant in the Space, the operation is not allowed, the installation is gone or suspended, it does not cover the repository, it lacks a permission, the device lost its access, the chat is unknown or belongs to a person, the repository is not that of the folder, GitHub stopped taking the token during the operation, GitHub or the device did not answer.
+The reasons and their words are in `backend/githubRefusal.ts`: the App is not set up on the server, the repository has no grant in the Space, the operation is not allowed, the installation is gone or suspended, it does not cover the repository, it lacks a permission, the device lost its access, the chat is unknown, belongs to a person or to no run, the default branch may not be changed, the repository is not that of the folder, GitHub stopped taking the token during the operation, GitHub or the device did not answer.
 
 ## What an agent could still reach
 
 The token is never in arguments, environments, remotes, files of the repository, logs, errors or transcripts. Two things stay, since an agent with full permissions runs as the same user as the daemon:
 
 - While a clone, fetch or push runs, the token is in a file of the daemon that only this user can read (`<data>/organization-git` or `<data>/team-github-credentials`) and in the memory of `git`. An agent that looks for it at that moment can read it. It is good for that one repository with read or write access to its contents, until Cloud revokes it when the operation ends, at most about 130 seconds later. If the revocation fails, GitHub ends the token an hour after it was made.
-- The credential the device is enrolled with lies in the daemon's data. Whoever reads it can ask Cloud for the same operations in every repository that is granted to the Spaces this device serves, in the name of a chat of automations there, until the device is removed from the Organization or revoked.
+- The credential the device is enrolled with lies in the daemon's data. Whoever reads it can ask Cloud for the same operations in every repository that is granted to the Spaces this device serves, in the name of a chat of a run there, until the device is removed from the Organization or revoked. A chat it invents gets nothing by itself. Whoever reads the credential can read the IDs of the runs and their chats as well, so this narrows what is possible and is no wall. With a push token in hand nothing but GitHub's own rules keeps the default branch.
 
 So a grant trusts the device with the repository for as long as the device is shared. Grant a repository only in Spaces whose devices may have it, and keep the default branch protected. Running agents as a user of their own would close both.
 
@@ -40,7 +52,12 @@ So a grant trusts the device with the repository for as long as the device is sh
 
 Permissions of the repository: **Contents** read and write, **Pull requests** read and write, **Checks** read, **Actions** read. Metadata read comes with them. A push that changes `.github/workflows` also needs **Workflows** write, which no token asks for today, so GitHub refuses it.
 
-An administrator binds the installation (`POST /v1/github/installations`) and sets what is allowed for a repository in a Space (`PUT /v1/spaces/:space/github`). There is no page for it yet.
+Two people set it up, in this order:
+
+1. The operator of the Clowdy server, and not an administrator of the Organization, binds the installation to the Organization with `github-installation-bind <installation> <team>` (`apps/daemon/src/backend/admin.ts`, `POST /v1/github/installations` with the credential of the server's administrator). Before that the operator makes sure that the installation is the Organization's own. Binding it again, or taking it away with `github-installation-revoke <installation>`, removes the grants made with it.
+2. An administrator of the Organization grants each repository in each Space with `PUT /v1/spaces/:space/github`. It needs `repository` (`owner/name`), `installationId` of a bound installation, `repositoryId` (GitHub's ID of the repository, `gh api repos/<owner>/<name> --jq .id`), `operations` (any of `clone`, `fetch`, `push`, `create_pull_request`, `merge_pull_request`) and `revision` (0 for a new grant, else the one it has now). The repository also has to be a folder of the Space.
+
+There is no page for it yet.
 
 ## To try with a real repository
 
