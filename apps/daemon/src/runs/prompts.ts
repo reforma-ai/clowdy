@@ -706,6 +706,20 @@ export function backgroundEndedMessage(ended: readonly { item: BackgroundItem; s
     ].join('\n');
 }
 
+/** A runtime check-in sent only to the session that started the commands. */
+export function longBackgroundCommandsMessage(
+    commands: readonly { item: BackgroundItem; elapsedMs: number }[]
+): string {
+    return [
+        'Clowdy background command check-in. These commands are still running in the background:',
+        ...commands.map(
+            ({ item, elapsedMs }) =>
+                `- ${JSON.stringify(namedTitle(item.title))} (about ${Math.round(elapsedMs / 60_000)} min)`
+        ),
+        'Check their status and recent output. If a command is stalled or no longer needed, stop only that command and continue your work. Leave useful work running and briefly tell the user why it needs more time or should stay up.',
+    ].join('\n');
+}
+
 /**
  * Told to the agent, in a prompt of the runtime's own, when the person stopped one background item alone (a Stop on its row): that item is over, but a
  * stopped command gives the agent no report of its own (Claude Code starts no turn for it), so nothing would tell it.

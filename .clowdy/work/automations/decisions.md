@@ -41,9 +41,23 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 35 | A Review step can let its reviewers fix things themselves. What they fix and what they return is written in plain words in their instruction | The user wants serious mistakes and obvious bugs fixed at once and disputable points returned. Reviewers read at the same time and fix in turn |
 | 36 | A run has one root chat, the orchestrator. It knows all steps of the automation and decides whether to work itself or through its own threads. All other agents of the run are threads under it | Replaces a root chat per step. Changes 15: a "new chat" for a later Agent step is a thread under the orchestrator |
 | 37 | Clowdy moves the steps and decides when a review circle is over. The orchestrator sees everything | |
+| 38 | Every run starts with the orchestrator. All other agents are threads under it, also when the automation starts them, and it wakes when they have finished | Settles the open point on waking and changes 23: work returns to the orchestrator, not to a chosen step. That it closes each agent's step is our reading of this |
+| 39 | Steps can branch by a condition and run in parallel | The user called both useful and asked to think them through. Replaces the draft's strictly linear order |
+| 40 | The automation is drawn as a graph, not as a flat list | Zoom, dragging and layout exist for CI (`packages/app/src/features/ciRuns/WorkflowGraph.tsx`, `graphLayout.ts`) |
+| 41 | No separate requirements on an approval | It is ordinary text of a rule, and the user can write anything there |
+| 42 | Everything the interface changes or starts is also a `clowdy` command, and a system skill teaches agents to create and edit automations | To be designed now, see `format.md` |
+| 43 | Parallel lanes may hold whole chains of steps | We proposed single steps only. The user expects the flow to run the way it is set up |
+| 44 | Automations live in Cloud as JSON and belong to a Space, not as files in a repository. YAML is only what an agent reads and writes | |
+| 45 | Clowdy gives only blocks: start an agent, run a script, in order, at the same time. The rest is the agents' own judgment and what chats can already do | The user's rule against an overcomplicated system. Replaces the built-in rules of 7, 23, 24, 30, 34, 35, 37, 38 and the conditions of 39. What they asked for lives on as text in the instructions of the ready automations |
+| 46 | Each agent of a flow is a root chat or a thread of an agent before it. A thread reports to its parent when it stops, as now | Replaces 36. Continuing an earlier agent's chat stays from 15 |
+| 47 | A change by an agent makes the automation not verified. It does not work until a person confirms it by hand | Replaces our proposal of a separate draft |
+| 48 | An agent that stopped with its step open is told to close it, as Autopilot does with open tasks. A thread is done when it ends | The user would take the end of a chat as done, or a reminder. The reminder is chosen because it also covers an agent that stopped halfway. After three in a row a person is called, as Autopilot leaves it to the user |
+| 49 | A run belongs to its automation and is neither a task on the board nor a hidden kind of task | The user finds it cleaner and worried about building comments, references and attachments twice. Not needed: the chats of a run have messages, Outputs, images and PRs already (`chat_outputs`, `chat_pull_requests`). A hidden kind would have to be left out in every query of tasks, in 18 backend files |
 
-Open: when the orchestrator is woken during a review. The user chose "after each reviewer" and asked to be argued with. Proposed: each end is shown at once, and the orchestrator is woken when all have finished, or at once when a reviewer fails.
+Open:
 
-Proposed on the question of running automations through agent-written workflow scripts: share the layer that runs workers as threads and checks their structured results (`apps/daemon/src/workflows/workers.ts`), and keep the steps of a run as Clowdy's own state. The script engine has no wait for a person, no return to an existing chat and no shell. It allows 24 hours per run and 1 hour per agent, and a restart begins an interrupted agent from scratch.
+- The look of the graph in `mockup-graph.html`.
 
-Nothing else that changes the design is open. Smaller defaults are in `spec.md`, marked as defaults the user can change.
+Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
+
+Smaller defaults are in `spec.md`, marked as defaults the user can change.
