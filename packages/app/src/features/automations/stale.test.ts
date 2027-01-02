@@ -191,6 +191,23 @@ describe('answers that come late or not at all', () => {
         expect([store.details.get('a1')?.value?.enabled, vi.mocked(api.read).mock.calls.length]).toEqual([true, 2]);
     });
 
+    it('should notice that the device of a finished run is back', async () => {
+        const { store, api } = setUp();
+        const run = { id: 'r1', revision: 1, state: 'cancelled', device: { online: false } } as AutomationRunDetail;
+        api.revision = async () => revision(1);
+        api.readRun = async () => run;
+        store.followRun('r1');
+        await store.ask();
+        await store.ask();
+
+        api.readRun = async () => ({ ...run, device: { ...run.device, online: true } });
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+        await store.ask();
+        vi.mocked(Date.now).mockRestore();
+
+        await vi.waitFor(() => expect(store.runDetails.get('r1')?.value?.device.online).toBe(true));
+    });
+
     it('should press Run with the same key until an answer comes', async () => {
         const { store, api } = setUp();
         const keys: string[] = [];

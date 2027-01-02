@@ -15,7 +15,7 @@ import type {
 import type { RootStore } from '../../stores';
 import type { Backends } from '../backends/backendsStore';
 
-/** `device.online` of a run changes without a revision, so the active runs are read again this often while there are any. */
+/** `device.online` of a run changes without a revision, so active runs and the run on the screen are read again this often. */
 const ONLINE_POLL_MS = 30_000;
 const PAGE = 50;
 const MAX_PAGE = 100;
@@ -412,10 +412,13 @@ export class AutomationsStore {
             });
             if (!last) return;
             const now = Date.now();
-            const hasActive = [...this.#runLists.values()].some(list =>
-                list.runs.some(run => !isTerminalAutomationRunState(run.state))
-            );
-            const readsRuns = next.runs !== last.runs || (hasActive && now - this.#onlineAt >= ONLINE_POLL_MS);
+            // The chats and logs of a run that is over open again when its device is back.
+            const needsOnline =
+                [...this.#open.keys()].some(key => key.startsWith('run:')) ||
+                [...this.#runLists.values()].some(list =>
+                    list.runs.some(run => !isTerminalAutomationRunState(run.state))
+                );
+            const readsRuns = next.runs !== last.runs || (needsOnline && now - this.#onlineAt >= ONLINE_POLL_MS);
             if (readsRuns) this.#onlineAt = now;
             const isSection = [...this.#interests].some(({ level }) => level === 'section');
             const isListOld = next.automations !== last.automations || next.runs !== last.runs;
