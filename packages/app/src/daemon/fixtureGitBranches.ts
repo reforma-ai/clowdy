@@ -154,6 +154,7 @@ export class FixtureGitBranches {
     readonly #stashes = new Map<string, Map<string, GitManagedStash>>();
     /** Whether the folder's checkout has the changed files of `dirty`: a stash that is left takes them, a carry or a restore brings them back. */
     #dirty: boolean;
+    readonly #selectedStashes = new Map<string, readonly string[]>();
 
     constructor(scripts: readonly FixtureBranchScript[] = []) {
         this.#scripts = new Set(scripts);
@@ -244,6 +245,7 @@ export class FixtureGitBranches {
         return {
             isRepository: true,
             defaultBranch: 'main',
+            defaultStart: { name: 'origin/main', commit: FIXTURE_BASE_COMMIT },
             local,
             remote,
             origin,
@@ -335,6 +337,20 @@ export class FixtureGitBranches {
         return [...this.#stashesOf(place).values()].map(stash => ({ ...stash }));
     }
 
+    saveStash(place: FixtureBranchPlace, branch: string, changed: boolean, paths?: readonly string[]): GitManagedStash {
+        if (this.#scripts.has('refused'))
+            throw new TransportError('2 chats are working here', 409, 'Stop them or wait until they finish');
+        if (!changed) throw new TransportError('There are no changes to stash', 400);
+        const stashes = this.#stashesOf(place);
+        if (stashes.has(branch))
+            throw refused('This branch already has saved changes', { reason: 'stash_occupied', branch });
+        const stash = { branch, oid: snapshotOid() };
+        stashes.set(branch, stash);
+        if (paths) this.#selectedStashes.set(stash.oid, paths);
+        else if (!place.worktree) this.#dirty = false;
+        return { ...stash };
+    }
+
     /** The stash named, or the daemon's `stash_changed` when it is gone or another one. */
     #require(place: FixtureBranchPlace, stash: GitManagedStash): GitManagedStash {
         const found = this.#stashesOf(place).get(stash.branch);
@@ -352,6 +368,9 @@ export class FixtureGitBranches {
     stashDiff(place: FixtureBranchPlace, stash: GitManagedStash): { files: string[]; diff: string } {
         this.#require(place, stash);
 
+        const selected = this.#selectedStashes.get(stash.oid);
+        if (selected) return { files: [...selected], diff: '' };
+
         return { files: DIRTY_ENTRIES.map(entry => entry.path), diff: DIRTY_PATCH };
     }
 
@@ -359,19 +378,18 @@ export class FixtureGitBranches {
     restoreStash(place: FixtureBranchPlace, stash: GitManagedStash): void {
         this.#require(place, stash);
 
-        if (place.worktree) throw new TransportError('The fixtures restore stashes in the checkout only', 409);
-        if ((place.branch ?? '') !== stash.branch)
+        if ((place.worktree ? place.worktreeBranch : place.branch) !== stash.branch)
             throw new TransportError('Switch to the saved branch before restoring', 409);
         if (this.#scripts.has('refused'))
             throw new TransportError('2 chats are working here', 409, 'Stop them or wait until they finish');
-        if (this.#dirty)
+        if (!this.#selectedStashes.has(stash.oid) && (place.worktree ? (place.changes ?? 0) > 0 : this.#dirty))
             throw new TransportError(
                 'Commit or discard the changes first',
                 409,
                 `${DIRTY_ENTRIES.length} files changed`
             );
 
-        this.#dirty = true;
+        if (!place.worktree) this.#dirty = true;
 
         if (this.#scripts.has('restore-fails'))
             throw refused('Saved changes could not be fully restored', {
@@ -381,12 +399,14 @@ export class FixtureGitBranches {
             });
 
         this.#stashesOf(place).delete(stash.branch);
+        this.#selectedStashes.delete(stash.oid);
     }
 
     /** `POST git/stash` with `action: 'delete'`: the snapshot goes, the working files stay. */
     deleteStash(place: FixtureBranchPlace, stash: GitManagedStash): void {
         this.#require(place, stash);
         this.#stashesOf(place).delete(stash.branch);
+        this.#selectedStashes.delete(stash.oid);
     }
 
     /** `POST git/switch` of a place, answered as the daemon answers it; the place's branch is `answer.head.name` afterwards (the caller keeps it). */
@@ -412,6 +432,8 @@ export class FixtureGitBranches {
 
             if (remoteOnly) throw new TransportError(`origin has a branch called ${name} already`, 400);
             if (createOnly) {
+                if (this.#scripts.has('slow')) await sleep(SLOW_MS);
+
                 const local = this.#local.get(place.key) ?? new Set<string>();
                 local.add(name);
                 this.#local.set(place.key, local);

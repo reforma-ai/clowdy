@@ -1,20 +1,13 @@
-.details {
+.title,
+.actions {
     display: flex;
-    grid-column: 1 / -1;
-    flex-direction: column;
-    gap: var(--spacing-md);
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--spacing-xs);
     min-width: 0;
 }
 
-/* One line of a long key: its start says the type, and Copy takes all of it. */
-.key {
-    overflow: hidden;
-    padding: var(--spacing-md) var(--spacing-lg);
-    border-radius: var(--radius-md);
-    background: var(--color-secondary-muted);
-    font-family: 'Menlo', monospace;
-    font-size: 0.75rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    user-select: text;
+.actions {
+    align-items: center;
+    gap: var(--spacing-md);
 }

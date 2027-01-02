@@ -5,10 +5,11 @@ import { createUnavailableTransport } from '../daemon/config';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
+import { TransportError } from '../daemon/transport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
-import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
 import type { BackendFolder, ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
@@ -211,15 +212,17 @@ describe('RootStore device recovery', () => {
         let snapshots = 0;
         let emittedCursor = 0;
         let gate: Promise<void> | undefined;
-        let failing = failFirstSnapshot;
+        let failing: boolean | Error = failFirstSnapshot;
+        let projectSnapshotError: Error | undefined;
         let agentsFailing = false;
+        let machineOnline = true;
         const wakes = vi.fn();
         const remote: Transport = overrideTransport(remoteBase, {
             getRootSnapshot: async () => {
                 snapshots++;
                 const cursor = emittedCursor;
                 await gate;
-                if (failing) throw new Error('The tunnel dropped');
+                if (failing) throw failing instanceof Error ? failing : new Error('The tunnel dropped');
                 const snapshot = await remoteBase.getRootSnapshot();
                 return {
                     ...snapshot,
@@ -233,6 +236,10 @@ describe('RootStore device recovery', () => {
                     },
                     spaceLinks,
                 };
+            },
+            getProjectSnapshot: async (id, options) => {
+                if (projectSnapshotError) throw projectSnapshotError;
+                return remoteBase.getProjectSnapshot(id, options);
             },
             subscribe: (cursor, onEvent, onStatus) => {
                 onRemoteEvent = onEvent;
@@ -275,17 +282,18 @@ describe('RootStore device recovery', () => {
                 publishedFolders.push(folder);
                 return ok(folder);
             },
-            'GET /v1/machines': ok([
-                {
-                    id: 'mach_remote',
-                    name: 'Macbook Pro',
-                    platform: 'darwin',
-                    ownerUserId: 'usr_1',
-                    online: true,
-                    createdAt: 1,
-                    workspace: { access: 'owner' },
-                },
-            ]),
+            'GET /v1/machines': () =>
+                ok([
+                    {
+                        id: 'mach_remote',
+                        name: 'Macbook Pro',
+                        platform: 'darwin',
+                        ownerUserId: 'usr_1',
+                        online: machineOnline,
+                        createdAt: 1,
+                        workspace: { access: 'owner' },
+                    },
+                ]),
         });
         await backends.start(bridge, undefined).loaded;
         await backends.refresh();
@@ -341,9 +349,16 @@ describe('RootStore device recovery', () => {
                 expireFeed = true;
             },
             snapshots: () => snapshots,
-            failSnapshots: (value: boolean) => {
+            failSnapshots: (value: boolean | Error) => {
                 failing = value;
             },
+            failProjectSnapshots: (error: Error | undefined) => {
+                projectSnapshotError = error;
+            },
+            setMachineOnline: (online: boolean) => {
+                machineOnline = online;
+            },
+            backends,
             failAgents: (value: boolean) => {
                 agentsFailing = value;
             },
@@ -1069,6 +1084,144 @@ describe('RootStore device recovery', () => {
             await settle();
             expect([peer.phase, peer.offlineStale, root.activity.chats.size]).toEqual(['ready', false, shown]);
         } finally {
+            root.dispose();
+        }
+    });
+
+    it('marks a tunneled peer offline and expires stale state once its feed drops and the directory reports it offline', async () => {
+        const { root, peer, feeds, wakes, backends, setMachineOnline } = await setup();
+        const stopLinks = root.watchLinks();
+        try {
+            const uiId = keyOf(root.allSharedSpaces[0]!);
+            root.selectProject(uiId, { instant: true });
+            await settle();
+            expect(peer.states.size).toBeGreaterThan(0);
+
+            // Directory turns offline while the socket still looks live: probe the tunneled socket immediately.
+            setMachineOnline(false);
+            await backends.refresh();
+            await settle();
+            expect(wakes).toHaveBeenCalledTimes(1);
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            // Once the feed drops while the directory says offline, mark the peer offline and hide its activity.
+            feeds.at(-1)!('reconnecting');
+            expect([root.daemons.entryOf(peer.daemonId)?.status, peer.phase, root.activity.chats.size]).toEqual([
+                'offline',
+                'unreachable',
+                0,
+            ]);
+
+            // After the offline grace window, stale Space state clears and stays cleared on subsequent Space preparation.
+            await vi.advanceTimersByTimeAsync(ENROLLED_OFFLINE_STALE_MS);
+            expect([peer.offlineStale, peer.states.size]).toEqual([true, 0]);
+            root.prepareProject(uiId);
+            await backends.refresh();
+            await settle();
+            expect([peer.offlineStale, peer.states.size]).toEqual([true, 0]);
+        } finally {
+            stopLinks();
+            root.dispose();
+        }
+    });
+
+    it('marks an already-reconnecting peer offline when a fresh directory refresh reports it offline', async () => {
+        const { root, peer, feeds, backends, setMachineOnline } = await setup();
+        const stopLinks = root.watchLinks();
+        try {
+            feeds.at(-1)!('reconnecting');
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            setMachineOnline(false);
+            await backends.refresh();
+            await settle();
+
+            expect([root.daemons.entryOf(peer.daemonId)?.status, peer.phase, root.activity.chats.size]).toEqual([
+                'offline',
+                'unreachable',
+                0,
+            ]);
+        } finally {
+            stopLinks();
+            root.dispose();
+        }
+    });
+
+    it('marks a tunneled peer offline when feed recovery reloads against an offline machine', async () => {
+        const { root, peer, feeds, failSnapshots } = await setup();
+        try {
+            failSnapshots(new TransportError('The machine is offline', 409));
+            feeds.at(-1)!('reconnecting');
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS);
+            await settle();
+            expect([root.daemons.entryOf(peer.daemonId)?.status, peer.phase, root.activity.chats.size]).toEqual([
+                'offline',
+                'unreachable',
+                0,
+            ]);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('marks an enrolled peer offline when loading a Space snapshot fails with a machine connectivity error and reloads it on warm resume', async () => {
+        const { root, peer, failProjectSnapshots } = await setup();
+        try {
+            const uiId = keyOf(root.allSharedSpaces[0]!);
+            failProjectSnapshots(new TransportError('Bad request', 400));
+            root.selectProject(uiId, { instant: true });
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            failProjectSnapshots(new TransportError('The machine is offline', 409));
+            await peer.states.get(FIXTURE_PROJECT_ID)!.load();
+            await settle();
+
+            expect([root.daemons.entryOf(peer.daemonId)?.status, peer.phase, root.activity.chats.size]).toEqual([
+                'offline',
+                'unreachable',
+                0,
+            ]);
+
+            // Reconnecting within the grace window retries the failed Space state instead of leaving it stuck failed.
+            failProjectSnapshots(undefined);
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect([
+                root.daemons.entryOf(peer.daemonId)?.status,
+                peer.phase,
+                peer.states.get(FIXTURE_PROJECT_ID)?.status,
+            ]).toEqual(['connected', 'ready', 'ready']);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('ignores a stale pre-reconnect offline directory snapshot on transient feed reconnect until a newer directory read arrives', async () => {
+        const { root, peer, feeds, backends, setMachineOnline } = await setup();
+        const stopLinks = root.watchLinks();
+        try {
+            setMachineOnline(false);
+            await backends.refresh();
+            feeds.at(-1)!('reconnecting');
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('offline');
+
+            // Peer reconnects before the post-wake directory refresh finishes, then sees a transient feed blip.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            feeds.at(-1)!('reconnecting');
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+
+            // A fresh directory read confirming the machine is still offline transitions the reconnecting peer offline.
+            await backends.refresh();
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('offline');
+        } finally {
+            stopLinks();
             root.dispose();
         }
     });

@@ -95,7 +95,8 @@
  *                                         that the merge is still open. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
  * POST /v1/projects/:id/git/update   -> GitRemoteResult. Body `GitUpdateRequest`. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
  *                                         When `syncBase` is true, checks the base on origin: fast-forwards a behind local base without pushing (reporting `baseWarning` if a checked-out base cannot be moved);
- *                                         merges an ahead local base as-is; reconciles a diverged base cleanly (merging `origin/<base>` into `<base>` and pushing it) when idle and conflict-free, rolling back if push fails.
+ *                                         merges an ahead local base as-is; reconciles a diverged base cleanly (merging `origin/<base>` into `<base>` and pushing it, rolling back if push fails) when idle and conflict-free,
+ *                                         falling back to merging the local base with `baseWarning` if syncing the base is blocked.
  *                                         Refused when HEAD is that base branch, is detached or has no commit, and when there is no base. Already containing the base answers `pulled: 0`. Conflicts are
  *                                         `state: 'conflicts'`, as a pull's are.
  * POST /v1/projects/:id/git/abort    -> GitRemoteResult. Same body. `git merge --abort`, and only while a merge is in progress (`invalid` otherwise). Nothing else is touched.
@@ -802,8 +803,8 @@ export interface GitRemoteDone {
     merged?: true;
     /** `update`: the updated branch and its new tip, for a guarded follow-up sync. Absent when the base was already integrated. */
     updatedHead?: { branch: string; commit: string };
-    /** The local base could not be advanced safely, although the current branch update completed. */
-    baseWarning?: { branch: string; reason: 'checked_out' | 'unavailable' };
+    /** The local base could not be advanced or synced safely, although the current branch update completed. */
+    baseWarning?: { branch: string; reason: 'checked_out' | 'unavailable'; detail?: string };
     /** `push`: the branch was not on origin under its own name (no upstream, a gone one, or another branch's), so it was published and now tracks `origin/<name>`. */
     published?: true;
 }
@@ -870,6 +871,8 @@ export type GitBranches =
           isRepository: true;
           /** The branch the folder's default branch is, without `origin/`: the base a new worktree starts from (`FolderGit.defaultBranch`), as a branch name. Absent in a repository with no commit. */
           defaultBranch?: string;
+          /** The resolved starting point for branch creation, including the remote prefix when applicable. */
+          defaultStart?: { name: string; commit: string };
           /** Newest commit first. */
           local: GitLocalBranch[];
           /** Newest commit first; the branches of `origin` that have no local branch of their name. */
@@ -1209,6 +1212,17 @@ export interface GitManagedStash {
     branch: string;
     oid: string;
 }
+
+export interface GitSaveStashRequest {
+    folderId: string;
+    workspaceId?: string;
+    /** The branch and commit displayed when the user asked to save. */
+    branch: string;
+    commit: string;
+    /** Omit to stash the entire checkout. */
+    paths?: string[];
+}
+
 export type GitStashRequest = {
     folderId: string;
     workspaceId?: string;

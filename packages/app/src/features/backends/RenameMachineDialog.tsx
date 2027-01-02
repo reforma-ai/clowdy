@@ -52,30 +52,34 @@ export function openRenameDeviceDialog(
 }
 
 /** Renames this computer across every connected backend account that owns its machine entry. */
+export async function renameThisDevice(
+    store: Backends,
+    target: { connection: BackendConnection; machine: BackendMachineView },
+    nextName: string
+): Promise<void> {
+    await renameMachine(store, target.connection, target.machine, nextName);
+
+    const seenBackendIds = new Set<string>(target.connection.backendId ? [target.connection.backendId] : []);
+    const syncs: Promise<unknown>[] = [];
+    for (const other of store.connected) {
+        if (other.id === target.connection.id) continue;
+        if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
+        const membership = membershipOn(store.worker.memberships, other.backendId);
+        if (!membership) continue;
+        const existing = store.directories.get(other.id)?.machines.find(item => item.id === membership.machineId);
+        if (existing?.name === nextName) continue;
+        if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
+        seenBackendIds.add(other.backendId);
+        syncs.push(renameMachine(store, other, { id: membership.machineId }, nextName).catch(() => undefined));
+    }
+    await Promise.all(syncs);
+}
+
 export function openRenameThisDeviceDialog(
     store: Backends,
     target: { connection: BackendConnection; machine: BackendMachineView }
 ): void {
-    openRenameMachineDialog(store, target.connection, target.machine, {
-        onRenamed: async nextName => {
-            const seenBackendIds = new Set<string>(target.connection.backendId ? [target.connection.backendId] : []);
-            const syncs: Promise<unknown>[] = [];
-            for (const other of store.connected) {
-                if (other.id === target.connection.id) continue;
-                if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
-                const membership = membershipOn(store.worker.memberships, other.backendId);
-                if (!membership) continue;
-                const existing = store.directories
-                    .get(other.id)
-                    ?.machines.find(item => item.id === membership.machineId);
-                if (existing?.name === nextName) continue;
-                if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
-                seenBackendIds.add(other.backendId);
-                syncs.push(renameMachine(store, other, { id: membership.machineId }, nextName).catch(() => undefined));
-            }
-            await Promise.all(syncs);
-        },
-    });
+    openRenameDeviceDialog(target.machine.name, nextName => renameThisDevice(store, target, nextName));
 }
 
 function RenameMachineForm({

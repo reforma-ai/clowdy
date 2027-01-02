@@ -305,6 +305,8 @@ describe('Daemon + RunDriver MCP wiring', () => {
             h.ok('run.decide', { runId, approvalId: pending.approvalId, decision: 'allow_once' });
 
             const result = JSON.parse((await reply(h, runId)).replace(/^result: /, ''));
+            const resultAuthId = result.authId as string;
+            const resultServerId = result.server.id as string;
             expect(result).toEqual({
                 status: 'added',
                 machine: hostname(),
@@ -312,10 +314,30 @@ describe('Daemon + RunDriver MCP wiring', () => {
                 space: 'Design',
                 server: { id: expect.any(String), name: 'design', transport: 'http', enabled: true },
                 auth: 'unauthorized',
+                signInCard: true,
+                authId: expect.any(String),
                 settings: 'Settings → MCPs',
                 signIn: expect.any(String),
                 session: expect.any(String),
             });
+            const authCards = () =>
+                listItems(h.store.db, runId, 0)
+                    .map(item => item.body)
+                    .filter(item => item.kind === 'mcp_auth');
+            expect(authCards()).toMatchObject([
+                {
+                    kind: 'mcp_auth',
+                    authId: resultAuthId,
+                    serverId: resultServerId,
+                    serverName: 'design',
+                    url,
+                    scope: 'space',
+                    projectId: project.id,
+                    spaceName: 'Design',
+                    machine: hostname(),
+                    state: 'pending',
+                },
+            ]);
             const listing = await catalog(h, project.id);
             expect(listing.servers).toMatchObject([
                 { name: 'design', url, scope: 'project', projectId: project.id, auth: { status: 'unauthorized' } },
@@ -341,6 +363,20 @@ describe('Daemon + RunDriver MCP wiring', () => {
             expect(await oauth('finish', { state, code: 'design-code' })).toMatchObject({
                 auth: { status: 'authorized' },
             });
+            expect(authCards()).toMatchObject([
+                {
+                    kind: 'mcp_auth',
+                    authId: resultAuthId,
+                    state: 'authorized',
+                    authorizedAt: expect.any(Number),
+                },
+            ]);
+            // Signing in without continueRunId settles the card without starting an unsolicited turn.
+            expect(
+                listItems(h.store.db, runId, 0).some(
+                    item => item.body.kind === 'user' && item.body.from?.kind === 'mcpAuth'
+                )
+            ).toBe(false);
 
             const next = h.ok('chat.create', { projectId: project.id }).chat;
             const later = h.ok('chat.send', { chatId: next.id, text: 'mcp-info' });
@@ -430,5 +466,197 @@ describe('Daemon + RunDriver MCP wiring', () => {
         h.ok('run.decide', { runId, approvalId: pending.approvalId, decision: 'allow_once' });
         expect(await reply(h, runId)).toStartWith('error:');
         expect((await catalog(h)).servers).toMatchObject([{ name: 'docs', command: 'edited-in-settings' }]);
+    });
+
+    test('mcp_sign_in emits a deduped card, auto-continues the chat on OAuth finish, and loads proxied tools', async () => {
+        const h = await startMcpHarness();
+        const { project } = h.ok('project.add', { name: 'Crypto', folders: [tempDir()] });
+        const upstream = Bun.serve({
+            port: 0,
+            hostname: '127.0.0.1',
+            async fetch(request) {
+                const { origin, pathname } = new URL(request.url);
+                const endpoint = `${origin}/mcp`;
+                switch (pathname) {
+                    case '/.well-known/oauth-protected-resource/mcp':
+                        return Response.json({ resource: endpoint, authorization_servers: [origin] });
+                    case '/.well-known/oauth-authorization-server':
+                        return Response.json({
+                            issuer: origin,
+                            authorization_endpoint: `${origin}/authorize`,
+                            registration_endpoint: `${origin}/register`,
+                            token_endpoint: `${origin}/token`,
+                            response_types_supported: ['code'],
+                            code_challenge_methods_supported: ['S256'],
+                        });
+                    case '/register':
+                        return Response.json(
+                            { client_id: 'reforma-client', ...(await request.json()) },
+                            { status: 201 }
+                        );
+                    case '/token':
+                        return Response.json({ access_token: 'reforma-access-token', token_type: 'Bearer' });
+                    case '/mcp': {
+                        if (request.headers.get('authorization') !== 'Bearer reforma-access-token') {
+                            return new Response(null, {
+                                status: 401,
+                                headers: {
+                                    'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+                                },
+                            });
+                        }
+                        const { id } = (await request.json()) as { id: number };
+                        return Response.json({ jsonrpc: '2.0', id, result: {} });
+                    }
+                    default:
+                        return new Response(null, { status: 404 });
+                }
+            },
+        });
+        try {
+            const url = new URL('/mcp', upstream.url).href;
+            const { server: reforma } = h.ok('mcp.upsert', {
+                projectId: project.id,
+                server: { name: 'reforma', transport: 'http', url },
+            });
+            h.ok('mcp.upsert', {
+                projectId: project.id,
+                server: { name: 'local-stdio', transport: 'stdio', command: 'echo' },
+            });
+            h.ok('mcp.upsert', {
+                projectId: project.id,
+                server: { name: 'disabled-http', transport: 'http', url, enabled: false },
+            });
+
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            let activeRunId: string | undefined;
+            const sendAndWait = async (text: string) => {
+                const countBefore = activeRunId
+                    ? listItems(h.store.db, activeRunId, 0).filter(item => item.body.kind === 'assistant').length
+                    : 0;
+                const { runId } = h.ok('chat.send', { chatId: chat.id, text });
+                activeRunId = runId;
+                await waitFor(
+                    () =>
+                        listItems(h.store.db, runId, 0).filter(item => item.body.kind === 'assistant').length >
+                            countBefore && h.run(runId).status === 'succeeded',
+                    `reply for ${text}`
+                );
+                const answer = listItems(h.store.db, runId, 0)
+                    .map(item => item.body)
+                    .filter(item => item.kind === 'assistant')
+                    .at(-1)!.text;
+                return { runId, answer };
+            };
+
+            const first = await sendAndWait('call mcp_sign_in {"name":"reforma"}');
+            const firstResult = JSON.parse(first.answer.replace(/^result: /, '')) as {
+                status: string;
+                authId: string;
+                server: { id: string; name: string };
+            };
+            const firstAuthId = firstResult.authId;
+            expect(firstResult).toMatchObject({
+                status: 'sign_in_requested',
+                scope: 'space',
+                space: 'Crypto',
+                server: { id: reforma.id, name: 'reforma', transport: 'http', enabled: true },
+                auth: 'unauthorized',
+                signInCard: true,
+                authId: expect.any(String),
+            });
+
+            // A second call for the same server reuses the existing pending card rather than duplicating it.
+            const second = await sendAndWait('call mcp_sign_in {"name":"reforma"}');
+            const secondResult = JSON.parse(second.answer.replace(/^result: /, '')) as { authId: string };
+            expect(secondResult.authId).toBe(firstAuthId);
+            const pendingCards = listItems(h.store.db, first.runId, 0).filter(item => item.body.kind === 'mcp_auth');
+            expect(pendingCards).toHaveLength(1);
+
+            // Replacing the server URL updates the pending card URL in place instead of keeping a stale URL.
+            const updatedUrl = new URL('/mcp?v=2', upstream.url).href;
+            h.ok('mcp.upsert', {
+                projectId: project.id,
+                server: { id: reforma.id, name: 'reforma', transport: 'http', url: updatedUrl },
+            });
+            const refreshed = await sendAndWait('call mcp_sign_in {"name":"reforma"}');
+            expect(JSON.parse(refreshed.answer.replace(/^result: /, '')).authId).toBe(firstAuthId);
+            const updatedCards = listItems(h.store.db, first.runId, 0)
+                .map(item => item.body)
+                .filter(item => item.kind === 'mcp_auth');
+            expect(updatedCards).toMatchObject([{ authId: firstAuthId, url: updatedUrl, state: 'pending' }]);
+            // Restore original URL before OAuth finish test below.
+            h.ok('mcp.upsert', {
+                projectId: project.id,
+                server: { id: reforma.id, name: 'reforma', transport: 'http', url },
+            });
+            await sendAndWait('call mcp_sign_in {"name":"reforma"}');
+
+            // Non-OAuth and disabled servers report clearly without emitting a card.
+            const stdioRes = await sendAndWait('call mcp_sign_in {"name":"local-stdio"}');
+            expect(JSON.parse(stdioRes.answer.replace(/^result: /, ''))).toMatchObject({
+                status: 'not_oauth',
+            });
+            const disabledRes = await sendAndWait('call mcp_sign_in {"name":"disabled-http"}');
+            expect(JSON.parse(disabledRes.answer.replace(/^result: /, ''))).toMatchObject({
+                status: 'disabled',
+            });
+
+            const startRes = await h.fetch('/v1/mcp/oauth/start', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    id: reforma.id,
+                    projectId: project.id,
+                    redirectUri: 'http://127.0.0.1:41235/callback',
+                }),
+            });
+            expect(startRes.status).toBe(200);
+            const { state } = (await startRes.json()) as { state: string };
+
+            const assistantCountBefore = listItems(h.store.db, first.runId, 0).filter(
+                item => item.body.kind === 'assistant'
+            ).length;
+            const finishRes = await h.fetch('/v1/mcp/oauth/finish', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ state, code: 'reforma-code', continueRunId: first.runId }),
+            });
+            expect(finishRes.status).toBe(200);
+            expect(await finishRes.json()).toMatchObject({ auth: { status: 'authorized' } });
+
+            // The card settles to authorized and an auto-continue turn runs in the same chat.
+            await waitFor(
+                () =>
+                    listItems(h.store.db, first.runId, 0).filter(item => item.body.kind === 'assistant').length >
+                        assistantCountBefore && h.run(first.runId).status === 'succeeded',
+                'auto-continue after mcp sign-in'
+            );
+            const itemsAfter = listItems(h.store.db, first.runId, 0);
+            expect(itemsAfter.filter(item => item.body.kind === 'mcp_auth').map(item => item.body)).toMatchObject([
+                { kind: 'mcp_auth', authId: firstAuthId, state: 'authorized', authorizedAt: expect.any(Number) },
+            ]);
+            expect(
+                itemsAfter.some(
+                    item =>
+                        item.body.kind === 'user' &&
+                        item.body.from?.kind === 'mcpAuth' &&
+                        item.body.from.serverName === 'reforma'
+                )
+            ).toBe(true);
+
+            // Subsequent turns in the same chat now receive the proxied OAuth server.
+            const infoTurn = await sendAndWait('mcp-info');
+            const info = JSON.parse(infoTurn.answer) as { mcpServers: Array<{ name: string; url?: string }> };
+            expect(info.mcpServers.find(s => s.name === 'reforma')?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
+
+            // Calling mcp_sign_in again now reports already_authorized.
+            const alreadyTurn = await sendAndWait('call mcp_sign_in {"name":"reforma"}');
+            expect(JSON.parse(alreadyTurn.answer.replace(/^result: /, ''))).toMatchObject({
+                status: 'already_authorized',
+            });
+        } finally {
+            await upstream.stop(true);
+        }
     });
 });

@@ -141,6 +141,10 @@ describe('GET /v1/projects/:id/git/branches', () => {
         const answer = listing(await read());
 
         expect(answer.defaultBranch).toBe('main');
+        expect(answer.defaultStart).toEqual({
+            name: 'origin/main',
+            commit: git(path, 'rev-parse', 'origin/main').trim(),
+        });
         expect(answer.local.map(branch => branch.name)).toEqual(['feature/newer', 'older', 'main']);
         expect(answer.local[0]).toMatchObject({
             name: 'feature/newer',

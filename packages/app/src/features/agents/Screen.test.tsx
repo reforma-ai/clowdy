@@ -42,6 +42,7 @@ import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
+import { readRemembered, writeRemembered } from '../chats/modelSelection';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -762,7 +763,7 @@ describe('the new-chat row', () => {
     });
 
     it('uses the app-wide choices instead of legacy space defaults for a new chat', async () => {
-        const previous = { engine: newChatDefaults.engine, mode: newChatDefaults.mode };
+        const previous = { agent: newChatDefaults.agent, mode: newChatDefaults.mode };
         try {
             await act(async () => {
                 await store.command({
@@ -785,8 +786,80 @@ describe('the new-chat row', () => {
             );
             expect(project().chats.get(ui().chatId!)).toMatchObject({ engine: 'codex', mode: 'default' });
         } finally {
-            newChatDefaults.setEngine(previous.engine);
+            newChatDefaults.setEngine(previous.agent);
             newChatDefaults.setMode(previous.mode);
+        }
+    });
+
+    it.each([
+        {
+            scenario: "another Codex model's quota is exhausted",
+            exhausted: 'gpt-6.2-sol',
+            expected: { engine: 'codex', model: 'gpt-6-luna', effort: 'xhigh' },
+        },
+        {
+            scenario: "the remembered Codex model's quota is exhausted",
+            exhausted: 'gpt-6-luna',
+            expected: { engine: 'claude', model: 'sonnet', effort: 'high' },
+        },
+        {
+            scenario: 'the draft carries a manual choice',
+            exhausted: 'gpt-6.2-sol',
+            manual: { engine: 'claude', model: 'haiku', effort: 'low' },
+            expected: { engine: 'claude', model: 'haiku', effort: 'low' },
+        },
+        {
+            scenario: 'the last used provider is signed out and there are no healthy quota readings',
+            exhausted: 'gpt-6-luna',
+            signedOut: true,
+            expected: { engine: 'codex', model: 'gpt-6-luna', effort: 'xhigh' },
+        },
+    ])('uses the expected model on first send when $scenario', async ({ exhausted, manual, signedOut, expected }) => {
+        const previous = { agent: newChatDefaults.agent, remembered: readRemembered() };
+        const remembered = {
+            engine: 'claude',
+            models: { claude: 'sonnet', codex: 'gpt-6-luna' },
+            efforts: { 'claude/sonnet': 'high', 'codex/gpt-6-luna': 'xhigh' },
+        };
+        try {
+            newChatDefaults.setEngine(undefined);
+            writeRemembered(remembered);
+            await Promise.all(['claude', 'codex'].map(id => store.models.of(id).load()));
+            await draw(() => {
+                for (const agent of store.agents) {
+                    const usedPercent = agent.id === 'codex' ? 13 : 82;
+                    agent.enabled = agent.id === 'claude' || agent.id === 'codex';
+                    if (signedOut && agent.id === 'claude')
+                        agent.signIn = { status: 'signed-out', checkedAt: Date.now() };
+                    agent.usage = {
+                        state: 'ok',
+                        windows: [{ id: 'session', label: 'Session', usedPercent }],
+                    };
+                    if (agent.id === 'codex') {
+                        agent.usage.windows.push({
+                            id: `weekly:${exhausted}`,
+                            label: exhausted,
+                            usedPercent: 100,
+                        });
+                    }
+                }
+                ui().openDraft();
+                if (manual) {
+                    ui().newChatDrafts.updateHandoffChoice(ui().draftId!, manual.engine, manual.model, manual.effort);
+                }
+            });
+
+            type('Start a chat');
+            await pressEnter();
+            await draw();
+
+            expect({ chat: project().chats.get(ui().chatId!), remembered: readRemembered() }).toMatchObject({
+                chat: expected,
+                remembered,
+            });
+        } finally {
+            newChatDefaults.setEngine(previous.agent);
+            writeRemembered(previous.remembered);
         }
     });
 
@@ -3599,6 +3672,70 @@ describe('worktree cards', () => {
         act(async () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
+
+    it.each(['folder', 'worktree'] as const)(
+        'keeps the %s header comparison visible while archiving opens a chat whose history is loading',
+        async layout => {
+            await restart(createFixtureData());
+            const { transport } = store;
+            const folderId = 'fld_car_rental';
+            const readStatus = transport.getGitStatus.bind(transport);
+            vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+                const status = await readStatus(projectId, place);
+                if (
+                    place.folderId !== folderId ||
+                    place.workspaceId ||
+                    !status.isRepository ||
+                    status.base.state !== 'ready'
+                )
+                    return status;
+                return { ...status, base: { ...status.base, ahead: 44 } };
+            });
+            const readWorktrees = transport.getProjectWorktrees.bind(transport);
+            vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async projectId =>
+                (await readWorktrees(projectId)).map(group =>
+                    group.folderId === folderId
+                        ? {
+                              ...group,
+                              worktrees: group.worktrees.map(tree =>
+                                  tree.main ? { ...tree, comparisonAhead: { base: 'origin/main', count: 44 } } : tree
+                              ),
+                          }
+                        : group
+                )
+            );
+            await draw(() => {
+                ui().setChatListLayout(layout);
+                ui().openChat('c-4');
+                refreshFolderGit(FIXTURE_PROJECT_ID, folderId);
+            });
+            const key = layout === 'folder' ? MAIN_GROUP : mainKey();
+            const count = () => rowOf(key).querySelector('[data-comparison-ahead] [data-commit-count="up"]');
+            await vi.waitFor(() => expect(count()?.textContent).toBe('44'));
+            const shown = count();
+
+            const history = Promise.withResolvers<void>();
+            const readItems = transport.getItems.bind(transport);
+            const items = vi.spyOn(transport, 'getItems').mockImplementation(async (query, ...args) => {
+                if ('runId' in query && query.runId === 'r-orch-5') await history.promise;
+                return readItems(query, ...args);
+            });
+            try {
+                await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+                await draw();
+                expect(rowOf('c-4')).toBeNull();
+                expect(ui().chatId).toBe('c-5');
+                expect(items).toHaveBeenCalledWith({ runId: 'r-orch-5' }, 0, expect.any(AbortSignal));
+                expect(store.secondaryDataReady).toBe(false);
+                expect(count()).toBe(shown);
+            } finally {
+                await act(async () => history.resolve());
+            }
+            await vi.waitFor(() => expect(store.secondaryDataReady).toBe(true));
+            await draw();
+            expect(count()?.textContent).toBe('44');
+        }
+    );
 
     it('shows the main checkout comparison in both grouped layouts when the worktree list omits it', async () => {
         const data = withFixtureWorktrees(createFixtureData());

@@ -10,7 +10,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
-import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorKey, getChatOwner, getRunOwner, isWorkspaceVisible, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
@@ -25,7 +25,7 @@ import { getChat } from '../db/chats';
 import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunStatus, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
-import { getWorkspace } from '../db/workspaces';
+import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { gitLine } from '../domain/git';
 import { appendItem, forgetRewindPoints, markRewindPoint, updateItem } from '../domain/items';
 import { workingFolder } from '../domain/places';
@@ -130,6 +130,8 @@ export interface DriverDeps {
     attachments: AttachmentsService;
     /** What the agent of a run gets in its environment on top: the socket of its chat's SSH agent. */
     environment?: (run: Run) => Record<string, string>;
+    /** Registers a scoped loopback sudo bridge for an agent session and disposes it when the session ends. */
+    sudoScope?: (run: Run, signal: AbortSignal) => { url: string; auth: string; dispose(): void } | undefined;
     mcp?: Pick<McpService, 'serversForProject'> & Partial<Pick<McpService, 'serversForProjectAsync'>>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
@@ -884,6 +886,21 @@ export class RunDriver {
             : undefined;
         return {
             cwd,
+            isolationScope: () => {
+                const { db } = this.deps.store;
+                const owner = ownChat ? getChatOwner(db, ownChat.id) : getRunOwner(db, run.id);
+                const actor = owner
+                    ? memberActor(owner.backendId, owner.userId, new Set([project.id]))
+                    : LOCAL_OWNER_ACTOR;
+                const worktrees = listWorkspacesOfProject(db, project.id)
+                    .filter(worktree => worktree.ready && isWorkspaceVisible(db, worktree.id, actor))
+                    .map(worktree => worktree.path);
+                return {
+                    projectId: project.id,
+                    actorKey: actorKey(actor),
+                    paths: [...project.folders.map(folder => folder.path), ...worktrees].filter(isFolder),
+                };
+            },
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
             ...(roleContext && { roleContext }),
             ...(mcpServers?.length && { mcpServers }),
@@ -1234,59 +1251,74 @@ export class RunDriver {
 
         const policy = runs.policyOf(run);
         const reconstruction = sessionReconstructionPrefix(run.sessionId);
-        const session = engine.start({
-            ...surroundings,
-            ...(reconstruction === PROMOTED_SESSION_PREFIX && {
-                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
-            }),
-            ...(reconstruction === MOVED_SESSION_PREFIX && {
-                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
-            }),
-            prompt,
-            env: this.deps.environment?.(run),
-            files: this.promptFiles(runId, promptAttachments),
-            promptSuggestions:
-                run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
-            resumeSessionId: reconstruction ? undefined : run.sessionId,
-            // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
-            refreshSystemPrompt:
-                ownChat?.parentChatId !== undefined &&
-                ownChat.forkedFrom !== undefined &&
-                work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
-            reconstruct: reconstruction !== undefined || undefined,
-            ...(run.sessionId && {
-                history: () => {
-                    const boundary = lastSessionHandoffSeq(store.db, runId);
-                    const recent = conversationRecord(
-                        listItems(store.db, runId, boundary).filter(item => item.seq <= told),
-                        incoming
-                    );
-                    const earlier =
-                        boundary && run.chatId ? sessionHandoffRecord(store, run.chatId, runId, boundary) : undefined;
-                    return [earlier, recent].filter(Boolean).join('\n\n') || undefined;
+        const sudoAccess = this.deps.sudoScope?.(run, ended);
+        const baseEnv = this.deps.environment?.(run);
+        const sessionEnv = sudoAccess
+            ? { ...baseEnv, CLOWDY_SUDO_URL: sudoAccess.url, CLOWDY_SUDO_AUTH: sudoAccess.auth }
+            : baseEnv;
+        let session: EngineSession;
+        try {
+            session = engine.start({
+                ...surroundings,
+                ...(reconstruction === PROMOTED_SESSION_PREFIX && {
+                    systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
+                }),
+                ...(reconstruction === MOVED_SESSION_PREFIX && {
+                    systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
+                }),
+                prompt,
+                env: sessionEnv,
+                files: this.promptFiles(runId, promptAttachments),
+                promptSuggestions:
+                    run.role === 'orchestrator' &&
+                    run.chatId !== undefined &&
+                    !this.isCompactCommand(run.engine, prompt),
+                resumeSessionId: reconstruction ? undefined : run.sessionId,
+                // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
+                refreshSystemPrompt:
+                    ownChat?.parentChatId !== undefined &&
+                    ownChat.forkedFrom !== undefined &&
+                    work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
+                reconstruct: reconstruction !== undefined || undefined,
+                ...(run.sessionId && {
+                    history: () => {
+                        const boundary = lastSessionHandoffSeq(store.db, runId);
+                        const recent = conversationRecord(
+                            listItems(store.db, runId, boundary).filter(item => item.seq <= told),
+                            incoming
+                        );
+                        const earlier =
+                            boundary && run.chatId
+                                ? sessionHandoffRecord(store, run.chatId, runId, boundary)
+                                : undefined;
+                        return [earlier, recent].filter(Boolean).join('\n\n') || undefined;
+                    },
+                }),
+                model: run.model,
+                strictModel: work.strictModel,
+                effort: run.effort,
+                fast: run.fast,
+                initialWorkPlan: run.workPlan,
+                getWorkPlan: () => {
+                    try {
+                        return runs.require(runId).workPlan;
+                    } catch {
+                        return undefined;
+                    }
                 },
-            }),
-            model: run.model,
-            strictModel: work.strictModel,
-            effort: run.effort,
-            fast: run.fast,
-            initialWorkPlan: run.workPlan,
-            getWorkPlan: () => {
-                try {
-                    return runs.require(runId).workPlan;
-                } catch {
-                    return undefined;
-                }
-            },
-            title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
-            ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
-            ...(policy.permissions && { permissionPreset: policy.permissions }),
-            approve:
-                policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
-                    ? undefined
-                    : (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
-            signal: ended,
-        });
+                title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
+                ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+                ...(policy.permissions && { permissionPreset: policy.permissions }),
+                approve:
+                    policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
+                        ? undefined
+                        : (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
+                signal: ended,
+            });
+        } catch (error) {
+            sudoAccess?.dispose();
+            throw error;
+        }
         let closing: Promise<void> | undefined;
         // However often it is asked and whoever asks (the end of the turn, a refused message, a Stop of a run that waits), the session is closed once.
         const close = () =>
@@ -1296,6 +1328,8 @@ export class RunDriver {
                 } catch (error) {
                     this.unclosed.add(runId);
                     throw error;
+                } finally {
+                    sudoAccess?.dispose();
                 }
             })());
         // A session that waits for background work is read from an iterator that blocks until the agent says something: a Stop or a daemon stop must not wait for it.

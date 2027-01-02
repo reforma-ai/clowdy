@@ -74,11 +74,11 @@
         }
     }
 
-    /* The hit button fills the card and its own focus ring would be clipped by `overflow: hidden`. */
+    /* Highlight the card's own inset border on keyboard focus so scroll/clip containers (like the composer) never crop it. */
     .attachment:focus-visible,
     .attachment:has(.attachmentHit[data-focus-visible='true']) {
-        outline: var(--spacing-4) solid var(--color-focus-ring);
-        outline-offset: 0;
+        outline: var(--spacing-2) solid var(--color-primary);
+        outline-offset: calc(-1 * var(--spacing-2));
     }
 
     .attachmentError {

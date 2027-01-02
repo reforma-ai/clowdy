@@ -19,6 +19,7 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
     projectId,
     folder,
     transport,
+    statusReadsEnabled,
     worktree,
     aheadMenu,
 }: {
@@ -27,10 +28,12 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
     projectId: ProjectId;
     folder: ProjectFolder;
     transport: Transport;
+    statusReadsEnabled: boolean;
     worktree?: BranchComparison;
     aheadMenu?: ComparisonAheadMenuTarget;
 }) {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    const [hasEnabledStatusReads, setHasEnabledStatusReads] = useState(statusReadsEnabled);
     const listedComparison = worktree?.comparisonAhead || worktree?.upstreamAhead ? worktree : undefined;
     const hasListedComparison = listedComparison !== undefined;
     const { near } = useNearViewport(anchor, '0px');
@@ -43,6 +46,8 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
     const refreshCheckout = useRef<() => Promise<void>>(undefined);
     useEffect(() => store.observeStatus({ projectId, folderId: id }), [store, projectId, id]);
     useEffect(() => {
+        if (!statusReadsEnabled) return;
+        setHasEnabledStatusReads(true);
         if (!near || hasListedComparison) return;
 
         const refresh = () => store.refreshStatus({ projectId, folderId: id });
@@ -57,7 +62,7 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
             stopGit();
             window.removeEventListener('focus', refresh);
         };
-    }, [near, hasListedComparison, store, projectId, id, path]);
+    }, [statusReadsEnabled, near, hasListedComparison, store, projectId, id, path]);
     useEffect(() => {
         if (previousBase.current === baseBranch) return;
         previousBase.current = baseBranch;
@@ -67,8 +72,10 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
         setAnchor(element?.closest<HTMLElement>('[role="row"]') ?? null);
     }, []);
 
-    const comparison: BranchComparison | null | undefined = gitStatusComparison(facts.status.value);
-    const useFactsStatus = facts.status.settled && facts.statusSeq > worktreeCache(transport).projectSeq(projectId);
+    // A newly mounted checkout may share the ID of a folder that moved to a different path.
+    const comparison: BranchComparison | null | undefined =
+        statusReadsEnabled || hasEnabledStatusReads ? gitStatusComparison(facts.status.value) : undefined;
+    const useFactsStatus = comparison !== undefined && facts.statusSeq > worktreeCache(transport).projectSeq(projectId);
     const current = hasListedComparison ? (useFactsStatus ? comparison : listedComparison) : comparison;
     const currentBranchKey =
         branchKey && current !== undefined

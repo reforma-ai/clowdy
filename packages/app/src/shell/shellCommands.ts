@@ -23,6 +23,7 @@ import {
 import { chatPlace, currentPlace } from '../features/sidePanel/currentPlace';
 import { panelTabBeforeAsk } from '../features/sidePanel/infoSelection';
 import { panelOrder } from '../features/sidePanel/panelOrder';
+import { openAddProject } from './projectDialogs';
 import {
     PROJECT_SLOTS,
     projectAtSlot,
@@ -37,6 +38,9 @@ import type { NavHistory, RootStore } from '../stores';
 
 /** The id of the command that starts a chat, which the New chat row asks for its hint. */
 export const NEW_CHAT_COMMAND = 'chats.new';
+
+/** The id of the command that opens the Add space dialog. */
+export const ADD_SPACE_COMMAND = 'spaces.add';
 
 /** The id of the command that closes the active tab, panel, or chat. */
 export const CLOSE_COMMAND = 'shell.close';
@@ -60,6 +64,7 @@ export interface ShellCommandsRoot
         | 'ui'
     > {
     hasActivePlace?: RootStore['hasActivePlace'];
+    isWebInitialLoading?: RootStore['isWebInitialLoading'];
     activePlaceBinding: RootStore['activePlaceBinding'];
     requestedDaemonId: RootStore['requestedDaemonId'];
     panelPlaceBinding?: RootStore['panelPlaceBinding'];
@@ -107,6 +112,17 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             handler: () => {
                 newChatFromShell(root);
             },
+        },
+        {
+            id: ADD_SPACE_COMMAND,
+            title: m.desktop_settings_copy_add_space(),
+            group: 'General',
+            keys: '$mod+Shift+n',
+            inInputs: true,
+            inOverlays: true,
+            focus: () => projectKeysMayRun(root.ui.settingsOpen),
+            when: () => root.phase === 'ready' && !root.isWebInitialLoading,
+            handler: () => openAddProject(root as RootStore),
         },
         {
             id: CLOSE_COMMAND,

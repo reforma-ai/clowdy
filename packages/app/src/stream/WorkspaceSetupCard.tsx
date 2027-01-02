@@ -1,14 +1,14 @@
 import { Button } from '@clowdy/components/Button';
-import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
+import { Collapsible, CollapsibleMotionContent, useCollapsible } from '@clowdy/components/Collapsible';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { AttentionCircle, Circle, CircleCheck, CircleMinus, WorktreeFolder } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { ComposerBannerHeader } from '../features/chats/ComposerBanner';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { formatDuration } from '../shared/time';
 import { titleWhenCut } from '../shared/titleWhenCut';
@@ -87,7 +87,7 @@ function StepRow({ step, state, branch }: { step: WorkspaceSetupStep; state: Ste
             </span>
             <div className={styles.stepText}>
                 {command === undefined ? (
-                    <Text>{stepLabel(step, state, branch)}</Text>
+                    <Text variant="sm">{stepLabel(step, state, branch)}</Text>
                 ) : (
                     <code className={styles.command}>{command}</code>
                 )}
@@ -145,6 +145,25 @@ function LogToggle({ showsLog, onToggle }: { showsLog: boolean; onToggle: () => 
     );
 }
 
+function SetupHeading({ title, branch, running }: { title: string; branch?: string; running?: boolean }) {
+    return (
+        <span className={styles.heading}>
+            {running ? (
+                <Shimmer as="span" className={styles.title} duration={1}>
+                    {title}
+                </Shimmer>
+            ) : (
+                <span className={styles.title}>{title}</span>
+            )}
+            {branch && (
+                <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
+                    {branch}
+                </code>
+            )}
+        </span>
+    );
+}
+
 function SetupDetails({
     call,
     running,
@@ -166,15 +185,13 @@ function SetupDetails({
     const showFooterLog = !hasHeaderToggle && Boolean(log);
 
     return (
-        <>
-            <div className={styles.body}>
-                <Steps call={call} active={running} />
-                {loose && (
-                    <Text variant="sm" className={cn(styles.reason, styles.loose)}>
-                        {i18nDaemon(loose, call.errorMessage)}
-                    </Text>
-                )}
-            </div>
+        <div className={styles.panel}>
+            <Steps call={call} active={running} />
+            {loose && (
+                <Text variant="sm" className={styles.loose}>
+                    {i18nDaemon(loose, call.errorMessage)}
+                </Text>
+            )}
             {(actions || showFooterLog) && (
                 <div className={styles.foot}>
                     {actions}
@@ -182,50 +199,44 @@ function SetupDetails({
                 </div>
             )}
             {log && showsLog && <pre className={styles.log}>{log}</pre>}
-        </>
+        </div>
+    );
+}
+
+function ReadyHeader({ title, branch, total }: { title: string; branch?: string; total?: number }) {
+    const { state, triggerProps, panelProps } = useCollapsible();
+
+    return (
+        <ComposerBannerHeader
+            id={triggerProps.id}
+            aria-controls={panelProps.id}
+            icon={<WorktreeFolder />}
+            expanded={state.isExpanded}
+            onPress={state.toggle}
+            summary={
+                total !== undefined && (
+                    <Text variant="xs" color="secondary">
+                        {took(total)}
+                    </Text>
+                )
+            }
+        >
+            <SetupHeading title={title} branch={branch} />
+        </ComposerBannerHeader>
     );
 }
 
 /** The worktree is ready: the same card as while it ran, folded to its header until opened, with the log behind its own toggle. */
 function ReadyCard({ call, branch, log }: { call: WorkspaceSetupCall; branch?: string; log: string }) {
-    const [open, setOpen] = useState(false);
     const { steps } = call.setup;
-    const total = totalOf(steps);
     const unfinished = steps.some(({ kind, state }) => kind === 'command' && state === 'skipped');
     const title = unfinished ? m.desktop_worktree_step_unfinished() : m.desktop_worktree_step_prepared();
 
     return (
-        <Collapsible
-            className={cn(styles.card, styles.collapsible)}
-            data-state="done"
-            open={open}
-            onOpenChange={setOpen}
-            role="group"
-            aria-label={title}
-        >
-            <CollapsibleTrigger as="button" className={cn(styles.head, styles.headTrigger)}>
-                <WorktreeFolder className={styles.headIcon} aria-hidden />
-                <Text weight="medium" className={styles.title}>
-                    {title}
-                </Text>
-                {branch && (
-                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
-                        {branch}
-                    </code>
-                )}
-                <span className={styles.headMeta}>
-                    {total !== undefined && (
-                        <Text variant="sm" color="secondary" className={styles.time}>
-                            {took(total)}
-                        </Text>
-                    )}
-                    <ChevronDown className={cn('chevron', styles.chevron)} aria-expanded={open} aria-hidden />
-                </span>
-            </CollapsibleTrigger>
+        <Collapsible className={styles.card} data-state="done" role="group" aria-label={title}>
+            <ReadyHeader title={title} branch={branch} total={totalOf(steps)} />
             <CollapsibleMotionContent>
-                <div className={styles.panel}>
-                    <SetupDetails call={call} running={false} log={log} />
-                </div>
+                <SetupDetails call={call} running={false} log={log} />
             </CollapsibleMotionContent>
         </Collapsible>
     );
@@ -265,20 +276,7 @@ export function WorkspaceSetupCard({ call, active, actions }: WorkspaceSetupCard
         <div className={styles.card} role="group" aria-label={title}>
             <div className={styles.head}>
                 <WorktreeFolder className={styles.headIcon} aria-hidden />
-                {running ? (
-                    <Shimmer as="span" className={styles.title} duration={1}>
-                        {title}
-                    </Shimmer>
-                ) : (
-                    <Text weight="medium" className={styles.title}>
-                        {title}
-                    </Text>
-                )}
-                {branch && (
-                    <code className={styles.branch} onPointerEnter={titleWhenCut(branch)}>
-                        {branch}
-                    </code>
-                )}
+                <SetupHeading title={title} branch={branch} running={running} />
                 {log && <LogToggle showsLog={showsLog} onToggle={() => setShowsLog(value => !value)} />}
             </div>
             <SetupDetails call={call} running={running} loose={loose} actions={actions} log={log} showsLog={showsLog} />

@@ -56,14 +56,17 @@ export function withCli(
     shim: Shim | undefined,
     agentId: string
 ): Record<string, string> {
-    if (!cli || !shim) {
+    const hasSudoBridge = Boolean(env.CLOWDY_SUDO_URL && env.CLOWDY_SUDO_AUTH);
+    if (!shim || (!cli && !hasSudoBridge)) {
         return env;
     }
 
     const next: Record<string, string> = {
         ...env,
-        CLOWDY_CLI_URL: cli.url,
-        CLOWDY_CLI_AUTH: cli.auth,
+        ...(cli && {
+            CLOWDY_CLI_URL: cli.url,
+            CLOWDY_CLI_AUTH: cli.auth,
+        }),
         CLOWDY_CLI: shim.command,
         PATH: env.PATH ? `${shim.dir}${delimiter}${env.PATH}` : shim.dir,
     };

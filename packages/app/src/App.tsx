@@ -7,6 +7,7 @@ import { useEffect, useMemo } from 'react';
 import { DesktopAuthGate } from './features/backends/DesktopAuthGate';
 import { NativeActivityPopover } from './features/native-activity/ActivityPopover';
 import { SshApprovals } from './features/sshKeys/SshApprovals';
+import { SudoApprovals } from './features/sudo/SudoApprovals.tsx';
 import { useColorScheme } from './shared/useColorScheme';
 import { AppShell } from './shell/AppShell';
 import { type RootStore, RootStoreProvider } from './stores';
@@ -44,6 +45,7 @@ export function App({ root }: { root: RootStore }) {
                             <AppShell />
                         </DesktopAuthGate>
                         <SshApprovals />
+                        <SudoApprovals />
                         <NativeActivityPopover />
                         <ToastRegion wheelInversion={wheelInversion} />
                     </CodeHighlighterDefaultsProvider>

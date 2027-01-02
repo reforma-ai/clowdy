@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import * as m from '@clowdy/i18n/messages';
 import { autorun } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -6,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { backends } from '../backends/backendsStore';
+import { SecurityPage } from '../settings/SecurityPage';
 import { fixtureSshKeys } from './fixtureSshKeys';
 import { SshApprovals } from './SshApprovals';
 import { SshKeysSettings } from './SshKeysSettings';
@@ -133,7 +136,7 @@ it('switches on for every device, and names own Linux ones that need an update',
 it('hides a key and forgets a kept answer', async () => {
     const { update } = await start('?sshKeys=on');
     await act(async () => sshKeySharing.refresh());
-    await act(async () => root.render(<SshKeysSettings />));
+    await act(async () => root.render(<SecurityPage />));
     expect(document.body.textContent).toContain('Secretive, ECDSA');
     const row = [...document.querySelectorAll('label, div')].findLast(
         element => element.textContent?.startsWith('Production') && element.querySelector('input[role=switch]')
@@ -141,7 +144,7 @@ it('hides a key and forgets a kept answer', async () => {
     await press(row.querySelector<HTMLInputElement>('input[role=switch]')!);
     expect(update).toHaveBeenCalledWith({ type: 'key', fingerprint: 'SHA256:a', shared: false });
     expect(document.body.textContent).toContain('root on backup.example.com');
-    await press(button('Forget'));
+    await press(button(m.desktop_ssh_share_forget()));
     expect(update).toHaveBeenCalledWith({ type: 'forget', rule: '1' });
     expect(document.body.textContent).not.toContain('deploy on prod.example.com');
 });
@@ -197,14 +200,34 @@ it('shows, shares and deletes the key of a phone, deleting only after a dialog',
     expect(document.body.textContent).toContain('No SSH key on this phone yet');
 });
 
-it('makes a key on a phone before any device may ask', async () => {
+it('hides phone keys while sharing is off and creates one after switching on', async () => {
     const { update } = await showSettings('?sshKeys=mobile-empty');
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Keys your devices can use');
+    expect(button('Create key')).toBeUndefined();
+
+    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: true });
+
     await press(button('Create key'));
     expect(update).toHaveBeenCalledWith({ type: 'createKey' });
     expect(document.querySelector('code')!.textContent).toMatch(/^ecdsa-sha2-nistp256 /);
     // No share sheet was registered.
     expect(labelled('Share public key of iPhone')).toBeNull();
     expect(button('Create key')).toBeDefined();
+});
+
+it('hides existing phone keys and biometrics when sharing is switched off', async () => {
+    const { update } = await showSettings('?sshKeys=mobile');
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(2);
+    expect(document.body.textContent).toContain('Keys your devices can use');
+    expect(document.body.textContent).toContain('Confirm with Face ID');
+
+    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: false });
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Keys your devices can use');
+    expect(document.body.textContent).not.toContain('Confirm with Face ID');
 });
 
 it('announces that a bridge came, which decides whether Settings have the page', async () => {

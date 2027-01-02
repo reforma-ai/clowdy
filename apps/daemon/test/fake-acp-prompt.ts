@@ -1,7 +1,13 @@
-import { PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
+import { PROVIDER_ATTRIBUTION_OFF, PROVIDER_ATTRIBUTION_ON, PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
 
-/** Keep the runtime instruction in the prompt, but do not run it as a fake agent directive. */
+const SUFFIXES = [
+    `\n\n${PROVIDER_ATTRIBUTION_OFF}\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`,
+    `\n\n${PROVIDER_ATTRIBUTION_ON}\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`,
+    `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`,
+];
+
+/** Keep the runtime instructions in the prompt, but do not run them as fake agent directives. */
 export function scriptLines(text: string): string[] {
-    const suffix = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
-    return (text.endsWith(suffix) ? text.slice(0, -suffix.length) : text).split('\n');
+    const suffix = SUFFIXES.find(candidate => text.endsWith(candidate));
+    return (suffix ? text.slice(0, -suffix.length) : text).split('\n');
 }

@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+import UserNotifications
 
 // Each connection owns a serial URLSession delegate queue. The registry lock only
 // protects ownership, never network I/O or calls into the JavaScript bridge.
@@ -14,11 +15,56 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         "httpRequest", "httpCancel", "httpStreamStart", "httpStreamCancel",
         "wsConnect", "wsSend", "wsClose", "wsCloseAll",
         "secretGet", "secretSet", "secretDelete", "isPushConfigured",
+        "showStatusNotification", "cacheSpaceIcon", "clearSpaceIcon",
         "sshKeyCapabilities", "sshKeyList", "sshKeyCreate", "sshKeyDelete", "sshKeySign",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let lock = NSLock()
+    private let listenerLock = NSRecursiveLock()
     private var requests: [String: NativeHTTP] = [:]
     private var sockets: [String: NativeSocket] = [:]
+
+    // CAPPlugin.eventListeners is an unsynchronized NSMutableDictionary mutated on Capacitor's bridge queue
+    // and cleared on main during WebView navigation resets. Guard every access with a leaf lock.
+    @objc public override func addListener(_ call: CAPPluginCall) {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        super.addListener(call)
+    }
+
+    @objc public override func removeListener(_ call: CAPPluginCall) {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        super.removeListener(call)
+    }
+
+    @objc public override func removeAllListeners(_ call: CAPPluginCall?) {
+        listenerLock.lock()
+        eventListeners?.removeAllObjects()
+        listenerLock.unlock()
+        call?.resolve()
+    }
+
+    fileprivate func emit(_ eventName: String, data: [String: Any]) {
+        let payload = EventPayload(data: data)
+        if let capacitorBridge = bridge as? CapacitorBridge {
+            capacitorBridge.dispatchQueue.async { [weak self] in
+                self?.deliverEvent(eventName, data: payload.data)
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.deliverEvent(eventName, data: payload.data)
+            }
+        }
+    }
+
+    private func deliverEvent(_ eventName: String, data: [String: Any]) {
+        listenerLock.lock()
+        let calls = (eventListeners?.object(forKey: eventName) as? [CAPPluginCall]) ?? []
+        listenerLock.unlock()
+        for call in calls {
+            call.successHandler(CAPPluginCallResult(data), call)
+        }
+    }
 
     private func request(_ call: CAPPluginCall, streaming: Bool) {
         guard let id = call.getString("requestId"), let raw = call.getString("url"),
@@ -192,6 +238,98 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         call.resolve(["configured": true])
     }
 
+    private let iconCacheQueue = DispatchQueue(label: "app.clowdy.mobile.space-icons", qos: .utility)
+
+    private func iconCacheKeys(_ call: CAPPluginCall) -> [String]? {
+        guard let raw = call.getArray("keys", String.self) else { return nil }
+        guard (1...SpaceNotificationIcons.maxKeysPerCall).contains(raw.count) else { return nil }
+        let filtered = raw.filter { !$0.isEmpty && $0.count <= 512 }
+        return filtered.isEmpty ? nil : filtered
+    }
+
+    @objc public func cacheSpaceIcon(_ call: CAPPluginCall) {
+        guard let keys = iconCacheKeys(call),
+              let encoded = call.getString("pngBase64"),
+              encoded.count <= 240_000,
+              let data = Data(base64Encoded: encoded),
+              SpaceNotificationIcons.isValidPng(data)
+        else {
+            call.reject("Invalid space icon")
+            return
+        }
+        iconCacheQueue.async {
+            do {
+                try SpaceNotificationIcons.save(keys: keys, pngData: data)
+                call.resolve()
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc public func clearSpaceIcon(_ call: CAPPluginCall) {
+        guard let keys = iconCacheKeys(call) else {
+            call.reject("Invalid space icon keys")
+            return
+        }
+        iconCacheQueue.async {
+            SpaceNotificationIcons.delete(keys: keys)
+            call.resolve()
+        }
+    }
+
+    @objc public func showStatusNotification(_ call: CAPPluginCall) {
+        guard let extra = call.getObject("extra"),
+              let projectId = extra["projectId"] as? String, !projectId.isEmpty, projectId.count <= 200,
+              let chatId = extra["chatId"] as? String, !chatId.isEmpty, chatId.count <= 200,
+              let title = call.getString("title"),
+              let body = call.getString("body"),
+              let kind = call.getString("kind"), !kind.isEmpty
+        else {
+            call.reject("Invalid notification")
+            return
+        }
+        let daemonId = extra["daemonId"] as? String
+        let space = call.getString("space")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machineId = call.getString("machineId")
+        let sound = call.getBool("sound") ?? false
+
+        iconCacheQueue.async {
+            var capExtra: [String: String] = ["projectId": projectId, "chatId": chatId]
+            if let daemonId, !daemonId.isEmpty { capExtra["daemonId"] = daemonId }
+
+            let mutable = UNMutableNotificationContent()
+            mutable.title = title
+            mutable.body = body
+            if let space, !space.isEmpty { mutable.subtitle = space }
+            if sound { mutable.sound = .default }
+            mutable.userInfo = [
+                "cap_schedule": [String: String](),
+                "cap_extra": capExtra,
+            ]
+
+            let content: UNNotificationContent = kind == "ssh-approval"
+                ? mutable
+                : SpaceNotificationIcons.applyCommunicationStyle(
+                    to: mutable,
+                    title: title,
+                    body: body,
+                    spaceName: space,
+                    machineId: machineId,
+                    projectId: projectId,
+                    chatId: chatId
+                )
+            let request = UNNotificationRequest(identifier: chatId, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request) { error in
+                if let error {
+                    call.reject(error.localizedDescription)
+                } else {
+                    call.resolve()
+                }
+            }
+        }
+    }
+
     // Signing waits for the user, so it has its own queue and never holds up the list. Both queues are serial:
     // the key list is read, changed and written back as one step, and prompts come one after another.
     private let sshKeyQueue = DispatchQueue(label: "app.clowdy.mobile.ssh-keys", qos: .userInitiated)
@@ -275,6 +413,10 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
             }
         }
     }
+}
+
+private struct EventPayload: @unchecked Sendable {
+    let data: [String: Any]
 }
 
 private struct SSHKeyError: LocalizedError {
@@ -546,7 +688,7 @@ private final class NativeHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         if streaming {
-            plugin?.notifyListeners(
+            plugin?.emit(
                 "httpStreamChunk", data: ["requestId": id, "chunkBase64": data.base64EncodedString()])
         } else {
             body.append(data)
@@ -563,7 +705,7 @@ private final class NativeHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
             if let error = error as NSError?, error.code != NSURLErrorCancelled {
                 event["error"] = error.localizedDescription
             }
-            plugin?.notifyListeners("httpStreamEnd", data: event)
+            plugin?.emit("httpStreamEnd", data: event)
         } else if let error {
             call.reject(error.localizedDescription)
         } else if let response {
@@ -616,7 +758,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
         queue.async {
             guard !self.closed else { return }
             self.opened = true
-            self.plugin?.notifyListeners("wsOpen", data: ["socketId": self.id, "protocol": `protocol` ?? ""])
+            self.plugin?.emit("wsOpen", data: ["socketId": self.id, "protocol": `protocol` ?? ""])
             self.receive()
         }
     }
@@ -628,10 +770,10 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
                 case .success(let message):
                     switch message {
                     case .string(let text):
-                        self.plugin?.notifyListeners(
+                        self.plugin?.emit(
                             "wsMessage", data: ["socketId": self.id, "data": text, "isBinary": false])
                     case .data(let data):
-                        self.plugin?.notifyListeners(
+                        self.plugin?.emit(
                             "wsMessage",
                             data: ["socketId": self.id, "data": data.base64EncodedString(), "isBinary": true])
                     @unknown default: break
@@ -691,7 +833,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
                 guard !self.closed else { return }
                 self.sending = false
                 self.pendingBytes -= size
-                self.plugin?.notifyListeners(
+                self.plugin?.emit(
                     "wsBuffered", data: ["socketId": self.id, "bufferedAmount": self.pendingBytes])
                 if let error { self.fail(error) } else { self.drain() }
             }
@@ -699,7 +841,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
     }
     private func fail(_ error: Error) {
         guard !closed else { return }
-        plugin?.notifyListeners("wsError", data: ["socketId": id, "message": error.localizedDescription])
+        plugin?.emit("wsError", data: ["socketId": id, "message": error.localizedDescription])
         finish(code: 1006, reason: "", clean: false)
     }
     private func finish(code: Int, reason: String, clean: Bool) {
@@ -707,8 +849,8 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
         closed = true
         sends.removeAll()
         pendingBytes = 0
-        plugin?.notifyListeners("wsBuffered", data: ["socketId": id, "bufferedAmount": 0])
-        plugin?.notifyListeners("wsClose", data: ["socketId": id, "code": code, "reason": reason, "wasClean": clean])
+        plugin?.emit("wsBuffered", data: ["socketId": id, "bufferedAmount": 0])
+        plugin?.emit("wsClose", data: ["socketId": id, "code": code, "reason": reason, "wasClean": clean])
         plugin?.removeSocket(id, socket: self)
         session.invalidateAndCancel()
     }

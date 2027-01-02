@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isUnknownRequest, TransportError } from '../../../daemon/transport';
 
-import type { SshKeySetup, SshKeyType } from '@clowdy/protocol';
+import type { SshKeySetup, SshKeyType, SshPublicKey } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 /** The SSH key of the machine behind `transport`. `isOutdated`: its daemon is from before keys were shown. */
@@ -12,10 +12,9 @@ export function useSshKey(transport: Transport, type?: SshKeyType) {
     const [setup, setSetup] = useState<SshKeySetup>();
     const [failure, setFailure] = useState<unknown>();
     const [isCreating, setCreating] = useState(false);
-    // The newest request wins: a slow read never puts back what a create has changed.
+    // The newest request wins: a slow read never puts back what a write has changed.
     const latest = useRef(0);
-    // No read starts while a key is made: it would answer that there is none, and win.
-    const creating = useRef(false);
+    const writing = useRef(false);
 
     const run = useCallback(async (ask: () => Promise<SshKeySetup>, onFailure: (error: unknown) => void) => {
         const request = ++latest.current;
@@ -30,14 +29,14 @@ export function useSshKey(transport: Transport, type?: SshKeyType) {
     }, []);
 
     const refresh = useCallback(() => {
-        if (!creating.current) void run(() => transport.getSshKey(type), setFailure);
+        if (!writing.current) void run(() => transport.getSshKey(type), setFailure);
     }, [run, transport, type]);
 
     useEffect(() => {
         setSetup(undefined);
         setFailure(undefined);
         setCreating(false);
-        creating.current = false;
+        writing.current = false;
         refresh();
         window.addEventListener('focus', refresh);
 
@@ -49,7 +48,7 @@ export function useSshKey(transport: Transport, type?: SshKeyType) {
 
     const create = async () => {
         setCreating(true);
-        creating.current = true;
+        writing.current = true;
         const request = latest.current + 1;
         await run(
             () => transport.createSshKey(type),
@@ -57,8 +56,29 @@ export function useSshKey(transport: Transport, type?: SshKeyType) {
         );
         // Another device was chosen meanwhile, and its key may be on its way.
         if (request !== latest.current) return;
-        creating.current = false;
+        writing.current = false;
         setCreating(false);
+    };
+
+    const rotate = async ({ path, publicKey }: SshPublicKey) => {
+        writing.current = true;
+        const request = ++latest.current;
+        try {
+            const answer = await transport.rotateSshKey({ type, path, publicKey });
+            if (request === latest.current) {
+                setSetup(answer);
+                setFailure(undefined);
+            }
+        } catch (error) {
+            // The key may already have changed if the reply was lost or another client rotated it.
+            if (request === latest.current) {
+                writing.current = false;
+                refresh();
+            }
+            throw error;
+        } finally {
+            if (request === latest.current) writing.current = false;
+        }
     };
 
     return {
@@ -70,6 +90,7 @@ export function useSshKey(transport: Transport, type?: SshKeyType) {
             !setup && (isUnknownRequest(failure) || (failure instanceof TransportError && failure.status === 404)),
         isCreating,
         create: () => void create(),
+        rotate,
         refresh,
     };
 }

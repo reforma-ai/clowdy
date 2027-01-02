@@ -1,3 +1,4 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
@@ -11,45 +12,90 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { OrganizationIcon } from '../../shared/OrganizationIcon';
+import { reasonOf } from '../remote/remoteActions';
 import {
     openResourceAccessDialog,
     type ResourceAccessMembers,
     resourceAccessSummary,
 } from '../settings/organization/ResourceAccessDialog';
+import { ReadFailed } from '../settings/ReadFailed';
 import styles from './Backends.module.css';
 import { removeResourceAccess, setResourceAccess } from './backendActions';
 import { backends } from './backendsStore';
 
-import type { BackendBrowserOrganization, BackendMachineView } from '@clowdy/protocol';
+import type { BackendBrowserDirectory, BackendBrowserOrganization, BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 
-interface ShareMachineDialogProps {
+export interface ShareMachineAccessProps {
     connection: BackendConnection;
     machine: BackendMachineView;
-    organizations: readonly BackendBrowserOrganization[];
+    organizations?: readonly BackendBrowserOrganization[];
     onEnableRemoteAccess?: () => Promise<void>;
+    onPendingChange?: (pending: boolean) => void;
 }
 
-export function openShareMachineDialog(props: ShareMachineDialogProps): void {
+export function openShareMachineDialog(props: ShareMachineAccessProps): void {
     openFormDialog({ width: 480, component: <ShareMachineDialog {...props} /> });
 }
 
-export const ShareMachineDialog = observer(function ShareMachineDialog({
+const ShareMachineDialog = observer(function ShareMachineDialog(props: ShareMachineAccessProps) {
+    const { connection, machine } = props;
+    const name = backends.directories.get(connection.id)?.machines.find(item => item.id === machine.id)?.name;
+    return (
+        <DialogLayout
+            title={m.device_sharing_organizations()}
+            description={m.device_sharing_description({ device: name ?? machine.name })}
+        >
+            <ShareMachineAccess {...props} />
+        </DialogLayout>
+    );
+});
+
+export const ShareMachineAccess = observer(function ShareMachineAccess({
     connection,
     machine: initialMachine,
     organizations,
     onEnableRemoteAccess,
-}: ShareMachineDialogProps) {
+    onPendingChange,
+}: ShareMachineAccessProps) {
     const machine =
         backends.directories.get(connection.id)?.machines.find(item => item.id === initialMachine.id) ?? initialMachine;
     const [pending, setPending] = useState<string>();
     const { modal } = useModalContext();
+    const [directory, setDirectory] = useState<{ organizations: BackendBrowserOrganization[] } | { error: string }>();
+    const [directoryAttempts, setDirectoryAttempts] = useState(0);
     useEffect(() => {
-        modal.setDismissable(!pending);
-    }, [modal, pending]);
+        if (organizations !== undefined) return;
+        let active = true;
+        backends
+            .request<BackendBrowserDirectory>(connection.id, 'GET', '/v1/directory')
+            .then(reply => {
+                if (!active) return;
+                const current = backends.connectionOf(connection.id);
+                if (
+                    !current ||
+                    current.url !== connection.url ||
+                    current.backendId !== connection.backendId ||
+                    current.user?.id !== connection.user?.id ||
+                    reply.account.id !== connection.user?.id
+                ) {
+                    throw new Error(m.desktop_settings_device_unavailable());
+                }
+                setDirectory({ organizations: reply.organizations });
+            })
+            .catch(failure => {
+                if (active) setDirectory({ error: reasonOf(failure) });
+            });
+        return () => {
+            active = false;
+        };
+    }, [connection, directoryAttempts, organizations]);
     const [error, setError] = useState('');
     const shares = machine.organizationShares ?? [];
-    const rows = organizations.filter(
+    const available =
+        organizations ?? (directory && 'organizations' in directory ? directory.organizations : undefined);
+    const directoryError = !available && directory && 'error' in directory ? directory.error : undefined;
+    const rows = (available ?? []).filter(
         org => !org.personal && (org.role === 'admin' || shares.some(share => share.teamId === org.id))
     );
     for (const share of shares) {
@@ -57,23 +103,25 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
             rows.push({ id: share.teamId, shortId: share.teamId, name: share.teamId, role: 'member', personal: false });
         }
     }
-    const run = async (key: string, action: () => Promise<unknown>) => {
+    const changePending = (key?: string) => {
         setPending(key);
+        if (onPendingChange) onPendingChange(key !== undefined);
+        else modal.setDismissable(key === undefined);
+    };
+    const run = async (key: string, action: () => Promise<unknown>) => {
+        changePending(key);
         setError('');
         try {
             await action();
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));
         } finally {
-            setPending(undefined);
+            changePending();
         }
     };
 
     return (
-        <DialogLayout
-            title={m.device_sharing_organizations()}
-            description={m.device_sharing_description({ device: machine.name })}
-        >
+        <Box gap="xl">
             {!machine.controllerRequired && (
                 <div className={styles.sharingNotice} role="note">
                     <Text variant="sm" color="secondary">
@@ -242,14 +290,24 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                         }}
                     </GridList>
                 </SettingsLayout.Card>
-            ) : (
+            ) : available ? (
                 <SettingsLayout.EmptyCard label={m.device_sharing_empty()} />
+            ) : null}
+            {directoryError && (
+                <ReadFailed
+                    message={directoryError}
+                    onRetry={() => {
+                        setDirectory(undefined);
+                        setDirectoryAttempts(count => count + 1);
+                    }}
+                />
             )}
+            {!available && !directoryError && <SettingsLayout.Loading label={m.desktop_settings_copy_loading()} />}
             {error && (
                 <Text role="alert" color="danger" variant="sm">
                     {error}
                 </Text>
             )}
-        </DialogLayout>
+        </Box>
     );
 });

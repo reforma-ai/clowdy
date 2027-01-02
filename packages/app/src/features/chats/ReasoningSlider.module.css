@@ -45,7 +45,7 @@
     outline: none;
     transition:
         --level-anchor-p 220ms var(--ease),
-        --level-pointer-p var(--transition-duration-fast) var(--ease);
+        --level-pointer-p 220ms var(--ease);
 }
 
 .track[data-dragging] {

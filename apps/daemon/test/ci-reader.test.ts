@@ -16,6 +16,7 @@ import {
 } from '../src/git/ciRuns';
 import { graphOf, workflowJobs } from '../src/git/ciWorkflows';
 import { PullRequests } from '../src/git/pullRequest';
+import { PullRequestCi } from '../src/git/pullRequestCi';
 import { GitHubApi } from '../src/github/api';
 
 import type { CiGraphNode } from '@clowdy/protocol';
@@ -637,7 +638,12 @@ describe('CiReader', () => {
 
     const base = '/repos/acme/app';
     const file = (source: string) => ({ content: Buffer.from(source).toString('base64') });
-    const link = { url: 'https://github.com/acme/app/pull/164', repo: 'acme/app', number: 164 } as never;
+    const link = {
+        url: 'https://github.com/acme/app/pull/164',
+        repo: 'acme/app',
+        number: 164,
+        provider: 'github',
+    } as const;
     const STABLE = `
 jobs:
   approve: {}
@@ -654,7 +660,7 @@ jobs:
 `;
 
     /** Two of the runs that a merge starts have jobs and a third workflow has the name of the second. */
-    function mergedPullRequest(shellState: 'IN_PROGRESS' | 'COMPLETED') {
+    function mergedPullRequest(shellState: 'IN_PROGRESS' | 'COMPLETED', canaryConclusion = 'SUCCESS') {
         const done = shellState === 'COMPLETED';
         const check = (id: number, name: string, run: number, workflow: string, conclusion: string | null) => ({
             __typename: 'CheckRun',
@@ -667,7 +673,7 @@ jobs:
             detailsUrl: `https://github.com/acme/app/actions/runs/${run}/job/${id}`,
             checkSuite: {
                 status: run === 1 ? shellState : 'COMPLETED',
-                conclusion: run === 1 && !done ? null : 'SUCCESS',
+                conclusion: run === 1 && !done ? null : run === 2 ? canaryConclusion : 'SUCCESS',
                 workflowRun: {
                     databaseId: run,
                     url: `https://github.com/acme/app/actions/runs/${run}`,
@@ -694,7 +700,7 @@ jobs:
                             check(13, 'desktop-shell / decide', 1, 'Stable', 'SUCCESS'),
                             check(14, 'desktop-shell / macos', 1, 'Stable', done ? 'SUCCESS' : null),
                             ...(done ? [check(15, 'desktop-shell / Publish installers', 1, 'Stable', 'SUCCESS')] : []),
-                            check(21, 'publish', 2, 'Canary', 'SUCCESS'),
+                            check(21, 'publish', 2, 'Canary', canaryConclusion),
                             check(31, 'publish', 3, 'Canary', 'SUCCESS'),
                             { __typename: 'StatusContext', context: 'preview', state: 'SUCCESS', createdAt: at(2) },
                         ],
@@ -850,30 +856,98 @@ jobs:
             return { reader: new CiReader(forges), asked };
         }
 
-        test('does not hold up the checks, and is there for a later reading', async () => {
+        test('announces a late graph for a merged pull request without reading its checks again', async () => {
             const slow = Promise.withResolvers<void>();
-            const { reader } = readerWith(async path => {
+            const pullRequest = { ...mergedPullRequest('COMPLETED'), mergedAt: new Date().toISOString() };
+            const { reader, asked } = readerWith(async path => {
                 if (path === '/graphql') {
-                    return { data: { repository: { pullRequest: mergedPullRequest('COMPLETED') } } };
+                    return { data: { repository: { pullRequest } } };
                 }
                 await slow.promise;
                 if (path === `${base}/actions/runs/2`) return runAt(2, 'canary.yml');
                 return path.includes('canary.yml') ? file('jobs: { publish: {} }') : undefined;
             });
+            let changes = 0;
+            let now = ms(60);
+            const ci = new PullRequestCi({ source: reader, now: () => now, announce: () => changes++ });
+            ci.watch('project', link.url);
             const started = performance.now();
-            const first = await reader.readChecks(undefined, link);
+            const { snapshot: first } = await ci.read(undefined, link);
 
             expect(performance.now() - started).toBeLessThan(2000);
-            expect(first).toMatchObject({ state: 'passed', graphPending: true });
+            expect(first).toMatchObject({ state: 'passed', settling: true, graphPending: true });
             expect(first.jobs).toHaveLength(8);
             expect(first.workflows?.[1]).not.toHaveProperty('graph');
             expect(ciRunOf(first)).not.toHaveProperty('graphPending');
 
+            now += 15_000;
             slow.resolve();
             await Bun.sleep(5);
-            const next = await reader.readChecks(undefined, link, first);
+            const { snapshot: next } = await ci.read(undefined, link, { maxAgeMs: 10_000, acceptRecentGraphs: true });
 
-            expect(outline(next.workflows?.[1]?.graph)).toEqual(['publish < : 21']);
+            expect({
+                graph: outline(next.workflows?.[1]?.graph),
+                jobs: next.jobs,
+                changes,
+                checksReads: asked.filter(path => path === '/graphql').length,
+            }).toEqual({ graph: ['publish < : 21'], jobs: first.jobs, changes: 2, checksReads: 1 });
+        });
+
+        test('a late graph does not replace a newer reading of the pull request', async () => {
+            const slow = Promise.withResolvers<void>();
+            const merged = mergedPullRequest('COMPLETED');
+            let pullRequest: Record<string, unknown> = merged;
+            const { reader } = readerWith(async path => {
+                if (path === '/graphql') return { data: { repository: { pullRequest } } };
+
+                await slow.promise;
+                if (path === `${base}/actions/runs/2`) return runAt(2, 'canary.yml');
+                return path.includes('canary.yml') ? file('jobs: { publish: {} }') : undefined;
+            });
+            const ci = new PullRequestCi({ source: reader });
+            await ci.read(undefined, link);
+
+            pullRequest = { ...merged, mergeCommit: { oid: 'new-merge' }, headRefOid: 'new-head' };
+            await ci.read(undefined, link);
+            slow.resolve();
+            await Bun.sleep(5);
+
+            const { snapshot } = await ci.read(undefined, link, { maxAgeMs: Number.POSITIVE_INFINITY });
+            expect({ commit: snapshot.commit, jobs: snapshot.jobs }).toEqual({ commit: 'new-head', jobs: [] });
+        });
+
+        test('keeps the graph that arrives while GitHub starts the failed jobs again', async () => {
+            const slow = Promise.withResolvers<void>();
+            const rerunStarted = Promise.withResolvers<void>();
+            const finishRerun = Promise.withResolvers<void>();
+            const pullRequest = mergedPullRequest('COMPLETED', 'FAILURE');
+            const { reader } = readerWith(async path => {
+                if (path === '/graphql') return { data: { repository: { pullRequest } } };
+
+                if (path === `${base}/actions/runs/2/rerun-failed-jobs`) {
+                    rerunStarted.resolve();
+                    await finishRerun.promise;
+                    return {};
+                }
+
+                await slow.promise;
+                if (path === `${base}/actions/runs/2`) return runAt(2, 'canary.yml');
+                return path.includes('canary.yml') ? file('jobs: { publish: {} }') : undefined;
+            });
+            const ci = new PullRequestCi({ source: reader });
+            await ci.read(undefined, link);
+
+            const rerun = ci.rerun(undefined, link);
+            await rerunStarted.promise;
+            slow.resolve();
+            await Bun.sleep(5);
+            finishRerun.resolve();
+
+            const { snapshot } = await rerun;
+            expect({ state: snapshot.state, graph: outline(snapshot.workflows?.[1]?.graph) }).toEqual({
+                state: 'running',
+                graph: ['publish < : 21'],
+            });
         });
 
         test('is read to its end with the GitHub App in an authorization of its own', async () => {

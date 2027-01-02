@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { hasModelQuota } from '@clowdy/protocol';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgentModels, useAgents, useRootStore } from '../../stores';
@@ -6,6 +7,7 @@ import { isUsableProvider, providerAgents } from '../settings/providers/provider
 import { perform } from './commands';
 import { existingState, updateExisting } from './existingChatJournal';
 import {
+    balancedEngine,
     legalEffort,
     type ModelChoice,
     modelRow,
@@ -44,6 +46,7 @@ interface ModelChoiceArgs {
     run: Run | undefined;
     /** The new-chat page's preferred provider; the page starts on it while it can be used. */
     preferredEngine?: string;
+    balanceProviders?: boolean;
     initialModel?: ModelChoice;
     onModelPick?: (choice: ModelChoice) => void;
 }
@@ -64,8 +67,8 @@ export interface ModelChoiceState {
 }
 
 /**
- * The model choice behind the composer's picker. On the new-chat page it starts on the preferred provider, else from what the
- * person last picked on this machine (`startingChoice`), looks again as the models arrive until they pick, and holds their pick from then on. In a chat it is the chat's
+ * The model choice behind the composer's picker. A new chat uses the draft's choice, preferred provider, or the automatic default
+ * while usage and models arrive until the person picks. In a chat it is the chat's
  * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel` unless the started chat
  * needs a new provider session. In that case the next message carries the choice.
  */
@@ -74,6 +77,7 @@ export function useModelChoice({
     made,
     run,
     preferredEngine,
+    balanceProviders,
     initialModel,
     onModelPick,
 }: ModelChoiceArgs): ModelChoiceState {
@@ -83,8 +87,15 @@ export function useModelChoice({
     const [remembered] = useState(readRemembered);
     const [picked, setPicked] = useState<ModelChoice>();
     const [, reviseDraft] = useState(0);
-    // What a chat was picked onto, until the store brings the chat's own record: `from` is what the store held when it was picked.
-    const [pending, setPending] = useState<{ chatId: string; from: string; choice: ModelChoice }>();
+    // What a chat was picked onto, until the store brings the chat's own record: `from` is what the store held when it settled.
+    const [pending, setPending] = useState<{
+        chatId: string;
+        seq: number;
+        from: string;
+        choice: ModelChoice;
+        settled: boolean;
+    }>();
+    const pendingSeq = useRef(0);
     const target = chat ?? made;
     const started = target?.orchestratorRunId !== undefined;
     const fixedProvider = started && target?.workflowRunId !== undefined;
@@ -95,12 +106,22 @@ export function useModelChoice({
         setPicked(undefined);
     // A chat holds its own choice; the new-chat page holds the pick, else the one it starts from.
     const stored = chat ? (choiceOf(chat) ?? choiceOf(run)) : undefined;
+    const storedKey = choiceKey(stored);
+    const storedRef = useRef({ chatId: chat?.id, key: storedKey });
+    useLayoutEffect(() => {
+        storedRef.current = { chatId: chat?.id, key: storedKey };
+    });
     const heldPick = chat && pending?.chatId === chat.id ? pending : undefined;
 
-    // Once the record has moved the pick is let go for good: the record changing back to what it was must not bring the pick back.
-    if (heldPick && heldPick.from !== choiceKey(stored)) setPending(undefined);
+    // Once the settled record has moved (or already matches) the pick is let go for good: returning to what it was before must not bring the pick back.
+    if (heldPick && heldPick.settled && (heldPick.from !== storedKey || choiceKey(heldPick.choice) === storedKey)) {
+        setPending(undefined);
+    }
 
-    const waiting = heldPick && heldPick.from === choiceKey(stored) ? heldPick.choice : undefined;
+    const waiting =
+        heldPick && (!heldPick.settled || (heldPick.from === storedKey && choiceKey(heldPick.choice) !== storedKey))
+            ? heldPick.choice
+            : undefined;
     const current = waiting ?? stored ?? choiceOf(made);
     const chatId = chat?.id;
     const currentEngine = current?.engine;
@@ -114,12 +135,33 @@ export function useModelChoice({
 
     const fixed = chat ? (handoff ?? current) : (picked ?? current);
     const starting = !chat && !fixed;
+    const draftEngine =
+        initialModel && usable.some(agent => agent.id === initialModel.engine) ? initialModel.engine : undefined;
+    const preferred = draftEngine ?? preferredEngine;
+    const shouldBalance = starting && balanceProviders && !preferred;
+    const modelsStore = root.modelsFor({ transport });
+    const automaticProviders = shouldBalance ? usable.filter(agent => agent.signIn?.status !== 'signed-out') : [];
+    const scopedProviderKey = automaticProviders
+        .filter(agent => hasModelQuota(agent))
+        .map(agent => agent.id)
+        .join('\n');
+    useEffect(() => {
+        if (scopedProviderKey) {
+            for (const id of scopedProviderKey.split('\n')) void modelsStore.of(id).load();
+        }
+    }, [modelsStore, scopedProviderKey]);
+
+    const balanced = balancedEngine(automaticProviders, remembered, id => {
+        const list = modelsStore.of(id).models;
+        return list?.state === 'ok' ? list.models : [];
+    });
     const engine = starting
-        ? startingEngine(
-              usable.map(agent => agent.id),
+        ? (balanced ??
+          startingEngine(
+              (automaticProviders.length ? automaticProviders : usable).map(agent => agent.id),
               remembered,
-              preferredEngine
-          )
+              preferred
+          ))
         : fixed?.engine;
     const list = useAgentModels(engine);
     const models = list?.models?.state === 'ok' ? list.models.models : [];
@@ -147,7 +189,6 @@ export function useModelChoice({
     if (handoff && !offered.includes(handoff.engine)) offered.push(handoff.engine);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
-    const modelsStore = root.modelsFor({ transport });
     const providers = useMemo<PickerProvider[]>(
         () =>
             (offeredKey === '' ? [] : offeredKey.split('\n')).map(id => ({
@@ -161,7 +202,8 @@ export function useModelChoice({
     const keep = (next: ModelChoice) => writeRemembered(remember(readRemembered(), next));
     const acceptHandoff = (next: ModelChoice) => {
         if (!chat) return;
-        setPending({ chatId: chat.id, from: choiceKey(stored), choice: next });
+        const seq = ++pendingSeq.current;
+        setPending({ chatId: chat.id, seq, from: storedKey, choice: next, settled: true });
         keep(next);
     };
 
@@ -190,6 +232,10 @@ export function useModelChoice({
         }
 
         const before = handoff ? current : choice;
+        const seq = ++pendingSeq.current;
+        // Reflect the pick right away so sliders and pills animate in one motion instead of snapping back during the daemon round-trip.
+        if (chat) setPending({ chatId: chat.id, seq, from: storedKey, choice: next, settled: false });
+
         void (async () => {
             const result = await perform(root, {
                 type: 'chat.setModel',
@@ -201,11 +247,25 @@ export function useModelChoice({
                 ...(next.fast !== before?.fast && { fast: next.fast === true }),
             });
 
-            if (!result.ok) return;
+            if (!result.ok) {
+                if (chat) setPending(currentPending => (currentPending?.seq === seq ? undefined : currentPending));
+                return;
+            }
 
-            // The daemon took it: the pill says so now, and not when the chat's record gets here (it is stopped holding once that moves).
-            if (chat) setPending({ chatId: chat.id, from: choiceKey(stored), choice: next });
-            else setPicked(next);
+            if (chat) {
+                const pickedChatId = chat.id;
+                const savedChat = (result.data as { chat?: Chat } | undefined)?.chat;
+                const confirmed = savedChat ? (choiceOf(savedChat) ?? next) : next;
+                setPending(currentPending => {
+                    if (currentPending?.seq !== seq) return currentPending;
+                    const sameChat = storedRef.current.chatId === pickedChatId;
+                    const liveStoredKey = sameChat ? storedRef.current.key : currentPending.from;
+                    if (sameChat && choiceKey(confirmed) === liveStoredKey) return undefined;
+                    return { ...currentPending, choice: confirmed, from: liveStoredKey, settled: true };
+                });
+            } else {
+                setPicked(next);
+            }
 
             keep(next);
         })();

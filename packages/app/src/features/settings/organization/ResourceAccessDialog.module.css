@@ -58,6 +58,5 @@
     --clowdy-button-justify: flex-start;
     --clowdy-confirm-justify: start;
 
-    margin-inline-start: calc(-1 * (var(--clowdy-button-padding-inline) + var(--clowdy-button-border-width)));
     text-align: start;
 }

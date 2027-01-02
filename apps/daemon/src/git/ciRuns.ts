@@ -857,8 +857,13 @@ export class CiReader {
         });
     }
 
-    /** The checks of a linked pull or merge request. Fails when they cannot be read, which is not the same as having none. */
-    async readChecks(place: Place | undefined, link: PullRequestAddress, known?: CiSnapshot): Promise<CiSnapshot> {
+    /** Reads the checks of a linked pull or merge request, with a follow-up when workflow definitions take longer. */
+    async readChecks(
+        place: Place | undefined,
+        link: PullRequestAddress,
+        known?: CiSnapshot,
+        afterGraphs?: (update: Promise<CiSnapshot | undefined>) => void
+    ): Promise<CiSnapshot> {
         const startedAt = Date.now();
         const repo = await this.forges.pullRequestRepo(place, link);
 
@@ -883,12 +888,27 @@ export class CiReader {
             // What ran for a pull request that was closed is not shown.
             if (snapshot.closed && !snapshot.merge) return snapshot;
 
-            const { definitions, pending } = await this.#definitionsOf(place, repo, snapshot, known, startedAt);
-            const defined = parsePullRequestChecks(node, now, definitions) ?? snapshot;
-
-            if (pending) defined.graphPending = true;
+            const withDefinitions = ({ definitions, pending }: FoundDefinitions): CiSnapshot => ({
+                ...(parsePullRequestChecks(node, now, definitions) ?? snapshot),
+                ...(pending && { graphPending: true }),
+            });
+            const read = await this.#definitionsOf(place, repo, snapshot, known, startedAt);
+            const defined = withDefinitions(read);
 
             await this.#addFailures(api, repo, defined, known);
+
+            if (afterGraphs && read.remaining) {
+                afterGraphs(
+                    read.remaining.then(complete => {
+                        const sameDefinitions = Object.entries(complete.definitions).every(
+                            ([id, definition]) => read.definitions[id] === definition
+                        );
+                        if (sameDefinitions && read.pending === complete.pending) return undefined;
+
+                        return { ...withDefinitions(complete), jobs: defined.jobs };
+                    })
+                );
+            }
 
             return defined;
         });
@@ -999,7 +1019,7 @@ export class CiReader {
         known: CiSnapshot | undefined,
         startedAt: number,
         runs?: ReadonlyMap<number, unknown>
-    ): Promise<FoundDefinitions> {
+    ) {
         const left = startedAt + GRAPH_BY_MS - Date.now();
 
         return this.#workflows.definitionsOf(task => this.forges.withActionsApi(place, repo, task), {

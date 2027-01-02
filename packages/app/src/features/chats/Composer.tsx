@@ -343,7 +343,7 @@ export interface ComposerProps {
         onOpenBoundChat?: (chatId: ChatId) => void;
         /** Replaces a bound new-chat draft with a fresh draft ID while keeping unsent words, files and settings. */
         onRekeyBoundDraft?: (draftKey: string) => { key: string; journal: DraftJournal } | undefined;
-        defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
+        defaults?: { engine?: string; balanceProviders?: boolean; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
@@ -537,6 +537,37 @@ export function Composer({
             ? candidate.chat
             : undefined;
     const target = chat ?? made;
+    // Optimistic autopilot policy for an existing chat while `chat.setAutopilot` is in flight, so the slider and pill move in one motion.
+    const [pendingPolicy, setPendingPolicy] = useState<{
+        chatId: string;
+        seq: number;
+        from: string;
+        policy: AutopilotPolicy;
+        settled: boolean;
+    }>();
+    const pendingPolicySeq = useRef(0);
+    const storedPolicy = target
+        ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode, activeProfiles)
+        : draftPolicy;
+    const storedPolicyKey = chat ? JSON.stringify(storedPolicy) : '';
+    const storedPolicyRef = useRef({ chatId: chat?.id, key: storedPolicyKey, profiles: activeProfiles });
+    useLayoutEffect(() => {
+        storedPolicyRef.current = { chatId: chat?.id, key: storedPolicyKey, profiles: activeProfiles };
+    });
+    const heldPolicy = chat && pendingPolicy?.chatId === chat.id ? pendingPolicy : undefined;
+    if (
+        heldPolicy &&
+        heldPolicy.settled &&
+        (heldPolicy.from !== storedPolicyKey || JSON.stringify(heldPolicy.policy) === storedPolicyKey)
+    ) {
+        setPendingPolicy(undefined);
+    }
+    const activePolicy =
+        heldPolicy &&
+        (!heldPolicy.settled ||
+            (heldPolicy.from === storedPolicyKey && JSON.stringify(heldPolicy.policy) !== storedPolicyKey))
+            ? heldPolicy.policy
+            : storedPolicy;
     const running = isRunActive(run);
     // A message to a busy orchestrator waits in the queue, where its up arrow steers the current turn.
     const busy = isRunBusy(run);
@@ -545,6 +576,7 @@ export function Composer({
         made,
         run,
         preferredEngine: start?.defaults?.engine,
+        balanceProviders: start?.defaults?.balanceProviders,
         initialModel: start?.initialModel,
         onModelPick: start?.onModelPick,
     });
@@ -2192,11 +2224,7 @@ export function Composer({
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
                             <AutopilotToggle
-                                policy={
-                                    target
-                                        ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode, activeProfiles)
-                                        : draftPolicy
-                                }
+                                policy={activePolicy}
                                 profiles={activeProfiles}
                                 spaceProfiles={spaceProfiles}
                                 spaceName={activeProject?.name}
@@ -2222,11 +2250,50 @@ export function Composer({
                                 }
                                 onChange={picked => {
                                     if (chat) {
-                                        void perform(root, {
-                                            type: 'chat.setAutopilot',
-                                            chatId: chat.id,
-                                            policy: picked,
+                                        const chatId = chat.id;
+                                        const seq = ++pendingPolicySeq.current;
+                                        const optimistic = resolveAutopilotPolicy(
+                                            picked,
+                                            chatModeForAutopilotLevel(picked.level),
+                                            activeProfiles
+                                        );
+                                        setPendingPolicy({
+                                            chatId,
+                                            seq,
+                                            from: storedPolicyKey,
+                                            policy: optimistic,
+                                            settled: false,
                                         });
+                                        void (async () => {
+                                            const result = await perform(root, {
+                                                type: 'chat.setAutopilot',
+                                                chatId,
+                                                policy: picked,
+                                            });
+
+                                            if (!result.ok) {
+                                                setPendingPolicy(current =>
+                                                    current?.seq === seq ? undefined : current
+                                                );
+                                                return;
+                                            }
+
+                                            const sameChat = storedPolicyRef.current.chatId === chatId;
+                                            const savedChat = (result.data as { chat?: Chat } | undefined)?.chat;
+                                            const confirmed = savedChat
+                                                ? resolveAutopilotPolicy(
+                                                      savedChat.autopilotPolicy,
+                                                      savedChat.mode,
+                                                      sameChat ? storedPolicyRef.current.profiles : activeProfiles
+                                                  )
+                                                : optimistic;
+                                            setPendingPolicy(current => {
+                                                if (current?.seq !== seq) return current;
+                                                const liveKey = sameChat ? storedPolicyRef.current.key : current.from;
+                                                if (sameChat && JSON.stringify(confirmed) === liveKey) return undefined;
+                                                return { ...current, policy: confirmed, from: liveKey, settled: true };
+                                            });
+                                        })();
                                     } else setPickedPolicy({ projectId: start?.projectId, policy: picked });
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.

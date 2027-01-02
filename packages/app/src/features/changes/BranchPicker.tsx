@@ -10,7 +10,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { BranchList } from './BranchList';
 import styles from './BranchPicker.module.css';
-import { newBranchStarts } from './branchChoices';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { openDeleteBranch } from './DeleteBranchDialog';
 import { DirtyChoiceForm } from './DirtyChoiceForm';
@@ -132,7 +131,7 @@ export const BranchPickerView = observer(function BranchPickerView({
             truncate
             className={styles.trigger}
             contentClassName={styles.content}
-            isPending={model.running !== undefined || changingBaseHere}
+            isPending={(model.running !== undefined && !(isOpen && page === 'create')) || changingBaseHere}
             isDisabled={
                 previewing || (facts.changingBase && !changingBaseHere) || (model.busy && model.running === undefined)
             }
@@ -191,7 +190,6 @@ export const BranchPickerView = observer(function BranchPickerView({
                     <NewBranchForm
                         model={model}
                         createOnly={createOnly}
-                        starts={newBranchStarts(model.listing, head)}
                         onBack={() => showCreate(false)}
                         onSwitched={close}
                     />

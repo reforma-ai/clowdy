@@ -193,6 +193,7 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/git-identity', 'http'],
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
+            ['POST', '/v1/ssh-key/rotate', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
             ['POST', '/v1/mcp/provider-config', 'http'],
             ['GET', '/v1/server-update', 'http'],
@@ -226,6 +227,8 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/mcp/oauth/start', 'http', 'mcp-oauth-start'],
             ['POST', '/v1/mcp/oauth/finish', 'http', 'mcp-oauth-finish'],
             ['POST', '/v1/mcp/oauth/sign-out', 'http', 'mcp-oauth-sign-out'],
+            ['GET', '/v1/sudo/requests', 'http', 'sudo-requests'],
+            ['POST', '/v1/sudo/requests/sud_123/answer', 'http', 'sudo-answer'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(memberMcpTarget[0], memberMcpTarget[1], memberMcpTarget[2])).toEqual({
                 operation: memberMcpTarget[3],
@@ -706,7 +709,24 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(11);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(12);
+        expect(getBackendWorkspaceOperation('sudo-requests').memberSince).toBe(12);
+        expect(getBackendWorkspaceOperation('sudo-answer').memberSince).toBe(12);
+        expect(
+            validateBackendWorkspaceJsonBody(
+                'sudo-answer',
+                JSON.stringify({ allow: true, password: 'secret', remember: 'session' }),
+                false
+            ).ok
+        ).toBe(true);
+        expect(validateBackendWorkspaceJsonBody('sudo-answer', JSON.stringify({ allow: false }), false).ok).toBe(true);
+        expect(
+            validateBackendWorkspaceJsonBody(
+                'sudo-answer',
+                JSON.stringify({ allow: true, password: '', remember: 'once' }),
+                false
+            ).ok
+        ).toBe(false);
         expect(workspaceCommandRevision({ type: 'chat.dismissCi', ...chat })).toBe(11);
         expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
@@ -1028,6 +1048,12 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
     expect(
         parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', code: 'code_1' }))
     ).not.toBeNull();
+    expect(
+        parseBackendWorkspaceBody(
+            'mcp-oauth-finish',
+            JSON.stringify({ state: 'st_1', code: 'code_1', continueRunId: 'run_1' })
+        )
+    ).not.toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'linear' }))).not.toBeNull();
     expect(backendWorkspaceDeadlineMs('mcp-probe')).toBe(75_000);
     expect(backendWorkspaceDeadlineMs('mcp-oauth-start')).toBe(75_000);
@@ -1043,6 +1069,9 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
     expect(parseBackendWorkspaceBody('mcp-probe', JSON.stringify({}))).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-start', JSON.stringify({ id: 'linear' }))).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', extra: 'nope' }))).toBeNull();
+    expect(
+        parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', continueRunId: '../bad' }))
+    ).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'a'.repeat(201) }))).toBeNull();
 
     expect(isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '1', type: 'project.add', name: 'X' }))).toBe(true);

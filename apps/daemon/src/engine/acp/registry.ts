@@ -60,6 +60,8 @@ export interface ResolvedAgent {
     program: string;
     command: string;
     args: string[];
+    /** A fixed package from the provider catalog, provisioned without running its entry for isolated sessions. */
+    adapterPackage?: string;
     /** Variables to start it with, after the user's own environment. */
     env: Record<string, string>;
     login?: string;
@@ -819,6 +821,7 @@ export class AgentRegistry {
                 program,
                 command: runtime,
                 args: ['x', '--bun', spec.launch.package, ...applied.args],
+                adapterPackage: spec.launch.package,
                 env: withoutRemoved({
                     ...PACKAGE_RUNNER_ENV,
                     ...spec.env,

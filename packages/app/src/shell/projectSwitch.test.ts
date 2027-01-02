@@ -63,4 +63,14 @@ describe('projectKeysMayRun', () => {
         show({ role: 'alertdialog' });
         expect(projectKeysMayRun(false)).toBe(false);
     });
+
+    it('runs over the Settings dialog alone, and stays off behind a nested dialog or popover', () => {
+        show({ 'data-modal-overlay': '' });
+        show({ role: 'dialog', 'data-name': 'settings' });
+        expect(projectKeysMayRun(true)).toBe(true);
+        expect(projectKeysMayRun(false)).toBe(false);
+
+        show({ role: 'dialog', 'data-name': 'add-space' });
+        expect(projectKeysMayRun(true)).toBe(false);
+    });
 });

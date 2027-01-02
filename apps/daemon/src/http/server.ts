@@ -13,7 +13,7 @@ import {
 } from '@clowdy/protocol';
 
 import { type ActorContext, actingFor, actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
-import { CommandError, invalid, TooLargeError, unavailable } from '../errors';
+import { CommandError, errorMessage, ForbiddenError, invalid, TooLargeError, unavailable } from '../errors';
 import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
@@ -134,6 +134,10 @@ export function startServer({
                 return failure(error.code, error.message, error.details, undefined, 413, error.messageDescriptor);
             }
 
+            if (error instanceof ForbiddenError) {
+                return failure(error.code, error.message, error.details, undefined, 403, error.messageDescriptor);
+            }
+
             if (error instanceof BodyTooLarge) {
                 return bodyTooLarge();
             }
@@ -143,7 +147,13 @@ export function startServer({
             }
 
             // The client went away and took its question back: nobody waits for the answer, and nothing failed.
-            if (!request.signal.aborted) console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
+            if (!request.signal.aborted) {
+                if (/^\/v1\/sudo\/requests\/[^/]+\/answer$/.test(url.pathname)) {
+                    console.error(`[clowdy] ${request.method} ${url.pathname} failed: ${errorMessage(error)}`);
+                } else {
+                    console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
+                }
+            }
 
             return failure('internal', 'The daemon failed to handle the request');
         } finally {

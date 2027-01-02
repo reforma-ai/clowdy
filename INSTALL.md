@@ -31,7 +31,7 @@ Once Clowdy opens on macOS or Windows, install or sign in to a supported coding 
 
 On Linux, Clowdy runs `clowdy-daemon` as a per-user `systemd` service under your own account.
 
-Install it as a regular user with `sudo` rights instead of `root`. Agents run with the rights of that account, so under `root` they get full control of the host. An installation under `root` still works.
+Install it as a regular user with `sudo` rights instead of `root`. Agents run with the rights of that account, so under `root` they get full control of the host. If you run the direct Linux installer as `root` in an interactive terminal on a fresh host, it offers to create a non-root `clowdy` user automatically (press Enter to accept, or `n` to continue as `root`), adds it to the `sudo` (or `wheel`) group with a locked password (offering an optional prompt to set a `sudo` password), and installs a wrapper at `/root/.local/bin/clowdy-server` so subsequent `~/.local/bin/clowdy-server` commands from the same `root` shell run as `clowdy`. In non-interactive scripts, set `CLOWDY_INSTALL_USER=clowdy` to install under a non-root user or `CLOWDY_ALLOW_ROOT=1` to install as `root` without prompting. See the [Linux server administration guide](./apps/daemon/server/README.md#user-account-and-sudo) for configuring `sudo` privileges.
 
 ### Requirements
 

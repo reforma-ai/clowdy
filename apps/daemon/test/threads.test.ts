@@ -1,7 +1,12 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DELEGATION_TOOLS, defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
+import {
+    DELEGATION_TOOLS,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    providerQuotaWeight,
+} from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../../packages/app/src/features/chats/branchPrefix';
 import { getDelegationSnapshot, readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
@@ -14,7 +19,6 @@ import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { codexWindows } from '../src/providers/codex/account';
 import { threadIntro } from '../src/runs/prompts';
-import { delegationWeight } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -509,12 +513,12 @@ describe('thread_spawn', () => {
 
     test('balances usage before the reduction threshold', () => {
         const weight = (usedPercent: number) =>
-            delegationWeight(
-                { state: 'ok', windows: [{ id: 'session', label: 'Session', usedPercent }] },
+            providerQuotaWeight(
+                { id: 'claude', usage: { state: 'ok', windows: [{ id: 'session', label: 'Session', usedPercent }] } },
                 'sonnet',
                 80,
                 100
-            );
+            )!;
         expect(weight(0)).toBe(1);
         expect(weight(20)).toBeGreaterThan(weight(70));
         expect(weight(70)).toBeGreaterThan(weight(80));
@@ -530,7 +534,7 @@ describe('thread_spawn', () => {
         const session = { id: 'session', label: 'Session', usedPercent: 90, resetsAt: now + hour };
         const week = { id: 'weekly', label: 'Week', usedPercent: 90, resetsAt: now + (168 * hour) / 5 };
         const weight = (...windows: (typeof session)[]) =>
-            delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, now);
+            providerQuotaWeight({ id: 'claude', usage: { state: 'ok', windows } }, 'sonnet', 80, 100, now)!;
         expect(weight(session)).toBeCloseTo(weight(week), 10);
         expect(weight(session)).toBeCloseTo(weight({ ...session, id: 'daily', resetsAt: now + (24 * hour) / 5 }), 10);
         expect(weight(session)).toBeCloseTo(weight({ ...session, id: '5-hour' }), 10);
@@ -539,15 +543,19 @@ describe('thread_spawn', () => {
                 primary: { usedPercent: 90, windowDurationMins: 10080, resetsAt: week.resetsAt / 1000 },
             },
         });
-        expect(delegationWeight({ state: 'ok', windows: codex }, 'sonnet', 80, 100, now)).toBeCloseTo(weight(week), 10);
-        expect(delegationWeight({ state: 'ok', windows: [session] }, 'sonnet', 70, 90, now)).toBe(0);
+        expect(
+            providerQuotaWeight({ id: 'codex', usage: { state: 'ok', windows: codex } }, 'sonnet', 80, 100, now)
+        ).toBeCloseTo(weight(week), 10);
+        expect(
+            providerQuotaWeight({ id: 'claude', usage: { state: 'ok', windows: [session] } }, 'sonnet', 70, 90, now)
+        ).toBe(0);
 
         expect(weight(session)).toBeGreaterThan(weight({ ...session, resetsAt: now + 4 * hour }));
         expect(weight({ ...session, usedPercent: 50 })).toBeGreaterThan(weight(session));
         const tightWeek = { ...week, usedPercent: 99, resetsAt: now + 72 * hour };
         expect(weight({ ...session, usedPercent: 50 }, tightWeek)).toBe(weight(tightWeek));
         expect(weight({ ...week, usedPercent: 100, resetsAt: now + 1 })).toBe(0);
-        expect(weight({ ...week, usedPercent: 100, resetsAt: now })).toBe(1);
+        expect(weight({ ...week, usedPercent: 100, resetsAt: now })).toBeUndefined();
         expect(weight({ ...session, usedPercent: 80.00001 })).toBeCloseTo(weight({ ...session, usedPercent: 80 }), 5);
     });
 
@@ -557,10 +565,14 @@ describe('thread_spawn', () => {
             { id: 'weekly', label: 'Week', usedPercent: 100, resetsAt: 10 },
             { id: 'weekly:opus', label: 'Opus', kind: 'scoped' as const, usedPercent: 100 },
         ];
-        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBeCloseTo(0.06875);
-        expect(delegationWeight({ state: 'ok', windows }, 'opus', 80, 100, 10)).toBe(0);
-        expect(delegationWeight(undefined, 'sonnet', 80, 100, 10)).toBe(1);
-        expect(delegationWeight({ state: 'error', windows }, 'opus', 80, 100, 10)).toBe(1);
+        expect(
+            providerQuotaWeight({ id: 'claude', usage: { state: 'ok', windows } }, 'sonnet', 80, 100, 10)
+        ).toBeCloseTo(0.06875);
+        expect(providerQuotaWeight({ id: 'claude', usage: { state: 'ok', windows } }, 'opus', 80, 100, 10)).toBe(0);
+        expect(providerQuotaWeight({ id: 'claude' }, 'sonnet', 80, 100, 10)).toBeUndefined();
+        expect(
+            providerQuotaWeight({ id: 'claude', usage: { state: 'error', windows } }, 'opus', 80, 100, 10)
+        ).toBeUndefined();
     });
 
     test('uses another selected choice when a provider or scoped quota is exhausted', async () => {

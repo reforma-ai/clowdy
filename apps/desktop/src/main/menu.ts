@@ -1,7 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 
-import { type FindCommand, IPC_CHANNELS } from '../shared/bridge';
+import { type AppCommand, type FindCommand, IPC_CHANNELS } from '../shared/bridge';
 import { askOverlayOwner } from './askOverlay';
 
 export interface AppMenuOptions {
@@ -48,6 +48,20 @@ function sendFind(command: FindCommand): void {
     const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 
     if (window) askOverlayOwner(window).webContents.send(IPC_CHANNELS.findCommand, command);
+}
+
+/** An app menu action routed to the owning app window (while Ask or the activity popover has focus), else the focused or only window. */
+function sendAppCommand(command: AppCommand, viewOwner?: BrowserWindow): void {
+    const window =
+        viewOwner && !viewOwner.isDestroyed()
+            ? viewOwner
+            : (() => {
+                  const active = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+
+                  return active ? askOverlayOwner(active) : undefined;
+              })();
+
+    if (window && !window.isDestroyed()) window.webContents.send(IPC_CHANNELS.appCommand, command);
 }
 
 /** Find sits with the edit commands. The shortcuts are the window's: Chromium searches the text it has drawn. */
@@ -109,31 +123,47 @@ export function createAppMenu({ updateCheck, viewOwner }: AppMenuOptions = {}): 
                   ...findItems(),
               ]),
     ];
+    const addSpace: MenuItemConstructorOptions = {
+        id: 'add-space',
+        label: m.main_add_space(),
+        accelerator: 'CmdOrCtrl+Shift+N',
+        click: () => sendAppCommand('addSpace', viewOwner),
+    };
     const template: MenuItemConstructorOptions[] = [
-        mac
-            ? {
-                  role: 'appMenu',
-                  submenu: [
-                      { role: 'about' },
-                      ...updates,
-                      { type: 'separator' },
-                      { role: 'services' },
-                      { type: 'separator' },
-                      { role: 'hide' },
-                      { role: 'hideOthers' },
-                      { role: 'unhide' },
-                      { type: 'separator' },
-                      { role: 'quit' },
-                  ],
-              }
-            : {
-                  role: 'fileMenu',
-                  submenu: [
-                      ...updates,
-                      ...(updates.length > 0 ? [{ type: 'separator' } as const] : []),
-                      { role: 'quit' },
-                  ],
-              },
+        ...(mac
+            ? [
+                  {
+                      role: 'appMenu' as const,
+                      submenu: [
+                          { role: 'about' as const },
+                          ...updates,
+                          { type: 'separator' as const },
+                          { role: 'services' as const },
+                          { type: 'separator' as const },
+                          { role: 'hide' as const },
+                          { role: 'hideOthers' as const },
+                          { role: 'unhide' as const },
+                          { type: 'separator' as const },
+                          { role: 'quit' as const },
+                      ],
+                  },
+                  {
+                      role: 'fileMenu' as const,
+                      submenu: [addSpace],
+                  },
+              ]
+            : [
+                  {
+                      role: 'fileMenu' as const,
+                      submenu: [
+                          addSpace,
+                          { type: 'separator' as const },
+                          ...updates,
+                          ...(updates.length > 0 ? [{ type: 'separator' as const }] : []),
+                          { role: 'quit' as const },
+                      ],
+                  },
+              ]),
         { label: m.main_edit(), submenu: editSubmenu },
         {
             role: 'viewMenu',

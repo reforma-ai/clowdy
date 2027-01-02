@@ -28,7 +28,7 @@ import { CommitAuthorRow } from './commitAuthor/CommitAuthorRow';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
-import { SettingsDaemonScope, selectedSettingsTransport } from './SettingsDaemonScope';
+import { SettingsDaemonScope, selectedSettingsDevice, selectedSettingsTransport } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
 import { WorktreeCleanupRow } from './WorktreeCleanupRow';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
@@ -201,6 +201,11 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
         setSaving(false);
     }
 
+    const settingsDevice = selectedSettingsDevice(root);
+    const sshKeyTitle = settingsDevice?.isRemote
+        ? m.desktop_ssh_key_named_device_section({ device: settingsDevice.name })
+        : m.desktop_ssh_key_device_section();
+
     return (
         <>
             <GitHubSection />
@@ -209,7 +214,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         icon={<Lock size={16} />}
-                        title={m.desktop_ssh_key_device_section()}
+                        title={sshKeyTitle}
                         description={m.desktop_ssh_key_section_description()}
                     >
                         <Button size="sm" variant="bordered" onPress={() => root.ui.showSettingsPage('security')}>

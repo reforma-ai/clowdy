@@ -46,8 +46,7 @@ function PrepareBindings({
 }) {
     const root = useRootStore();
     const ui = root.projectUi(id);
-    const enabled = root.secondaryDataReady;
-    const data = useSpaceBindingsData(root, root.projectBindings(id), ui.groupByWorktree && enabled, enabled);
+    const data = useSpaceBindingsData(root, root.projectBindings(id), ui.groupByWorktree, root.secondaryDataReady);
     useEffect(() => {
         onRead(id, data);
         return () => onRead(id, undefined);

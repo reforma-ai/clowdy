@@ -45,6 +45,14 @@ describe('settingsSearchIndex', () => {
         expect(results.some(item => item.pageId === 'security')).toBe(false);
     });
 
+    it('only links to mascot colors when the color row is visible', () => {
+        const targets = (mascotHidden: boolean) =>
+            searchSettings('mascot color', SAMPLE_PAGES, [], { mascotHidden }).map(result => result.targetId);
+
+        expect(targets(false)).toContain('appearance.mascot-color');
+        expect(targets(true)).toEqual(['appearance.mascot']);
+    });
+
     it('includes dynamic shortcuts, provider agents, and spaces', () => {
         const dynamic = buildDynamicSettingsEntries({
             agents: [

@@ -10,6 +10,8 @@ import { i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import {
     CancelledAnswerContext,
+    type McpAuthBody,
+    type McpSignInAttempt,
     OwnAnswerContext,
     type QuestionOwnAnswer,
     StreamView,
@@ -236,6 +238,83 @@ export function ConversationView({
                 : undefined,
         [root, runId]
     );
+    const onMcpSignIn = useMemo(() => {
+        if (runId === undefined) return undefined;
+        return (auth: McpAuthBody): McpSignInAttempt => {
+            const oauthBridge = window.desktop?.mcpOAuth;
+            if (!oauthBridge) {
+                return {
+                    done: Promise.reject(new Error(m.desktop_settings_mcp_oauth_unavailable())),
+                    cancel: () => undefined,
+                };
+            }
+            const transport = root.transportFor({ runId, chatId: run?.chatId, projectId: run?.projectId });
+            if (!transport) {
+                return {
+                    done: Promise.reject(new Error(m.desktop_settings_mcp_oauth_failed({ name: auth.serverName }))),
+                    cancel: () => undefined,
+                };
+            }
+            let sessionId: string | undefined;
+            let completed = false;
+            let cancelled = false;
+            const cancel = () => {
+                cancelled = true;
+                if (sessionId && !completed) {
+                    void oauthBridge.cancel(sessionId).catch(() => undefined);
+                }
+            };
+            const done = (async () => {
+                try {
+                    const begun = await oauthBridge.begin();
+                    sessionId = begun.sessionId;
+                    if (cancelled) {
+                        await oauthBridge.cancel(sessionId).catch(() => undefined);
+                        return;
+                    }
+                    const started = await transport.startMcpOAuth({
+                        id: auth.serverId,
+                        ...(auth.projectId && { projectId: auth.projectId }),
+                        redirectUri: begun.redirectUri,
+                    });
+                    if (cancelled) {
+                        await oauthBridge.cancel(sessionId).catch(() => undefined);
+                        return;
+                    }
+                    const callback = await oauthBridge.complete({
+                        sessionId,
+                        authorizeUrl: started.authorizeUrl,
+                        state: started.state,
+                    });
+                    completed = true;
+                    if (cancelled) return;
+                    try {
+                        await transport.finishMcpOAuth({
+                            ...callback,
+                            continueRunId: runId,
+                        });
+                    } catch (finishError) {
+                        // Older Cloud relays reject unknown fields on `mcp-oauth-finish` before forwarding to the daemon;
+                        // retry once without `continueRunId` so the user's browser sign-in still succeeds.
+                        const status = (finishError as { status?: number } | null)?.status;
+                        const message = finishError instanceof Error ? finishError.message : '';
+                        if (status === 400 && !/expired|not recognized|required|cancelled|denied/i.test(message)) {
+                            await transport.finishMcpOAuth(callback);
+                        } else {
+                            throw finishError;
+                        }
+                    }
+                } catch (error) {
+                    if (sessionId && !completed) {
+                        void oauthBridge.cancel(sessionId).catch(() => undefined);
+                    }
+                    if (cancelled) return;
+                    throw error;
+                }
+            })();
+            return { done, cancel };
+        };
+    }, [root, runId, run?.chatId, run?.projectId]);
     // The live line follows what the person reads of the run: none while a card waits for them.
     const working =
         isRunActive(run) &&
@@ -364,6 +443,7 @@ export function ConversationView({
                                         onAnswer={onAnswer}
                                         onAnswerQuestions={onAnswerQuestions}
                                         onDecide={onDecide}
+                                        onMcpSignIn={onMcpSignIn}
                                     />
                                 </OwnAnswerContext>
                             </CancelledAnswerContext>

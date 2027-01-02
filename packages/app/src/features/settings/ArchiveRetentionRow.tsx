@@ -4,6 +4,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Trash } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
@@ -139,6 +140,7 @@ export function ArchiveRetentionRow() {
     return (
         <SettingsLayout.Row
             searchId="chat.archive-retention"
+            icon={<Trash size={16} />}
             title={m.desktop_settings_extra_delete_archived_chats()}
             description={
                 error ??

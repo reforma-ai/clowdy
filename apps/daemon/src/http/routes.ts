@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+    agentIsolationPolicySchema,
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
     browserAnnotationSchema,
@@ -21,6 +22,7 @@ import {
     hostedBrowserTargetRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
+    MAX_GIT_COMMIT_PATHS,
     MAX_WORKTREE_NAMES_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
@@ -33,6 +35,8 @@ import {
     remoteBrowserTurnSchema,
     SLEEP_MODES,
     SSH_KEY_TYPES,
+    sshKeyRotationSchema,
+    sudoApprovalAnswerSchema,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
     worktreeCleanupUpdateSchema,
@@ -305,6 +309,15 @@ const gitPublishBody = gitRemoteBody.extend({
     namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const gitStashSaveBody = z.strictObject({
+    folderId: z.string(),
+    workspaceId: z.string().optional(),
+    branch: z.string().min(1).max(250),
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+});
+const gitStashSaveSelectedBody = gitStashSaveBody.extend({
+    paths: z.array(z.string()).min(1).max(MAX_GIT_COMMIT_PATHS),
+});
 const gitExpectedRepository = z.object({
     host: z.string().min(1).max(255),
     owner: z.string().min(1).max(512),
@@ -601,10 +614,32 @@ export function createRoutes(context: RouteContext): Route[] {
                     activeRuns: services.runs.activeCount(),
                     cpuLoad: hostCpuLoad(),
                     ...(distro && { distro }),
+                    ...(process.platform === 'linux' && { agentIsolation: true }),
                 } satisfies Health);
             },
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/agent-isolation$/,
+            handle: async request => {
+                requireOwner(request);
+                return json(await services.agentIsolation.settings());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/agent-isolation$/,
+            handle: async request => {
+                requireOwner(request);
+                const policy = await readJson(
+                    request,
+                    agentIsolationPolicySchema,
+                    backendWorkspaceMaxBodyBytes('agent-isolation-set')
+                );
+                return json(await services.agentIsolation.setPolicy(policy));
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/usage\/counts$/,
@@ -1637,6 +1672,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 services.pullRequestCi.watch(id, found.link.url);
                 const { snapshot } = await services.pullRequestCi.read(found.place, found.link, {
                     maxAgeMs: CI_AGE_MS,
+                    acceptRecentGraphs: true,
                 });
                 return json({ ci: ciRunOf(snapshot) });
             },
@@ -1870,6 +1906,12 @@ export function createRoutes(context: RouteContext): Route[] {
 
                 return json(await services.sshKey.create(type));
             },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/ssh-key\/rotate$/,
+            handle: async request =>
+                json(await services.sshKey.rotate(await readJson(request, sshKeyRotationSchema), request.signal)),
         },
         {
             method: 'GET',
@@ -2254,6 +2296,28 @@ export function createRoutes(context: RouteContext): Route[] {
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
                 context.keepOpen(request);
                 return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/stash-save$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitStashSaveBody);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
+                context.keepOpen(request);
+                return gitOperation(async () => json(await services.gitSwitch.saveStash(project, place, body)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/stash-save-selected$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitStashSaveSelectedBody);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
+                context.keepOpen(request);
+                return gitOperation(async () => json(await services.gitSwitch.saveStash(project, place, body)));
             },
         },
         {
@@ -2707,6 +2771,22 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/sudo\/requests$/,
+            handle: () => Response.json(services.sudo.listRequests(), { headers: { 'cache-control': 'no-store' } }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/sudo\/requests\/([^/]+)\/answer$/,
+            handle: async (request, _url, [id]) => {
+                context.keepOpen(request);
+                const body = await readJson(request, sudoApprovalAnswerSchema, 4096);
+                return Response.json(await services.sudo.answer(id!, body), {
+                    headers: { 'cache-control': 'no-store' },
+                });
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/agents$/,
             handle: async () => json(services.providers.decorate(await services.agents.list())),
         },
@@ -2816,6 +2896,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         code: z.string().max(4000).optional(),
                         error: z.string().max(500).optional(),
                         errorDescription: z.string().max(2000).optional(),
+                        continueRunId: z.string().min(1).max(200).optional(),
                     })
                 );
                 return json(await mcp.finishOAuth(body, actorOf(request)));

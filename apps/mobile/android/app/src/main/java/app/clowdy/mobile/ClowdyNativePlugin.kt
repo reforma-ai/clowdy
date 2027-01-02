@@ -115,6 +115,54 @@ class ClowdyNativePlugin : Plugin() {
         call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
     }
 
+    private val iconCacheExecutor = Executors.newSingleThreadExecutor()
+
+    private fun iconCacheKeys(call: PluginCall): List<String> {
+        val array = call.getArray("keys") ?: throw IllegalArgumentException("Missing keys")
+        require(array.length() in 1..SpaceNotificationIcons.MAX_KEYS_PER_CALL) { "Invalid keys" }
+        return (0 until array.length()).mapNotNull { index ->
+            array.optString(index, null)?.takeIf { it.isNotEmpty() && it.length <= 512 }
+        }
+    }
+
+    @PluginMethod
+    fun cacheSpaceIcon(call: PluginCall) {
+        try {
+            val keys = iconCacheKeys(call)
+            val encoded = required(call, "pngBase64")
+            require(encoded.length <= 240_000) { "Icon payload too large" }
+            val pngBytes = bytes(encoded)
+            require(SpaceNotificationIcons.isValidPng(pngBytes)) { "Invalid PNG icon" }
+            iconCacheExecutor.execute {
+                try {
+                    SpaceNotificationIcons.save(context, keys, pngBytes)
+                    call.resolve()
+                } catch (error: Exception) {
+                    call.reject(error.message ?: "Could not cache space icon")
+                }
+            }
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid space icon")
+        }
+    }
+
+    @PluginMethod
+    fun clearSpaceIcon(call: PluginCall) {
+        try {
+            val keys = iconCacheKeys(call)
+            iconCacheExecutor.execute {
+                try {
+                    SpaceNotificationIcons.delete(context, keys)
+                    call.resolve()
+                } catch (error: Exception) {
+                    call.reject(error.message ?: "Could not clear space icon")
+                }
+            }
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid space icon keys")
+        }
+    }
+
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -123,6 +171,8 @@ class ClowdyNativePlugin : Plugin() {
     private val requests = ConcurrentHashMap<String, HttpState>()
     private val sockets = ConcurrentHashMap<String, SocketState>()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    private val drainScheduled = AtomicBoolean(false)
+    private val listenerLock = Any()
     private val secretLock = Any()
 
     private class HttpState(val task: Call, val stream: Boolean) {
@@ -137,14 +187,43 @@ class ClowdyNativePlugin : Plugin() {
         var lastBuffered = -1L
     }
 
-    override fun load() {
-        scheduler.scheduleWithFixedDelay({
-            sockets.values.forEach { state ->
-                synchronized(state) {
-                    if (!state.ended.get()) reportBuffered(state)
+    // Capacitor's Plugin.eventListeners is an unsynchronized ArrayList mutated on the plugin thread
+    // while OkHttp and scheduler threads emit events. Synchronize every access with a leaf lock.
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    override fun addListener(call: PluginCall) = synchronized(listenerLock) { super.addListener(call) }
+
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    override fun removeListener(call: PluginCall) = synchronized(listenerLock) { super.removeListener(call) }
+
+    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
+    override fun removeAllListeners(call: PluginCall) = synchronized(listenerLock) { super.removeAllListeners(call) }
+
+    override fun removeAllListeners() = synchronized(listenerLock) { super.removeAllListeners() }
+
+    override fun notifyListeners(eventName: String, data: JSObject, retainUntilConsumed: Boolean) {
+        synchronized(listenerLock) { super.notifyListeners(eventName, data, retainUntilConsumed) }
+    }
+
+    private fun scheduleDrain() {
+        if (!drainScheduled.compareAndSet(false, true)) return
+        try {
+            scheduler.schedule({
+                drainScheduled.set(false)
+                var more = false
+                sockets.values.forEach { state ->
+                    runCatching {
+                        synchronized(state) {
+                            if (!state.ended.get() && state.lastBuffered > 0L && reportBuffered(state) > 0L) {
+                                more = true
+                            }
+                        }
+                    }
                 }
-            }
-        }, 50, 50, TimeUnit.MILLISECONDS)
+                if (more) scheduleDrain()
+            }, 50, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            drainScheduled.set(false)
+        }
     }
 
     private fun required(call: PluginCall, key: String): String =
@@ -280,6 +359,7 @@ class ClowdyNativePlugin : Plugin() {
             state.lastBuffered = amount
             notifyListeners("wsBuffered", payload("socketId" to state.id, "bufferedAmount" to amount))
         }
+        if (amount > 0L) scheduleDrain()
         return amount
     }
 
@@ -288,11 +368,13 @@ class ClowdyNativePlugin : Plugin() {
         synchronized(state) {
             if (!state.ended.compareAndSet(false, true)) return
             sockets.remove(state.id, state)
-            if (error != null) notifyListeners("wsError", payload("socketId" to state.id, "message" to error))
-            notifyListeners("wsBuffered", payload("socketId" to state.id, "bufferedAmount" to 0))
-            notifyListeners("wsClose", payload(
-                "socketId" to state.id, "code" to code, "reason" to reason, "wasClean" to clean
-            ))
+            if (error != null) runCatching { notifyListeners("wsError", payload("socketId" to state.id, "message" to error)) }
+            runCatching { notifyListeners("wsBuffered", payload("socketId" to state.id, "bufferedAmount" to 0)) }
+            runCatching {
+                notifyListeners("wsClose", payload(
+                    "socketId" to state.id, "code" to code, "reason" to reason, "wasClean" to clean
+                ))
+            }
         }
     }
 
@@ -407,14 +489,21 @@ class ClowdyNativePlugin : Plugin() {
                     state.socket?.cancel()
                     finishSocket(state, 1006, "", false)
                 } else {
-                    scheduler.schedule({
-                        synchronized(state) {
-                            if (!state.ended.get()) {
-                                state.socket?.cancel()
-                                finishSocket(state, 1006, "", false)
+                    try {
+                        scheduler.schedule({
+                            runCatching {
+                                synchronized(state) {
+                                    if (!state.ended.get()) {
+                                        state.socket?.cancel()
+                                        finishSocket(state, 1006, "", false)
+                                    }
+                                }
                             }
-                        }
-                    }, 5, TimeUnit.SECONDS)
+                        }, 5, TimeUnit.SECONDS)
+                    } catch (_: RejectedExecutionException) {
+                        state.socket?.cancel()
+                        finishSocket(state, 1006, "", false)
+                    }
                 }
             }
         }
@@ -793,6 +882,7 @@ class ClowdyNativePlugin : Plugin() {
         // The prompt goes away with the activity and reports nothing.
         sshSignCall.get()?.let { finishSshSign(it, null, "Cancelled") }
         sshKeyExecutor.shutdown()
+        iconCacheExecutor.shutdown()
         requests.values.forEach { it.task.cancel() }
         sockets.values.toList().forEach { state ->
             synchronized(state) {

@@ -12,6 +12,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, CLOUD_OUT, mockBackends, ok, refused } from '../features/backends/testing';
+import { setMascotAppearance } from '../features/sidePanel/mascotAppearance';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Shell } from './Shell';
@@ -32,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    localStorage.removeItem('clowdy:mascot-appearance');
     container.remove();
     store?.dispose();
     spaceSwitcher.setMode('tabs');
@@ -70,6 +72,13 @@ describe('Shell mascot placement', () => {
             expect(poke.closest('[data-rail-mascot]')).not.toBeNull();
         }
         expect(container.querySelector('[data-leading-rail]') !== null).toBe(mode === 'rail');
+
+        const next = poke.parentElement!.nextElementSibling!;
+        await act(async () => setMascotAppearance({ shape: 'None' }));
+        expect([
+            container.querySelector(`button[aria-label="${m.desktop_workspace_poke_mascot()}"]`),
+            next.previousElementSibling !== null,
+        ]).toEqual([null, platform === 'darwin']);
     });
 });
 
@@ -411,4 +420,47 @@ it('keeps the wide shell above the visual viewport keyboard and releases its fra
     Object.assign(viewport, { height: window.innerHeight, offsetTop: 0 });
     await act(async () => viewport.dispatchEvent(new Event('resize')));
     expect([shell.style.top, shell.style.height, shell.style.bottom]).toEqual(['', '', '']);
+});
+
+it('opens Add space when the native app menu triggers addSpace, and skips it when blocked by another dialog', async () => {
+    let listener: ((command: 'addSpace') => void) | undefined;
+    vi.stubGlobal('desktop', {
+        platform: 'darwin',
+        onFindCommand: () => () => undefined,
+        onAppCommand: (cb: (command: 'addSpace') => void) => {
+            listener = cb;
+            return () => {
+                listener = undefined;
+            };
+        },
+    });
+    const create = vi.spyOn(Modal, 'create').mockImplementation(() => ({}) as Modal);
+    store = new RootStore(new FixtureTransport(), { storage: undefined });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <Shell />
+            </RootStoreProvider>
+        )
+    );
+
+    // Ignored before the store finishes loading.
+    expect(listener).toBeDefined();
+    act(() => listener!('addSpace'));
+    expect(create).not.toHaveBeenCalled();
+
+    await store.load();
+    act(() => listener!('addSpace'));
+    expect(create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ id: 'add-space' }));
+
+    // Blocked while a non-Settings dialog is already open.
+    create.mockClear();
+    const blocker = document.createElement('div');
+    blocker.setAttribute('role', 'dialog');
+    document.body.append(blocker);
+    act(() => listener!('addSpace'));
+    expect(create).not.toHaveBeenCalled();
+    blocker.remove();
+    create.mockRestore();
 });

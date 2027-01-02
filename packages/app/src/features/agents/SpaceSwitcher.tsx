@@ -1,8 +1,9 @@
 import { Button } from '@clowdy/components/Button';
-import { Menu } from '@clowdy/components/List';
+import { Menu, MenuItem } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
-import { Plus } from '@clowdy/icons/14';
+import { Plus, Sliders } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -11,6 +12,7 @@ import { SWIPE_OVERLAYS } from '../../shared/overlays';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { RailItem } from '../../shared/RailItem';
 import { ProjectCard } from '../../shell/ProjectCard';
+import { openAddProject } from '../../shell/projectDialogs';
 import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
 import { keyOf } from '../backends/sharedSpaceDirectory';
@@ -19,6 +21,7 @@ import { SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
 
 import type { ProjectId } from '@clowdy/protocol';
+import type { ReactNode, Ref } from 'react';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. On a phone (`touch`) the tabs are larger. */
 export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: boolean; touch?: boolean }) {
@@ -29,15 +32,16 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
     const [cardRow, setCardRow] = useState<HTMLElement | null>(null);
     const contextMenu = useContextMenu();
     const { close: closeContextMenu } = contextMenu;
-    const [menuProjectId, setMenuProjectId] = useState<ProjectId | null>(null);
+    const [menuTarget, setMenuTarget] = useState<{ kind: 'space'; projectId: ProjectId } | { kind: 'bar' } | null>(
+        null
+    );
     const [archiveProjectId, setArchiveProjectId] = useState<ProjectId | null>(null);
     const archiveTriggerRef = useRef<Element | null>(null);
     const restoreMenuFocus = useRef(false);
     const projects = root.shownProjects;
     const groupStarts = new Set(root.shownProjectGroups.slice(1).map(group => group.projects[0]?.id));
-    // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added. A phone has no other way there from its list.
-    const offersAdding = !vertical && (touch || !root.shownOrganizationProjects.some(project => !project.personal));
-    const menuProject = menuProjectId ? projects.find(candidate => candidate.id === menuProjectId) : undefined;
+    const menuProject =
+        menuTarget?.kind === 'space' ? projects.find(candidate => candidate.id === menuTarget.projectId) : undefined;
     const menuShared = menuProject ? root.allSharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
     const archiveProject = archiveProjectId ? root.projectState(archiveProjectId) : undefined;
     const archiveError =
@@ -51,11 +55,11 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
     }, [overlayOpen]);
 
     useEffect(() => {
-        if (contextMenu.isOpen && !menuProject) {
+        if (contextMenu.isOpen && menuTarget?.kind === 'space' && !menuProject) {
             closeContextMenu();
-            setMenuProjectId(null);
+            setMenuTarget(null);
         }
-    }, [contextMenu.isOpen, menuProject, closeContextMenu]);
+    }, [contextMenu.isOpen, menuTarget, menuProject, closeContextMenu]);
 
     useLayoutEffect(() => {
         const viewport = list.current;
@@ -87,8 +91,15 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
         if (!projectId) return;
         archiveTriggerRef.current = row.querySelector('button') ?? row;
         setCardRow(null);
-        setMenuProjectId(projectId);
+        setMenuTarget({ kind: 'space', projectId });
         contextMenu.openAt(x, y, row.ownerDocument);
+    };
+
+    const openBarContextMenu = (trigger: Element | null, x: number, y: number, doc: Document) => {
+        archiveTriggerRef.current = trigger;
+        setCardRow(null);
+        setMenuTarget({ kind: 'bar' });
+        contextMenu.openAt(x, y, doc);
     };
 
     return (
@@ -119,22 +130,41 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setCardRow(null);
             }}
             onContextMenu={event => {
-                const row = (event.target as Element).closest<HTMLElement>('[data-space-card-row]');
-                if (!row) return;
                 event.preventDefault();
-                openContextMenuFor(row, event.clientX, event.clientY);
+                const target = event.target as Element;
+                const row = target.closest<HTMLElement>('[data-space-card-row]');
+                if (row) {
+                    openContextMenuFor(row, event.clientX, event.clientY);
+                    return;
+                }
+                openBarContextMenu(
+                    target.closest('button') ?? rail.current,
+                    event.clientX,
+                    event.clientY,
+                    event.currentTarget.ownerDocument
+                );
             }}
             onKeyDown={event => {
                 if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-                const row = (event.target as Element).closest<HTMLElement>('[data-space-card-row]');
-                if (!row) return;
+                const target = event.target as Element;
+                const row = target.closest<HTMLElement>('[data-space-card-row]');
+                if (row) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const rect = (row.querySelector('button') ?? row).getBoundingClientRect();
+                    openContextMenuFor(row, rect.left, rect.bottom);
+                    return;
+                }
+                const manage = target.closest<HTMLElement>('[data-space-bar-manage]');
+                if (!manage) return;
                 event.preventDefault();
                 event.stopPropagation();
-                const rect = (row.querySelector('button') ?? row).getBoundingClientRect();
-                openContextMenuFor(row, rect.left, rect.bottom);
+                const trigger = manage.querySelector('button') ?? manage;
+                const rect = trigger.getBoundingClientRect();
+                openBarContextMenu(trigger, rect.left, rect.bottom, event.currentTarget.ownerDocument);
             }}
         >
-            <div ref={list} className={styles.items}>
+            <SpaceItems scrollRef={list} fadeEdges={touch && !vertical}>
                 {projects.map(project => {
                     const current = project.id === root.selectedProjectId;
                     const activity =
@@ -202,8 +232,24 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                         </Fragment>
                     );
                 })}
-                {offersAdding && (
+                {groupStarts.size > 0 && <span aria-hidden className={styles.groupDivider} />}
+                {vertical ? (
+                    <div className={styles.railRow} data-space-bar-manage="">
+                        <RailItem
+                            label={m.desktop_conversation_spaces()}
+                            ariaLabel={m.desktop_conversation_manage_spaces()}
+                            icon={Plus}
+                            size={14}
+                            showLabel={railLabels.shown}
+                            current={false}
+                            tooltip={m.desktop_conversation_manage_spaces()}
+                            onPress={() => root.ui.openProjectSettings()}
+                        />
+                    </div>
+                ) : (
                     <Button
+                        className={styles.manage}
+                        data-space-bar-manage=""
                         variant="filling"
                         size={touch ? 'md' : 'sm'}
                         iconOnly
@@ -215,19 +261,7 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                         <Plus aria-hidden />
                     </Button>
                 )}
-                {vertical && (
-                    <RailItem
-                        label={m.desktop_conversation_spaces()}
-                        ariaLabel="Manage spaces"
-                        icon={Plus}
-                        size={14}
-                        showLabel={railLabels.shown}
-                        current={false}
-                        tooltip={m.desktop_conversation_manage_spaces()}
-                        onPress={() => root.ui.openProjectSettings()}
-                    />
-                )}
-            </div>
+            </SpaceItems>
             {!overlayOpen &&
                 cardRow &&
                 rail.current &&
@@ -243,13 +277,13 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                         />
                     ) : null;
                 })()}
-            {contextMenu.isOpen && menuProject && (
+            {contextMenu.isOpen && (menuTarget?.kind === 'bar' || menuProject) && (
                 <Popover
                     {...contextMenu.popoverProps}
                     onOpenChange={open => {
                         contextMenu.popoverProps.onOpenChange?.(open);
                         if (!open) {
-                            setMenuProjectId(null);
+                            setMenuTarget(null);
                             if (restoreMenuFocus.current) {
                                 restoreMenuFocus.current = false;
                                 const target = archiveTriggerRef.current;
@@ -269,22 +303,53 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                         }}
                     >
                         <Menu
-                            aria-label={m.desktop_conversation_space_menu()}
+                            aria-label={
+                                menuTarget?.kind === 'bar'
+                                    ? m.desktop_conversation_spaces()
+                                    : m.desktop_conversation_space_menu()
+                            }
                             size="sm"
                             onAction={() => {
                                 restoreMenuFocus.current = false;
                                 closeContextMenu();
-                                setMenuProjectId(null);
+                                setMenuTarget(null);
                             }}
                         >
-                            <SpaceMenuItems
-                                project={menuProject}
-                                shared={menuShared}
-                                onArchive={() => {
-                                    root.prepareProject(menuProject.id);
-                                    setArchiveProjectId(menuProject.id);
-                                }}
-                            />
+                            {menuTarget?.kind === 'bar' ? (
+                                <>
+                                    <MenuItem
+                                        id="add-space"
+                                        text={m.desktop_add_space_action()}
+                                        icon={<Plus />}
+                                        onAction={() => {
+                                            if (archiveTriggerRef.current instanceof HTMLElement)
+                                                archiveTriggerRef.current.focus();
+                                            openAddProject(root);
+                                        }}
+                                    />
+                                    <MenuItem
+                                        id="manage-spaces"
+                                        text={m.desktop_settings_space_manage()}
+                                        icon={<Sliders />}
+                                        onAction={() => {
+                                            if (archiveTriggerRef.current instanceof HTMLElement)
+                                                archiveTriggerRef.current.focus();
+                                            root.ui.openProjectSettings();
+                                        }}
+                                    />
+                                </>
+                            ) : (
+                                menuProject && (
+                                    <SpaceMenuItems
+                                        project={menuProject}
+                                        shared={menuShared}
+                                        onArchive={() => {
+                                            root.prepareProject(menuProject.id);
+                                            setArchiveProjectId(menuProject.id);
+                                        }}
+                                    />
+                                )
+                            )}
                         </Menu>
                     </div>
                 </Popover>
@@ -302,5 +367,37 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                 className={styles.popover}
             />
         </nav>
+    );
+}
+
+function SpaceItems({
+    scrollRef,
+    fadeEdges,
+    children,
+}: {
+    scrollRef: Ref<HTMLDivElement>;
+    fadeEdges: boolean;
+    children: ReactNode;
+}) {
+    if (!fadeEdges) {
+        return (
+            <div ref={scrollRef} className={styles.items}>
+                {children}
+            </div>
+        );
+    }
+
+    return (
+        <Scrollable
+            horizontal
+            vertical={false}
+            scrollbar={false}
+            edgeFade
+            className={styles.touchScroll}
+            containerRef={scrollRef}
+            contentClass={styles.items}
+        >
+            {children}
+        </Scrollable>
     );
 }

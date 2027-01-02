@@ -1154,4 +1154,27 @@ describe('the keyboard on the list', () => {
             mediaSpy.mockRestore();
         }
     });
+
+    it('marks fold icons with data-expanded when unfolded so touch pointers reveal the chevron only when selected or expanded', async () => {
+        const foldIconOf = (id: string) =>
+            rowOf(id).querySelector<HTMLElement>('[data-show="item-rest"]')?.parentElement;
+
+        // c-1 is collapsed and unselected (c-4 is open).
+        expect(isSelected('c-1')).toBe(false);
+        expect(foldIconOf('c-1')?.hasAttribute('data-expanded')).toBe(false);
+        expect(foldIconOf('c-1')?.hasAttribute('data-touch-always')).toBe(false);
+
+        // Expanding marks the fold icon with data-expanded even while another chat stays selected.
+        await draw(() => ui().toggleChatExpanded('c-1'));
+        expect(isSelected('c-1')).toBe(false);
+        expect(foldIconOf('c-1')?.getAttribute('data-expanded')).toBe('true');
+
+        // Collapsing clears data-expanded; selecting the row marks [data-selected] on the row itself.
+        await draw(() => ui().toggleChatExpanded('c-1'));
+        expect(foldIconOf('c-1')?.hasAttribute('data-expanded')).toBe(false);
+
+        await draw(() => ui().openChat('c-1'));
+        expect(isSelected('c-1')).toBe(true);
+        expect(foldIconOf('c-1')?.hasAttribute('data-expanded')).toBe(false);
+    });
 });

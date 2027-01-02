@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { type BackendMachineView, commitMessageAgent } from '@clowdy/protocol';
@@ -452,11 +453,21 @@ describe('Settings', () => {
         expect(await store.transport.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' });
     });
 
-    it('offers the sleep mode in Devices and saves each choice', async () => {
+    it('offers sleep mode in the device window and saves each choice', async () => {
         store.ui.openSettings('machines');
         await draw();
 
-        const select = () => named(container, 'button', 'Sleep mode');
+        const select = () => named(document.body, 'button', 'Sleep mode');
+        const openDevice = async () => {
+            await press(container.querySelector('button[aria-label$=" actions"]'));
+            const settings = [...document.body.querySelectorAll('[role="menuitem"]')].find(
+                item => item.textContent === m.desktop_settings_device_section()
+            );
+            expect(settings).toBeDefined();
+            await press(settings);
+            await vi.waitFor(() => expect(select()).not.toBeNull());
+        };
+        await openDevice();
         expect(select()?.textContent).toBe('Keep awake while agents work');
         const pick = async (name: string) => {
             await press(select());
@@ -472,12 +483,15 @@ describe('Settings', () => {
         expect(await store.transport.getPowerSettings()).toEqual({ sleepMode: 'always' });
         await pick('Allow sleep');
         expect(await store.transport.getPowerSettings()).toEqual({ sleepMode: 'allow' });
+        await act(async () => Modal.opened.at(-1)?.close(false));
         act(() => store.ui.showSettingsPage('appearance'));
         await draw();
         expect(select()).toBeNull();
         act(() => store.ui.showSettingsPage('machines'));
         await draw();
+        await openDevice();
         expect(select()?.textContent).toBe('Allow sleep');
+        await act(async () => Modal.opened.at(-1)?.close(false));
     });
 
     it('sets a single commit message provider from Source Control', async () => {
@@ -629,12 +643,14 @@ describe('Settings', () => {
         expect(store.ui.settingsPage).toBe('machines');
         expect(titleOf()).toBe(m.desktop_machines());
         expect(searchInput.value).toBe('sleep');
+        const deviceDialog = named(document.body, '[role="dialog"]', m.desktop_settings_device_section());
         expect(
-            container
-                .querySelector('[data-settings-search-id="machines.sleep-mode"]')
+            deviceDialog
+                ?.querySelector('[data-settings-search-id="machines.sleep-mode"]')
                 ?.hasAttribute('data-settings-search-highlight')
         ).toBe(true);
 
+        await act(async () => Modal.opened.at(-1)?.close(false));
         act(() => {
             searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         });

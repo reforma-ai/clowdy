@@ -16,6 +16,9 @@ import styles from './ReasoningSlider.module.css';
 /** How far the thumb follows the pointer while it is dragged: 0 keeps it on its level, 1 puts it under the pointer. */
 export const REASONING_DRAG_PULL = 0.4;
 
+/** Pointer travel before a press becomes a drag (filters click jitter so clicks animate smoothly instead of snapping). */
+const DRAG_THRESHOLD_PX = 4;
+
 /** Where a pointer is along a track, from 0 (the thumb at the start) to 1 (the thumb at the end), counting the thumb's own width. */
 export function progressFromTrackX(clientX: number, track: HTMLElement, thumbWidth: number): number {
     const { left, width } = track.getBoundingClientRect();
@@ -85,6 +88,7 @@ export function ReasoningSlider({
     // levels it passed come back late and in turn, so `value` must not reset this while the pointer is down: each press or key starts
     // from `value` (below), and a drag then reports every stop it reaches once, whatever has come back by then.
     const reported = useRef(index);
+    const press = useRef<{ pointerId: number; startX: number; moved: boolean } | null>(null);
     const [dragProgress, setDragProgress] = useState<number | null>(null);
     const dragging = dragProgress !== null;
     const anchorProgress = stopProgress(index, count);
@@ -105,15 +109,13 @@ export function ReasoningSlider({
         onPreviewChange?.(undefined);
     };
 
-    const follow = (event: PointerEvent<HTMLDivElement>) => {
-        const progress = progressFromTrackX(
-            event.clientX,
-            event.currentTarget,
-            thumb.current?.getBoundingClientRect().width ?? 0
-        );
+    const thumbWidth = () => thumb.current?.offsetWidth || thumb.current?.getBoundingClientRect().width || 0;
 
-        setDragProgress(progress);
+    const follow = (event: PointerEvent<HTMLDivElement>, asDrag: boolean) => {
+        const progress = progressFromTrackX(event.clientX, event.currentTarget, thumbWidth());
         const nextStop = stopAt(progress, count);
+
+        if (asDrag) setDragProgress(progress);
         onPreviewChange?.(levels[nextStop]);
         select(nextStop);
     };
@@ -163,28 +165,53 @@ export function ReasoningSlider({
                 if (disabled || event.button !== 0) return;
 
                 reported.current = index;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                follow(event);
+                press.current = { pointerId: event.pointerId, startX: event.clientX, moved: false };
+                try {
+                    event.currentTarget.setPointerCapture?.(event.pointerId);
+                } catch {
+                    // Synthetic or already-released fast taps can fail pointer capture; the press still selects its stop.
+                }
+                follow(event, false);
             }}
             onPointerMove={event => {
                 propPointerMove?.(event);
-                if (!disabled && event.currentTarget.hasPointerCapture(event.pointerId)) follow(event);
+                const active = press.current;
+                if (disabled || !active || active.pointerId !== event.pointerId) return;
+
+                if (!active.moved) {
+                    if (Math.abs(event.clientX - active.startX) < DRAG_THRESHOLD_PX) return;
+                    active.moved = true;
+                }
+
+                follow(event, true);
             }}
             onPointerUp={event => {
                 propPointerUp?.(event);
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                    if (!disabled) follow(event);
-                    event.currentTarget.releasePointerCapture(event.pointerId);
+                const active = press.current;
+                if (active && active.pointerId === event.pointerId) {
+                    press.current = null;
+                    if (!disabled && (active.moved || Math.abs(event.clientX - active.startX) >= DRAG_THRESHOLD_PX)) {
+                        follow(event, false);
+                    }
+                    try {
+                        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                            event.currentTarget.releasePointerCapture(event.pointerId);
+                        }
+                    } catch {
+                        // Ignore release races when pointer capture was already cleared.
+                    }
                 }
 
                 stopDragging();
             }}
             onPointerCancel={event => {
                 propPointerCancel?.(event);
+                press.current = null;
                 stopDragging();
             }}
             onLostPointerCapture={event => {
                 propLostPointerCapture?.(event);
+                press.current = null;
                 stopDragging();
             }}
             onKeyDown={event => {

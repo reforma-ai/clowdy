@@ -27,6 +27,17 @@ export const conflict = (message: string, details?: unknown, descriptor?: Messag
 export const unavailable = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
     new CommandError('unavailable', message, details, descriptor);
 
+/** A refusal answered with HTTP 403 (`unauthorized` in the protocol error envelope, with optional structured details). */
+export class ForbiddenError extends CommandError {
+    constructor(message: string, details?: unknown, descriptor?: MessageDescriptor) {
+        super('unauthorized', message, details, descriptor);
+        this.name = 'ForbiddenError';
+    }
+}
+
+export const forbidden = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
+    new ForbiddenError(message, details, descriptor);
+
 /** An upload over its size limit: `invalid` to a client, answered with HTTP 413 rather than 400. */
 export class TooLargeError extends CommandError {
     constructor(message: string, details?: unknown) {

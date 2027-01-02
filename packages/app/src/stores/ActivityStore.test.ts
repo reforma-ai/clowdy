@@ -1485,4 +1485,143 @@ describe('Activity across spaces', () => {
         expect(root.ui.forProject(projectId).chatId).toBe(other.id);
         root.dispose();
     });
+
+    it('hides working, unread, and attention activity from a disconnected peer while another daemon stays connected', async () => {
+        const peerTransport = (id: string, spaceId: string, projectName: string, extra = false) => {
+            const pId = `prj_${id}`;
+            const activeRun = run(`run-${id}`, 'running', { projectId: pId });
+            const activeChat: Chat = { ...chat(`chat-${id}`, activeRun.id), projectId: pId };
+            const doneRun = run(`run-done-${id}`, 'succeeded', { projectId: pId, finishedAt: 500 });
+            const doneChat: Chat = {
+                ...chat(`chat-done-${id}`, doneRun.id),
+                projectId: pId,
+                completion: { id: `gen-${id}`, at: 500, runId: doneRun.id },
+            };
+            const askRun = run(`run-ask-${id}`, 'waiting_user', { projectId: pId });
+            const askChat: Chat = { ...chat(`chat-ask-${id}`, askRun.id), projectId: pId };
+            const data = createFixtureData();
+            data.projects = [{ ...data.projects[0]!, id: pId, name: projectName, personal: false }];
+            data.chats = extra ? [activeChat, doneChat, askChat] : [activeChat];
+            data.runs = extra ? [activeRun, doneRun, askRun] : [activeRun];
+            const base = new FixtureTransport({
+                data,
+                ...(extra && { chatCompletions: true, readStates: { [pId]: { since: 100, seen: {} } } }),
+            });
+            const feeds: Array<(status: 'connected' | 'reconnecting' | 'resync') => void> = [];
+            const transport = overrideTransport(base, {
+                isLocal: false,
+                getRootSnapshot: async () => ({
+                    ...(await base.getRootSnapshot()),
+                    spaceLinks: [{ projectId: pId, backendId: TEAM_BACKEND.backendId!, spaceId }],
+                }),
+                subscribe: (cursor, onEvent, onStatus) => {
+                    feeds.push(onStatus);
+                    return base.subscribe(cursor, onEvent, onStatus);
+                },
+            });
+            return { projectId: pId, spaceId, transport, feeds };
+        };
+
+        const laptop = peerTransport('mac', 'spc_crypto', 'Crypto', true);
+        const server = peerTransport('srv', 'spc_clowdy', 'clowdy');
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([
+                { id: 'spc_crypto', name: 'Crypto', teamId: 'team_1', createdAt: 1, folders: [] },
+                { id: 'spc_clowdy', name: 'clowdy', teamId: 'team_1', createdAt: 2, folders: [] },
+            ]),
+            'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
+            'GET /v1/invitations/mine': ok([]),
+            'GET /v1/machines': ok([
+                {
+                    id: 'mac',
+                    name: 'Macbook Pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+                {
+                    id: 'srv',
+                    name: 'Server',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
+            ]),
+            'GET /v1/teams': ok([]),
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+
+        const root = new RootStore(createUnavailableTransport('cloud only', false), {
+            cloudOnly: true,
+            backends,
+            storage: memoryStorage(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+                backendTunnel: true,
+            }),
+            createEnrolledTransport: ({ daemonId }) =>
+                daemonId.endsWith(':mac') ? laptop.transport : server.transport,
+        });
+
+        try {
+            await root.load();
+            await root.refreshSharedSpaces(true);
+            const macPeer = await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mac',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            const srvPeer = await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'srv',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            const cryptoUiId = root.uiProjectIdFor(laptop.projectId);
+            const clowdyUiId = root.uiProjectIdFor(server.projectId);
+            await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+
+            expect(root.activity.spaces.find(space => space.projectId === cryptoUiId)).toMatchObject({
+                working: true,
+                unread: true,
+                attention: true,
+            });
+            expect(root.activity.spaces.find(space => space.projectId === clowdyUiId)?.working).toBe(true);
+            expect(root.hasWorkingChatsOnDevice(macPeer.daemonId)).toBe(true);
+
+            // Laptop loses its feed while the server remains online: only the laptop's Space activity clears.
+            laptop.feeds.at(-1)!('reconnecting');
+            expect(root.activity.status).toBe('ready');
+            expect(root.activity.spaces.find(space => space.projectId === cryptoUiId)).toMatchObject({
+                working: false,
+                unread: false,
+                attention: false,
+                entries: [],
+            });
+            expect(root.hasWorkingChatsOnDevice(macPeer.daemonId)).toBe(false);
+            expect(root.activity.spaces.find(space => space.projectId === clowdyUiId)?.working).toBe(true);
+            expect(root.hasWorkingChatsOnDevice(srvPeer.daemonId)).toBe(true);
+
+            // Reconnecting the laptop's feed restores its Space activity.
+            laptop.feeds.at(-1)!('connected');
+            await vi.waitFor(() =>
+                expect(root.activity.spaces.find(space => space.projectId === cryptoUiId)).toMatchObject({
+                    working: true,
+                    unread: true,
+                    attention: true,
+                })
+            );
+            expect(root.hasWorkingChatsOnDevice(macPeer.daemonId)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
 });
