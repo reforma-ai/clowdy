@@ -355,6 +355,10 @@ Configure the collaboration backend with `CLOWDY_BACKEND_GITHUB_APP_ID` and `CLO
 
 Read the Space's current grants with `GET /v1/spaces/:space/github`. To opt in a repository, update its grant with `PUT /v1/spaces/:space/github` using the current revision and add `merge_pull_request` to the existing operations. Removing that operation withdraws the permission. The App performs a direct PR merge through GitHub's REST API, subject to the repository's checks and branch rules.
 
+### Automations
+
+The chats of automations use the same grants for all of their Git: `clone`, `fetch`, `push`, `create_pull_request` and `merge_pull_request`. A device then needs no GitHub sign-in for them. The App needs **Contents: Read and write** and **Pull requests: Read and write**, and **Checks** and **Actions** read for Merge when ready. A token is made for one repository and one operation and revoked after it. A grant still trusts every device that serves the Space with that repository, since agents run there as the user of the daemon.
+
 ## Push notifications
 
 A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.

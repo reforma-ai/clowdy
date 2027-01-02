@@ -96,6 +96,9 @@ As with tasks, the app asks `GET .../automations/revision` every 3 seconds while
 - An answer is checked when it is given and again when it goes to the device. Somebody who lost access to the Space in between directs no agent any more: the answer is dropped and the question is open again.
 - A cancel wins over an answer that has not reached the device.
 - At most 50 runs by hand of an automation stand in line. The next start by hand is refused with `too_many`.
+- `git` of a run is `organization` when Git and pull requests go through the GitHub connection of the Organization, and `device` when they use the sign-in of the device. It is absent before the device took the run and without a repository.
+- Warnings at `work.result` are `result_no_repository`, `result_merge_not_allowed` and `result_not_possible`. They stop no save.
+- The readiness is asked with `folder`, the ID or the name of the folder the work is in, or empty for the first one. Without it every folder of the Space has to be fine.
 - Only a clear no of the readiness check holds a start back. Push and pull request access matter only when `work.result` needs them.
 - A save without changes by an admin in person confirms the newest version, like any other save of theirs.
 - A folder that leaves the Space ends the run that works in it with `access_lost`.
