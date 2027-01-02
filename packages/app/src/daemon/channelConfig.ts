@@ -26,6 +26,7 @@ export interface TransportCapabilities {
     ciDismiss?: boolean;
     /** The connection can save a managed stash without switching branches. */
     gitStashSave?: boolean;
+    gitStashSelection?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

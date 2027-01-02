@@ -27,6 +27,20 @@ import type { PlaceFacts } from './gitFacts';
 /** How many files a stash holds, in words. */
 const filesWord = (count: number) => m.common_file_count({ count });
 
+export async function saveStashChanges(stashes: BranchStashes, paths?: readonly string[]): Promise<void> {
+    const head = stashes.saveHead;
+    if (!head || !(paths ? stashes.canSaveSelection : stashes.canSave)) return;
+    const outcome = await stashes.save(head.name, head.commit, paths);
+    if (!outcome.ok) {
+        toast.error({
+            title: m.desktop_git_stash_changes_failed(),
+            message: outcome.failure.hint
+                ? `${outcome.failure.message}. ${outcome.failure.hint}`
+                : outcome.failure.message,
+        });
+    }
+}
+
 /**
  * The current branch's stash or the action to save one. The list follows each refresh of the place, including branch switches and changes made by an agent.
  */
@@ -52,18 +66,6 @@ export const BranchStashEntry = observer(function BranchStashEntry({
         if (!head || head.name !== branch) return null;
         const saving = stashes.running === 'save';
 
-        const save = async () => {
-            const outcome = await stashes.save(branch, head.commit);
-            if (!outcome.ok) {
-                toast.error({
-                    title: m.desktop_git_stash_changes_failed(),
-                    message: outcome.failure.hint
-                        ? `${outcome.failure.message}. ${outcome.failure.hint}`
-                        : outcome.failure.message,
-                });
-            }
-        };
-
         return (
             <div className={styles.save}>
                 <Button
@@ -71,7 +73,7 @@ export const BranchStashEntry = observer(function BranchStashEntry({
                     fullWidth
                     isPending={saving}
                     isDisabled={facts.switching || (!saving && (stashes.loading || stashes.running !== undefined))}
-                    onPress={() => void save()}
+                    onPress={() => void saveStashChanges(stashes)}
                 >
                     <Archive aria-hidden="true" />
                     {m.desktop_git_stash_changes()}
@@ -217,11 +219,11 @@ const StashDialog = observer(function StashDialog({
     const shown = useMemo(() => files?.find(file => file.path === selected) ?? files?.[0], [files, selected]);
     const status = stashes.facts.status.value;
     const onBranch = status?.isRepository === true && status.head.kind === 'branch' && status.head.name === branch;
-    const changed = status?.isRepository === true ? status.entries.length : 0;
     const busy = stashes.running !== undefined || stashes.facts.switching;
+    const overlaps = onBranch && files?.some(file => status.entries.some(entry => entry.path === file.path));
     const restoreBlocked = !onBranch
         ? m.desktop_stash_switch_restore({ branch })
-        : changed > 0
+        : overlaps
           ? m.desktop_workspace_commit_or_discard_the_current_changes_first()
           : undefined;
 

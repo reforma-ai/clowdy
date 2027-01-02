@@ -143,6 +143,15 @@ export class BranchStashes {
         return status.head;
     }
 
+    get canSave() {
+        const head = this.saveHead;
+        return !!head && !this.of(head.name) && !this.loading && !this.running && !this.facts.switching;
+    }
+
+    get canSaveSelection() {
+        return this.canSave && this.transport.capabilities?.gitStashSelection !== false;
+    }
+
     /** Reads the list. An answer that comes after a newer read was started is dropped; a failed read keeps what was known. */
     async load(): Promise<void> {
         const request = ++this.#latest;
@@ -182,10 +191,15 @@ export class BranchStashes {
         return this.transport.getGitStashFile(key.projectId, placeRef(key), stash, path);
     }
 
-    save(branch: string, commit: string): Promise<StashOutcome> {
+    save(branch: string, commit: string, paths?: readonly string[]): Promise<StashOutcome> {
         const { key } = this.facts;
         return this.#act('save', async () => {
-            const saved = await this.transport.saveGitStash(key.projectId, { ...placeRef(key), branch, commit });
+            const saved = await this.transport.saveGitStash(key.projectId, {
+                ...placeRef(key),
+                branch,
+                commit,
+                ...(paths && { paths: [...paths] }),
+            });
             runInAction(() => {
                 this.#latest++;
                 this.stashes = [...(this.stashes ?? []).filter(stash => stash.branch !== branch), saved];

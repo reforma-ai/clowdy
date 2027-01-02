@@ -2751,6 +2751,8 @@
     "desktop_gitlab_recheck": "Volver a comprobar GitLab",
     "desktop_git_stash_changes": "Guardar cambios en stash",
     "desktop_git_stash_changes_failed": "No se pudieron guardar los cambios en stash",
+    "desktop_git_stash_all_changes_menu": "Guardar todos los cambios en stash",
+    "desktop_git_stash_files_menu": "Guardar {count} archivos en stash",
     "desktop_git_stashed_changes": "Cambios en stash",
     "desktop_git_delete_stash": "Eliminar stash…",
     "desktop_terminal_process_exited": "El proceso terminó",

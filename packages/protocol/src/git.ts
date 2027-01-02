@@ -1219,6 +1219,8 @@ export interface GitSaveStashRequest {
     /** The branch and commit displayed when the user asked to save. */
     branch: string;
     commit: string;
+    /** Omit to stash the entire checkout. */
+    paths?: string[];
 }
 
 export type GitStashRequest = {

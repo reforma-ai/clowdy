@@ -10,7 +10,8 @@ import { CommandError, conflict, errorMessage, invalid, unavailable } from '../e
 import { disconnectedTransport } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { failureLine, printedLines, shownLine, writeLine } from './commit';
-import { ManagedStashes, type ManagedStashOptions } from './stash';
+import { selectChanged } from './selection';
+import { ManagedStashes, type ManagedStashOptions, stashPathsOverlap } from './stash';
 import {
     baseOf,
     commitOf,
@@ -189,22 +190,40 @@ export class GitSwitch {
         });
     }
 
-    /** Save all uncommitted changes without switching branches. */
+    /** Save changes without switching branches. */
     saveStash(
         project: Project,
         place: Place,
-        expected: Pick<GitSaveStashRequest, 'branch' | 'commit'>
+        expected: Pick<GitSaveStashRequest, 'branch' | 'commit' | 'paths'>
     ): Promise<GitManagedStash> {
         return this.#withStashLock(place, async () => {
             const cwd = place.path;
             const branch = await this.#nameOf(place, expected.branch);
             const env = await this.environment.of(cwd);
+            const stashes = this.#stashes(cwd, env, { beforeMutation: () => this.#refuseWorking(project, place) });
+            const selection = expected.paths && (await selectChanged(place, expected.paths));
+            const paths = selection?.gitPaths;
             const check = async () => {
+                if (paths && expected.paths) {
+                    const current = await selectChanged(place, expected.paths);
+                    const selected = new Set(paths);
+                    if (current.gitPaths.length !== paths.length || current.gitPaths.some(path => !selected.has(path)))
+                        throw conflict('The selected files changed, refresh and try again');
+                    const ignoreCase = await stashes.ignoreCase();
+                    const dirty = await stashes.localPaths();
+                    if (
+                        dirty.some(
+                            path =>
+                                !selected.has(path) && paths.some(chosen => stashPathsOverlap(chosen, path, ignoreCase))
+                        )
+                    )
+                        throw conflict('Select all changes at the same path before stashing');
+                }
                 const changes = await this.#checkoutChanges(project, place, expected, true);
                 if (changes === 0) throw invalid('There are no changes to stash');
             };
             await check();
-            return this.#stashes(cwd, env).save(branch, check);
+            return stashes.save(branch, check, paths);
         });
     }
 
@@ -287,18 +306,23 @@ export class GitSwitch {
             if (request.action === 'restore') {
                 if (!(await this.#isOn(place.path, request.branch)))
                     throw conflict('Switch to the saved branch before restoring');
-                await stashes.restore(request.branch, request.oid, async () => {
-                    await this.#checkoutChanges(project, place);
-                    if (!(await this.#isOn(place.path, request.branch)))
-                        throw conflict('Switch to the saved branch before restoring');
-                    if (options) {
-                        if (
-                            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
-                            options.expectedHead
-                        )
-                            throw conflict('The checkout changed');
-                    }
-                });
+                await stashes.restore(
+                    request.branch,
+                    request.oid,
+                    async () => {
+                        await this.#checkoutChanges(project, place, undefined, !options);
+                        if (!(await this.#isOn(place.path, request.branch)))
+                            throw conflict('Switch to the saved branch before restoring');
+                        if (options) {
+                            if (
+                                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                                options.expectedHead
+                            )
+                                throw conflict('The checkout changed');
+                        }
+                    },
+                    !options
+                );
             } else {
                 await this.#checkoutChanges(project, place, undefined, true);
                 await stashes.remove(request.branch, request.oid);

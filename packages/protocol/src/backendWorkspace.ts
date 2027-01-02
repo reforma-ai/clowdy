@@ -1324,6 +1324,18 @@ const OPERATION_SPECS = [
         deadlineMs: GIT_WRITE_DEADLINE_MS,
         bodySchema: z.strictObject({ ...at$, branch: branch$, commit: oid$ }),
     }),
+    defineOp({
+        operation: 'git-stash-save-selected',
+        method: 'POST',
+        path: `${P}/git/stash-save-selected`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            branch: branch$,
+            commit: oid$,
+            paths: z.array(named$).min(1).max(MAX_GIT_COMMIT_PATHS),
+        }),
+    }),
 
     // --- Native worktree removal options & status ---
     defineOp({

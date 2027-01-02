@@ -539,7 +539,7 @@ export class FixtureTransport implements Transport {
     readonly #sudo: FixtureSudo;
     readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
-    readonly #stashedWorktrees = new Set<string>();
+    readonly #hiddenStashPaths = new Map<string, ReadonlySet<string>>();
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
     readonly #branchMerges = new Map<string, { sourceCommit: string; commit: string }>();
@@ -1181,7 +1181,12 @@ export class FixtureTransport implements Transport {
                 status.base.name.replace(/^origin\//, '') === status.head.name
             )
                 status.atDefaultBase = true;
-            return structuredClone(this.#branches.dirtied(status));
+            const result = this.#branches.dirtied(status);
+            if (result.isRepository) {
+                const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+                if (hidden) result.entries = result.entries.filter(entry => !hidden.has(entry.path));
+            }
+            return structuredClone(result);
         }
 
         if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
@@ -1202,7 +1207,10 @@ export class FixtureTransport implements Transport {
             }
         }
 
-        if (status.isRepository && this.#stashedWorktrees.has(workspace.id)) status.entries = [];
+        if (status.isRepository) {
+            const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+            if (hidden) status.entries = status.entries.filter(entry => !hidden.has(entry.path));
+        }
 
         if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
             status.base = { ...status.base, ahead: 0, commits: [] };
@@ -1624,6 +1632,10 @@ export class FixtureTransport implements Transport {
         return this.#branches.listStashes(this.#stashPlace(projectId, place));
     }
 
+    #stashPlaceKey(projectId: ProjectId, place: PlaceRef): string {
+        return `${projectId}/${place.folderId}/${place.workspaceId ?? ''}`;
+    }
+
     async saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
         const status = await this.getGitStatus(projectId, request);
         if (
@@ -1633,12 +1645,17 @@ export class FixtureTransport implements Transport {
             status.head.commit !== request.commit
         )
             throw new TransportError('The checkout changed', 409);
+        if (request.paths?.some(path => !status.entries.some(entry => entry.path === path)))
+            throw new TransportError('A selected file is no longer changed', 400);
         const stash = this.#branches.saveStash(
             this.#stashPlace(projectId, request),
             request.branch,
-            status.entries.length > 0
+            status.entries.length > 0,
+            request.paths
         );
-        if (request.workspaceId) this.#stashedWorktrees.add(request.workspaceId);
+        const key = this.#stashPlaceKey(projectId, request);
+        const paths = request.paths ?? (request.workspaceId ? FIXTURE_UNCOMMITTED_PATHS : []);
+        this.#hiddenStashPaths.set(key, new Set([...(this.#hiddenStashPaths.get(key) ?? []), ...paths]));
         return stash;
     }
 
@@ -1683,8 +1700,12 @@ export class FixtureTransport implements Transport {
     }
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
-        this.#branches.restoreStash(this.#stashPlace(projectId, place), stash);
-        if (place.workspaceId) this.#stashedWorktrees.delete(place.workspaceId);
+        const target = this.#stashPlace(projectId, place);
+        const { files } = this.#branches.stashDiff(target, stash);
+        this.#branches.restoreStash(target, stash);
+        const key = this.#stashPlaceKey(projectId, place);
+        const hidden = this.#hiddenStashPaths.get(key);
+        if (hidden) this.#hiddenStashPaths.set(key, new Set([...hidden].filter(path => !files.includes(path))));
     }
 
     async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
@@ -1738,9 +1759,7 @@ export class FixtureTransport implements Transport {
         // A checkout that has uncommitted files (`&branches=dirty`) has the worktree's, in the scopes that list them.
         const dirtyCheckout =
             workspace === undefined && this.#branches.dirty && (scope === 'all' || scope === 'uncommitted');
-        const discarded = this.#stashedWorktrees.has(place.workspaceId ?? '')
-            ? new Set(FIXTURE_UNCOMMITTED_PATHS)
-            : this.#gitWrites.discardedOf(place.workspaceId ?? '');
+        const discarded = this.#fixtureHiddenPaths(projectId, place);
         const found = fixtureGitChanges(
             head,
             workspace !== undefined || dirtyCheckout,
@@ -2331,17 +2350,22 @@ export class FixtureTransport implements Transport {
 
     /** The files the place's uncommitted changes list now. */
     #uncommittedFiles(projectId: ProjectId, place: PlaceRef): GitChangedFile[] {
-        if (this.#stashedWorktrees.has(place.workspaceId ?? '')) return [];
         const { head, workspace } = this.#gitPlace(projectId, place);
         const changes = fixtureGitChanges(
             head,
             workspace !== undefined,
             'uncommitted',
             this.#gitWrites.committedOf(place.workspaceId ?? ''),
-            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+            this.#fixtureHiddenPaths(projectId, place)
         );
 
         return changes?.isRepository ? changes.files : [];
+    }
+
+    #fixtureHiddenPaths(projectId: ProjectId, place: PlaceRef): ReadonlySet<string> {
+        const discarded = this.#gitWrites.discardedOf(place.workspaceId ?? '');
+        const hidden = this.#hiddenStashPaths.get(this.#stashPlaceKey(projectId, place));
+        return hidden ? new Set([...discarded, ...hidden]) : discarded;
     }
 
     async getGitPullRequest(

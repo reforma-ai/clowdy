@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
-- Use **Stash changes** in Source Control to set aside a branch's uncommitted work without switching branches. Open **Stashed changes** to review, restore or delete the snapshot (awaiting integration).
+- Use **Stash changes** in Source Control to set aside a branch's uncommitted work without switching branches. Right-click selected rows to stash individual files. Open **Stashed changes** to review, restore or delete the snapshot (awaiting integration).
 
 - Authorize OAuth HTTP MCP servers directly from a durable **Sign in** card in the chat stream (shown automatically after `mcp_register` or on demand via `mcp_sign_in` for existing, organization-shared, repository, or expired servers). Completing browser sign-in settles matching pending cards and automatically continues the chat so the next turn loads the connected MCP tools (awaiting integration).
 

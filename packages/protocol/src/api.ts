@@ -206,6 +206,7 @@ export interface RunPromptSuggestion {
  *                                            dirty trees require an explicit leave/carry dirtyPolicy). Body `GitSwitchRequest` in `git.ts`
  * POST /v1/projects/:id/git/stash         -> GitStashResult (list, diff, restore or delete managed branch snapshots). Body `GitStashRequest` in `git.ts`
  * POST /v1/projects/:id/git/stash-save    -> GitManagedStash. Body `GitSaveStashRequest` in `git.ts`
+ * POST /v1/projects/:id/git/stash-save-selected -> GitManagedStash. Body `GitSaveStashRequest` with paths
  * POST /v1/projects/:id/git/branch-create -> GitSwitchResult. Body `GitSwitchRequest` with `create`; makes a branch from the chosen start without switching a checkout.
  * POST /v1/projects/:id/git/merge         -> GitBranchMergeResult (preview, merge, push, or abort between branches). Body in `git.ts`
  * GET  /v1/projects/:id/worktrees?fresh= -> FolderWorktrees[] (one entry per folder of the project, in the project's order: whether it is the root of a repository and, if
@@ -383,6 +384,8 @@ export const ROUTES = {
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitStash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/stash`,
     projectGitStashSave: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/stash-save`,
+    projectGitStashSaveSelected: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/stash-save-selected`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,
     projectGitBranchCreate: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-create`,
     projectGitBranchDelete: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branch-delete`,

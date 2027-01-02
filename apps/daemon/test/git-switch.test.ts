@@ -1156,6 +1156,170 @@ withScripts('POST /v1/projects/:id/git/switch: the origin the new branch is cut 
 });
 
 describe('managed branch stashes', () => {
+    test.each(['deletion', 'rename'] as const)('saves and restores a staged %s', async kind => {
+        const h = await start();
+        const { path } = withOther();
+        commitFile(path, 'old.txt', 'original\n');
+        const commit = git(path, 'rev-parse', 'HEAD');
+        if (kind === 'rename') git(path, 'mv', 'old.txt', 'new.txt');
+        else git(path, 'rm', 'old.txt');
+        const { project, folderId } = await open(path, h);
+        const call = (route: string, body: object) =>
+            h.fetch(`/v1/projects/${project.id}/git/${route}`, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, ...body }),
+            });
+        const saved = await call('stash-save-selected', {
+            branch: 'main',
+            commit,
+            paths: [kind === 'rename' ? 'new.txt' : 'old.txt'],
+        });
+        expect(saved.status).toBe(200);
+        expect(git(path, 'status', '--porcelain')).toBe('');
+        expect(readFileSync(join(path, 'old.txt'), 'utf8')).toBe('original\n');
+        const stash = await saved.json();
+        expect((await call('stash', { action: 'restore', ...stash })).status).toBe(200);
+
+        expect(git(path, 'status', '--porcelain')).toBe(kind === 'rename' ? 'R  old.txt -> new.txt' : 'D  old.txt');
+    });
+
+    test('keeps an ignored file that now occupies a saved path', async () => {
+        const h = await start();
+        const { path } = withOther();
+        const commit = git(path, 'rev-parse', 'HEAD');
+        writeFileSync(join(path, 'generated.txt'), 'saved\n');
+        git(path, 'add', 'generated.txt');
+        const { project, folderId } = await open(path, h);
+        const call = (route: string, body: object) =>
+            h.fetch(`/v1/projects/${project.id}/git/${route}`, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, ...body }),
+            });
+        const stash = await (
+            await call('stash-save-selected', {
+                branch: 'main',
+                commit,
+                paths: ['generated.txt'],
+            })
+        ).json();
+        writeFileSync(join(path, '.git', 'info', 'exclude'), 'generated.txt\n');
+        writeFileSync(join(path, 'generated.txt'), 'local ignored data\n');
+
+        const refused = await call('stash', { action: 'restore', ...stash });
+        expect({
+            error: (await refused.json()).error.details.reason,
+            file: readFileSync(join(path, 'generated.txt'), 'utf8'),
+            stashes: await (await call('stash', { action: 'list' })).json(),
+        }).toEqual({
+            error: 'stash_overlapping_changes',
+            file: 'local ignored data\n',
+            stashes: { stashes: [stash] },
+        });
+    });
+
+    test('finishes filtering an interrupted selected stash before making it available', async () => {
+        const h = await start();
+        const { path } = withOther();
+        commitFile(path, 'selected.txt');
+        commitFile(path, 'other.txt');
+        writeFileSync(join(path, 'selected.txt'), 'save this\n');
+        writeFileSync(join(path, 'other.txt'), 'leave this staged\n');
+        git(path, 'add', 'other.txt');
+        git(path, 'stash', 'push', '-u', '--', 'selected.txt');
+        const raw = git(path, 'rev-parse', 'refs/stash');
+        const pending = join(path, '.git', 'clowdy-stashes', 'aa');
+        mkdirSync(join(pending, 'refs'), { recursive: true });
+        writeFileSync(join(pending, 'branch'), 'main');
+        writeFileSync(join(pending, 'selection'), 'selected.txt\0');
+        writeFileSync(join(pending, 'refs', 'stash'), raw);
+        const { project, folderId } = await open(path, h);
+        const response = await h.fetch(`/v1/projects/${project.id}/git/stash`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId, action: 'list' }),
+        });
+        const {
+            stashes: [saved],
+        } = await response.json();
+
+        expect({
+            paths: git(path, 'diff', '--name-only', `${saved.oid}^1`, saved.oid),
+            index: git(path, 'diff', '--name-only', `${saved.oid}^1`, `${saved.oid}^2`),
+            localIndex: git(path, 'show', ':other.txt'),
+            ordinaryStash: git(path, 'rev-parse', 'refs/stash'),
+            pending: existsSync(pending),
+        }).toEqual({
+            paths: 'selected.txt',
+            index: '',
+            localIndex: 'leave this staged',
+            ordinaryStash: raw,
+            pending: false,
+        });
+    });
+
+    test('selected stash round trips only the named changes and preserves unrelated staged and unstaged edits', async () => {
+        const h = await start();
+        const { path } = withOther();
+        commitFile(path, 'selected.txt');
+        commitFile(path, 'other.txt');
+        const commit = git(path, 'rev-parse', 'HEAD');
+        writeFileSync(join(path, 'selected.txt'), 'selected index\n');
+        writeFileSync(join(path, 'other.txt'), 'other index\n');
+        git(path, 'add', 'selected.txt', 'other.txt');
+        writeFileSync(join(path, 'selected.txt'), 'selected working\n');
+        writeFileSync(join(path, 'other.txt'), 'other working\n');
+        writeFileSync(join(path, 'new[1].txt'), 'selected untracked\n');
+        writeFileSync(join(path, 'new1.txt'), 'other untracked\n');
+        const { project, folderId } = await open(path, h);
+        const call = (route: string, body: object) =>
+            h.fetch(`/v1/projects/${project.id}/git/${route}`, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, ...body }),
+            });
+
+        const saved = await call('stash-save-selected', {
+            branch: 'main',
+            commit,
+            paths: ['selected.txt', 'new[1].txt'],
+        });
+        expect(saved.status).toBe(200);
+        const stash = await saved.json();
+        const files = await (await call('stash', { action: 'files', ...stash })).json();
+        expect({
+            files: (files.files as string[]).sort(),
+            remaining: git(path, 'status', '--porcelain'),
+            savedIndex: git(path, 'diff', '--name-only', `${stash.oid}^1`, `${stash.oid}^2`),
+        }).toEqual({
+            files: ['new[1].txt', 'selected.txt'],
+            remaining: 'MM other.txt\n?? new1.txt',
+            savedIndex: 'selected.txt',
+        });
+
+        writeFileSync(join(path, 'selected.txt'), 'overlap\n');
+        const refused = await call('stash', { action: 'restore', ...stash });
+        expect((await refused.json()).error.details).toMatchObject({ reason: 'stash_overlapping_changes' });
+        expect(readFileSync(join(path, 'selected.txt'), 'utf8')).toBe('overlap\n');
+        git(path, 'restore', 'selected.txt');
+
+        expect((await call('stash', { action: 'restore', ...stash })).status).toBe(200);
+        expect({
+            selectedIndex: git(path, 'show', ':selected.txt'),
+            otherIndex: git(path, 'show', ':other.txt'),
+            selectedWork: readFileSync(join(path, 'selected.txt'), 'utf8'),
+            otherWork: readFileSync(join(path, 'other.txt'), 'utf8'),
+            selectedNew: readFileSync(join(path, 'new[1].txt'), 'utf8'),
+            otherNew: readFileSync(join(path, 'new1.txt'), 'utf8'),
+            stashes: await (await call('stash', { action: 'list' })).json(),
+        }).toEqual({
+            selectedIndex: 'selected index',
+            otherIndex: 'other index',
+            selectedWork: 'selected working\n',
+            otherWork: 'other working\n',
+            selectedNew: 'selected untracked\n',
+            otherNew: 'other untracked\n',
+            stashes: { stashes: [] },
+        });
+    });
+
     test('saves and restores mixed edits on an unmerged worktree without switching branches', async () => {
         const h = await start();
         const { path } = withOther();

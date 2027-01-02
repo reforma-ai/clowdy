@@ -2749,6 +2749,8 @@
     "desktop_gitlab_recheck": "Recheck GitLab",
     "desktop_git_stash_changes": "Stash changes",
     "desktop_git_stash_changes_failed": "Couldn’t stash changes",
+    "desktop_git_stash_all_changes_menu": "Stash all changes",
+    "desktop_git_stash_files_menu": "Stash {count} files",
     "desktop_git_stashed_changes": "Stashed changes",
     "desktop_git_delete_stash": "Delete stash…",
     "desktop_terminal_process_exited": "Process exited",

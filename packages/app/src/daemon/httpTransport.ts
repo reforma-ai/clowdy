@@ -569,6 +569,8 @@ export class HttpTransport implements Transport {
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
                 gitStashSave: takesStashSave(this.#channel, workspaceOperations),
+                gitStashSelection:
+                    workspaceOperations?.includes('git-stash-save-selected') ?? this.#channel.kind !== 'cloud-web',
                 agentIsolation: takesAgentIsolation(workspaceOperations),
             },
         };
@@ -1000,6 +1002,8 @@ export class HttpTransport implements Transport {
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
                 gitStashSave: takesStashSave(this.#channel, workspaceOperations),
+                gitStashSelection:
+                    workspaceOperations?.includes('git-stash-save-selected') ?? this.#channel.kind !== 'cloud-web',
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1520,7 +1524,8 @@ export class HttpTransport implements Transport {
     }
 
     saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
-        return this.#write(ROUTES.projectGitStashSave(projectId), request);
+        const route = request.paths ? ROUTES.projectGitStashSaveSelected : ROUTES.projectGitStashSave;
+        return this.#write(route(projectId), request);
     }
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
