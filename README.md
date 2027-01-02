@@ -159,7 +159,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 The main Git action adapts to your branch. Start a sync, fetch and integrate upstream changes, or merge a finished feature into the main worktree with a single action. Merge from your base branch and optionally sync the result. No need to remember a chain of terminal commands.
 
-Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Follow pull request checks, releases and deploys as a live card in the chat, and Clowdy wakes the agent when they end. Managed branch stashes preserve unfinished changes while you switch branches.
+Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Follow pull request checks, releases and deploys as a live card in the chat, and Clowdy wakes the agent when they end. Managed branch stashes preserve unfinished changes while you switch branches. Stashing directly from Source Control is awaiting integration.
 
 The GitHub Actions card groups jobs by workflow run and shows which jobs depend on one another when the workflow definition is available. Open a reusable workflow or inspect a job's live steps in the graph, including from a narrow chat or a phone (awaiting integration).
 

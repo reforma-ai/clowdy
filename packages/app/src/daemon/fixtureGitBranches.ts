@@ -336,6 +336,19 @@ export class FixtureGitBranches {
         return [...this.#stashesOf(place).values()].map(stash => ({ ...stash }));
     }
 
+    saveStash(place: FixtureBranchPlace, branch: string, changed: boolean): GitManagedStash {
+        if (this.#scripts.has('refused'))
+            throw new TransportError('2 chats are working here', 409, 'Stop them or wait until they finish');
+        if (!changed) throw new TransportError('There are no changes to stash', 400);
+        const stashes = this.#stashesOf(place);
+        if (stashes.has(branch))
+            throw refused('This branch already has saved changes', { reason: 'stash_occupied', branch });
+        const stash = { branch, oid: snapshotOid() };
+        stashes.set(branch, stash);
+        if (!place.worktree) this.#dirty = false;
+        return { ...stash };
+    }
+
     /** The stash named, or the daemon's `stash_changed` when it is gone or another one. */
     #require(place: FixtureBranchPlace, stash: GitManagedStash): GitManagedStash {
         const found = this.#stashesOf(place).get(stash.branch);
@@ -360,19 +373,18 @@ export class FixtureGitBranches {
     restoreStash(place: FixtureBranchPlace, stash: GitManagedStash): void {
         this.#require(place, stash);
 
-        if (place.worktree) throw new TransportError('The fixtures restore stashes in the checkout only', 409);
-        if ((place.branch ?? '') !== stash.branch)
+        if ((place.worktree ? place.worktreeBranch : place.branch) !== stash.branch)
             throw new TransportError('Switch to the saved branch before restoring', 409);
         if (this.#scripts.has('refused'))
             throw new TransportError('2 chats are working here', 409, 'Stop them or wait until they finish');
-        if (this.#dirty)
+        if (place.worktree ? (place.changes ?? 0) > 0 : this.#dirty)
             throw new TransportError(
                 'Commit or discard the changes first',
                 409,
                 `${DIRTY_ENTRIES.length} files changed`
             );
 
-        this.#dirty = true;
+        if (!place.worktree) this.#dirty = true;
 
         if (this.#scripts.has('restore-fails'))
             throw refused('Saved changes could not be fully restored', {

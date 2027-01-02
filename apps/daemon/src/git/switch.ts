@@ -31,6 +31,8 @@ import type {
     GitBranchDeleteResult,
     GitErrorDetails,
     GitHead,
+    GitManagedStash,
+    GitSaveStashRequest,
     GitStashRequest,
     GitStashResult,
     GitSwitchResult,
@@ -180,6 +182,32 @@ export class GitSwitch {
         }, options);
     }
 
+    #withStashLock<T>(place: Place, run: () => Promise<T>): Promise<T> {
+        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
+            if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
+            return exclusive(this.#store, await switchRepositoryKey(place.path), this.#stopper.signal, run);
+        });
+    }
+
+    /** Save all uncommitted changes without switching branches. */
+    saveStash(
+        project: Project,
+        place: Place,
+        expected: Pick<GitSaveStashRequest, 'branch' | 'commit'>
+    ): Promise<GitManagedStash> {
+        return this.#withStashLock(place, async () => {
+            const cwd = place.path;
+            const branch = await this.#nameOf(place, expected.branch);
+            const env = await this.environment.of(cwd);
+            const check = async () => {
+                const changes = await this.#checkoutChanges(project, place, expected, true);
+                if (changes === 0) throw invalid('There are no changes to stash');
+            };
+            await check();
+            return this.#stashes(cwd, env).save(branch, check);
+        });
+    }
+
     async stash(
         project: Project,
         place: Place,
@@ -190,103 +218,92 @@ export class GitSwitch {
             admit?: () => Promise<void | (() => void)>;
         }
     ): Promise<GitStashResult> {
-        return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
-            if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
-            return exclusive(this.#store, await switchRepositoryKey(place.path), this.#stopper.signal, async () => {
-                const inspect = ['list', 'file', 'diff', 'files'].includes(request.action);
-                if (options?.readOnly && !inspect) throw invalid('Only stash inspection is available');
-                let admitted = false;
-                let validate: (() => void) | undefined;
-                const guard = () => {
-                    if (!admitted) throw invalid('Stash mutation admission required');
-                    validate?.();
-                    if (request.action !== 'list') this.#refuseWorking(project, place);
+        return this.#withStashLock(place, async () => {
+            const inspect = ['list', 'file', 'diff', 'files'].includes(request.action);
+            if (options?.readOnly && !inspect) throw invalid('Only stash inspection is available');
+            let admitted = false;
+            let validate: (() => void) | undefined;
+            const guard = () => {
+                if (!admitted) throw invalid('Stash mutation admission required');
+                validate?.();
+                if (request.action !== 'list') this.#refuseWorking(project, place);
+            };
+            const stashes = this.#stashes(
+                place.path,
+                await this.environment.of(place.path),
+                options
+                    ? {
+                          recoverOnRead: false,
+                          beforeMutation: guard,
+                      }
+                    : undefined
+            );
+            if (options && !options.readOnly) {
+                if (!options.expectedHead || !options.admit) throw invalid('Stash mutation context is incomplete');
+                const check = async () => {
+                    if (
+                        (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
+                        options.expectedHead
+                    )
+                        throw conflict('The checkout changed');
+                    if (request.action !== 'list') await stashes.require(request.branch, request.oid);
+                    if (request.action === 'restore' && !(await this.#isOn(place.path, request.branch)))
+                        throw conflict('Switch to the saved branch before restoring');
+                    if (!inspect) await this.#checkoutChanges(project, place, undefined, request.action !== 'restore');
                 };
-                const stashes = this.#stashes(
-                    place.path,
-                    await this.environment.of(place.path),
-                    options
-                        ? {
-                              recoverOnRead: false,
-                              beforeMutation: guard,
-                          }
-                        : undefined
-                );
-                if (options && !options.readOnly) {
-                    if (!options.expectedHead || !options.admit) throw invalid('Stash mutation context is incomplete');
-                    const check = async () => {
+                await check();
+                validate = (await options.admit()) || undefined;
+                await check();
+                admitted = true;
+                guard();
+                await stashes.recover();
+                await check();
+                guard();
+            }
+
+            if (request.action === 'list') return { stashes: await stashes.list() };
+            await stashes.require(request.branch, request.oid);
+            if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
+            if (request.action === 'diff' || request.action === 'files')
+                return {
+                    files: (
+                        await stashes.git(['stash', 'show', '--include-untracked', '--name-only', '-z', request.oid])
+                    )
+                        .split('\0')
+                        .filter(Boolean),
+                    diff:
+                        request.action === 'files'
+                            ? ''
+                            : await stashes.git([
+                                  'stash',
+                                  'show',
+                                  '--include-untracked',
+                                  '--patch',
+                                  '--no-ext-diff',
+                                  '--no-textconv',
+                                  request.oid,
+                              ]),
+                };
+            if (request.action === 'restore') {
+                if (!(await this.#isOn(place.path, request.branch)))
+                    throw conflict('Switch to the saved branch before restoring');
+                await stashes.restore(request.branch, request.oid, async () => {
+                    await this.#checkoutChanges(project, place);
+                    if (!(await this.#isOn(place.path, request.branch)))
+                        throw conflict('Switch to the saved branch before restoring');
+                    if (options) {
                         if (
                             (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
                             options.expectedHead
                         )
                             throw conflict('The checkout changed');
-                        if (request.action !== 'list') await stashes.require(request.branch, request.oid);
-                        if (request.action === 'restore' && !(await this.#isOn(place.path, request.branch)))
-                            throw conflict('Switch to the saved branch before restoring');
-                        if (!inspect)
-                            await this.#refuseWhileUnsettled(project, place, undefined, request.action !== 'restore');
-                    };
-                    await check();
-                    validate = (await options.admit()) || undefined;
-                    await check();
-                    admitted = true;
-                    guard();
-                    await stashes.recover();
-                    await check();
-                    guard();
-                }
-
-                if (request.action === 'list') return { stashes: await stashes.list() };
-                await stashes.require(request.branch, request.oid);
-                if (request.action === 'file') return { sides: await stashes.fileSides(request.oid, request.path) };
-                if (request.action === 'diff' || request.action === 'files')
-                    return {
-                        files: (
-                            await stashes.git([
-                                'stash',
-                                'show',
-                                '--include-untracked',
-                                '--name-only',
-                                '-z',
-                                request.oid,
-                            ])
-                        )
-                            .split('\0')
-                            .filter(Boolean),
-                        diff:
-                            request.action === 'files'
-                                ? ''
-                                : await stashes.git([
-                                      'stash',
-                                      'show',
-                                      '--include-untracked',
-                                      '--patch',
-                                      '--no-ext-diff',
-                                      '--no-textconv',
-                                      request.oid,
-                                  ]),
-                    };
-                if (request.action === 'restore') {
-                    if (!(await this.#isOn(place.path, request.branch)))
-                        throw conflict('Switch to the saved branch before restoring');
-                    await stashes.restore(request.branch, request.oid, async () => {
-                        await this.#refuseWhileUnsettled(project, place);
-                        if (options) {
-                            if (
-                                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !==
-                                options.expectedHead
-                            )
-                                throw conflict('The checkout changed');
-                            if (!(await this.#isOn(place.path, request.branch)))
-                                throw conflict('Switch to the saved branch before restoring');
-                        }
-                    });
-                } else {
-                    await this.#refuseWhileUnsettled(project, place, undefined, true);
-                    await stashes.remove(request.branch, request.oid);
-                }
-                return { done: true };
-            });
+                    }
+                });
+            } else {
+                await this.#checkoutChanges(project, place, undefined, true);
+                await stashes.remove(request.branch, request.oid);
+            }
+            return { done: true };
         });
     }
 
@@ -811,19 +828,30 @@ export class GitSwitch {
         throw invalid(`There is no branch called ${name}`);
     }
 
-    /**
-     * Why the place cannot switch: an active run, a Git operation, uncommitted changes or an unmerged worktree.
-     * The runs are read **last** (the reasons are still told in this order: a chat that is working is what leaves the tree changed, and is the better thing to say), since a message
-     * that starts a run while git looks at the tree is the one thing nothing else holds back; nothing is awaited between this read and the start of git.
-     */
     async #refuseWhileUnsettled(
         project: Project,
         place: Place,
         leaving?: { branch: string; commit: string },
         allowDirty = false
     ): Promise<number> {
-        const cwd = place.path;
         const worktreeBlock = place.workspace ? await worktreeSwitchBlock(place) : undefined;
+        const changes = await this.#checkoutChanges(project, place, leaving, allowDirty);
+        if (worktreeBlock) throw conflict(worktreeBlock);
+        return changes;
+    }
+
+    /**
+     * Why the checkout cannot be changed: an active run, a Git operation, uncommitted changes or a stale branch.
+     * The runs are read **last** (the reasons are still told in this order: a chat that is working is what leaves the tree changed, and is the better thing to say), since a message
+     * that starts a run while git looks at the tree is the one thing nothing else holds back; nothing is awaited between this read and the start of git.
+     */
+    async #checkoutChanges(
+        project: Project,
+        place: Place,
+        leaving?: { branch: string; commit: string },
+        allowDirty = false
+    ): Promise<number> {
+        const cwd = place.path;
         const underWay = await operationUnderWay(cwd);
         const changes = await countChanges(cwd);
         if (leaving !== undefined) {
@@ -847,7 +875,6 @@ export class GitSwitch {
                 reason: 'dirty_choice_required',
             } satisfies GitErrorDetails);
 
-        if (worktreeBlock) throw conflict(worktreeBlock);
         return changes;
     }
 

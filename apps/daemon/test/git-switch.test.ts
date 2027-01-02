@@ -1156,6 +1156,64 @@ withScripts('POST /v1/projects/:id/git/switch: the origin the new branch is cut 
 });
 
 describe('managed branch stashes', () => {
+    test('saves and restores mixed edits on an unmerged worktree without switching branches', async () => {
+        const h = await start();
+        const { path } = withOther();
+        const tree = join(tempDir('manual-stash'), 'checkout');
+        git(path, 'worktree', 'add', '-q', '-b', 'work', tree);
+        commitFile(tree, 'saved.txt', 'base\n');
+        const commit = git(tree, 'rev-parse', 'HEAD');
+        writeFileSync(join(tree, 'saved.txt'), 'staged\n');
+        git(tree, 'add', 'saved.txt');
+        writeFileSync(join(tree, 'saved.txt'), 'worktree\n');
+        writeFileSync(join(tree, 'new.txt'), 'untracked\n');
+
+        const { project, folderId } = await open(path, h);
+        const { id: workspaceId } = (
+            await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'existing', path: tree } })
+        ).chat.workspace as { id: string };
+        const call = (route: string, body: object) =>
+            h.fetch(`/v1/projects/${project.id}/git/${route}`, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, workspaceId, ...body }),
+            });
+
+        const stale = await call('stash-save', { branch: 'main', commit });
+        expect(stale.status).toBe(409);
+        expect(git(tree, 'status', '--porcelain')).toBe('MM saved.txt\n?? new.txt');
+
+        const saved = await call('stash-save', { branch: 'work', commit });
+        expect(saved.status).toBe(200);
+        const stash = await saved.json();
+        expect({
+            branch: branchOf(tree),
+            head: git(tree, 'rev-parse', 'HEAD'),
+            status: git(tree, 'status', '--porcelain'),
+            listed: await (await call('stash', { action: 'list' })).json(),
+        }).toEqual({ branch: 'work', head: commit, status: '', listed: { stashes: [stash] } });
+
+        writeFileSync(join(tree, 'another.txt'), 'still here\n');
+        const occupied = await call('stash-save', { branch: 'work', commit });
+        expect((await occupied.json()).error.details).toMatchObject({ reason: 'stash_occupied' });
+        expect(readFileSync(join(tree, 'another.txt'), 'utf8')).toBe('still here\n');
+        unlinkSync(join(tree, 'another.txt'));
+
+        expect((await call('stash', { action: 'restore', ...stash })).status).toBe(200);
+        expect({
+            staged: git(tree, 'show', ':saved.txt'),
+            worktree: readFileSync(join(tree, 'saved.txt'), 'utf8'),
+            untracked: readFileSync(join(tree, 'new.txt'), 'utf8'),
+            listed: await (await call('stash', { action: 'list' })).json(),
+            main: git(path, 'status', '--porcelain'),
+        }).toEqual({
+            staged: 'staged',
+            worktree: 'worktree\n',
+            untracked: 'untracked\n',
+            listed: { stashes: [] },
+            main: '',
+        });
+    });
+
     test.each(['leave', 'carry'] as const)(
         '%s preserves staged, unstaged, untracked work and ordinary stashes',
         async policy => {

@@ -1212,6 +1212,15 @@ export interface GitManagedStash {
     branch: string;
     oid: string;
 }
+
+export interface GitSaveStashRequest {
+    folderId: string;
+    workspaceId?: string;
+    /** The branch and commit displayed when the user asked to save. */
+    branch: string;
+    commit: string;
+}
+
 export type GitStashRequest = {
     folderId: string;
     workspaceId?: string;

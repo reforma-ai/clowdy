@@ -308,6 +308,12 @@ const gitPublishBody = gitRemoteBody.extend({
     namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const gitStashSaveBody = z.strictObject({
+    folderId: z.string(),
+    workspaceId: z.string().optional(),
+    branch: z.string().min(1).max(250),
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+});
 const gitExpectedRepository = z.object({
     host: z.string().min(1).max(255),
     owner: z.string().min(1).max(512),
@@ -2285,6 +2291,17 @@ export function createRoutes(context: RouteContext): Route[] {
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
                 context.keepOpen(request);
                 return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/stash-save$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitStashSaveBody);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
+                context.keepOpen(request);
+                return gitOperation(async () => json(await services.gitSwitch.saveStash(project, place, body)));
             },
         },
         {

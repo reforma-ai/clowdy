@@ -24,6 +24,8 @@ export interface TransportCapabilities {
     runConcurrencySettings?: boolean;
     /** The device accepts `chat.dismissCi`. A result token also advertises support on a direct connection. */
     ciDismiss?: boolean;
+    /** The connection can save a managed stash without switching branches. */
+    gitStashSave?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

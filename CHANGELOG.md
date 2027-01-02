@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2027-01-02
 
+- Use **Stash changes** in Source Control to set aside a branch's uncommitted work without switching branches. Open **Stashed changes** to review, restore or delete the snapshot (awaiting integration).
+
 - Authorize OAuth HTTP MCP servers directly from a durable **Sign in** card in the chat stream (shown automatically after `mcp_register` or on demand via `mcp_sign_in` for existing, organization-shared, repository, or expired servers). Completing browser sign-in settles matching pending cards and automatically continues the chat so the next turn loads the connected MCP tools (awaiting integration).
 
 - Approve `sudo` commands from coding agents and Linux installers (**Install browser**, Settings → Tools, and Providers) through a global password dialog across desktop, web, and mobile on local, SSH, and Cloud-relayed devices, with verified optional in-RAM session caching and direct daemon execution so passwords never enter agent processes or SQLite. On Linux hosts installed as `root`, `scripts/install.sh` now offers to create a non-root `clowdy` user automatically with a root-owned CLI wrapper and optional `sudo` password setup (awaiting integration).

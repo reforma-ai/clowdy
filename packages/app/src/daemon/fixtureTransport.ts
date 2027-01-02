@@ -62,6 +62,7 @@ import {
     FIXTURE_LIVE_TOOL_ID,
     FIXTURE_PERSONAL_PROJECT_ID,
     FIXTURE_PULL_REQUEST_UNAVAILABLE,
+    FIXTURE_UNCOMMITTED_PATHS,
     FIXTURE_WORKSPACES_ROOT,
     type FixtureData,
     fixtureChatOutputs,
@@ -194,6 +195,7 @@ import type {
     GitPushRequest,
     GitRemoteAction,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -537,6 +539,7 @@ export class FixtureTransport implements Transport {
     readonly #sudo: FixtureSudo;
     readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
+    readonly #stashedWorktrees = new Set<string>();
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
     readonly #branchMerges = new Map<string, { sourceCommit: string; commit: string }>();
@@ -1199,6 +1202,8 @@ export class FixtureTransport implements Transport {
             }
         }
 
+        if (status.isRepository && this.#stashedWorktrees.has(workspace.id)) status.entries = [];
+
         if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
             status.base = { ...status.base, ahead: 0, commits: [] };
 
@@ -1609,11 +1614,32 @@ export class FixtureTransport implements Transport {
 
         if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
 
-        return this.#branchPlace(projectId, folder, head, workspace);
+        return {
+            ...this.#branchPlace(projectId, folder, head, workspace),
+            ...(workspace && { changes: this.#uncommittedFiles(projectId, place).length }),
+        };
     }
 
     async listGitStashes(projectId: ProjectId, place: PlaceRef): Promise<GitManagedStash[]> {
         return this.#branches.listStashes(this.#stashPlace(projectId, place));
+    }
+
+    async saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
+        const status = await this.getGitStatus(projectId, request);
+        if (
+            status.isRepository !== true ||
+            status.head.kind !== 'branch' ||
+            status.head.name !== request.branch ||
+            status.head.commit !== request.commit
+        )
+            throw new TransportError('The checkout changed', 409);
+        const stash = this.#branches.saveStash(
+            this.#stashPlace(projectId, request),
+            request.branch,
+            status.entries.length > 0
+        );
+        if (request.workspaceId) this.#stashedWorktrees.add(request.workspaceId);
+        return stash;
     }
 
     async getGitStashFile(
@@ -1658,6 +1684,7 @@ export class FixtureTransport implements Transport {
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
         this.#branches.restoreStash(this.#stashPlace(projectId, place), stash);
+        if (place.workspaceId) this.#stashedWorktrees.delete(place.workspaceId);
     }
 
     async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
@@ -1711,12 +1738,15 @@ export class FixtureTransport implements Transport {
         // A checkout that has uncommitted files (`&branches=dirty`) has the worktree's, in the scopes that list them.
         const dirtyCheckout =
             workspace === undefined && this.#branches.dirty && (scope === 'all' || scope === 'uncommitted');
+        const discarded = this.#stashedWorktrees.has(place.workspaceId ?? '')
+            ? new Set(FIXTURE_UNCOMMITTED_PATHS)
+            : this.#gitWrites.discardedOf(place.workspaceId ?? '');
         const found = fixtureGitChanges(
             head,
             workspace !== undefined || dirtyCheckout,
             dirtyCheckout ? 'uncommitted' : scope,
             committed,
-            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+            discarded
         );
         const changes =
             dirtyCheckout && found?.isRepository
@@ -2301,6 +2331,7 @@ export class FixtureTransport implements Transport {
 
     /** The files the place's uncommitted changes list now. */
     #uncommittedFiles(projectId: ProjectId, place: PlaceRef): GitChangedFile[] {
+        if (this.#stashedWorktrees.has(place.workspaceId ?? '')) return [];
         const { head, workspace } = this.#gitPlace(projectId, place);
         const changes = fixtureGitChanges(
             head,

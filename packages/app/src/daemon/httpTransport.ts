@@ -111,6 +111,7 @@ import type {
     GitPushRequest,
     GitRemoteRequest,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -258,6 +259,9 @@ const takesFilePreview = (channel: ChannelConfig, operations: readonly string[] 
     operations
         ? operations.includes('fs-preview')
         : channel.capabilities.localFilesystem || channel.kind !== 'cloud-web';
+
+const takesStashSave = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations ? operations.includes('git-stash-save') : channel.kind !== 'cloud-web';
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -564,6 +568,7 @@ export class HttpTransport implements Transport {
                 sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                gitStashSave: takesStashSave(this.#channel, workspaceOperations),
                 agentIsolation: takesAgentIsolation(workspaceOperations),
             },
         };
@@ -994,6 +999,7 @@ export class HttpTransport implements Transport {
                     !!workspaceOperations?.includes('hosted-browser-stream'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                gitStashSave: takesStashSave(this.#channel, workspaceOperations),
             },
         };
         this.#channel = withRevision(this.#channel, workspaceRevision);
@@ -1511,6 +1517,10 @@ export class HttpTransport implements Transport {
         if (!('diff' in result)) throw new TransportError('The daemon answered no diff', 502);
 
         return result;
+    }
+
+    saveGitStash(projectId: ProjectId, request: GitSaveStashRequest): Promise<GitManagedStash> {
+        return this.#write(ROUTES.projectGitStashSave(projectId), request);
     }
 
     async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {

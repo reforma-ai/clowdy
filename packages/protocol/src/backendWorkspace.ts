@@ -1317,6 +1317,14 @@ const OPERATION_SPECS = [
         ]),
     }),
 
+    defineOp({
+        operation: 'git-stash-save',
+        method: 'POST',
+        path: `${P}/git/stash-save`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({ ...at$, branch: branch$, commit: oid$ }),
+    }),
+
     // --- Native worktree removal options & status ---
     defineOp({
         operation: 'worktree-removal-options',

@@ -2747,6 +2747,8 @@
     "desktop_git_delete_branch": "Delete branch…",
     "desktop_gitlab_setup": "Set up GitLab",
     "desktop_gitlab_recheck": "Recheck GitLab",
+    "desktop_git_stash_changes": "Stash changes",
+    "desktop_git_stash_changes_failed": "Couldn’t stash changes",
     "desktop_git_stashed_changes": "Stashed changes",
     "desktop_git_delete_stash": "Delete stash…",
     "desktop_terminal_process_exited": "Process exited",

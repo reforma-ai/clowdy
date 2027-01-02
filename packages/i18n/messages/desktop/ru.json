@@ -2821,6 +2821,8 @@
     "desktop_git_delete_branch": "Удалить ветку…",
     "desktop_gitlab_setup": "Настроить GitLab",
     "desktop_gitlab_recheck": "Проверить GitLab снова",
+    "desktop_git_stash_changes": "Отложить изменения",
+    "desktop_git_stash_changes_failed": "Не удалось отложить изменения",
     "desktop_git_stashed_changes": "Отложенные изменения",
     "desktop_git_delete_stash": "Удалить отложенные изменения…",
     "desktop_terminal_process_exited": "Процесс завершился",

@@ -11,7 +11,13 @@ import type { GitStashDiff, Transport } from '../../daemon/transport';
 /** What the stash view asks of the transport. */
 export type StashTransport = Pick<
     Transport,
-    'getGitStashFile' | 'listGitStashes' | 'getGitStashDiff' | 'restoreGitStash' | 'deleteGitStash'
+    | 'capabilities'
+    | 'getGitStashFile'
+    | 'listGitStashes'
+    | 'getGitStashDiff'
+    | 'saveGitStash'
+    | 'restoreGitStash'
+    | 'deleteGitStash'
 >;
 
 /** Why a stash action did not work: the daemon's reason, and the line that says what became of the saved changes. */
@@ -100,7 +106,7 @@ export class BranchStashes {
     /** Why the list could not be read, when it could not. */
     listFailure: string | undefined;
     /** The action that is running on a stash. */
-    running: 'restore' | 'delete' | undefined;
+    running: 'save' | 'restore' | 'delete' | undefined;
     #latest = 0;
 
     constructor(
@@ -119,6 +125,22 @@ export class BranchStashes {
     /** The stash of a branch, as of the last read. */
     of(branch: string | undefined): GitManagedStash | undefined {
         return branch === undefined ? undefined : this.stashes?.find(stash => stash.branch === branch);
+    }
+
+    get saveHead() {
+        const status = this.facts.status.value;
+        if (
+            this.transport.capabilities?.gitStashSave === false ||
+            status?.isRepository !== true ||
+            status.head.kind !== 'branch' ||
+            status.head.commit.length !== 40 ||
+            status.entries.length === 0 ||
+            status.merging ||
+            status.rebasing
+        )
+            return undefined;
+
+        return status.head;
     }
 
     /** Reads the list. An answer that comes after a newer read was started is dropped; a failed read keeps what was known. */
@@ -160,6 +182,17 @@ export class BranchStashes {
         return this.transport.getGitStashFile(key.projectId, placeRef(key), stash, path);
     }
 
+    save(branch: string, commit: string): Promise<StashOutcome> {
+        const { key } = this.facts;
+        return this.#act('save', async () => {
+            const saved = await this.transport.saveGitStash(key.projectId, { ...placeRef(key), branch, commit });
+            runInAction(() => {
+                this.#latest++;
+                this.stashes = [...(this.stashes ?? []).filter(stash => stash.branch !== branch), saved];
+            });
+        });
+    }
+
     /** Applies the stash to the place and removes it when that worked. */
     restore(stash: GitManagedStash): Promise<StashOutcome> {
         const { key } = this.facts;
@@ -175,7 +208,7 @@ export class BranchStashes {
     }
 
     /** Runs one action at a time, never while the branch is being changed, and reads everything again when it ends. */
-    async #act(action: 'restore' | 'delete', run: () => Promise<void>): Promise<StashOutcome> {
+    async #act(action: NonNullable<BranchStashes['running']>, run: () => Promise<void>): Promise<StashOutcome> {
         if (this.running !== undefined || this.facts.switching)
             return { ok: false, failure: { message: 'A branch operation is running' } };
 
@@ -198,11 +231,11 @@ export class BranchStashes {
                 },
             };
         } finally {
+            this.refresh();
+            await this.load();
             runInAction(() => {
                 this.running = undefined;
             });
-            this.refresh();
-            await this.load();
         }
     }
 }

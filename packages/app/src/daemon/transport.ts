@@ -72,6 +72,7 @@ import type {
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteResult,
+    GitSaveStashRequest,
     GitScope,
     GitSmartModeSettings,
     GitSmartModeUpdate,
@@ -569,6 +570,7 @@ export interface Transport {
      * Rejects as `getGitStatus` does.
      */
     listGitStashes: (projectId: ProjectId, place: PlaceRef) => Promise<GitManagedStash[]>;
+    saveGitStash: (projectId: ProjectId, request: GitSaveStashRequest) => Promise<GitManagedStash>;
     /** The file list of one managed stash, untracked files included. File text is read separately; the patch may be empty. 409 `stash_changed` when the snapshot is no longer the one named. */
     /** Reads immutable saved file sides lazily, with the same text and limit states as Changes. */
     getGitStashFile: (

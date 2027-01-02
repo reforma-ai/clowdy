@@ -28,10 +28,15 @@ import type { PlaceFacts } from './gitFacts';
 const filesWord = (count: number) => m.common_file_count({ count });
 
 /**
- * The stash of the current branch as a row of the Changes sidebar, when it has one: the changes the person left on the branch when they switched away from it. A press opens the stash
- * (`openBranchStash`). The list is read when the sidebar appears and on every round of the place's facts, so a switch, a restore or a run's own git is followed.
+ * The current branch's stash or the action to save one. The list follows each refresh of the place, including branch switches and changes made by an agent.
  */
-export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch: string }) {
+export const BranchStashEntry = observer(function BranchStashEntry({
+    facts,
+    branch,
+}: {
+    facts: PlaceFacts;
+    branch: string;
+}) {
     const stashes = useBranchStashes(facts);
     const { generation } = facts;
 
@@ -42,7 +47,38 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
 
     const stash = stashes.of(branch);
 
-    if (!stash) return null;
+    if (!stash) {
+        const head = stashes.saveHead;
+        if (!head || head.name !== branch) return null;
+        const saving = stashes.running === 'save';
+
+        const save = async () => {
+            const outcome = await stashes.save(branch, head.commit);
+            if (!outcome.ok) {
+                toast.error({
+                    title: m.desktop_git_stash_changes_failed(),
+                    message: outcome.failure.hint
+                        ? `${outcome.failure.message}. ${outcome.failure.hint}`
+                        : outcome.failure.message,
+                });
+            }
+        };
+
+        return (
+            <div className={styles.save}>
+                <Button
+                    size="sm"
+                    fullWidth
+                    isPending={saving}
+                    isDisabled={facts.switching || (!saving && (stashes.loading || stashes.running !== undefined))}
+                    onPress={() => void save()}
+                >
+                    <Archive aria-hidden="true" />
+                    {m.desktop_git_stash_changes()}
+                </Button>
+            </div>
+        );
+    }
 
     return (
         <div className={styles.entry}>
@@ -61,7 +97,7 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
             </ListBox>
         </div>
     );
-}
+});
 
 /** Opens the stash of a branch: its files and their diff, Restore, and Delete stash with a confirmation. */
 type StashPermissions = { restore: () => boolean; remove: () => boolean };

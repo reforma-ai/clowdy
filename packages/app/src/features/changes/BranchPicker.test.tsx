@@ -40,11 +40,6 @@ vi.mock('./NewBranchForm', async importOriginal => ({
 vi.mock('./DirtyChoiceForm', async importOriginal => ({
     DirtyChoiceForm: observer((await importOriginal<typeof import('./DirtyChoiceForm')>()).DirtyChoiceForm),
 }));
-vi.mock('./BranchStash', async importOriginal => {
-    const original = await importOriginal<typeof import('./BranchStash')>();
-
-    return { ...original, BranchStashEntry: observer(original.BranchStashEntry) };
-});
 vi.mock('./SwitchReasons', async importOriginal => ({
     SwitchReasons: observer((await importOriginal<typeof import('./SwitchReasons')>()).SwitchReasons),
 }));

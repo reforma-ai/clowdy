@@ -78,7 +78,8 @@ function createRecorder(isLocal = false) {
                 target: { sessionId: DRAFT_UUID, tabId: 'tab_1', url: 'http://localhost:3000/' },
             });
         }
-        if (url.pathname.includes('/git/stash')) {
+        if (url.pathname.endsWith('/git/stash-save')) return Response.json(STASH);
+        if (url.pathname.endsWith('/git/stash')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'list') return Response.json({ stashes: [] });
             if (parsed.action === 'files') return Response.json({ diff: { files: [] } });
@@ -315,6 +316,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     deleteGitBranch: t => t.deleteGitBranch('prj_1', PLACE, { action: 'preview', branch: 'old' }),
     switchGitBranch: t => t.switchGitBranch('prj_1', { folderId: 'fld_1' }, 'main'),
     listGitStashes: t => t.listGitStashes('prj_1', PLACE),
+    saveGitStash: t => t.saveGitStash('prj_1', { ...PLACE, branch: 'main', commit: SHA }),
     getGitStashFile: t => t.getGitStashFile('prj_1', PLACE, STASH, 'src/app.ts'),
     getGitStashDiff: t => t.getGitStashDiff('prj_1', PLACE, STASH),
     restoreGitStash: t => t.restoreGitStash('prj_1', PLACE, STASH),
