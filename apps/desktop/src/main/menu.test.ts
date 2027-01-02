@@ -170,6 +170,54 @@ describe('Find in the Edit menu', () => {
     });
 });
 
+describe('Add Space in the File menu', () => {
+    beforeEach(() => {
+        send.mockReset();
+        getFocusedWindow.mockReset();
+        getAllWindows.mockReset();
+    });
+
+    test('exposes Add Space… on CmdOrCtrl+Shift+N in the File menu', () => {
+        const file = items().find(item => item.role === 'fileMenu')?.submenu ?? [];
+
+        expect(file.find(item => item.id === 'add-space')).toMatchObject({
+            label: 'Add Space…',
+            accelerator: 'CmdOrCtrl+Shift+N',
+        });
+    });
+
+    test('routes Add Space… to the focused window, the owning window while Ask has focus, or viewOwner when provided', () => {
+        const focused = { webContents: { send }, isDestroyed: () => false };
+        getFocusedWindow.mockReturnValue(focused);
+        findItem('add-space')!.click!();
+        expect(send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.appCommand, 'addSpace');
+
+        send.mockReset();
+        const ownerSend = vi.fn();
+        const viewOwner = { webContents: { send: ownerSend }, isDestroyed: () => false };
+        const ownerMenu = createAppMenu({ viewOwner: viewOwner as never }) as unknown as Item[];
+        findItem('add-space', ownerMenu)!.click!();
+        expect(ownerSend).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.appCommand, 'addSpace');
+        expect(send).not.toHaveBeenCalled();
+
+        send.mockReset();
+        const contents = Object.assign(new EventEmitter(), { id: 702, send });
+        const parent = Object.assign(new EventEmitter(), { webContents: contents, isDestroyed: () => false });
+        const child = Object.assign(new EventEmitter(), {
+            webContents: new EventEmitter(),
+            isDestroyed: () => false,
+            hide: vi.fn(),
+        });
+        attachAskOverlay(parent as never);
+        expect(allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)?.action).toBe('allow');
+        contents.emit('did-create-window', child, { frameName: ASK_OVERLAY_NAME });
+        getFocusedWindow.mockReturnValue(child);
+        findItem('add-space')!.click!();
+        expect(send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.appCommand, 'addSpace');
+        parent.emit('closed');
+    });
+});
+
 describe('Check for Updates', () => {
     test('stays disabled across focus-driven menu rebuilds until its check finishes', async () => {
         let finish!: () => void;

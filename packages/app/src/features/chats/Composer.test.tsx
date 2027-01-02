@@ -1238,6 +1238,108 @@ describe('Composer', () => {
             }
         });
 
+        it('applies Autopilot slider clicks optimistically while chat.setAutopilot is in flight and rolls back on refusal', async () => {
+            let resolveCommand!: (result: CommandResult) => void;
+            const pending = new Promise<CommandResult>(resolve => {
+                resolveCommand = resolve;
+            });
+            await mount(pending, runWith('running'));
+
+            await act(async () => button('Agent mode')!.click());
+            const popover = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+            const range = popover.querySelector<HTMLElement>('[role="slider"]')!;
+            vi.spyOn(range, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 270 } as DOMRect);
+            range.setPointerCapture = vi.fn();
+            range.hasPointerCapture = vi.fn(() => true);
+            range.releasePointerCapture = vi.fn();
+
+            // Click the right stop (Autopilot) and release before the daemon responds.
+            await act(async () => {
+                range.dispatchEvent(
+                    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 255 })
+                );
+            });
+            await act(async () => {
+                range.dispatchEvent(
+                    new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, clientX: 255 })
+                );
+            });
+
+            // Heading, slider value, and pill stay on Autopilot instead of snapping back to Copilot.
+            expect(popover.querySelector('h3')?.textContent).toBe('Autopilot mode');
+            expect(range.getAttribute('aria-valuenow')).toBe('2');
+            expect(button('Agent mode')?.textContent).toContain('Autopilot');
+
+            // Refusal rolls the optimistic state back to Copilot.
+            await act(async () => {
+                resolveCommand(refused);
+            });
+            expect(popover.querySelector('h3')?.textContent).toBe('Copilot mode');
+            expect(range.getAttribute('aria-valuenow')).toBe('1');
+            expect(button('Agent mode')?.textContent).toContain('Copilot');
+        });
+
+        it('keeps the latest Autopilot pick across rapid out-of-order responses', async () => {
+            const resolvers: Array<(result: CommandResult) => void> = [];
+            const command = vi.fn((input: CommandInput) => {
+                sent.push(input);
+                return new Promise<CommandResult>(resolve => {
+                    resolvers.push(resolve);
+                });
+            });
+            const store = {
+                command,
+                transport,
+                skillsRevision: 0,
+                selectedProject: {
+                    project: { id: 'p', folders: FOLDERS },
+                    taskList: tasks,
+                    chatList: [chat, otherChat],
+                    taskOfKey: (key: string) => tasks.find(task => task.key === key),
+                    statuses: [{ id: 'done', name: 'Done', category: 'done' }],
+                },
+                ...(await modelStore()),
+            };
+            const renderChat = async (currentChat: Chat) => {
+                await act(async () => {
+                    root.render(
+                        <RootStoreProvider value={store as unknown as RootStore}>
+                            <Composer chat={currentChat} run={runWith('running')} />
+                        </RootStoreProvider>
+                    );
+                });
+            };
+            await renderChat(chat);
+
+            await act(async () => button('Agent mode')!.click());
+            const popover = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+            const stopButton = (label: string) =>
+                [...popover.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === label)!;
+
+            // Rapidly switch Copilot -> Autopilot -> Manual before either command resolves.
+            await act(async () => stopButton('Autopilot').click());
+            expect(popover.querySelector('h3')?.textContent).toBe('Autopilot mode');
+
+            await act(async () => stopButton('Manual').click());
+            expect(popover.querySelector('h3')?.textContent).toBe('Manual mode');
+
+            // Earlier command resolving or failing must not clobber the newer Manual pick.
+            await act(async () => {
+                resolvers.shift()?.(accepted);
+            });
+            expect(popover.querySelector('h3')?.textContent).toBe('Manual mode');
+
+            // Settling the final command and receiving the store update, then an external revert, follows the store.
+            await act(async () => {
+                resolvers.shift()?.(accepted);
+            });
+            await renderChat({ ...chat, mode: 'default' });
+            expect(popover.querySelector('h3')?.textContent).toBe('Manual mode');
+
+            await renderChat({ ...chat, mode: 'autopilot' });
+            expect(popover.querySelector('h3')?.textContent).toBe('Copilot mode');
+        });
+
         it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 

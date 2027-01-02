@@ -223,6 +223,7 @@ export function ArchiveList({
                                                             isExpanded={expanded}
                                                             icon={icon}
                                                             revealOnFocus
+                                                            touchAlways
                                                             tabIndex={0}
                                                             onToggle={() =>
                                                                 setToggled(previous => {

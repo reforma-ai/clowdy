@@ -21,7 +21,7 @@
 }
 
 .input :global([contenteditable='true']) {
-    max-height: 30vh;
+    max-height: min(30dvh, max(5.5rem, calc((100vh - var(--keyboard-height, 0px)) * 0.35)));
     overflow-y: auto;
 }
 

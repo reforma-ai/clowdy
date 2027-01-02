@@ -328,6 +328,15 @@ describe('Enrolled machines in one Space', () => {
         expect(root.panelPlaceBinding(FIXTURE_PROJECT_ID)?.project.id).toBe('prj_remote');
         expect(root.projectUi('prj_remote')).toBe(ui);
 
+        ui.openRun('r-na-02');
+        root.history.back();
+        root.history.forward();
+        expect({ runId: ui.runId, daemonId: root.activePlaceBinding(FIXTURE_PROJECT_ID)?.daemonId }).toEqual({
+            runId: 'r-na-02',
+            daemonId: 'local',
+        });
+        root.history.back();
+
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
@@ -347,6 +356,57 @@ describe('Enrolled machines in one Space', () => {
         await expect(revokedBinding?.transport.getRootSnapshot()).rejects.toThrow();
 
         root.dispose();
+    });
+
+    it('goes back to a remote draft and forward to a chat on the same device', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const started = backends.start(bridge);
+        const daemonId = 'enrolled:team:machine_build';
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).map(binding => binding.state?.status)).toEqual([
+                    'ready',
+                    'ready',
+                ])
+            );
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], null, null, null, daemonId);
+            const draftId = ui.draftId;
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Shell />
+                    </RootStoreProvider>
+                )
+            );
+            await press(container.querySelector('[role="row"][data-key="cht_remote_1"]'));
+            expect(ui.chatId).toBe('cht_remote_1');
+
+            await press(buttonNamed(container, m.desktop_settings_copy_back()));
+            const forward = buttonNamed(container, m.desktop_settings_copy_forward())!;
+            expect({ draftId: ui.draftId, daemonId: ui.draftDaemonId, forwardDisabled: forward.disabled }).toEqual({
+                draftId,
+                daemonId,
+                forwardDisabled: false,
+            });
+
+            await press(forward);
+            expect({ chatId: ui.chatId, draft: ui.draft }).toEqual({ chatId: 'cht_remote_1', draft: false });
+        } finally {
+            root.dispose();
+            started.stop();
+        }
     });
 
     it('opens Worktrees settings on the active enrolled checkout and asks that machine for folder setup', async () => {

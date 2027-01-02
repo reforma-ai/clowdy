@@ -19,6 +19,28 @@ Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm
 - A regular user with `sudo` rights rather than `root`: agents run with the rights of the account. The installer warns when it installs the daemon as root and goes on.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
+### User account and sudo
+
+When you install as a regular account you already own (for example `max`), Clowdy runs under that account and uses its existing `sudo` password whenever a terminal or UI installer (**Install browser**, **Settings → Tools**) runs `sudo`.
+
+When the direct Linux installer (`install.sh`) creates a new `clowdy` account from `root`, it adds `clowdy` to the `sudo` (or `wheel`) group with a **locked password** by default:
+
+- **Default (locked password):** neither agents nor terminals can elevate via `sudo`, keeping host OS changes isolated to `root`.
+- **Password-protected `sudo` (recommended when you want UI/terminal package installs):** set a password during the installer prompt, or later as `root`:
+
+  ```sh
+  passwd clowdy
+  ```
+
+  With a password set, Clowdy's interactive terminals and UI installers prompt you for `clowdy`'s password to run `sudo apt-get ...`, while autonomous agents running in chats still cannot elevate on their own.
+- **Passwordless `sudo` (dedicated trusted dev hosts only):** if you explicitly trust agents on an isolated machine to install OS packages or modify system configuration without a password prompt, add a drop-in file with `visudo -f /etc/sudoers.d/clowdy`:
+
+  ```sudoers
+  clowdy ALL=(ALL) NOPASSWD: ALL
+  ```
+
+  Note that passwordless `sudo` (even when scoped to `/usr/bin/apt-get`, because package scripts run as `root`) gives agents full control of the host. Do not enable it on a machine that also hosts shared services, production data, or the collaboration backend.
+
 ## Roles
 
 A host runs one or both roles, each as its own systemd user service with its own data folder and settings file:

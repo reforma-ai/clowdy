@@ -98,6 +98,8 @@ export const IPC_CHANNELS = {
     replaceDaemon: 'desktop:replace-daemon',
     /** Main to renderer: the Edit menu's Find, Find Next or Find Previous. */
     findCommand: 'desktop:find-command',
+    /** Main to renderer: an action triggered from the native app menu. */
+    appCommand: 'desktop:app-command',
     /** Renderer to main: which editors and file managers this computer has. */
     openApps: 'desktop:open-apps',
     /** Renderer to main: open a folder or a file in one of them. */
@@ -213,6 +215,8 @@ export interface PasteItem {
 
 /** What the Edit menu asked the page to do. */
 export type FindCommand = 'open' | 'next' | 'previous';
+
+export type AppCommand = 'addSpace';
 
 /** AppKit phase bit flags: began 1, stationary 2, changed 4, ended 8, cancelled 16, mayBegin 32. Zero means no phase. */
 export interface NativeScrollEvent {
@@ -468,6 +472,8 @@ export interface DesktopBridge {
     replaceDaemon: () => Promise<void>;
     /** The Edit menu's Find commands. Returns a function that stops listening. */
     onFindCommand: (listener: (command: FindCommand) => void) => () => void;
+    /** Actions triggered from the native app menu. Optional on older shells. */
+    onAppCommand?: (listener: (command: AppCommand) => void) => () => void;
     /** The editors and file managers this computer has, read each time it is asked: a program may be installed while the app runs. */
     getOpenApps: () => Promise<OpenApps>;
     /** Opens a folder or a file in one of them: a file is opened by an editor and shown by a file manager, and a terminal takes folders only. Rejects when the path is gone or the program cannot be started. */
