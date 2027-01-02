@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { CHECKOUT_REASONS, fetchCheckout, moveToCheckout, standOnCheckout } from '../src/automations/checkout';
@@ -144,6 +144,19 @@ describe('a worktree of a pull request', () => {
         git(worktree, 'checkout', '-q', '--', '.');
         writeFileSync(join(worktree, 'more.txt'), 'notes of the agent');
         await expect(move(next)).rejects.toThrow(CHECKOUT_REASONS.blocked);
+        expect(head(worktree)).toBe(first.commit);
+    });
+
+    test('keeps a file that git ignores when the new commit has one of that name', async () => {
+        writeFileSync(join(root, '.git/info/exclude'), '.env\n');
+        writeFileSync(join(worktree, '.env'), 'the keys of this device');
+        writeFileSync(join(other, '.env'), 'theirs');
+        git(other, 'add', '-f', '.env');
+        git(other, 'commit', '-qm', 'Add .env');
+
+        await expect(move(push())).rejects.toThrow(CHECKOUT_REASONS.blocked);
+
+        expect(readFileSync(join(worktree, '.env'), 'utf8')).toBe('the keys of this device');
         expect(head(worktree)).toBe(first.commit);
     });
 

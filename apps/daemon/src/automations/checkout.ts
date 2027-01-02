@@ -83,10 +83,12 @@ export async function moveToCheckout(
         const changes = await gitRead(path, ['status', '--porcelain', '--untracked-files=no']);
         if (!changes.ok) throw conflict(CHECKOUT_REASONS.blocked);
         if (changes.stdout.trim() !== '') throw conflict(CHECKOUT_REASONS.changed);
-        // Git refuses it by itself when a file that it does not know is in the way.
-        const moved = await gitRead(path, ['switch', '--quiet', '--no-track', '-C', branch, target], {
-            timeoutMs: SWITCH_TIMEOUT_MS,
-        });
+        // Git refuses it by itself when a file that it does not know is in the way. One that is ignored, such as `.env`, it would overwrite.
+        const moved = await gitRead(
+            path,
+            ['switch', '--quiet', '--no-track', '--no-overwrite-ignore', '-C', branch, target],
+            { timeoutMs: SWITCH_TIMEOUT_MS }
+        );
         if (!moved.ok) throw conflict(CHECKOUT_REASONS.blocked);
     }
     await standOnCheckout(path, branch, checkout);
