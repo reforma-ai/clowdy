@@ -1,7 +1,7 @@
 import { AUTOMATION_PUSH_DELAY_MS, type AutomationAuthor } from '@clowdy/protocol';
 
 import { type DatabaseBinding, queryAll, queryOne } from '../database';
-import { peopleOfTask } from './taskPeople';
+import { ASSIGNED_PEOPLE, peopleOfTask } from './taskPeople';
 
 import type { BackendTransaction } from '../database';
 import type { RunRow } from './runs';
@@ -19,14 +19,11 @@ export function callKeyOf(
 }
 
 /** Who is called about a run: the people of its task, otherwise whoever started it, by hand or through an agent, and otherwise nobody. */
-async function peopleToCall(
-    tx: BackendTransaction,
-    run: Pick<RunRow, 'startedBy' | 'taskId'>
-): Promise<readonly string[]> {
-    const people = run.taskId === null ? [] : await peopleOfTask(tx, run.taskId);
-    if (people.length > 0) return people;
-    return run.startedBy === null ? [] : [(JSON.parse(run.startedBy) as AutomationAuthor).userId];
-}
+const calledFor = (people: readonly string[], startedBy: string | null): readonly string[] =>
+    people.length > 0 || startedBy === null ? people : [(JSON.parse(startedBy) as AutomationAuthor).userId];
+
+const peopleToCall = async (tx: BackendTransaction, { taskId, startedBy }: Pick<RunRow, 'startedBy' | 'taskId'>) =>
+    calledFor(taskId === null ? [] : await peopleOfTask(tx, taskId), startedBy);
 
 /** Puts the run on the lists of its people, with a push a little later, or takes it off. `takePushes` sends none about the same thing twice. */
 export async function callPeople(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
@@ -51,56 +48,72 @@ async function callPerson(tx: BackendTransaction, run: RunRow, userId: string, n
     );
 }
 
-const WAITING = '"callKey" IS NOT NULL AND "finishedAt" IS NULL';
-
-/** Who has a run on their list and should not any more, and who should and has not. */
-async function wrongCalls(tx: BackendTransaction, run: RunRow): Promise<Record<'gone' | 'missing', string[]>> {
-    const wanted = new Set(await peopleToCall(tx, run));
-    const called = await queryAll<{ userId: string }>(
-        tx,
-        'SELECT "userId" FROM automation_calls WHERE "runId"=$1 AND since IS NOT NULL',
-        [run.id]
-    );
-    const gone = called.map(({ userId }) => userId).filter(userId => !wanted.delete(userId));
-    return { gone, missing: [...wanted] };
+interface WrongCalls {
+    runId: string;
+    /** Who has the run on their list and should not any more. */
+    gone: string[];
+    /** Who should have it and has not. */
+    missing: string[];
 }
 
-async function recall(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
-    const { gone, missing } = await wrongCalls(tx, run);
+/** The waiting runs among those `where` names that call the wrong people, the oldest first. One query, since the loop asks it for all runs each time it looks. */
+async function wrongCalls(
+    tx: BackendTransaction,
+    where: string,
+    bindings: readonly DatabaseBinding[] = []
+): Promise<WrongCalls[]> {
+    const waiting = `${where} AND r."callKey" IS NOT NULL AND r."finishedAt" IS NULL`;
+    const rows = await queryAll<{
+        runId: string;
+        position: number;
+        startedBy: string | null;
+        userId: string | null;
+        isCalled: number;
+    }>(
+        tx,
+        `SELECT r.id AS "runId", r.position, r."startedBy", c."userId", 1 AS "isCalled"
+            FROM automation_runs r LEFT JOIN automation_calls c ON c."runId"=r.id AND c.since IS NOT NULL WHERE ${waiting}
+         UNION ALL
+         SELECT r.id, r.position, r."startedBy", a."assigneeId", 0 FROM automation_runs r ${ASSIGNED_PEOPLE} AND ${waiting}`,
+        bindings
+    );
+    const runs = new Map<string, { position: number; starter: string | null; called: string[]; assigned: string[] }>();
+    for (const { runId, position, startedBy, userId, isCalled } of rows) {
+        const run = runs.get(runId) ?? { position, starter: startedBy, called: [], assigned: [] };
+        runs.set(runId, run);
+        if (userId !== null) (isCalled ? run.called : run.assigned).push(userId);
+    }
+    return [...runs]
+        .sort(([, a], [, b]) => a.position - b.position)
+        .flatMap(([runId, { starter, called, assigned }]) => {
+            const wanted = new Set(calledFor(assigned, starter));
+            const gone = called.filter(userId => !wanted.delete(userId));
+            return gone.length > 0 || wanted.size > 0 ? [{ runId, gone, missing: [...wanted] }] : [];
+        });
+}
+
+async function recall(tx: BackendTransaction, { runId, gone, missing }: WrongCalls, now: number): Promise<void> {
     for (const userId of gone)
         await tx.execute('UPDATE automation_calls SET since=NULL, "pushAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
-            run.id,
+            runId,
             userId,
         ]);
+    if (missing.length === 0) return;
+    const run = (await queryOne<RunRow>(tx, 'SELECT * FROM automation_runs WHERE id=$1', [runId]))!;
     for (const userId of missing) await callPerson(tx, run, userId, now);
 }
 
 /** The people of a task changed: its runs that wait go to the new ones. Whoever stays keeps their rows as they are, and a failure stays with those who were told of it. */
 export async function recallPeople(tx: BackendTransaction, taskId: string, now: number): Promise<void> {
-    for (const run of await queryAll<RunRow>(
-        tx,
-        `SELECT * FROM automation_runs WHERE "taskId"=$1 AND ${WAITING} ORDER BY position`,
-        [taskId]
-    ))
-        await recall(tx, run, now);
+    for (const wrong of await wrongCalls(tx, 'r."taskId"=$1', [taskId])) await recall(tx, wrong, now);
 }
 
 /** The runs that wait and call the wrong people, since somebody got or lost the access to the Space. */
-export async function runsToRecall(tx: BackendTransaction): Promise<string[]> {
-    const ids: string[] = [];
-    for (const run of await queryAll<RunRow>(
-        tx,
-        `SELECT * FROM automation_runs WHERE "taskId" IS NOT NULL AND ${WAITING} ORDER BY position`
-    )) {
-        const { gone, missing } = await wrongCalls(tx, run);
-        if (gone.length > 0 || missing.length > 0) ids.push(run.id);
-    }
-    return ids;
-}
+export const runsToRecall = async (tx: BackendTransaction): Promise<string[]> =>
+    (await wrongCalls(tx, 'r."taskId" IS NOT NULL')).map(({ runId }) => runId);
 
 export async function recallRun(tx: BackendTransaction, id: string, now: number): Promise<void> {
-    const run = await queryOne<RunRow>(tx, `SELECT * FROM automation_runs WHERE id=$1 AND ${WAITING}`, [id]);
-    if (run) await recall(tx, run, now);
+    for (const wrong of await wrongCalls(tx, 'r.id=$1', [id])) await recall(tx, wrong, now);
 }
 
 /** Whether a task began to fit and the run failed before any work, for a query that names the runs `r`. A mass change makes many of these at once. */

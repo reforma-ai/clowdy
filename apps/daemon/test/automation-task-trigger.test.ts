@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MAX_TASK_RUNS_IN_LINE } from '@clowdy/protocol';
 
-import { mendEarlier } from '../src/backend/automations/calls';
+import { mendEarlier, runsToRecall } from '../src/backend/automations/calls';
 import { findOrganizationServiceUserId } from '../src/backend/store/serviceUsers';
 import { playDevice, ready, reportOf } from './automation-played-device';
 import { type AutomationStoreFixture, automationStore, DIALECTS } from './automation-store-fixture';
@@ -809,6 +809,44 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
             expect(await d.waiting()).toEqual([]);
             expect(await d.waiting(bob.credential.token)).toHaveLength(1);
             expect(await d.waiting(dan.credential.token)).toEqual([]);
+        });
+
+        test('with one question to the database, however many runs wait', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            const { bob } = d.people;
+            for (let index = 0; index < 3; index++) {
+                await d.add({ status: 'To do', ...(index > 0 && { assigneeUserId: bob.user.id }) });
+                const run = (await d.started()).at(-1)!;
+                await d.take(run.id);
+                await ask(d, run.id);
+            }
+            const look = () =>
+                d.c.store.db.read(async tx => {
+                    let asked = 0;
+                    const counted: typeof tx = {
+                        dialect: tx.dialect,
+                        one: (query, values) => {
+                            asked++;
+                            return tx.one(query, values);
+                        },
+                        all: (query, values) => {
+                            asked++;
+                            return tx.all(query, values);
+                        },
+                        execute: (query, values) => tx.execute(query, values),
+                        savepoint: work => tx.savepoint(work),
+                    };
+                    return { ids: await runsToRecall(counted), asked };
+                });
+            expect(await look()).toEqual({ ids: [], asked: 1 });
+            const runs = await d.started();
+            await d.c.store.db.write(tx =>
+                d.c.store.setMembership(tx, d.people.admin.principal, d.org.id, bob.user.id, null)
+            );
+            const { ids, asked } = await look();
+            expect(ids).toEqual(runs.slice(1).map(({ id }) => id));
+            expect(asked).toBe(1);
         });
 
         test('nobody for a failure about a task that is gone, and no new person for an old one', async () => {
