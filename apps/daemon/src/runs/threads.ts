@@ -23,8 +23,9 @@ import {
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
-import { getChat, listChatDescendants, listChats, listChildChats } from '../db/chats';
-import { lastUserSeq, listItems, nextSeq } from '../db/items';
+import { getStoredAutomationRun } from '../db/automationRuns';
+import { getChat, listChatDescendants, listChats, listChildChats, setChatAutomation } from '../db/chats';
+import { lastUserItem, lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -508,6 +509,31 @@ export class ThreadService {
         const write = () => {
             const { parent, project, selection, base, branch, tasks } = plan();
             const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            const autoRunId = (() => {
+                const rid = parent.automationRunId;
+                if (!rid) return undefined;
+                if (parent.parentChatId !== undefined) return rid;
+                if (parent.orchestratorRunId) {
+                    const lastUser = lastUserItem(store.db, parent.orchestratorRunId);
+                    if (lastUser?.body.kind === 'user') {
+                        const from = lastUser.body.from;
+                        if (from?.kind === 'automation' && from.runId === rid) return rid;
+                        if (from?.kind === 'threadNotice') {
+                            return from.threads.some(entry => getChat(store.db, entry.chatId)?.automationRunId === rid)
+                                ? rid
+                                : undefined;
+                        }
+                        if (from === undefined) {
+                            const stored = getStoredAutomationRun(store.db, rid);
+                            const openHere =
+                                stored !== undefined &&
+                                Object.values(stored.runtimeState.activeSteps).some(step => step.chatId === parent.id);
+                            return openHere ? rid : undefined;
+                        }
+                    }
+                }
+                return undefined;
+            })();
             const chat = fork
                 ? fork.apply({
                       title: input.title?.trim() || firstWords({ text: input.prompt }),
@@ -528,6 +554,7 @@ export class ThreadService {
                       folderId: parent.folderId,
                   });
 
+            if (autoRunId) setChatAutomation(store.db, chat.id, autoRunId);
             if (snapshot && !fork) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {

@@ -211,9 +211,13 @@ export function detachChat(db: Database, chatId: string): void {
     db.query('UPDATE chats SET parent_chat_id = NULL WHERE id = ?').run(chatId);
 }
 
-/** Records which automation run and step currently own this chat. */
-export function setChatAutomation(db: Database, chatId: string, runId: string, stepId: string): void {
-    db.query('UPDATE chats SET automation_run_id = ?, automation_step_id = ? WHERE id = ?').run(runId, stepId, chatId);
+/** Records which automation run (and optionally step) currently own this chat. */
+export function setChatAutomation(db: Database, chatId: string, runId: string, stepId?: string): void {
+    db.query('UPDATE chats SET automation_run_id = ?, automation_step_id = ? WHERE id = ?').run(
+        runId,
+        stepId ?? null,
+        chatId
+    );
 }
 
 /** Clears the side-chat flag without allowing stale chat saves to restore it. */

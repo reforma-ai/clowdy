@@ -24,6 +24,15 @@ export interface AutomationAgentChatRef {
     isThread: boolean;
 }
 
+export interface AutomationScriptFailureOutcome {
+    exitCode: number | null;
+    timedOut: boolean;
+    reason?: string;
+    failureMessage: string;
+    outputTail: string;
+    logPath?: string;
+}
+
 export interface AutomationActiveStepState {
     stepId: string;
     kind: 'agent' | 'script';
@@ -41,6 +50,8 @@ export interface AutomationActiveStepState {
     /** Folder/worktree context of this step's lane. */
     folderPath?: string;
     workspaceId?: string;
+    /** Persisted script failure outcome recorded BEFORE waiting for the target chat lock (survives restart). */
+    scriptOutcome?: AutomationScriptFailureOutcome;
     /** True once a script command ended and its failure was handed off to an agent chat (survives waiting/retrying). */
     scriptHandedOff?: boolean;
     /** Per-step waiting reason when this step is in `waiting_user` (used to derive run-level waiting fields). */
@@ -69,6 +80,10 @@ export interface AutomationRuntimeState {
     pendingStop?: AutomationPendingStop;
     /** Persisted work time limit breach recorded before stopping work. */
     timedOutReason?: string;
+    /** True when this run ended via explicit force-cancel while something could still be running (chat/worktree abandoned). */
+    abandonedOnForceCancel?: boolean;
+    /** Thread step IDs whose failure was actually delivered to their parent chat (not skipped on retry unless present here). */
+    reportedFailedThreads?: string[];
 }
 
 export interface StoredAutomationRun {
@@ -622,8 +637,12 @@ export function listActiveAutomationRuns(
     return rows.map(row => toStored(row, listAutomationSteps(db, row.id)));
 }
 
-/** Most recent earlier run for a `(projectId, subject, actAs)` (including finished ones), strictly older than `beforeOrder`. */
-export function latestSubjectRun(
+/**
+ * Most recent earlier run for a `(projectId, subject, actAs)` that actually created or used a chat, strictly
+ * older than `beforeOrder`. Returns `undefined` if that run was abandoned on force-cancel so the next run takes
+ * a fresh chat and worktree instead of waiting on or reusing the abandoned ones.
+ */
+export function latestSubjectRunWithChat(
     db: Database,
     projectId: string,
     subject: string,
@@ -637,15 +656,24 @@ export function latestSubjectRun(
             SELECT rowid AS created_order, *
             FROM automation_runs
             WHERE project_id = ? AND subject = ? AND ${act.sql} AND id <> ? AND rowid < ?
+              AND (
+                root_chat_id IS NOT NULL
+                OR EXISTS (SELECT 1 FROM automation_steps s WHERE s.run_id = automation_runs.id AND s.chat_id IS NOT NULL)
+              )
             ORDER BY rowid DESC
             LIMIT 1
         `)
         .get(projectId, subject, ...act.params, excludeRunId, beforeOrder) as RunRow | null;
     if (!row) return undefined;
-    return toStored(row, listAutomationSteps(db, row.id));
+    const stored = toStored(row, listAutomationSteps(db, row.id));
+    if (stored.runtimeState.abandonedOnForceCancel) return undefined;
+    return stored;
 }
 
-/** Most recent run for a `(projectId, subject, actAs)` that established a root chat, excluding `excludeRunId`. */
+/**
+ * Most recent run for a `(projectId, subject, actAs)` that established a root chat, excluding `excludeRunId`.
+ * Returns `undefined` if that latest run was abandoned on force-cancel so the next run starts fresh.
+ */
 export function latestSubjectRootChat(
     db: Database,
     projectId: string,
@@ -657,7 +685,7 @@ export function latestSubjectRootChat(
     const act = sqlActAsCondition(actAs);
     const row = db
         .query(`
-            SELECT id, root_chat_id, workspace_id, worktree_path
+            SELECT id, root_chat_id, workspace_id, worktree_path, runtime_state
             FROM automation_runs
             WHERE project_id = ? AND subject = ? AND ${act.sql} AND root_chat_id IS NOT NULL
               AND (? IS NULL OR id <> ?)
@@ -678,8 +706,11 @@ export function latestSubjectRootChat(
         root_chat_id: string;
         workspace_id: string | null;
         worktree_path: string | null;
+        runtime_state: string | null;
     } | null;
     if (!row) return undefined;
+    const runtimeState = parseJson<AutomationRuntimeState>(row.runtime_state);
+    if (runtimeState?.abandonedOnForceCancel) return undefined;
     return {
         runId: row.id,
         rootChatId: row.root_chat_id,
