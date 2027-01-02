@@ -51,15 +51,19 @@ function publisher<T>(publish: (update: (current: ReadonlyMap<string, T>) => Rea
 
 /**
  * Reads sidebar worktrees and folder info (`ProjectInfo`) for every daemon binding in a Space.
+ * Pausing reads while a chat loads keeps the last answers visible.
  * Keeps a constant hook signature regardless of how many devices are online.
  */
 export function useSpaceBindingsData(
     root: RootStore,
     bindings: readonly DaemonProjectBinding[],
     worktreesEnabled: boolean,
-    infoEnabled = true
+    readsEnabled: boolean
 ): SpaceBindingsData {
     const scopedBindings = bindings.filter(binding => binding.state && !binding.state.backendOnly);
+    const scopeKey = JSON.stringify(
+        scopedBindings.map(binding => [binding.daemonId, binding.project.id, binding.status, binding.state?.status])
+    );
     const key = scopedBindings
         .map(binding => {
             const chats = [...(binding.state?.chats.values() ?? [])]
@@ -70,7 +74,7 @@ export function useSpaceBindingsData(
                 )
                 .join(',');
             const folders = binding.project.folders.map(f => `${f.id}:${f.path}`).join(',');
-            return `${binding.daemonId}:${binding.project.id}:${binding.status}:${binding.state?.status}:${folders}:${chats}`;
+            return `${folders}:${chats}`;
         })
         .join('|');
 
@@ -98,11 +102,34 @@ export function useSpaceBindingsData(
     useEffect(() => {
         if (!worktreesEnabled || scopedBindings.length === 0) {
             setWorktreesByDaemon(current => (current.size === 0 ? current : new Map()));
+            return;
+        }
+        const publish = publisher(setWorktreesByDaemon);
+        const sync = () => {
+            const next = new Map<string, readonly FolderWorktrees[]>();
+            for (const binding of scopedBindings) {
+                const cache = worktreeCache(binding.transport);
+                const folders = cache.projects.entry(binding.project.id).value.folders;
+                if (folders) next.set(binding.daemonId, folders);
+            }
+            publish(next);
+        };
+        // Leave the listings subscribed while a chat loads so the cache keeps their entries alive.
+        const cleanups = scopedBindings.map(binding =>
+            worktreeCache(binding.transport).projects.subscribe(binding.project.id, sync)
+        );
+        sync();
+        return () => {
+            for (const stop of cleanups) stop();
+        };
+    }, [worktreesEnabled, scopeKey]);
+
+    useEffect(() => {
+        if (!worktreesEnabled || scopedBindings.length === 0) {
             setSettledByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
         let disposed = false;
-        const cleanups: Array<() => void> = [];
         const readyByDaemon = new Map(
             scopedBindings.map(
                 binding => [binding.daemonId, readyWorkspaceTokens(binding.state!.chats.values())] as const
@@ -126,7 +153,7 @@ export function useSpaceBindingsData(
         });
         const settled = new Set<string>();
         const settleDaemon = (binding: (typeof scopedBindings)[number]) => {
-            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
+            if (!readsEnabled || binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             const ready = readyByDaemon.get(binding.daemonId)!;
             void worktreeCache(binding.transport)
                 .project(binding.project.id)
@@ -144,26 +171,10 @@ export function useSpaceBindingsData(
                     });
                 });
         };
-        const publish = publisher(setWorktreesByDaemon);
-        const sync = () => {
-            if (disposed) return;
-            const next = new Map<string, readonly FolderWorktrees[]>();
-            for (const binding of scopedBindings) {
-                const cache = worktreeCache(binding.transport);
-                const folders = cache.projects.entry(binding.project.id).value.folders;
-                if (folders) next.set(binding.daemonId, folders);
-            }
-            publish(next);
-        };
         const refreshAll = () => {
             for (const binding of scopedBindings) settleDaemon(binding);
         };
-        for (const binding of scopedBindings) {
-            const cache = worktreeCache(binding.transport);
-            cleanups.push(cache.projects.subscribe(binding.project.id, sync));
-            settleDaemon(binding);
-        }
-        sync();
+        refreshAll();
         window.addEventListener('focus', refreshAll);
         const stopTidy = onTidyFinished((owner, id) => {
             if (owner === root && scopedBindings.some(b => b.project.id === id)) refreshAll();
@@ -175,16 +186,15 @@ export function useSpaceBindingsData(
         });
         return () => {
             disposed = true;
-            for (const stop of cleanups) stop();
             stopTidy();
             stopGit();
             window.removeEventListener('focus', refreshAll);
         };
-    }, [root, worktreesEnabled, key]);
+    }, [root, worktreesEnabled, readsEnabled, scopeKey, key]);
 
     useEffect(() => {
-        if (!infoEnabled || scopedBindings.length === 0) {
-            if (scopedBindings.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
+        if (scopedBindings.length === 0) {
+            setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
         let disposed = false;
@@ -200,7 +210,7 @@ export function useSpaceBindingsData(
             publish(next);
         };
         const refreshBinding = (binding: (typeof scopedBindings)[number]) => {
-            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
+            if (!readsEnabled || binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             void projectsInfoOf(binding.transport).refreshProject(binding.project.id);
         };
         const refreshAll = () => {
@@ -212,6 +222,7 @@ export function useSpaceBindingsData(
         }
         sync();
         const onFocus = () => {
+            if (!readsEnabled) return;
             for (const binding of scopedBindings) {
                 if (binding.status === 'connected' && binding.state?.status === 'ready')
                     void projectsInfoOf(binding.transport).refreshAll();
@@ -233,7 +244,7 @@ export function useSpaceBindingsData(
             window.removeEventListener('focus', onFocus);
             clearInterval(timer);
         };
-    }, [infoEnabled, key]);
+    }, [readsEnabled, scopeKey, key]);
 
     const unsettledKey = JSON.stringify([...unsettledByDaemon].map(([id, values]) => [id, [...values]]));
     return useMemo(() => {

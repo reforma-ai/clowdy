@@ -309,7 +309,7 @@ export class CiWorkflows {
     async definitionsOf(
         open: OpenApi,
         { repo, runIds, known = {}, runs = new Map(), waitMs }: DefinitionRequest
-    ): Promise<FoundDefinitions> {
+    ): Promise<FoundDefinitions & { remaining?: Promise<FoundDefinitions> }> {
         const found = new Map<number, WorkflowDefinition>();
         /** Those that have no definition anybody could tell. */
         const without = new Set<number>();
@@ -318,40 +318,37 @@ export class CiWorkflows {
 
         const unread = runIds.filter(id => !found.has(id) || found.get(id)?.partial);
 
-        if (unread.length > 0) {
-            // It has an authorization of its own, which ends when all of this has, however long the reading that started it waits.
-            const reads = open(api => {
-                const slots = new Slots(READS_AT_ONCE);
-                const bounded = {
-                    ...api,
-                    call: (...of: Parameters<typeof api.call>) => slots.run(() => api.call(...of)),
-                };
-
-                return Promise.allSettled(
-                    unread.slice(0, MAX_RUNS).map(async id => {
-                        const file = await this.#fileOf(bounded, repo, id, runs.get(id));
-
-                        if (file === 'none') without.add(id);
-                        if (!file || file === 'none') return;
-
-                        const definition = fuller(await this.#definitionOf(bounded, repo, file), known[id]);
-
-                        if (definition) found.set(id, definition);
-                    })
-                );
-            });
-
-            await within(
-                waitMs,
-                reads.catch(() => undefined)
-            );
-        }
-
-        return {
+        const collected = (): FoundDefinitions => ({
             // In the order of the runs, so that two readings of the same are equal.
             definitions: Object.fromEntries(runIds.flatMap(id => (found.has(id) ? [[id, found.get(id)!]] : []))),
             pending: unread.some(id => !without.has(id) && (!found.has(id) || found.get(id)?.partial === true)),
-        };
+        });
+
+        if (unread.length === 0) return collected();
+
+        // It has an authorization of its own, which ends when all of this has, however long the reading that started it waits.
+        const reads = open(api => {
+            const slots = new Slots(READS_AT_ONCE);
+            const bounded = {
+                ...api,
+                call: (...of: Parameters<typeof api.call>) => slots.run(() => api.call(...of)),
+            };
+
+            return Promise.allSettled(
+                unread.slice(0, MAX_RUNS).map(async id => {
+                    const file = await this.#fileOf(bounded, repo, id, runs.get(id));
+
+                    if (file === 'none') without.add(id);
+                    if (!file || file === 'none') return;
+
+                    const definition = fuller(await this.#definitionOf(bounded, repo, file), known[id]);
+
+                    if (definition) found.set(id, definition);
+                })
+            );
+        }).then(collected, collected);
+
+        return (await within(waitMs, reads)) ?? { ...collected(), remaining: reads };
     }
 
     /** The jobs of a workflow file and of the workflows of its repository that they call, or nothing when it can't be read. */
@@ -492,14 +489,14 @@ async function bodyOf(api: GitHubActionsApi, address: string): Promise<unknown> 
     return answer.status === 200 ? answer.body : undefined;
 }
 
-async function within(ms: number, work: Promise<unknown>): Promise<void> {
+async function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>(resolve => {
-        timer = setTimeout(resolve, ms);
+    const late = new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), ms);
     });
 
     try {
-        await Promise.race([work, late]);
+        return await Promise.race([work, late]);
     } finally {
         clearTimeout(timer);
     }

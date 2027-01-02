@@ -271,4 +271,18 @@ describe('useListHoverHighlight', () => {
 
         expect(plate().shown).toBe(false);
     });
+
+    it('subtracts the list border so the highlight plate aligns with the padding box', () => {
+        list().getBoundingClientRect = () =>
+            ({ top: 100, left: 20, width: 200, height: 150, right: 220, bottom: 250 }) as DOMRect;
+        Object.defineProperty(list(), 'clientTop', { configurable: true, value: 1 });
+        Object.defineProperty(list(), 'clientLeft', { configurable: true, value: 1 });
+        row('a').getBoundingClientRect = () =>
+            ({ top: 105, left: 25, width: 190, height: 30, right: 215, bottom: 135 }) as DOMRect;
+
+        row('a').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 30, clientY: 115 }));
+
+        expect(list().style.getPropertyValue('--clowdy-listbox-highlight-top')).toBe('4px');
+        expect(list().style.getPropertyValue('--clowdy-listbox-highlight-left')).toBe('4px');
+    });
 });

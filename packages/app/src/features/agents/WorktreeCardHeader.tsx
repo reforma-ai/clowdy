@@ -398,7 +398,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                         </span>
                     )}
                     <PlaceTransportProvider value={cardTransport}>
-                        {card.main && cardAvailable && daemonConnected && secondaryReady ? (
+                        {card.main && cardAvailable && daemonConnected ? (
                             <FolderCheckoutBadge
                                 key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
                                 branchKey={branchKey}
@@ -406,6 +406,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                                 projectId={project.id}
                                 folder={card.folder}
                                 transport={cardTransport}
+                                statusReadsEnabled={secondaryReady}
                                 worktree={card.actual}
                                 aheadMenu={aheadMenu}
                             />

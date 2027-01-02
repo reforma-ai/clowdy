@@ -3673,6 +3673,70 @@ describe('worktree cards', () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
 
+    it.each(['folder', 'worktree'] as const)(
+        'keeps the %s header comparison visible while archiving opens a chat whose history is loading',
+        async layout => {
+            await restart(createFixtureData());
+            const { transport } = store;
+            const folderId = 'fld_car_rental';
+            const readStatus = transport.getGitStatus.bind(transport);
+            vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+                const status = await readStatus(projectId, place);
+                if (
+                    place.folderId !== folderId ||
+                    place.workspaceId ||
+                    !status.isRepository ||
+                    status.base.state !== 'ready'
+                )
+                    return status;
+                return { ...status, base: { ...status.base, ahead: 44 } };
+            });
+            const readWorktrees = transport.getProjectWorktrees.bind(transport);
+            vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async projectId =>
+                (await readWorktrees(projectId)).map(group =>
+                    group.folderId === folderId
+                        ? {
+                              ...group,
+                              worktrees: group.worktrees.map(tree =>
+                                  tree.main ? { ...tree, comparisonAhead: { base: 'origin/main', count: 44 } } : tree
+                              ),
+                          }
+                        : group
+                )
+            );
+            await draw(() => {
+                ui().setChatListLayout(layout);
+                ui().openChat('c-4');
+                refreshFolderGit(FIXTURE_PROJECT_ID, folderId);
+            });
+            const key = layout === 'folder' ? MAIN_GROUP : mainKey();
+            const count = () => rowOf(key).querySelector('[data-comparison-ahead] [data-commit-count="up"]');
+            await vi.waitFor(() => expect(count()?.textContent).toBe('44'));
+            const shown = count();
+
+            const history = Promise.withResolvers<void>();
+            const readItems = transport.getItems.bind(transport);
+            const items = vi.spyOn(transport, 'getItems').mockImplementation(async (query, ...args) => {
+                if ('runId' in query && query.runId === 'r-orch-5') await history.promise;
+                return readItems(query, ...args);
+            });
+            try {
+                await press(rowOf('c-4').querySelector<HTMLElement>('button[aria-label="Archive"]')!);
+                await draw();
+                expect(rowOf('c-4')).toBeNull();
+                expect(ui().chatId).toBe('c-5');
+                expect(items).toHaveBeenCalledWith({ runId: 'r-orch-5' }, 0, expect.any(AbortSignal));
+                expect(store.secondaryDataReady).toBe(false);
+                expect(count()).toBe(shown);
+            } finally {
+                await act(async () => history.resolve());
+            }
+            await vi.waitFor(() => expect(store.secondaryDataReady).toBe(true));
+            await draw();
+            expect(count()?.textContent).toBe('44');
+        }
+    );
+
     it('shows the main checkout comparison in both grouped layouts when the worktree list omits it', async () => {
         const data = withFixtureWorktrees(createFixtureData());
         data.branchPullRequests = { '/Users/dev/car-rental': { 'feature/local': [] } };

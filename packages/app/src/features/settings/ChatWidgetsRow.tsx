@@ -2,6 +2,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Grid } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
@@ -31,6 +32,7 @@ export const ChatWidgetsRow = observer(function ChatWidgetsRow() {
     return (
         <SettingsLayout.Row
             searchId="chat.widgets"
+            icon={<Grid size={16} />}
             title={m.desktop_settings_chat_widgets()}
             description={m.desktop_settings_chat_widgets_desc()}
         >

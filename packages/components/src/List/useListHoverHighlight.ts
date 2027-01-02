@@ -125,13 +125,14 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
             const listRect = root.getBoundingClientRect();
             const rowRect = highlightTarget(row).getBoundingClientRect();
 
+            // `::before` is positioned inside the list's padding box, so subtract any border on the list itself.
             root.style.setProperty(
                 '--clowdy-listbox-highlight-top',
-                `${rowRect.top - listRect.top + root.scrollTop}px`
+                `${rowRect.top - listRect.top - root.clientTop + root.scrollTop}px`
             );
             root.style.setProperty(
                 '--clowdy-listbox-highlight-left',
-                `${rowRect.left - listRect.left + root.scrollLeft}px`
+                `${rowRect.left - listRect.left - root.clientLeft + root.scrollLeft}px`
             );
             root.style.setProperty('--clowdy-listbox-highlight-width', `${rowRect.width}px`);
             root.style.setProperty('--clowdy-listbox-highlight-height', `${rowRect.height}px`);

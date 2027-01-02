@@ -36,6 +36,7 @@ import { deviceChoices } from '../backends/useDevice';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
 import { notificationPreferences } from '../notifications/notificationPreferences';
+import { NO_MASCOT_SHAPE, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
@@ -421,6 +422,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const scopedAgents = scopedTransport ? root.agentsFor({ transport: scopedTransport }).agents : [];
     const cloud = activeBackends.activeRemote;
     const indicator = notificationPreferences.effectiveIndicator(notificationPreferences.resolvedCapabilities());
+    const mascot = useMascotAppearance();
     const searchResults = searchQuery.trim()
         ? searchSettings(
               searchQuery,
@@ -444,6 +446,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
                   showsIdleActivity: indicator === 'notch' || indicator === 'dynamic-island',
                   isDarwin: window.desktop?.platform === 'darwin',
+                  mascotHidden: mascot.shape === NO_MASCOT_SHAPE,
               }
           )
         : [];
