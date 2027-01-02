@@ -117,7 +117,7 @@ A run has no comments, references or attachments of its own. Its page gathers wh
 
 **Folder.** A step works where the step before it worked. An agent can get a copy of its own, and the later steps of its lane stay there. After the lanes the flow is back in the run's folder, and bringing the copies together is the work of the agent that comes next, as with threads today.
 
-**Limits.** 30 steps, 30 minutes for a Script and 6 hours of work for the whole run, editable. Waiting for a person does not count. The time of the run is the only guard against agents that go in circles while they work. **Default**
+**Limits.** 30 steps, 2 to 5 lanes per parallel block, 30 minutes for a Script (`limits.script_minutes` or per-step `timeout_minutes`) and 6 hours of work for the whole run (`limits.run_minutes`), editable. Waiting for a person does not count. The time of the run is the only guard against agents that go in circles while they work. **Default**
 
 **What is not guaranteed.** The order of steps and the exit codes of Scripts are facts kept by Clowdy. That an agent took a finding seriously, or stopped after three rounds, is its own judgment. The user prefers this to more rules.
 
@@ -157,7 +157,7 @@ Clowdy moves the task to In progress at the start, to Waiting for a question or 
 
 ## Runs
 
-States: queued, preparing, running, waiting for a person, waiting for device, retrying, succeeded, failed, cancelled.
+States: `queued`, `preparing`, `running`, `waiting_user` (waiting for a person), `waiting_device` (waiting for device), `retrying`, `succeeded`, `failed`, `cancelled`. Step states: `pending`, `running`, `waiting_user`, `retrying`, `succeeded`, `failed`, `cancelled`, `skipped`.
 
 - **Retry step** continues the same run from the failed step with its snapshot, worktree, chats and earlier results.
 - **Run again** makes a new run with the original trigger data and the current automation.
