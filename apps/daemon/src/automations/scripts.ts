@@ -38,7 +38,7 @@ import {
     unarchiveChatChain,
     waitForRootOrContinueStep,
 } from './agent-steps';
-import { scriptFailurePrompt } from './prompts';
+import { runStepDisplayName, scriptFailurePrompt } from './prompts';
 
 import type { AutomationRunId, AutomationScriptStep, AutomationTriggerData } from '@clowdy/protocol';
 import type { RunProcess } from '../db/runs';
@@ -698,7 +698,8 @@ async function handleScriptFailure(
     const latest = getStoredAutomationRun(runtime.deps.store.db, runId)!;
     const targetRef = latest.runtimeState.agentChats[tellAgentId];
     if (!targetRef) {
-        runtime.failStepRow(live, step.script, `${outcome.failureMessage} (agent "${tellAgentId}" has no chat)`);
+        const tellLabel = runStepDisplayName(latest.run, tellAgentId);
+        runtime.failStepRow(live, step.script, `${outcome.failureMessage} (agent "${tellLabel}" has no chat)`);
         throw new Error(outcome.failureMessage);
     }
 
@@ -860,7 +861,8 @@ export async function executeScriptStep(
 
         const { content: partialTail } = readScriptLog(runtime.deps.config.dataDir, runId, step.script, 200);
         const logPath = scriptLogPath(runtime.deps.config.dataDir, runId, step.script);
-        const failureMessage = `Script "${step.script}" was ${SCRIPT_RESTART_INTERRUPTED_REASON}`;
+        const scriptLabel = step.name?.trim() || step.script;
+        const failureMessage = `Script "${scriptLabel}" was ${SCRIPT_RESTART_INTERRUPTED_REASON}`;
         await handleScriptFailure(runtime, live, step, lane, signal, {
             exitCode: null,
             timedOut: false,
@@ -887,7 +889,7 @@ export async function executeScriptStep(
         row.folderPath = lane.folderPath;
         if (lane.workspaceId) row.workspaceId = lane.workspaceId;
         row.attempts = Math.max(1, row.attempts + 1);
-        row.startedAt = row.startedAt ?? at;
+        row.startedAt = at;
         delete row.error;
         delete row.finishedAt;
         updateAutomationStep(runtime.deps.store.db, runId, row);
@@ -991,9 +993,10 @@ export async function executeScriptStep(
         return;
     }
 
+    const scriptLabel = step.name?.trim() || step.script;
     const failureMessage = scriptResult.timedOut
-        ? `Script "${step.script}" timed out after ${timeoutMs} ms`
-        : `Script "${step.script}" exited with code ${scriptResult.exitCode ?? 'unknown'}`;
+        ? `Script "${scriptLabel}" timed out after ${timeoutMs} ms`
+        : `Script "${scriptLabel}" exited with code ${scriptResult.exitCode ?? 'unknown'}`;
 
     await handleScriptFailure(runtime, live, step, lane, signal, {
         exitCode: scriptResult.exitCode,

@@ -2722,4 +2722,160 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         );
         expect(h3.daemon.services.automations.getRun('atr_23a_reg0')!.rootChatId).not.toBe(abandonedChat);
     });
+
+    test('retried steps start anew on each attempt without including pause time while run workMs stays accurate', async () => {
+        // 1. Explicit retry of a failed script step after a 60s pause.
+        let nowMs = 1_700_000_000_000;
+        let allowScriptPass = false;
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        nowMs += 100;
+                        yield* turn.call('automation_done', { result: 'step1 done' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: {
+                    ...FAST_AUTO,
+                    now: () => nowMs,
+                },
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        const marker = join(p1.path, 'pass.flag');
+        await h1.daemon.services.automations.start({
+            runId: 'atr_retry_timing_script',
+            projectId: p1.id,
+            document: {
+                name: 'Retry Script Timing',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'prep', do: 'Prepare' },
+                    { script: 'check', name: 'Check flag', run: `test -f "${marker}"`, if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_retry_timing_script')?.state === 'failed',
+            'script failed first attempt'
+        );
+        const failedRun = h1.daemon.services.automations.getRun('atr_retry_timing_script')!;
+        const firstStart = failedRun.steps[1]!.startedAt!;
+        const workBeforePause = failedRun.workMs;
+        expect(firstStart).toBeGreaterThanOrEqual(1_700_000_000_000);
+        expect(workBeforePause).toBe(100);
+
+        // Simulate a 60-second pause while the run sits failed, then allow the script to pass and retry.
+        nowMs += 60_000;
+        const retryAt = nowMs;
+        allowScriptPass = true;
+        if (allowScriptPass) writeFileSync(marker, 'ok\n');
+        await h1.daemon.services.automations.retry('atr_retry_timing_script');
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_retry_timing_script')?.state === 'succeeded',
+            'script succeeded on retry'
+        );
+        const retriedRun = h1.daemon.services.automations.getRun('atr_retry_timing_script')!;
+        const retriedStep = retriedRun.steps[1]!;
+        expect(retriedStep.startedAt).toBe(retryAt);
+        expect(retriedStep.startedAt).toBeGreaterThan(firstStart);
+        expect(retriedStep.finishedAt! - retriedStep.startedAt!).toBeLessThan(1_000);
+        // Run workMs excludes the 60s pause while failed and keeps the prior active work.
+        expect(retriedRun.workMs).toBe(workBeforePause);
+
+        // 2. Explicit retry of a failed agent step + automatic crash retry start each attempt anew.
+        let agentNow = 1_700_100_000_000;
+        let agentAttempts = 0;
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        agentAttempts += 1;
+                        if (agentAttempts === 1) {
+                            agentNow += 50;
+                            throw new EngineFailure('crash 1');
+                        }
+                        if (agentAttempts === 2) {
+                            agentNow += 60;
+                            throw new EngineFailure('crash 2');
+                        }
+                        if (agentAttempts === 3) {
+                            agentNow += 70;
+                            throw new EngineFailure('crash 3');
+                        }
+                        // On explicit retry: attempt 4 crashes once, then attempt 5 succeeds after retry pause.
+                        if (agentAttempts === 4) {
+                            agentNow += 40;
+                            throw new EngineFailure('crash 4');
+                        }
+                        agentNow += 80;
+                        yield* turn.call('automation_done', { result: 'finally ok' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: {
+                    ...FAST_AUTO,
+                    retryDelayMs: 30,
+                    now: () => agentNow,
+                },
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        const attemptStarts: number[] = [];
+        const unsub = h2.daemon.services.automations.subscribe(event => {
+            if (event.type === 'step.updated' && event.step?.state === 'running' && event.step.startedAt) {
+                attemptStarts.push(event.step.startedAt);
+            }
+        });
+        try {
+            await h2.daemon.services.automations.start({
+                runId: 'atr_retry_timing_agent',
+                projectId: p2.id,
+                document: {
+                    name: 'Retry Agent Timing',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [{ agent: 'worker', name: 'Worker', do: 'Do work' }],
+                },
+                trigger: { type: 'manual', firedAt: agentNow },
+            });
+            await waitFor(
+                () => h2.daemon.services.automations.getRun('atr_retry_timing_agent')?.state === 'failed',
+                'agent failed after 3 attempts'
+            );
+            const afterFail = h2.daemon.services.automations.getRun('atr_retry_timing_agent')!;
+            // Crash retries each started anew at strictly later timestamps.
+            expect(attemptStarts.length).toBeGreaterThanOrEqual(3);
+            expect(attemptStarts[1]!).toBeGreaterThan(attemptStarts[0]!);
+            expect(attemptStarts[2]!).toBeGreaterThan(attemptStarts[1]!);
+            expect(afterFail.workMs).toBe(50 + 60 + 70);
+
+            // Pause 120s while failed, then retry.
+            agentNow += 120_000;
+            const retryStart = agentNow;
+            await h2.daemon.services.automations.retry('atr_retry_timing_agent');
+            await waitFor(
+                () => h2.daemon.services.automations.getRun('atr_retry_timing_agent')?.state === 'succeeded',
+                'agent succeeded on retry'
+            );
+            const finalRun = h2.daemon.services.automations.getRun('atr_retry_timing_agent')!;
+            const finalStep = finalRun.steps[0]!;
+            // Attempt 5 started after attempt 4's 40ms work and after the 120s pause.
+            expect(finalStep.startedAt).toBe(retryStart + 40);
+            expect(finalStep.finishedAt! - finalStep.startedAt!).toBe(80);
+            // Total active work is 50+60+70 (first run) + 40+80 (retry) = 300ms, excluding the 120s pause.
+            expect(finalRun.workMs).toBe(300);
+        } finally {
+            unsub();
+        }
+    });
 });

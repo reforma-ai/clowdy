@@ -50,6 +50,8 @@ import {
     crashRetryPrompt,
     openStepReminderPrompt,
     restartResumePrompt,
+    runStepDisplayName,
+    stepDisplayName,
 } from './prompts';
 
 import type {
@@ -247,7 +249,8 @@ export function resumeInterruptedChatIfNeeded(
     const run = chat?.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
     if (!run || run.status !== 'interrupted') return;
 
-    const prompt = restartResumePrompt(stepId);
+    const storedRun = getStoredAutomationRun(runtime.deps.store.db, runId);
+    const prompt = restartResumePrompt(storedRun ? runStepDisplayName(storedRun.run, stepId) : stepId);
     runtime.deps.store.tx(() => {
         const current = getStoredAutomationRun(runtime.deps.store.db, runId);
         const active = current?.runtimeState.activeSteps[stepId];
@@ -277,7 +280,10 @@ function sendRetryOrReminder(
         const at = runtime.now();
         const delivery = deliverAutomationMessageInTx(runtime.deps, runtime.now, current.run, stepId, chatId, prompt);
         row.state = 'running';
-        if (opts.incrementAttempt) row.attempts += 1;
+        if (opts.incrementAttempt) {
+            row.attempts += 1;
+            row.startedAt = at;
+        }
         if (opts.reminders !== undefined) row.reminders = opts.reminders;
         delete row.error;
         updateAutomationStep(runtime.deps.store.db, runId, row);
@@ -320,7 +326,7 @@ function startAgentChatTurn(
             if (!targetRef) throw invalid(`Cannot continue unknown agent "${step.continue}"`);
             const targetChat = unarchiveChatChain(store, targetRef.chatId, at);
             if (!targetChat) {
-                throw conflict(`Chat of agent "${step.continue}" was deleted`);
+                throw conflict(`Chat of agent "${runStepDisplayName(current.run, step.continue)}" was deleted`);
             }
             chat = targetChat;
             isContinue = true;
@@ -340,13 +346,13 @@ function startAgentChatTurn(
             if (!parentRef) throw invalid(`Cannot start thread of unknown agent "${step.thread_of}"`);
             const parentChat = unarchiveChatChain(store, parentRef.chatId, at);
             if (!parentChat) {
-                throw conflict(`Parent chat of agent "${step.thread_of}" was deleted`);
+                throw conflict(`Parent chat of agent "${runStepDisplayName(current.run, step.thread_of)}" was deleted`);
             }
             const depth = chatDepth(store, parentChat);
             const { maxThreadDepth } = readThreadLimits(store.db, config);
             if (depth + 1 > maxThreadDepth) {
                 throw conflict(
-                    `Threads nest ${maxThreadDepth} levels deep at most, and "${step.thread_of}" is already level ${depth}`
+                    `Threads nest ${maxThreadDepth} levels deep at most, and "${runStepDisplayName(current.run, step.thread_of)}" is already level ${depth}`
                 );
             }
             const selection = selectAgent(runtime.deps, project, roleId);
@@ -386,8 +392,12 @@ function startAgentChatTurn(
                 const resolved = resolveRoleProfile(runtime.deps, roleId);
                 if (resolved.profile) setDelegationSnapshot(store.db, chat.id, resolved.profile);
                 else deleteDelegationSnapshot(store.db, chat.id);
-                chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
                 setChatAutomation(store.db, chat.id, runId, step.agent);
+                chat = saveChat(store, {
+                    ...chat,
+                    delegationRole: resolved.delegationRole,
+                    updatedAt: at,
+                });
             } else {
                 const selection = selectAgent(runtime.deps, project, roleId);
                 chat = createChat(store, {
@@ -440,7 +450,7 @@ function startAgentChatTurn(
         if (workspaceId) stepRow.workspaceId = workspaceId;
         stepRow.attempts = Math.max(1, stepRow.attempts + 1);
         stepRow.reminders = 0;
-        stepRow.startedAt = stepRow.startedAt ?? at;
+        stepRow.startedAt = at;
         delete stepRow.error;
         delete stepRow.finishedAt;
         updateAutomationStep(store.db, runId, stepRow);
@@ -893,7 +903,7 @@ export async function waitForRootOrContinueStep(
 
         const chat = getChat(runtime.deps.store.db, chatId);
         if (!chat || chat.archivedAt !== undefined) {
-            throw new Error(`Chat ${chatId} was deleted or archived while step "${stepId}" was open`);
+            throw new Error(`Chat ${chatId} was deleted or archived while step "${stepDisplayName(stepRow)}" was open`);
         }
         const agentRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
 
@@ -1004,7 +1014,7 @@ export async function waitForRootOrContinueStep(
             if (stepRow.reminders < AUTOMATION_MAX_REMINDERS) {
                 const nextReminder = stepRow.reminders + 1;
                 const prompt = openStepReminderPrompt(
-                    stepId,
+                    stepDisplayName(stepRow),
                     nextReminder,
                     AUTOMATION_MAX_REMINDERS,
                     bg.titles || 'background work'
@@ -1025,7 +1035,12 @@ export async function waitForRootOrContinueStep(
                 runtime.markStepRetrying(live, stepId, error);
                 await sleepAbortable(runtime.retryDelayMs, signal);
                 runtime.checkSignal(live, signal);
-                const prompt = crashRetryPrompt(stepId, error, retryNum, AUTOMATION_MAX_CRASH_RETRIES);
+                const prompt = crashRetryPrompt(
+                    stepDisplayName(stepRow),
+                    error,
+                    retryNum,
+                    AUTOMATION_MAX_CRASH_RETRIES
+                );
                 sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { incrementAttempt: true });
                 continue;
             }
@@ -1035,7 +1050,7 @@ export async function waitForRootOrContinueStep(
 
         // Interrupted by restart while running: resume seamlessly in the same chat.
         if (agentRun.status === 'interrupted') {
-            const prompt = restartResumePrompt(stepId);
+            const prompt = restartResumePrompt(stepDisplayName(stepRow));
             sendRetryOrReminder(runtime, live, stepId, chatId, prompt, {});
             continue;
         }
@@ -1093,7 +1108,7 @@ export async function waitForRootOrContinueStep(
         if (freshStep.reminders < AUTOMATION_MAX_REMINDERS) {
             const nextReminder = freshStep.reminders + 1;
             const prompt = openStepReminderPrompt(
-                stepId,
+                stepDisplayName(freshStep),
                 nextReminder,
                 AUTOMATION_MAX_REMINDERS,
                 explanation.expiredBackground
@@ -1152,7 +1167,9 @@ async function waitForThreadStep(
 
         const chat = getChat(runtime.deps.store.db, chatId);
         if (!chat || chat.archivedAt !== undefined) {
-            throw new Error(`Thread chat ${chatId} was deleted or archived while step "${stepId}" was running`);
+            throw new Error(
+                `Thread chat ${chatId} was deleted or archived while step "${stepDisplayName(stepRow)}" was running`
+            );
         }
         const threadRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
 
@@ -1285,7 +1302,12 @@ async function waitForThreadStep(
                 runtime.markStepRetrying(live, stepId, error);
                 await sleepAbortable(runtime.retryDelayMs, signal);
                 runtime.checkSignal(live, signal);
-                const prompt = crashRetryPrompt(stepId, error, retryNum, AUTOMATION_MAX_CRASH_RETRIES);
+                const prompt = crashRetryPrompt(
+                    stepDisplayName(stepRow),
+                    error,
+                    retryNum,
+                    AUTOMATION_MAX_CRASH_RETRIES
+                );
                 sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { incrementAttempt: true });
                 continue;
             }
@@ -1316,7 +1338,7 @@ async function waitForThreadStep(
         }
 
         if (threadRun.status === 'interrupted') {
-            const prompt = restartResumePrompt(stepId);
+            const prompt = restartResumePrompt(stepDisplayName(stepRow));
             sendRetryOrReminder(runtime, live, stepId, chatId, prompt, {});
             continue;
         }
@@ -1466,7 +1488,7 @@ export async function executeAgentStep(
                     );
                     row.state = 'running';
                     row.attempts = Math.max(1, row.attempts + 1);
-                    row.startedAt = row.startedAt ?? at;
+                    row.startedAt = at;
                     delete row.error;
                     delete row.finishedAt;
                     updateAutomationStep(runtime.deps.store.db, runId, row);
