@@ -596,7 +596,8 @@ const RoleEditor = observer(function RoleEditor({
                         <>
                             {draft.id === 'default'
                                 ? m.desktop_settings_delegation_pool_parent()
-                                : m.desktop_settings_delegation_pool_default()}{' '}
+                                : m.desktop_settings_delegation_pool_default()}
+                            {'. '}
                             {m.desktop_settings_delegation_pool_usage()} {modelsNote}
                         </>
                     )}

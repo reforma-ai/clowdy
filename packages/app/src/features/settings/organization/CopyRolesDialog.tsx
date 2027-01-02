@@ -13,7 +13,8 @@ import { delegationRoleMessages, isUntouchedRole } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
 
 import { i18nDaemon } from '../../../shared/i18nDaemon';
-import styles from './ResourceAccessDialog.module.css';
+import styles from './CopyRolesDialog.module.css';
+import listStyles from './ResourceAccessDialog.module.css';
 
 import type { BackendBrowserOrganization, DelegationRoleProfile } from '@clowdy/protocol';
 
@@ -111,12 +112,12 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
                 </Select>
             </FormField>
             {offered?.length ? (
-                <SettingsLayout.Card divided={false} className={styles.memberCard}>
+                <SettingsLayout.Card divided={false} className={listStyles.memberCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
                         dependencies={[chosen, pending]}
                         aria-label={m.org_roles_title()}
-                        className={styles.memberList}
+                        className={listStyles.memberList}
                         items={offered}
                     >
                         {role => {
@@ -134,17 +135,17 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
                                                 )
                                             }
                                         >
-                                            <Text as="div" wrap="anywhere">
-                                                {labelOf(role)}
-                                            </Text>
-                                            {replaced && (
-                                                <Text as="div" variant="xs" color="secondary" wrap="anywhere">
-                                                    {m.org_roles_copy_replaces({
-                                                        role: labelOf(replaced),
-                                                        organization: organization.name,
-                                                    })}
-                                                </Text>
-                                            )}
+                                            <span className={styles.role}>
+                                                <Text wrap="anywhere">{labelOf(role)}</Text>
+                                                {replaced && (
+                                                    <Text variant="xs" color="secondary" wrap="anywhere">
+                                                        {m.org_roles_copy_replaces({
+                                                            role: labelOf(replaced),
+                                                            organization: organization.name,
+                                                        })}
+                                                    </Text>
+                                                )}
+                                            </span>
                                         </Checkbox>
                                     </Slot>
                                 </GridListItem>
