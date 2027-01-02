@@ -290,9 +290,18 @@ postgres('PostgreSQL snapshot import', () => {
 
     test('upgrades PostgreSQL v54: the one person of a task becomes its list', async () => {
         await migratePostgres(sql);
+        const shape = async () =>
+            Array.from(
+                await sql`SELECT c.relname AS name, a.attnum AS n, a.attname AS part, format_type(a.atttypid, a.atttypmod) || a.attnotnull AS is
+                    FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace s ON s.oid=c.relnamespace
+                    WHERE s.nspname='public' AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
+                    UNION ALL SELECT conrelid::regclass::text, 0, conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='public'::regnamespace
+                    UNION ALL SELECT tablename, 0, indexname, indexdef FROM pg_indexes WHERE schemaname='public'
+                    ORDER BY 1, 2, 3, 4`
+            );
+        const fresh = await shape();
         await sql.unsafe(`
             DROP TABLE task_assignees;
-            ALTER TABLE tasks ADD COLUMN "assigneeUserId" TEXT COLLATE "C" REFERENCES users(id) DEFERRABLE INITIALLY IMMEDIATE;
             UPDATE clowdy_postgres_schema SET version=54;
             INSERT INTO users (id, name) VALUES ('ada', 'Ada'), ('left', 'Dana, who left');
             INSERT INTO teams VALUES ('team', 'Team');
@@ -317,11 +326,13 @@ postgres('PostgreSQL snapshot import', () => {
             { id: 't2', parentId: 't1', revision: 3n },
             { id: 't3', parentId: null, revision: 1n },
         ]);
-        expect(
-            Array.from(
-                await sql`SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='tasks' AND column_name='assigneeUserId'`
-            )
-        ).toEqual([]);
+        // The upgrade destroys nothing: a hosted database takes no copy, so the old column keeps what it said.
+        expect(Array.from(await sql`SELECT id, "assigneeUserId" AS who FROM tasks ORDER BY id`)).toEqual([
+            { id: 't1', who: 'ada' },
+            { id: 't2', who: 'left' },
+            { id: 't3', who: null },
+        ]);
+        expect(await shape()).toEqual(fresh);
     });
 
     test('upgrades PostgreSQL v55: a task can start automations, and the runs there are stay', async () => {

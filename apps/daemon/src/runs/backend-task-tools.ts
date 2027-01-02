@@ -1,8 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import {
+    ASSIGNEES_WITH_ROLES,
     assigneeKey,
     assigneesOf,
+    changedAssignees,
     DEFAULT_TASK_REFERENCE_FOLDER_ID,
     MAX_ATTACHMENT_BYTES,
     MAX_TASK_DEPTH,
@@ -24,6 +26,7 @@ import type {
     BackendTaskClaim,
     BackendTaskComment,
     BackendTaskDetail,
+    BackendTaskInput,
     BackendTaskLocation,
     BackendTaskReference,
     BackendTaskUpdate,
@@ -62,6 +65,9 @@ export interface LocalTaskChat {
     /** The tasks the chat recorded its work on. */
     taskIds: () => string[];
 }
+
+const OLDER_SERVER =
+    'The server of this Space has to be updated before a task can have several assignees or an AI role';
 
 function reference(text: string | BackendTaskReference): BackendTaskReference {
     try {
@@ -104,10 +110,17 @@ export function backendTaskTools(
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
     /** A server older than AI roles on tasks lists people only, without saying so. */
-    const assignees = async (): Promise<TaskAssignee[]> =>
-        (await client.request<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>('GET', '/assignees')).map(
-            item => ({ ...item, kind: item.kind ?? 'user' })
+    const assignable = async (): Promise<{ all: TaskAssignee[]; isOlder: boolean }> => {
+        const listed = await client.request<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>(
+            'GET',
+            ASSIGNEES_WITH_ROLES
         );
+        return {
+            all: listed.map(item => ({ ...item, kind: item.kind ?? 'user' })),
+            isOlder: listed.some(({ kind }) => kind === undefined),
+        };
+    };
+    const assignees = async () => (await assignable()).all;
     const chatPath = () => {
         if (!run.chatId) throw invalid('This run has no chat');
         return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
@@ -123,15 +136,9 @@ export function backendTaskTools(
         chat?.record(recorded.taskId);
     };
 
-    /** Finds each value by id or name among who can be assigned and, for taking off, who the task has. */
-    async function named(
-        values: readonly string[] | undefined,
-        onTask: readonly TaskAssignee[] = []
-    ): Promise<TaskAssigneeRef[] | undefined> {
-        if (!values) return undefined;
-        const all = [
-            ...new Map([...onTask, ...(await assignees())].map(item => [assigneeKey(item), item] as const)).values(),
-        ];
+    /** Finds each value by id or name among the people and roles given. */
+    function named(values: readonly string[], among: readonly TaskAssignee[], isOlder = false): TaskAssigneeRef[] {
+        const all = [...new Map(among.map(item => [assigneeKey(item), item] as const)).values()];
         const spell = (items: readonly TaskAssignee[]) =>
             items.map(item => `${item.name} (${item.kind === 'role' ? 'role ' : ''}${item.id})`).join(', ');
         return values.map(value => {
@@ -140,10 +147,35 @@ export function backendTaskTools(
             const found = byId.length ? byId : all.filter(item => item.name.toLowerCase() === name);
             if (found.length !== 1)
                 throw invalid(
-                    `${found.length ? 'Several people or roles are' : 'No person or assignable role is'} named ${value}; choose from: ${spell(all)}`
+                    `${found.length ? 'Several people or roles are' : 'No person or assignable role is'} named ${value}; choose from: ${spell(all)}${isOlder ? `. ${OLDER_SERVER}` : ''}`
                 );
             return { kind: found[0].kind, id: found[0].id };
         });
+    }
+
+    /** What a write says of the assignees. A server older than the list gets its one person, and never one in the place of another unasked. */
+    async function assigneeFields(
+        input: {
+            assignees?: readonly string[];
+            addAssignees?: readonly string[];
+            removeAssignees?: readonly string[];
+            unassign?: boolean;
+        },
+        onTask: () => Promise<readonly TaskAssignee[]>
+    ): Promise<BackendTaskInput> {
+        const { addAssignees, removeAssignees } = input;
+        const whole = input.unassign ? [] : input.assignees;
+        if (!whole && !addAssignees && !removeAssignees) return {};
+        const { all, isOlder } = await assignable();
+        const current = isOlder || whole?.length || removeAssignees ? await onTask() : [];
+        // Who is on the task can stay and be taken off, also when they can no longer be added.
+        const assignees = whole && named(whole, [...current, ...all], isOlder);
+        const add = addAssignees && named(addAssignees, all, isOlder);
+        const remove = removeAssignees && named(removeAssignees, [...current, ...all], isOlder);
+        if (!isOlder) return { assignees, addAssignees: add, removeAssignees: remove };
+        const next = changedAssignees<TaskAssigneeRef>(assignees ? [] : current, { add: assignees ?? add, remove });
+        if (next.length > 1) throw invalid(OLDER_SERVER);
+        return { assigneeUserId: next[0]?.id ?? null };
     }
 
     function describe(
@@ -328,12 +360,11 @@ export function backendTaskTools(
                 const closed = new Set(
                     context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
                 );
-                const wanted = (
-                    await named(
-                        input.assignees,
-                        context.tasks.flatMap(task => assigneesOf(task))
-                    )
-                )?.map(assigneeKey);
+                const wanted =
+                    input.assignees &&
+                    named(input.assignees, [...context.tasks.flatMap(task => assigneesOf(task)), ...users]).map(
+                        assigneeKey
+                    );
                 const closedDependencies = new Set(
                     context.tasks.filter(task => closed.has(task.statusId)).map(task => task.id)
                 );
@@ -435,7 +466,9 @@ export function backendTaskTools(
                             status: item.status,
                             priority: item.priority,
                             estimate: item.estimate,
-                            assignees: item.assignees.map(({ name }) => name),
+                            assignees: item.assignees.map(({ kind, name }) =>
+                                kind === 'role' ? { kind, name } : name
+                            ),
                             ...(item.parent && { parent: item.parent }),
                             ...(task.claim && { claimedBy: { chatId: task.claim.chatId, state: task.claim.state } }),
                         };
@@ -502,7 +535,10 @@ export function backendTaskTools(
                     references: input.references?.map(reference),
                     labels: input.labels,
                     status: input.status,
-                    assignees: await named(input.assignees),
+                    ...(await assigneeFields(
+                        { assignees: input.assignees?.length ? input.assignees : undefined },
+                        async () => []
+                    )),
                 });
                 const attachments = input.attach?.length
                     ? await attachAfterWrite(task, input.attach, 'created')
@@ -635,8 +671,6 @@ export function backendTaskTools(
                         ];
                     }
                 }
-                const onTask =
-                    input.assignees || input.removeAssignees ? assigneesOf((await detail(input.taskId)).task) : [];
                 const patch = {
                     priority: input.priority === 'none' ? null : input.priority,
                     estimate: input.estimate === 'none' ? null : input.estimate,
@@ -647,9 +681,7 @@ export function backendTaskTools(
                     parent: input.clearParent ? null : input.parent,
                     references,
                     labels,
-                    assignees: input.unassign ? [] : await named(input.assignees, onTask),
-                    addAssignees: await named(input.addAssignees),
-                    removeAssignees: await named(input.removeAssignees, onTask),
+                    ...(await assigneeFields(input, async () => assigneesOf((await detail(input.taskId)).task))),
                     expectedRevision,
                 };
                 const operationId = crypto.randomUUID();

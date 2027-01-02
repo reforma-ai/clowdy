@@ -156,8 +156,13 @@ export class BackendTasks {
 
     // --- Assignees ---
 
-    assignees(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<TaskAssignee[]> {
-        return listSpaceAssignees(this.ctx, tx, principal, spaceId);
+    assignees(
+        tx: BackendTransaction,
+        principal: BackendPrincipal,
+        spaceId: string,
+        options?: { withRoles?: boolean }
+    ): Promise<TaskAssignee[]> {
+        return listSpaceAssignees(this.ctx, tx, principal, spaceId, options);
     }
 
     // --- Claims & locations ---

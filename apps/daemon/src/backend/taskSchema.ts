@@ -16,7 +16,10 @@ export const TASK_ASSIGNEES_SCHEMA = `
     CREATE INDEX IF NOT EXISTS task_assignees_assignee ON task_assignees(kind, assigneeId);
 `;
 
-/** Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks. */
+/**
+ * Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks.
+ * `tasks.assigneeUserId` is unused since v55, when `task_assignees` took its place. It keeps what it said at the upgrade, so that release can be undone, and goes in a later one.
+ */
 export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS machine_chats (
@@ -35,7 +38,7 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_statuses (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, category TEXT NOT NULL CHECK(category IN ('backlog','todo','active','review','done','canceled')), position INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
-        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id),
+        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),
         createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL,
         UNIQUE(spaceId, number));
     CREATE TABLE IF NOT EXISTS machine_chat_tasks (

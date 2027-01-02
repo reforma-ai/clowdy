@@ -764,7 +764,7 @@ export interface ProjectWorkspaceInfo {
     detached?: true;
 }
 
-/** Who a task is assigned to: a person of the Organization, or one of its AI roles. Assigning a role starts nothing. */
+/** Who a task is assigned to: a person of the Organization, or one of its AI roles. Assigning a role starts no agent by itself, only an automation whose trigger names it. */
 export interface TaskAssigneeRef {
     kind: 'user' | 'role';
     id: string;

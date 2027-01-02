@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { assigneeKey, assigneesOf, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import { ASSIGNEES_WITH_ROLES, assigneeKey, assigneesOf, TASK_LABEL_COLORS } from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
@@ -845,7 +845,7 @@ export class BackendTaskSource {
         const connection = this.connection;
         const [folders, assignees, machines] = await Promise.allSettled([
             this.#request<BackendFolder[]>('GET', '/folders'),
-            this.#request<ListedAssignee[]>('GET', '/assignees'),
+            this.#request<ListedAssignee[]>('GET', ASSIGNEES_WITH_ROLES),
             connection
                 ? this.backends.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
                 : Promise.reject(new Error('No connection')),

@@ -832,7 +832,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'tasks',
         tbl_name: 'tasks',
-        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
+        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
     },
     {
         type: 'table',
@@ -3487,6 +3487,11 @@ export const TABLES: {
             },
             {
                 name: 'parentId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'assigneeUserId',
                 type: 'TEXT',
                 pk: 0,
             },

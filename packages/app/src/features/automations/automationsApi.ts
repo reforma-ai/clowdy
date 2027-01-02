@@ -1,3 +1,5 @@
+import { ASSIGNEES_WITH_ROLES } from '@clowdy/protocol';
+
 import { BackendRequestError } from '../backends/backendsStore';
 
 import type {
@@ -125,9 +127,14 @@ export class AutomationsApi {
     /** The tasks of the Space with its statuses and labels. */
     board = (): Promise<BackendTaskBoard> => this.#space('GET', 'tasks');
 
-    /** Who a task can be assigned to. A server from before AI roles lists people and does not say so. */
+    /** Who a task can be assigned to, people and roles. A server from before AI roles lists people and does not say so. */
     assignees = async (): Promise<TaskAssignee[]> =>
-        (await this.#space<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>('GET', 'assignees')).map(item => ({
+        (
+            await this.#space<(Omit<TaskAssignee, 'kind'> & Partial<TaskAssignee>)[]>(
+                'GET',
+                ASSIGNEES_WITH_ROLES.slice(1)
+            )
+        ).map(item => ({
             kind: 'user',
             ...item,
         }));

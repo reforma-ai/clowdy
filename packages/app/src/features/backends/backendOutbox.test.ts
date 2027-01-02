@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { changedAssignees } from '@clowdy/protocol';
+import { ASSIGNEES_WITH_ROLES, changedAssignees } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
@@ -84,7 +84,7 @@ function serve(request: BackendRequest): BackendResponse {
     if (request.method === 'GET') {
         if (path === '/tasks') return ok(structuredClone(board()));
         if (path === '/revision') return ok({ revision: server.revision });
-        if (path === '/folders' || path === '/assignees' || request.path === '/v1/machines') return ok([]);
+        if (path === '/folders' || path === ASSIGNEES_WITH_ROLES || request.path === '/v1/machines') return ok([]);
         const found = server.tasks.find(item => path === `/tasks/${item.id}`);
         return found
             ? ok({ task: found, comments: [], children: [], dependents: [] })
