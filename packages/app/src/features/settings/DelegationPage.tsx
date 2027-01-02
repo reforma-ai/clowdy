@@ -3,9 +3,11 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import {
     delegationProfiles,
+    delegationRoleMessages,
     isLegacyDelegationRole,
     RUN_CONCURRENCY_MAX,
     removeDelegationRole,
@@ -14,7 +16,7 @@ import { toJS } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { displayError } from '../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import { devicePreferences } from '../../stores/devicePreferences';
@@ -85,6 +87,7 @@ export const DelegationPage = observer(function DelegationPage() {
     const account = root.webAuth?.session;
     const organizationId = account && root.lastAccountRead(account.backendId, account.userId)?.organizations.at(0)?.id;
     const hasOrganizationRoles = useOrganizationRoles(organizationId).status === 'ready';
+    const limited = (roles ?? []).filter(role => role.deny || role.context || role.contextPolicy);
     const [limits, setLimits] = useState<Limits>();
     const [workflowLimit, setWorkflowLimit] = useState<number>();
     const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
@@ -242,7 +245,20 @@ export const DelegationPage = observer(function DelegationPage() {
                 title={m.desktop_settings_copy_thread_roles()}
                 description={
                     hasOrganizationRoles
-                        ? m.org_roles_device_note()
+                        ? [
+                              m.org_roles_device_note(),
+                              limited.length > 0 &&
+                                  m.org_roles_device_denies({
+                                      roles: formatList(
+                                          limited.map(role =>
+                                              i18nDaemon(role.label, delegationRoleMessages(role).labelMessage)
+                                          ),
+                                          { type: 'conjunction' }
+                                      ),
+                                  }),
+                          ]
+                              .filter(Boolean)
+                              .join(' ')
                         : devicePreferences.isShared
                           ? m.desktop_settings_window_section_description()
                           : undefined

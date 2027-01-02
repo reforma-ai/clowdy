@@ -4912,6 +4912,7 @@
     "org_roles_open_organizations": "Roles de la organización",
     "org_roles_conflict": "Otra persona ha cambiado este rol mientras tanto. Al guardar se sustituyen estos valores suyos:",
     "org_roles_conflict_removed": "Otra persona ha eliminado este rol mientras tanto. Al guardar vuelve a estar en la lista.",
+    "org_roles_device_denies": "Las restricciones de {roles} definidas aquí se aplican en este dispositivo en todos los Spaces.",
     "desktop_usage": "Uso",
     "desktop_usage_description": "Lo que han hecho los agentes en tus dispositivos",
     "desktop_usage_period": "Período",

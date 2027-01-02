@@ -5079,6 +5079,7 @@
     "org_roles_open_organizations": "Роли организации",
     "org_roles_conflict": "Эту роль тем временем изменил кто-то другой. Сохранение заменит эти его значения:",
     "org_roles_conflict_removed": "Эту роль тем временем удалил кто-то другой. Сохранение вернёт её в список.",
+    "org_roles_device_denies": "Заданные здесь ограничения ({roles}) действуют на этом устройстве в любом Space.",
     "desktop_usage": "Статистика",
     "desktop_usage_description": "Работа агентов на ваших устройствах",
     "desktop_usage_period": "Период",

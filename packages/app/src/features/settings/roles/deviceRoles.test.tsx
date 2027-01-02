@@ -80,20 +80,39 @@ describe('the roles of a device', () => {
         expect(buttonNamed(container, m.org_roles_open_organizations())).toBeUndefined();
     });
 
-    it('opens the roles a Space uses', async () => {
-        await start({ ok: false, status: 404, error: 'not_found' });
+    it('says which restrictions of the device hold in every Space', async () => {
+        await start(ok({ teamId: 'team', roles: builtinRoles(), revision: 0 }));
+        await draw();
+        const note = m.org_roles_device_denies({ roles: 'Review' });
+        expect(container.textContent).not.toContain(note);
+        act(() =>
+            store.sessionForTransport(store.transport)!.setDelegation({
+                profiles: [{ id: 'review', label: 'Review', description: '', deny: { categories: ['git'] } }],
+            })
+        );
+        await settle();
+        expect(container.textContent).toContain(note);
+    });
+
+    it.each([
+        ['a server with roles', ok({ teamId: 'team', roles: builtinRoles(), revision: 0 }), 'organization'],
+        ['an older server', { ok: false, status: 404, error: 'not_found' }, 'delegation'],
+    ])('opens the roles a Space uses on %s', async (_name, answer, page) => {
+        await start(answer);
         vi.spyOn(store, 'spaceLinkFor').mockImplementation((_transport, projectId) =>
             projectId === 'prj_linked'
                 ? ({ projectId, backendId: CLOUD_IN.backendId!, spaceId: 'space' } as never)
                 : undefined
         );
         const device = vi.spyOn(store, 'daemonIdForTransport').mockReturnValue('local');
-        openRoleSettings(store, store.transport, 'prj_linked' as ProjectId);
-        expect(store.ui.settingsPage).toBe('organization');
-        expect(store.ui.settingsOrganizationId).toBe('team');
-        expect(device).not.toHaveBeenCalled();
+        await openRoleSettings(store, store.transport, 'prj_linked' as ProjectId);
+        expect(store.ui.settingsPage).toBe(page);
+        if (page === 'organization') {
+            expect(store.ui.settingsOrganizationId).toBe('team');
+            expect(device).not.toHaveBeenCalled();
+        }
 
-        openRoleSettings(store, store.transport, 'prj_here' as ProjectId);
+        await openRoleSettings(store, store.transport, 'prj_here' as ProjectId);
         expect(store.ui.settingsPage).toBe('delegation');
     });
 });

@@ -2210,7 +2210,7 @@ export function Composer({
                                     (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
-                                onConfigureRole={() => openRoleSettings(root, transport, activeProjectId)}
+                                onConfigureRole={() => void openRoleSettings(root, transport, activeProjectId)}
                                 onProfilesChange={next =>
                                     activeProjectId
                                         ? root.saveSpaceAutopilotProfiles(activeProjectId, next)

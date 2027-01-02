@@ -25,13 +25,18 @@ The device reads the last one already and keeps the answer for when it is offlin
 1. The Space belongs to an Organization and the device has received its list: that list.
 2. Otherwise the list of the device: no account, a Space that is only on the device, a Cloud from before this version, a list never received, or a Personal organization nobody has moved roles to yet.
 
+What the device itself denies a role, and what it leaves out of its context, is added to the role of the Organization with the same ID, in every Space. So a list from Cloud can add a restriction on a device and never lift one. Delegation says for which roles this holds.
+
+A role asked for by name in a Space whose list never arrived is refused with that reason and can be asked for again. The same device with a new credential keeps the list it received.
+
 Threads, workflow workers, steps of automations, the catalog in the prompt and the check of an automation all ask `runs/roles.ts`. A thread keeps the snapshot it started with. Limits and model usage are read from the device in both cases.
 
 ## Moving
 
 - A device sends its list when it connects. The first one fills an empty Personal organization as it is, removed built-in roles included.
-- A later device adds the roles whose ID is missing. It overwrites nothing, and does not bring back an unchanged built-in role that was removed.
+- A later device adds the roles whose ID is missing. A built-in role that only this device changed replaces the unchanged one. It overwrites nothing else, and does not bring back an unchanged built-in role that was removed.
 - The list and the mark that the device was moved are written in one transaction, so a restart in the middle repeats the request and changes nothing twice, and a role an administrator deleted later does not return.
+- The device remembers for which machine of each Cloud its roles were moved. Another person who pairs the same computer gets a new machine, and the roles of the one before are not moved to them.
 - Nothing is deleted on the device.
 - A team Organization gets nothing by itself. Its administrator copies roles from another Organization they administer.
 

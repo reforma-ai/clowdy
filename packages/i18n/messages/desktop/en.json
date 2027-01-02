@@ -4909,6 +4909,7 @@
     "org_roles_open_organizations": "Organization roles",
     "org_roles_conflict": "Someone else changed this role meanwhile. Saving replaces these values of theirs:",
     "org_roles_conflict_removed": "Someone else removed this role meanwhile. Saving brings it back.",
+    "org_roles_device_denies": "The restrictions set here for {roles} apply on this device in every Space.",
     "desktop_usage": "Usage",
     "desktop_usage_description": "What agents have done on your devices",
     "desktop_usage_period": "Period",
