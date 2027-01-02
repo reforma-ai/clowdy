@@ -56,6 +56,18 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 50 | The graph is accepted as a concept only | The user finds the sizes of the mockup wrong. The real screens are built from the app's components by `DESIGN.md` and measured, not copied from it |
 | 51 | The device is chosen from the devices of the Organization, in the first version too. It must be clear whether it is set up and what is missing | The user calls this the base that cannot be cut |
 | 52 | The split into parts is accepted and the code starts. Open choices are settled by us and written down here | The user said to do all of it while they are away. The first version comes first, then the later parts that need nothing from the user |
+| 53 | Settled by us while the user was away. A script that a restart interrupted counts as failed and never runs again by itself | It may have published something already. Only retry runs it again |
+| 54 | `done` is refused while threads the agent started itself still work. `retry` is refused when it would share a chat with a newer run of the subject, and it brings an archived chat back | The refusal names what works, so the agent can wait or stop it |
+| 55 | A run that cannot be stopped says what it waits for. A second cancel after a minute closes it, and the next run takes a new chat and worktree | Never by a timer, since something may still be running |
+| 56 | Members of the Space see changes only of chats in a worktree of their own. New worktree is the default | In a shared folder the changes would show other people's files |
+| 57 | On the path of a device only the owner of the device counts as the user, also for changing automations | The name of the chat's owner comes from the device and can be made up. An admin edits by chat on a device of their own, or in the interface anywhere |
+| 58 | Messages in automation chats carry the real person as their author | Seen by people and told to the agent |
+| 59 | A caller with a limited permission mode, sandbox or role cannot start or retry a run | A script runs with the rights of the daemon's user |
+| 60 | Runs that wait for a person count among the 3 at once. An automation that is off can be started by hand. Deleting one lets its running runs finish | Otherwise a schedule would pile up questions nobody answers |
+| 61 | A run in line takes the newest verified version when it starts | A correction would else not reach the runs behind it |
+| 62 | At most 1000 finished runs are kept for each automation, beside the 90 days | Every minute would leave about 130,000 |
+| 63 | A command in the background explains the silence of an agent only for as long as a script may take, then it is reminded | A dev server left running held a run for hours |
+| 64 | An answer while the device is offline comes with the later part about waiting (`CLO-1356`) | The question is readable, and answering needs the device |
 
 Nothing is open.
 
