@@ -71,6 +71,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read(`/v1/chats/${ID}/workspace`),
     read(`/v1/projects/${ID}/workflow-runs`),
     read(`/v1/workflow-runs/${ID}`),
+    read('/v1/agent-isolation'),
+    write('POST', '/v1/agent-isolation'),
     read('/v1/power'),
     write('POST', '/v1/power'),
     read('/v1/database'),
