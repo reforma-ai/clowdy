@@ -10,23 +10,31 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
+import android.util.Log;
 import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.LocusIdCompat;
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** One presentation for remote pushes and activity received by the running app. */
 public final class StatusNotifications {
+    private static final String TAG = "StatusNotifications";
+    static final String CONVERSATION_SHORTCUT_PREFIX = "chat:";
+    /** Matches `ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION` (API 31+) without requiring an API guard. */
+    static final String CONVERSATION_SHORTCUT_CATEGORY = "android.shortcut.conversation";
     /** A computer waits for the phone to approve an SSH signature. It belongs to no chat. */
     static final String SSH_APPROVAL = "ssh-approval";
 
@@ -60,24 +68,96 @@ public final class StatusNotifications {
     public static synchronized void remove(Context context, String machineId, List<String> chatIds, Long revision) {
         NotificationLedger ledger = ledger(context);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
+        Set<String> shortcutIds = new LinkedHashSet<>();
         for (String chatId : chatIds) {
             long cutoff = revision == null ? ledger.revision(machineId, chatId) : revision;
             if (revision != null && machineId != null &&
                 !ledger.acceptRemoval(machineId, chatId, revision, System.currentTimeMillis())) continue;
+            boolean keptNewer = false;
+            List<String> cancelledSources = new ArrayList<>();
             for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
                 if (!chatId.equals(active.getTag())) continue;
                 Bundle extras = active.getNotification().extras;
                 String source = extras.getString("machineId");
                 if (source != null && machineId != null && !source.equals(machineId)) continue;
                 long shownRevision = extras.getLong("clowdy.revision", 0);
-                if (revision != null && (shownRevision == 0 || shownRevision > revision)) continue;
+                if (revision != null && (shownRevision == 0 || shownRevision > revision)) {
+                    keptNewer = true;
+                    continue;
+                }
                 cutoff = Math.max(cutoff, shownRevision);
                 manager.cancel(active.getTag(), active.getId());
+                cancelledSources.add(source);
             }
+            shortcutIds.addAll(shortcutIdsToRemove(machineId, chatId, cancelledSources, keptNewer));
             if (revision == null && machineId != null && cutoff > 0)
                 ledger.acceptRemoval(machineId, chatId, cutoff, System.currentTimeMillis());
         }
         save(context, ledger);
+        if (!shortcutIds.isEmpty()) {
+            try {
+                ShortcutManagerCompat.removeDynamicShortcuts(context, new ArrayList<>(shortcutIds));
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Failed to remove conversation shortcuts", error);
+            }
+        }
+    }
+
+    /** Removes a dismissed conversation shortcut unless a newer notification for that chat is still active. */
+    static synchronized void removeConversationShortcut(Context context, String shortcutId, String chatId) {
+        if (shortcutId == null || !shortcutId.startsWith(CONVERSATION_SHORTCUT_PREFIX)) return;
+        if (chatId != null && !chatId.isEmpty()) {
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            if (manager != null) {
+                for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
+                    if (!chatId.equals(active.getTag())) continue;
+                    String source = active.getNotification().extras.getString("machineId");
+                    if (shortcutId.equals(conversationShortcutId(source, chatId))) return;
+                }
+            }
+        }
+        try {
+            ShortcutManagerCompat.removeDynamicShortcuts(context, Collections.singletonList(shortcutId));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Failed to remove dismissed conversation shortcut", error);
+        }
+    }
+
+    /** Clears all dynamic and cached conversation shortcuts (e.g. on sign-out so chat titles do not remain in the launcher). */
+    public static synchronized void clearConversationShortcuts(Context context) {
+        try {
+            List<ShortcutInfoCompat> existing = ShortcutManagerCompat.getShortcuts(
+                context,
+                ShortcutManagerCompat.FLAG_MATCH_DYNAMIC | ShortcutManagerCompat.FLAG_MATCH_CACHED
+            );
+            List<String> chatShortcutIds = new ArrayList<>();
+            for (ShortcutInfoCompat shortcut : existing) {
+                String id = shortcut.getId();
+                if (id.startsWith(CONVERSATION_SHORTCUT_PREFIX)) chatShortcutIds.add(id);
+            }
+            if (!chatShortcutIds.isEmpty()) {
+                ShortcutManagerCompat.removeLongLivedShortcuts(context, chatShortcutIds);
+                ShortcutManagerCompat.removeDynamicShortcuts(context, chatShortcutIds);
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Failed to clear conversation shortcuts", error);
+        }
+    }
+
+    static List<String> shortcutIdsToRemove(
+        String machineId,
+        String chatId,
+        List<String> cancelledSources,
+        boolean keptNewer
+    ) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (cancelledSources != null) {
+            for (String source : cancelledSources) {
+                ids.add(conversationShortcutId(source, chatId));
+            }
+        }
+        if (!keptNewer) ids.add(conversationShortcutId(machineId, chatId));
+        return new ArrayList<>(ids);
     }
 
     public static String dotTone(String kind) {
@@ -99,6 +179,11 @@ public final class StatusNotifications {
     /** Only chat activity takes part in the unread ledger, which orders shows and removals by revision. */
     static boolean isChatActivity(String kind) {
         return !SSH_APPROVAL.equals(kind);
+    }
+
+    /** MessagingStyle Person avatars were introduced in Android 9 (API 28); keep DecoratedCustomViewStyle below that so status dots still appear. */
+    static boolean usesConversationStyle(String kind, int sdkInt) {
+        return isChatActivity(kind) && sdkInt >= Build.VERSION_CODES.P;
     }
 
     public static int dot(String kind) {
@@ -124,7 +209,7 @@ public final class StatusNotifications {
     }
 
     static String conversationShortcutId(String machineId, String chatId) {
-        return "chat:" + SpaceNotificationIcons.sha256Hex(SpaceNotificationIcons.cacheKey(machineId, chatId));
+        return CONVERSATION_SHORTCUT_PREFIX + SpaceNotificationIcons.sha256Hex(SpaceNotificationIcons.cacheKey(machineId, chatId));
     }
 
     private static RemoteViews statusView(Context context, int layout, String title, String body, int dot) {
@@ -209,9 +294,21 @@ public final class StatusNotifications {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .addExtras(extras);
 
+        long timestamp = sentAt > 0 ? sentAt : System.currentTimeMillis();
         if (isChatActivity(kind)) {
+            builder
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setWhen(timestamp);
+        }
+
+        if (usesConversationStyle(kind, Build.VERSION.SDK_INT)) {
             String projectId = extras.getString("projectId");
-            Bitmap avatar = SpaceNotificationIcons.loadOrFallback(context, machineId, projectId, space);
+            Bitmap baseAvatar = SpaceNotificationIcons.loadOrFallback(context, machineId, projectId, space);
+            int dotColor = dotColorRes(kind);
+            Bitmap avatar = dotColor != 0
+                ? SpaceNotificationIcons.withStatusDot(baseAvatar, ContextCompat.getColor(context, dotColor))
+                : baseAvatar;
+            if (avatar != baseAvatar && !baseAvatar.isRecycled()) baseAvatar.recycle();
             IconCompat avatarIcon = IconCompat.createWithBitmap(avatar);
             String shortcutId = conversationShortcutId(machineId, chatId);
             String senderName = (title == null || title.isEmpty()) ? context.getString(R.string.app_name) : title;
@@ -219,6 +316,7 @@ public final class StatusNotifications {
                 .setName(senderName)
                 .setKey(shortcutId)
                 .setIcon(avatarIcon)
+                .setImportant(true)
                 .build();
             Person me = new Person.Builder()
                 .setName(context.getString(R.string.app_name))
@@ -226,41 +324,38 @@ public final class StatusNotifications {
                 .build();
             Intent shortcutIntent = new Intent(tap);
             if (shortcutIntent.getAction() == null) shortcutIntent.setAction(Intent.ACTION_VIEW);
+            LocusIdCompat locusId = new LocusIdCompat(shortcutId);
             ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(context, shortcutId)
                 .setShortLabel(senderName)
                 .setIcon(avatarIcon)
                 .setPerson(sender)
                 .setIntent(shortcutIntent)
+                .setLocusId(locusId)
+                .setCategories(Collections.singleton(CONVERSATION_SHORTCUT_CATEGORY))
                 .setLongLived(true)
-                .setExcludedFromSurfaces(ShortcutInfoCompat.SURFACE_LAUNCHER)
                 .build();
             try {
                 ShortcutManagerCompat.pushDynamicShortcut(context, shortcut);
-            } catch (RuntimeException ignored) {
-                // Restricted or legacy launchers still render the Person avatar on MessagingStyle.
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Failed to push conversation shortcut", error);
             }
 
-            long timestamp = sentAt > 0 ? sentAt : System.currentTimeMillis();
-            SpannableStringBuilder styledBody = new SpannableStringBuilder();
-            int dotColor = dotColorRes(kind);
-            if (dotColor != 0) {
-                styledBody.append("● ");
-                styledBody.setSpan(
-                    new ForegroundColorSpan(ContextCompat.getColor(context, dotColor)),
-                    0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                );
-            }
-            styledBody.append(body);
+            Intent dismiss = new Intent(context, StatusNotificationDismissReceiver.class)
+                .setAction(StatusNotificationDismissReceiver.ACTION_DISMISS)
+                .setData(new Uri.Builder().scheme("clowdy-notification").authority("dismiss").appendPath(shortcutId).build())
+                .putExtra(StatusNotificationDismissReceiver.EXTRA_SHORTCUT_ID, shortcutId)
+                .putExtra(StatusNotificationDismissReceiver.EXTRA_CHAT_ID, chatId);
+            PendingIntent deleteIntent = PendingIntent.getBroadcast(context, 0, dismiss,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
             NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me)
                 .setGroupConversation(false)
                 .setConversationTitle(null)
-                .addMessage(new NotificationCompat.MessagingStyle.Message(styledBody, timestamp, sender));
+                .addMessage(new NotificationCompat.MessagingStyle.Message(body, timestamp, sender));
             builder
                 .setStyle(style)
-                .setShortcutId(shortcutId)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setWhen(timestamp);
+                .setShortcutInfo(shortcut)
+                .setDeleteIntent(deleteIntent);
         } else {
             RemoteViews collapsed = statusView(context, R.layout.notification_status_collapsed, title, body, dot);
             RemoteViews expanded = statusView(context, R.layout.notification_status_expanded, title, body, dot);

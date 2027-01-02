@@ -1853,7 +1853,7 @@ export type StreamItemBody =
           kind: 'assistant';
           text: string;
           done: boolean;
-          /** A chat reply or an explicitly marked progress update. Older items have no presentation. */
+          /** Ordinary chat text or an explicitly marked progress update. A reply can be an intermediate message. */
           presentation?: 'reply' | 'progress';
       }
     /** A fresh provider session starts at the message after this boundary in the same chat. */
