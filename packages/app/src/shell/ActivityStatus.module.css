@@ -98,3 +98,22 @@
     overflow-wrap: anywhere;
     white-space: normal;
 }
+
+.narrowTime {
+    display: none;
+}
+
+/* Beside the time there is no room left for what a run says. */
+@media (max-width: 440px) {
+    .time {
+        display: none;
+    }
+
+    .narrowTime {
+        display: block;
+    }
+
+    .run [slot='description'] {
+        -webkit-line-clamp: 3;
+    }
+}
