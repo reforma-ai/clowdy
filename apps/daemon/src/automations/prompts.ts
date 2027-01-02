@@ -15,6 +15,17 @@ import type { PromptAutomation } from '../runs/prompts';
 const MAX_PRIOR_RESULT_CHARS = 500;
 const MAX_TRIGGER_DATA_CHARS = 2000;
 
+/** Human-readable label for a step: its configured `name` when set, otherwise its `stepId`. */
+export function stepDisplayName(step: { stepId: string; name?: string }): string {
+    return step.name?.trim() || step.stepId;
+}
+
+/** Looks up the display name of `stepId` in `run.steps`, falling back to `stepId`. */
+export function runStepDisplayName(run: AutomationRun, stepId: string): string {
+    const found = run.steps.find(step => step.stepId === stepId);
+    return found ? stepDisplayName(found) : stepId;
+}
+
 function fenced(text: string): string {
     const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(ticks => ticks.length));
     const fence = '`'.repeat(Math.max(3, longest + 1));
@@ -152,7 +163,7 @@ export function scriptFailurePrompt(
 
 /** Reminder sent when a root or continuing agent rests with its step still open (at most 3 times in a row). */
 export function openStepReminderPrompt(
-    stepId: string,
+    stepLabel: string,
     reminderNumber: number,
     maxReminders: number,
     backgroundCommands?: string
@@ -160,17 +171,17 @@ export function openStepReminderPrompt(
     const bgNote = backgroundCommands
         ? ` Background command "${backgroundCommands}" has been running past the script time limit: stop it if it is no longer needed.`
         : '';
-    return `Step "${stepId}" is still open (reminder ${reminderNumber} of ${maxReminders}).${bgNote} Continue the work, close the step with \`clowdy automation done "<result>"\`, stop the run with \`clowdy automation stop "<reason>"\`, or ask the user if you need a decision.`;
+    return `Step "${stepLabel}" is still open (reminder ${reminderNumber} of ${maxReminders}).${bgNote} Continue the work, close the step with \`clowdy automation done "<result>"\`, stop the run with \`clowdy automation stop "<reason>"\`, or ask the user if you need a decision.`;
 }
 
 /** Continuation sent in the same chat after a crashed agent turn (at most 2 retries). */
-export function crashRetryPrompt(stepId: string, error: string, retryNumber: number, maxRetries: number): string {
-    return `The previous attempt of step "${stepId}" crashed (${clip(error, 300)}). Retry ${retryNumber} of ${maxRetries}: check the current state and continue without redoing finished work.`;
+export function crashRetryPrompt(stepLabel: string, error: string, retryNumber: number, maxRetries: number): string {
+    return `The previous attempt of step "${stepLabel}" crashed (${clip(error, 300)}). Retry ${retryNumber} of ${maxRetries}: check the current state and continue without redoing finished work.`;
 }
 
 /** Continuation sent in the same chat after a daemon restart interrupted an active agent turn. */
-export function restartResumePrompt(stepId: string): string {
-    return `The daemon restarted while step "${stepId}" was running. Check the current state and continue where you left off without redoing finished work.`;
+export function restartResumePrompt(stepLabel: string): string {
+    return `The daemon restarted while step "${stepLabel}" was running. Check the current state and continue where you left off without redoing finished work.`;
 }
 
 /** Short label for the work result setting shown in system instructions. */

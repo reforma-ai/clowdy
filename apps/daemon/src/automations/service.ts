@@ -53,6 +53,7 @@ import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
 import { executeAgentStep, flowStepChatIds, isChatWorking, willRetryCrashedThread } from './agent-steps';
+import { runStepDisplayName, stepDisplayName } from './prompts';
 import { automationRunReport, chatIdsOfSteps } from './report';
 import {
     executeScriptStep,
@@ -789,6 +790,7 @@ export class AutomationService implements AutomationRunController {
                     step.reminders = 0;
                     delete step.error;
                     delete step.exitCode;
+                    delete step.startedAt;
                     delete step.finishedAt;
                     if (step.chatId && isChatAbandonedByForceCancel(this.deps.store.db, step.chatId)) {
                         delete step.chatId;
@@ -886,25 +888,26 @@ export class AutomationService implements AutomationRunController {
             const work = isChatWorking(this.deps, chatId, {
                 ignoreSubtreeRoots: flowStepChatIds(stored, chatId),
             });
+            const stepLabel = runStepDisplayName(stored.run, open.stepId);
             if (work.workingThreads.length > 0) {
                 const names = work.workingThreads.map(thread => `"${thread.title}" (${thread.id})`).join(', ');
                 throw conflict(
-                    `Cannot finish step "${open.stepId}" while threads are still working: ${names}. Wait for them to finish or stop them first.`
+                    `Cannot finish step "${stepLabel}" while threads are still working: ${names}. Wait for them to finish or stop them first.`
                 );
             }
             if (work.pendingNotices) {
                 throw conflict(
-                    `Cannot finish step "${open.stepId}" while thread reports are still on their way. Wait for them to arrive first.`
+                    `Cannot finish step "${stepLabel}" while thread reports are still on their way. Wait for them to arrive first.`
                 );
             }
             if (work.workingWorkflows) {
                 throw conflict(
-                    `Cannot finish step "${open.stepId}" while workflows are still running. Wait for them to finish or stop them first.`
+                    `Cannot finish step "${stepLabel}" while workflows are still running. Wait for them to finish or stop them first.`
                 );
             }
             if (work.pendingWorkflowNotices) {
                 throw conflict(
-                    `Cannot finish step "${open.stepId}" while workflow reports are still on their way. Wait for them to arrive first.`
+                    `Cannot finish step "${stepLabel}" while workflow reports are still on their way. Wait for them to arrive first.`
                 );
             }
 
@@ -1191,7 +1194,9 @@ export class AutomationService implements AutomationRunController {
                 .reverse()
                 .find(step => step.state === 'succeeded' || step.state === 'failed');
             if (lastStep?.state === 'failed') {
-                this.finalizeRun(runId, 'failed', { error: lastStep.error ?? `Step "${lastStep.stepId}" failed` });
+                this.finalizeRun(runId, 'failed', {
+                    error: lastStep.error ?? `Step "${stepDisplayName(lastStep)}" failed`,
+                });
             } else {
                 const lastResult = [...finalStored.run.steps].reverse().find(step => step.result)?.result;
                 this.finalizeRun(runId, 'succeeded', { ...(lastResult && { result: lastResult }) });

@@ -18,7 +18,7 @@ import { listItems, listOpenQuestions } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { getRun } from '../src/db/runs';
 import { setChatAutopilot } from '../src/domain/chats';
-import { projectSnapshot } from '../src/domain/snapshots';
+import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { EngineFailure } from '../src/errors';
 import { processGroupAlive } from '../src/process/kill';
@@ -2912,5 +2912,255 @@ flow:
         expect((h3.store.db.query('SELECT state FROM workflow_runs').get() as { state: string } | null)?.state).toBe(
             'running'
         );
+    });
+
+    test('uses step names instead of step IDs in script errors, done refusals, and prompts', async () => {
+        // 1. Named script exit error and timeout error use step.name.
+        const { h: h1, project: p1 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield { type: 'done' };
+        });
+        await h1.daemon.services.automations.start({
+            runId: 'atr_name_exit',
+            projectId: p1.id,
+            document: {
+                name: 'Named Script',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 'script-2', name: 'Run unit tests', run: 'exit 3', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h1.daemon.services.automations.getRun('atr_name_exit')?.state === 'failed', 'exit failed');
+        const exitRun = h1.daemon.services.automations.getRun('atr_name_exit')!;
+        expect(exitRun.steps[0]!.error).toBe('Script "Run unit tests" exited with code 3');
+        expect(exitRun.error).toBe('Script "Run unit tests" exited with code 3');
+
+        // Timeout with step name.
+        const hTimeout = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: {
+                    reminderSettleMs: 20,
+                    retryDelayMs: 20,
+                    scriptTimeoutMs: 80,
+                },
+            }
+        );
+        harnesses.push(hTimeout);
+        const pTimeout = hTimeout.openRepo();
+        await hTimeout.daemon.services.automations.start({
+            runId: 'atr_name_timeout',
+            projectId: pTimeout.id,
+            document: {
+                name: 'Named Timeout',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 'script-9', name: 'Slow build', run: 'sleep 10', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => hTimeout.daemon.services.automations.getRun('atr_name_timeout')?.state === 'failed',
+            'timeout failed'
+        );
+        const timeoutRun = hTimeout.daemon.services.automations.getRun('atr_name_timeout')!;
+        expect(timeoutRun.steps[0]!.error).toContain('Script "Slow build" timed out');
+        expect(timeoutRun.error).toContain('Script "Slow build" timed out');
+
+        // 2. Named agent step uses step.name in done refusal, reminder, and crash retry prompts.
+        const holdChild = latch();
+        const doneErrors: string[] = [];
+        const seenPrompts: string[] = [];
+        let leadPhase = 0;
+        const { h: h2, project: p2 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const p = turn.options.prompt;
+            seenPrompts.push(p);
+            if (p.includes('Helper task')) {
+                await holdChild.wait(turn.options.signal);
+                yield { type: 'done', result: 'helper ok' };
+                return;
+            }
+            if (leadPhase === 0) {
+                leadPhase = 1;
+                throw new EngineFailure('boom');
+            }
+            if (leadPhase === 1) {
+                leadPhase = 2;
+                yield* turn.call('thread_spawn', { title: 'Helper', prompt: 'Helper task' });
+                try {
+                    yield* turn.call('automation_done', { result: 'too early' });
+                } catch (err) {
+                    doneErrors.push(err instanceof Error ? err.message : String(err));
+                }
+                holdChild.release();
+                yield { type: 'done', result: 'resting' };
+                return;
+            }
+            if (p.includes('is still open (reminder')) {
+                yield* turn.call('automation_done', { result: 'done after reminder' });
+                yield { type: 'done' };
+                return;
+            }
+            yield { type: 'done' };
+        });
+        await h2.daemon.services.automations.start({
+            runId: 'atr_name_agent',
+            projectId: p2.id,
+            document: {
+                name: 'Named Agent',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'agent-1', name: 'Build feature', do: 'Implement it' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_name_agent')?.state === 'succeeded',
+            'named agent done'
+        );
+        expect(doneErrors[0]).toContain('Cannot finish step "Build feature" while threads are still working');
+        expect(seenPrompts.some(p => p.includes('previous attempt of step "Build feature" crashed'))).toBe(true);
+        expect(seenPrompts.some(p => p.includes('Step "Build feature" is still open (reminder 1 of 3)'))).toBe(true);
+    });
+
+    test('threads under a run chat, including forked threads, threads of threads, and post-run threads, always carry automationRunId in live events and snapshots', async () => {
+        const upsertedByTitle = new Map<string, (string | undefined)[]>();
+        let spawnedFork = false;
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const p = turn.options.prompt;
+            if (p.includes('Start nested threads')) {
+                yield* turn.call('thread_spawn', { title: 'Child Thread', prompt: 'Spawn grandchild' });
+                yield { type: 'text', delta: 'Spawned child', done: false };
+                yield { type: 'text', delta: '', done: true, messageId: `m-${turn.number}` };
+                yield { type: 'done', result: 'spawned child' };
+                return;
+            }
+            if (p.includes('Spawn grandchild')) {
+                yield* turn.call('thread_spawn', { title: 'Grandchild Thread', prompt: 'Leaf work' });
+                yield { type: 'done', result: 'spawned grandchild' };
+                return;
+            }
+            if (p.includes('Leaf work') || p.includes('Check forked work')) {
+                yield { type: 'done', result: 'leaf done' };
+                return;
+            }
+            if (p.includes('Post-run follow-up')) {
+                yield* turn.call('thread_spawn', { title: 'Post-Run Child', prompt: 'Spawn post-run grandchild' });
+                yield { type: 'done', result: 'post child spawned' };
+                return;
+            }
+            if (p.includes('Spawn post-run grandchild')) {
+                yield* turn.call('thread_spawn', { title: 'Post-Run Grandchild', prompt: 'Post leaf' });
+                yield { type: 'done', result: 'post grandchild spawned' };
+                return;
+            }
+            if (p.includes('Post leaf')) {
+                yield { type: 'done', result: 'post leaf done' };
+                return;
+            }
+            if (p.includes('Child Thread') && !spawnedFork) {
+                spawnedFork = true;
+                yield* turn.call('thread_spawn', {
+                    title: 'Forked Thread',
+                    prompt: 'Check forked work',
+                    forkFrom: 'latest',
+                });
+                yield { type: 'done', result: 'spawned fork' };
+                return;
+            }
+            if (p.includes('Forked Thread')) {
+                yield* turn.call('automation_done', { result: 'all nested done' });
+                yield { type: 'done' };
+                return;
+            }
+            yield { type: 'done' };
+        });
+        engine.canFork = true;
+        const h = await startHarness(
+            {},
+            {
+                engines: scriptEngines(engine),
+                automations: {
+                    reminderSettleMs: 50,
+                    retryDelayMs: 20,
+                    scriptTimeoutMs: 5_000,
+                },
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+
+        const unsubscribe = h.store.subscribe(events => {
+            for (const { data } of events) {
+                if (data.type !== 'chat.upserted') continue;
+                const list = upsertedByTitle.get(data.chat.title) ?? [];
+                list.push(data.chat.automationRunId);
+                upsertedByTitle.set(data.chat.title, list);
+            }
+        });
+
+        try {
+            await h.daemon.services.automations.start({
+                runId: 'atr_nested_threads',
+                projectId: project.id,
+                document: {
+                    name: 'Nested Threads',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [{ agent: 'lead', do: 'Start nested threads' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+            await waitFor(
+                () => h.daemon.services.automations.getRun('atr_nested_threads')?.state === 'succeeded',
+                'nested threads run succeeded'
+            );
+
+            const rootChatId = h.daemon.services.automations.getRun('atr_nested_threads')!.rootChatId!;
+            // Also verify post-run follow-up thread and thread of a thread under the finished run's chat.
+            h.ok('chat.send', { chatId: rootChatId, text: 'Post-run follow-up' });
+            await waitFor(() => {
+                const row = h.store.db.query("SELECT id FROM chats WHERE title = 'Post-Run Grandchild'").get() as {
+                    id: string;
+                } | null;
+                return Boolean(
+                    row && getRun(h.store.db, getChat(h.store.db, row.id)!.orchestratorRunId!)?.status === 'succeeded'
+                );
+            }, 'post-run grandchild done');
+
+            const expectedTitles = [
+                'Child Thread',
+                'Forked Thread',
+                'Grandchild Thread',
+                'Post-Run Child',
+                'Post-Run Grandchild',
+            ];
+            const projSnap = projectSnapshot(h.store, project.id);
+            const rootSnap = rootSnapshot(h.store);
+
+            for (const title of expectedTitles) {
+                const events = upsertedByTitle.get(title) ?? [];
+                expect(events.length).toBeGreaterThan(0);
+                // Every single live chat.upserted event — including the very first — carries automationRunId.
+                expect(events.every(id => id === 'atr_nested_threads')).toBe(true);
+
+                const inProject = projSnap.chats.find(chat => chat.title === title);
+                expect(inProject?.automationRunId).toBe('atr_nested_threads');
+
+                const inActivity = rootSnap.activity?.chats.find(chat => chat.title === title);
+                expect(inActivity?.automationRunId).toBe('atr_nested_threads');
+            }
+        } finally {
+            unsubscribe();
+        }
     });
 });

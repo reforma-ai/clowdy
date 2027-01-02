@@ -23,7 +23,7 @@ import {
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
-import { activeAutomationRunForChat } from '../db/automationRuns';
+import { activeAutomationRunForChat, threadAutomationRunForChat } from '../db/automationRuns';
 import { getChat, listChatDescendants, listChats, listChildChats, setChatAutomation } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
@@ -509,12 +509,13 @@ export class ThreadService {
         const write = () => {
             const { parent, project, selection, base, branch, tasks } = plan();
             const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
-            const autoRunId = activeAutomationRunForChat(store.db, parent);
+            const autoRunId = threadAutomationRunForChat(store.db, parent);
             const chat = fork
                 ? fork.apply({
                       title: input.title?.trim() || firstWords({ text: input.prompt }),
                       role: selection.delegationRole,
                       snapshot,
+                      ...(autoRunId && { automationRunId: autoRunId }),
                   }).chat
                 : this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
                       projectId: project.id,
@@ -528,9 +529,9 @@ export class ThreadService {
                       // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                       // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
                       folderId: parent.folderId,
+                      ...(autoRunId && { automationRunId: autoRunId }),
                   });
 
-            if (autoRunId) setChatAutomation(store.db, chat.id, autoRunId);
             if (snapshot && !fork) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
