@@ -18,7 +18,7 @@ import { SleepModeRow } from '../settings/SleepModeRow';
 import { MAX_MACHINE_NAME_LENGTH } from './backendActions';
 import { DeviceIsolationSettings } from './DeviceIsolationSettings';
 import styles from './DeviceSettingsDialog.module.css';
-import { ShareMachineAccess, type ShareMachineAccessProps } from './ShareMachineDialog';
+import { ShareMachineAccess, type ShareMachineAccessProps } from './ShareMachineAccess';
 import { type DeviceConnection, deviceChoices, useDevice } from './useDevice';
 
 import type { ReactNode } from 'react';
@@ -31,20 +31,25 @@ export interface DeviceSettingsTarget {
     daemonId: string;
     name: string;
     rename?: { save: (name: string) => Promise<void>; maxLength?: number };
-    access?: ShareMachineAccessProps;
+    access?: Omit<ShareMachineAccessProps, 'onPendingChange'>;
+}
+
+interface DeviceSettingsOptions {
+    highlight?: DeviceSettingsRow;
+    initialTab?: 'general' | 'sharing';
 }
 
 export function openDeviceSettingsDialog(
     root: RootStore | null | undefined,
     target: DeviceSettingsTarget,
-    highlight?: DeviceSettingsRow
+    options: DeviceSettingsOptions = {}
 ): void {
     openFormDialog({
         width: 540,
         component: root ? (
-            <ConnectedDeviceSettingsDialog root={root} target={target} highlight={highlight} />
+            <ConnectedDeviceSettingsDialog root={root} target={target} {...options} />
         ) : (
-            <DeviceSettingsDialog target={target} />
+            <DeviceSettingsDialog target={target} initialTab={options.initialTab} />
         ),
     });
 }
@@ -53,17 +58,18 @@ const ConnectedDeviceSettingsDialog = observer(function ConnectedDeviceSettingsD
     root,
     target,
     highlight,
+    initialTab,
 }: {
     root: RootStore;
     target: DeviceSettingsTarget;
-    highlight?: DeviceSettingsRow;
-}) {
+} & DeviceSettingsOptions) {
     // SSH and Cloud can be aliases for the same device, but an unavailable device must never switch to another machine.
     const daemonId = deviceChoices(root, target.daemonId).chosenId ?? target.daemonId;
     const device = useDevice(root, daemonId);
     return (
         <DeviceSettingsDialog
             target={target}
+            initialTab={initialTab}
             transport={device.transport}
             maintenance={
                 <DeviceMaintenanceSettings
@@ -102,13 +108,15 @@ function DeviceSettingsDialog({
     target,
     transport,
     maintenance,
+    initialTab = 'general',
 }: {
     target: DeviceSettingsTarget;
     transport?: Transport;
     maintenance?: ReactNode;
+    initialTab?: DeviceSettingsOptions['initialTab'];
 }) {
     const [name, setName] = useState(target.name);
-    const [selected, setSelected] = useState('general');
+    const [selected, setSelected] = useState<string>(initialTab);
     const hasIsolation = useIsolationCapability(transport);
     const { modal } = useModalContext();
     const pending = useRef(0);
@@ -135,8 +143,8 @@ function DeviceSettingsDialog({
                             {m.device_isolation_tab()}
                         </Tab>
                     )}
-                    <Tab id="access" className={styles.tab}>
-                        {m.org_devices_access()}
+                    <Tab id="sharing" className={styles.tab}>
+                        {m.device_settings_sharing()}
                     </Tab>
                 </TabList>
                 <TabPanel id="general" shouldForceMount className={styles.panel}>
@@ -155,7 +163,7 @@ function DeviceSettingsDialog({
                         <DeviceIsolationSettings transport={transport} onPendingChange={setPending} />
                     </TabPanel>
                 )}
-                <TabPanel id="access" shouldForceMount className={styles.panel}>
+                <TabPanel id="sharing" shouldForceMount className={styles.panel}>
                     {target.access ? (
                         <ShareMachineAccess {...target.access} onPendingChange={setPending} />
                     ) : (
@@ -208,12 +216,12 @@ function DeviceNameRow({
             }}
         >
             <SettingsLayout.Card>
-                <SettingsLayout.Row title={m.device_settings_name()}>
+                <SettingsLayout.Row title={m.device_settings_name()} stacked>
                     <div className={styles.nameControls}>
                         <Input
                             type="text"
                             size="sm"
-                            aria-label={m.device_settings_name()}
+                            spellCheck={false}
                             isDisabled={saving}
                             maxLength={rename.maxLength ?? MAX_MACHINE_NAME_LENGTH}
                             value={draft}
@@ -222,7 +230,14 @@ function DeviceNameRow({
                                 setError('');
                             }}
                         />
-                        <Button size="sm" color="contrast" type="submit" isDisabled={!canSave} isPending={saving}>
+                        <Button
+                            variant="filled"
+                            size="sm"
+                            color="contrast"
+                            type="submit"
+                            isDisabled={!canSave}
+                            isPending={saving}
+                        >
                             {m.common_save()}
                         </Button>
                     </div>

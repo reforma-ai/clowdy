@@ -66,7 +66,6 @@ import {
     ServerAutoUpdateMenuSection,
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
-import { openShareMachineDialog, type ShareMachineAccessProps } from './ShareMachineDialog';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { connectedTransport, deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
@@ -573,14 +572,12 @@ export const MachinesPage = observer(function MachinesPage({
         connection: BackendConnection,
         target: BackendMachineView,
         local = false
-    ): ShareMachineAccessProps => ({
+    ): NonNullable<DeviceSettingsTarget['access']> => ({
         connection,
         machine: target,
         organizations: organizations[connection.id],
         ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
     });
-    const shareMachine = (connection: BackendConnection, target: BackendMachineView, local = false) =>
-        openShareMachineDialog(sharingOf(connection, target, local));
 
     const isMachineWorking = (connection: BackendConnection, target: BackendMachineView): boolean => {
         if (!root) return false;
@@ -811,7 +808,7 @@ export const MachinesPage = observer(function MachinesPage({
                 );
             }
         }
-        openDeviceSettingsDialog(root, target, row);
+        openDeviceSettingsDialog(root, target, { highlight: row });
     });
 
     useEffect(() => {
@@ -901,16 +898,10 @@ export const MachinesPage = observer(function MachinesPage({
                                                 onAction={key => {
                                                     if (key === 'settings') {
                                                         openDeviceSettingsDialog(root, localSettings);
-                                                    } else if (
-                                                        key === 'organizations' &&
-                                                        thisDeviceTarget &&
-                                                        canShareThisDevice
-                                                    ) {
-                                                        shareMachine(
-                                                            thisDeviceTarget.connection,
-                                                            thisDeviceTarget.machine,
-                                                            true
-                                                        );
+                                                    } else if (key === 'organizations' && canShareThisDevice) {
+                                                        openDeviceSettingsDialog(root, localSettings, {
+                                                            initialTab: 'sharing',
+                                                        });
                                                     }
                                                 }}
                                             >
@@ -1204,7 +1195,11 @@ export const MachinesPage = observer(function MachinesPage({
                                                         onAction={key => {
                                                             if (key === 'use-on-account') return;
                                                             if (key === 'organizations') {
-                                                                shareMachine(connection, item);
+                                                                openDeviceSettingsDialog(
+                                                                    root,
+                                                                    cloudSettings(connection, item),
+                                                                    { initialTab: 'sharing' }
+                                                                );
                                                             } else if (key === 'settings') {
                                                                 openDeviceSettingsDialog(
                                                                     root,
