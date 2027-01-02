@@ -166,6 +166,73 @@ describe('what an automation chat gives', () => {
         await waitFor(() => (active() ? undefined : true), 'the run to stop');
     });
 
+    test('no route and no command reaches an ordinary chat, its runs or its files', async () => {
+        const d = await automationDevice(async function* () {
+            yield { type: 'text', delta: 'Private work', done: true };
+            yield { type: 'done' };
+        });
+        await d.start();
+        const upload = await d.f.remote(d.f.client.token, `${d.P}/attachments?name=private.txt`, 'POST', {
+            body: 'private',
+        });
+        const attachment = ((await upload.json()) as { id: string }).id;
+        const chatId = d.h.ok('chat.create', { projectId: d.projectId, engine: 'fake' }).chat.id as string;
+        const runId = d.h.ok('chat.send', { chatId, text: 'Mine', attachmentIds: [attachment] }).runId as string;
+        await idle(d, chatId);
+        const item = (
+            d.h.store.db.query('SELECT id FROM stream_items WHERE run_id=? LIMIT 1').get(runId) as { id: string }
+        ).id;
+        const bob = d.bob.credential.token;
+
+        for (const target of [
+            `chats/${chatId}/items`,
+            `runs/${runId}/items`,
+            `runs/${runId}/items/${item}/images/0`,
+            `runs/${runId}/child-results`,
+            `${d.P}/chats/${chatId}/outputs`,
+            `${d.P}/chats/${chatId}/outputs/one/file`,
+            `${d.P}/chats/${chatId}/pull-requests`,
+            `${d.P}/chats/${chatId}/ci`,
+            `${d.P}/attachments/${attachment}`,
+        ]) {
+            const status = (await d.open(bob, target)).status;
+            expect([target, status]).toEqual([target, 404]);
+            // The same request is one the owner of the chat may make, so a refusal is not a mistake in the address.
+            expect([target, [400, 403].includes((await d.f.remote(d.f.client.token, target)).status)]).toEqual([
+                target,
+                false,
+            ]);
+        }
+        expect((await d.open(bob, `${d.P}/attachments/${attachment}`, { method: 'DELETE' })).status).toBe(404);
+        for (const body of [
+            { type: 'chat.send', chatId, text: 'x' },
+            { type: 'chat.sendQueued', chatId, itemId: item },
+            { type: 'chat.removeQueued', chatId, itemId: item },
+            { type: 'run.answer', runId, questionId: 'q', answer: 'x' },
+            { type: 'run.answerWithNote', runId, questionId: 'q', answer: 'x', note: { text: 'y' } },
+            { type: 'run.decide', runId, approvalId: 'a', decision: 'reject' },
+            { type: 'run.cancelQuestion', runId, questionId: 'q' },
+            { type: 'run.cancelQuestionTimeout', runId, questionId: 'q' },
+            { type: 'run.cancel', runId },
+        ])
+            expect([body.type, (await d.run(bob, body)).status]).toEqual([body.type, 404]);
+        // An attachment of somebody else cannot be pulled into an automation chat either.
+        const own = await d.start();
+        expect(
+            (await d.run(bob, { type: 'chat.send', chatId: own.chatId, text: 'x', attachmentIds: [attachment] })).status
+        ).toBeGreaterThanOrEqual(400);
+
+        const stream = await d.open(bob, 'events');
+        expect(stream.status).toBe(200);
+        const events = frames(stream.body!);
+        cleanup.push(() => events.cancel());
+        d.h.ok('chat.send', { chatId, text: 'Mine again' });
+        await idle(d, chatId);
+        expect((await d.run(bob, { type: 'chat.send', chatId: own.chatId, text: 'Go on' })).status).toBe(200);
+        await events.until(frame => frame.includes(own.chatId));
+        expect(events.seen.join('\n')).not.toContain(chatId);
+    });
+
     test('headers a person adds do not change who the request is from', async () => {
         const d = await automationDevice();
         const { chatId } = await d.start();
