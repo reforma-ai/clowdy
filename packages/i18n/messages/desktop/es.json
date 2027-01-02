@@ -5436,5 +5436,8 @@
     "automation_close_message": "{device} aún no la ha detenido. La ejecución se cierra aquí, pero sus agentes y scripts pueden seguir trabajando allí.",
     "automation_close_keep": "Seguir esperando",
     "automation_close_later": "Si {device} no la detiene en un minuto, podrás cerrarla aquí",
-    "automation_who_reads": "Quien tenga acceso al Space puede leer sus chats y registros"
+    "automation_who_reads": "Quien tenga acceso al Space puede leer sus chats y registros",
+    "automation_failure_starter_lost_access": "Quien la inició ya no tiene acceso al Space",
+    "automation_note_may_still_run": "Puede que siga en marcha en {device}",
+    "automation_note_report_unreadable": "No se pudieron leer las últimas novedades de {device}, esto puede estar desactualizado"
 }

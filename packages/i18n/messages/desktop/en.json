@@ -5433,5 +5433,8 @@
     "automation_close_message": "{device} has not stopped it yet. The run is closed here, but its agents and scripts may still be working there.",
     "automation_close_keep": "Keep waiting",
     "automation_close_later": "If {device} doesn't stop it within a minute, you can close it here",
-    "automation_who_reads": "Everyone with access to the Space can read its chats and logs"
+    "automation_who_reads": "Everyone with access to the Space can read its chats and logs",
+    "automation_failure_starter_lost_access": "The person who started it no longer has access to the Space",
+    "automation_note_may_still_run": "It may still be running on {device}",
+    "automation_note_report_unreadable": "Couldn't read the latest news from {device}, so this may be out of date"
 }

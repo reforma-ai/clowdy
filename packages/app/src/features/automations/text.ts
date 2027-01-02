@@ -8,6 +8,7 @@ import {
     type AutomationProblem,
     type AutomationRunFailure,
     type AutomationRunListItem,
+    type AutomationRunNote,
     type AutomationRunState,
     type AutomationScheduleTrigger,
     type AutomationStep,
@@ -154,7 +155,17 @@ const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => stri
     access_lost: m.automation_failure_access_lost,
     automation_changed: m.automation_failure_automation_changed,
     run_lost: m.automation_failure_run_lost,
+    starter_lost_access: m.automation_failure_starter_lost_access,
 };
+
+const NOTES: Record<AutomationRunNote, (input: { device: string }) => string> = {
+    may_still_run: m.automation_note_may_still_run,
+    report_unreadable: m.automation_note_report_unreadable,
+};
+
+/** What to know about a run beside its state. */
+export const noteText = ({ note, device }: AutomationRunListItem): string | undefined =>
+    note && NOTES[note]({ device: device.name });
 
 const firstLine = (text: string | undefined) => text?.trim().split('\n')[0];
 
@@ -193,7 +204,7 @@ export function runLine(run: AutomationRunListItem): string {
     if (state === 'cancelled')
         return run.cancelledBy
             ? m.automation_run_cancelled_by({ name: run.cancelledBy.name })
-            : m.automation_state_cancelled();
+            : (failureText(run) ?? m.automation_state_cancelled());
     if (state === 'succeeded') return firstLine(run.result) ?? m.automation_state_succeeded();
     if (!device.online) return offlineText(run);
     if (run.currentSteps.length > 0)

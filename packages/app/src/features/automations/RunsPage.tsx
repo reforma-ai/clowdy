@@ -189,8 +189,8 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
                         {line}
                     </Text>
                 </span>
-                {run.pullRequests.map(({ number, url }) => (
-                    <Chip key={url} icon={<MergeInto />} className={styles.still}>
+                {run.pullRequests.map(({ number, url, text }) => (
+                    <Chip key={url ?? text} icon={<MergeInto />} className={styles.still}>
                         {`#${number}`}
                     </Chip>
                 ))}

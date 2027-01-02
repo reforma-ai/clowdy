@@ -1,4 +1,5 @@
 import {
+    AUTOMATION_CLOSE_AFTER_MS,
     type AutomationDetail,
     type AutomationDocument,
     type AutomationPlace,
@@ -501,6 +502,7 @@ export function fixtureAutomations({
                     online: false,
                 },
                 reportedAt: now - 26 * MINUTE,
+                pullRequests: [{ text: 'http://git.internal/acme/blog/pulls/7', number: 7, provider: 'github' }],
             }
         );
         makeRun(upkeep, [], {
@@ -774,8 +776,8 @@ export function fixtureAutomations({
                     Object.assign(run, { state: 'cancelled', finishedAt: Date.now(), wait: undefined });
                 else if (run.cancelRequestedAt === undefined)
                     Object.assign(run, { state: 'stopping', cancelRequestedAt: Date.now() });
-                else if (Date.now() - run.cancelRequestedAt > MINUTE)
-                    Object.assign(run, { state: 'cancelled', finishedAt: Date.now() });
+                else if (Date.now() - run.cancelRequestedAt > AUTOMATION_CLOSE_AFTER_MS)
+                    Object.assign(run, { state: 'cancelled', note: 'may_still_run', finishedAt: Date.now() });
                 run.cancelledBy ??= MAX;
                 touch(run);
                 return answer(listItem(run));

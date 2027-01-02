@@ -169,6 +169,17 @@ describe('a run that is stopping', () => {
 
         expect(buttons(m.automation_close_run())).toHaveLength(0);
         expect(button(m.automation_run_again())).toBeDefined();
+        expect(container.textContent).toContain(m.automation_note_may_still_run({ device: 'Build box' }));
+        expect(container.querySelector('[data-automations-page]')!.textContent).not.toContain(
+            m.automation_state_running()
+        );
+    });
+
+    it('should show an address that is not to be opened as plain text', async () => {
+        await open('full', { page: 'run', runId: 'run_stopping' });
+
+        expect(container.textContent).toContain('http://git.internal/acme/blog/pulls/7');
+        expect(container.querySelector('a[href*="git.internal"]')).toBeNull();
     });
 
     it('should give the device a minute first', async () => {

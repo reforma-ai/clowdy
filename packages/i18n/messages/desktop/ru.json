@@ -5621,5 +5621,8 @@
     "automation_close_message": "{device} пока не остановило запуск. Здесь он закроется, но агенты и скрипты могут ещё работать там.",
     "automation_close_keep": "Подождать",
     "automation_close_later": "Если {device} не остановит запуск за минуту, его можно будет закрыть здесь",
-    "automation_who_reads": "Чаты и логи видны всем, у кого есть доступ к Space"
+    "automation_who_reads": "Чаты и логи видны всем, у кого есть доступ к Space",
+    "automation_failure_starter_lost_access": "У того, кто запустил, больше нет доступа к Space",
+    "automation_note_may_still_run": "Возможно, ещё работает на {device}",
+    "automation_note_report_unreadable": "Не удалось прочитать последние данные с {device}, здесь может быть устаревшее"
 }

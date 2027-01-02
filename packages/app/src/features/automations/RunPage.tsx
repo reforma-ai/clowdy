@@ -5,7 +5,12 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
-import { type AutomationRunDetail, type AutomationRunStepCopy, isTerminalAutomationRunState } from '@clowdy/protocol';
+import {
+    AUTOMATION_CLOSE_AFTER_MS,
+    type AutomationRunDetail,
+    type AutomationRunStepCopy,
+    isTerminalAutomationRunState,
+} from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -22,6 +27,7 @@ import { StepLog } from './StepLog';
 import {
     costText,
     failureText,
+    noteText,
     offlineText,
     runLine,
     runTriggerText,
@@ -48,14 +54,21 @@ export function firstStep(run: AutomationRunDetail): string | undefined {
     );
 }
 
-/** How long a device has to stop a run before a person can close it without waiting, as in Cloud. */
-const CLOSE_AFTER_MS = 60_000;
+/** A run closed without waiting for its device keeps the last news of its steps. None of them is shown at work in a run that is over. */
+function withEndedSteps(run: AutomationRunDetail): AutomationRunDetail {
+    if (!isTerminalAutomationRunState(run.state)) return run;
+    const steps = run.steps.map(step =>
+        ['running', 'retrying', 'waiting_user'].includes(step.state) ? { ...step, state: 'cancelled' as const } : step
+    );
+    return { ...run, steps };
+}
 
 /** One run: its graph with what each step does, and the chat or the log of the chosen one. */
 export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const { store, go } = useAutomations();
     useEffect(() => store.followRun(id), [store, id]);
-    const { value: run, failure } = store.runDetails.get(id) ?? {};
+    const { value, failure } = store.runDetails.get(id) ?? {};
+    const run = value && withEndedSteps(value);
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
     const now = useNow(5_000);
@@ -95,7 +108,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         if (action === 'again' && next) go({ page: 'run', runId: next.id });
     };
     const isStopping = run.cancelRequestedAt !== undefined;
-    const canClose = isStopping && now - run.cancelRequestedAt! > CLOSE_AFTER_MS;
+    const canClose = isStopping && now - run.cancelRequestedAt! > AUTOMATION_CLOSE_AFTER_MS;
     const askClose = () =>
         openConfirmModal({
             title: m.automation_close_title(),
@@ -226,6 +239,7 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
     const isOver = isTerminalAutomationRunState(run.state);
     const text = run.state === 'failed' ? failureText(run) : isOver ? run.result : undefined;
     const line = runLine(run);
+    const note = noteText(run);
     const facts = [
         runTriggerText(run),
         formatMessageTime(run.createdAt, now),
@@ -256,25 +270,36 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
                     {offlineText(run)}
                 </Text>
             )}
+            {note && (
+                <Text variant="sm" color="warning">
+                    {note}
+                </Text>
+            )}
             <Text variant="sm" color="secondary">
                 {m.automation_who_reads()}
             </Text>
             {run.pullRequests.length > 0 && (
                 <div className={styles.links}>
-                    {run.pullRequests.map(({ url, number, repo }) => (
-                        <Button
-                            key={url}
-                            size="sm"
-                            variant="filled"
-                            color="secondary"
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            {repo ? `${repo} #${number}` : `#${number}`}
-                            <ArrowUpRight aria-hidden />
-                        </Button>
-                    ))}
+                    {run.pullRequests.map(({ url, text, number, repo }) =>
+                        url ? (
+                            <Button
+                                key={url}
+                                size="sm"
+                                variant="filled"
+                                color="secondary"
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                {repo ? `${repo} #${number}` : `#${number}`}
+                                <ArrowUpRight aria-hidden />
+                            </Button>
+                        ) : (
+                            <Text key={text} variant="sm" wrap="anywhere">
+                                {text}
+                            </Text>
+                        )
+                    )}
                 </div>
             )}
         </div>
