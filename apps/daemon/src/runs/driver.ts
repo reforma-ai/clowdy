@@ -1756,8 +1756,9 @@ export class RunDriver {
         }
 
         const currentRun = runs.require(runId);
-        // An automation step transition needs a fresh session so its system prompt and step tools match.
-        if (live.automationStepKey !== this.automationStepKeyOf(currentRun.chatId)) {
+        // Refuse the live session only for a new automation step with a different key (never for a person's message after the run ended).
+        const nextStepKey = this.automationStepKeyOf(currentRun.chatId);
+        if (nextStepKey !== '' && live.automationStepKey !== nextStepKey) {
             this.refuse(live);
 
             return;

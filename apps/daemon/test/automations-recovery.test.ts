@@ -2461,4 +2461,265 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         expect(getChat(h3.store.db, lead18d)!.archivedAt).toBeUndefined();
         expect(getChat(h3.store.db, rev18d)!.archivedAt).toBeUndefined();
     });
+
+    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, unmarks dropped failure reports, and retries abandoned chats in fresh chats', async () => {
+        // 1. Thread continue respects person-paused queue (`22a`), cancel drops run's queued message keeping person's (`22c`).
+        const gate1 = join(tempDir('auto-22ac'), 'go');
+        let asked = false;
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+                        else if (prompt.includes('Review one')) {
+                            yield { type: 'text', delta: 'old review', done: true };
+                            yield { type: 'done', result: 'old review' };
+                            return;
+                        } else if (prompt.includes('Person asks')) {
+                            asked = true;
+                            await latch().wait(turn.options.signal);
+                            return;
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_22ac',
+            projectId: p1.id,
+            document: {
+                name: 'Thread Paused Queue',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Review one' },
+                    { script: 'w', run: `while [ ! -f "${gate1}" ]; do sleep 0.02; done`, if_fails: 'stop' },
+                    { agent: 'again', continue: 'rev', do: 'Review two' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_22ac')?.steps[2]?.state === 'running',
+            'gate running'
+        );
+        const revId = h1.daemon.services.automations.getRun('atr_22ac')!.steps[1]!.chatId!;
+        h1.ok('chat.send', { chatId: revId, text: 'Person asks' });
+        await waitFor(() => asked, 'person asks running');
+        h1.ok('chat.send', { chatId: revId, text: 'For later', mode: 'queue' });
+        h1.ok('run.cancel', { runId: getChat(h1.store.db, revId)!.orchestratorRunId! });
+        await waitFor(() => getChat(h1.store.db, revId)!.queuePaused === 'stopped', 'rev queue stopped');
+        writeFileSync(gate1, '');
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_22ac')?.state === 'waiting_user',
+            'thread continue waits on paused queue'
+        );
+        expect(h1.daemon.services.automations.getRun('atr_22ac')!.waitingReason).toContain('paused');
+        await h1.daemon.services.automations.cancel('atr_22ac', 'cancel');
+        const leftQueue = getChat(h1.store.db, revId)!.queue ?? [];
+        expect(leftQueue.map(item => item.text)).toEqual(['For later']);
+        expect(getChat(h1.store.db, revId)!.queuePaused).toBe('stopped');
+
+        // 2. Crash pause (`failed`) sends step retry first and person's message second (`22b`).
+        const order22b: string[] = [];
+        let crashOnce = true;
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('For later')) {
+                            order22b.push('person-later');
+                            yield { type: 'done' };
+                            return;
+                        }
+                        if (crashOnce) {
+                            crashOnce = false;
+                            await Bun.sleep(100);
+                            throw new EngineFailure('boom');
+                        }
+                        order22b.push('step-retry');
+                        yield* turn.call('automation_done', { result: 'recovered' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_22b_reg',
+            projectId: p2.id,
+            document: {
+                name: 'Crash Queue Order',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Crash once' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_22b_reg')?.rootChatId) && !crashOnce,
+            'crash turn started'
+        );
+        const lead2 = h2.daemon.services.automations.getRun('atr_22b_reg')!.rootChatId!;
+        h2.ok('chat.send', { chatId: lead2, text: 'For later', mode: 'queue' });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_22b_reg')?.state === 'succeeded',
+            '22b succeeded'
+        );
+        await waitFor(() => order22b.length === 2, 'person message runs after retry');
+        expect(order22b).toEqual(['step-retry', 'person-later']);
+
+        // 3. Dropped failed-thread report is removed from `reportedFailedThreads` so retry re-runs it (`23c`),
+        //    and retry of an older failed run whose chat was later force-cancelled takes a fresh chat (`23a`).
+        const gate23c = join(tempDir('auto-23c'), 'go');
+        const ok23c = join(tempDir('auto-23c'), 'ok');
+        const holdPerson23c = latch();
+        let breakRev = true;
+        let revRetried = false;
+        let failFirst23a = true;
+        let stuck23a = false;
+        let nowMs = 1_700_000_000_000;
+        const h3 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead23c')) yield* turn.call('automation_done', { result: 'led' });
+                        else if (prompt.includes('Busy person')) {
+                            await holdPerson23c.wait(turn.options.signal);
+                            return;
+                        } else if (prompt.includes('Rev23c') || prompt.includes('"rev" crashed')) {
+                            if (breakRev) throw new EngineFailure('down');
+                            revRetried = true;
+                            yield { type: 'text', delta: 'good review', done: true };
+                            yield { type: 'done', result: 'good review' };
+                            return;
+                        } else if (prompt.includes('Close23c')) {
+                            yield* turn.call('automation_done', { result: 'closed' });
+                        } else if (prompt.includes('Same23a')) {
+                            if (failFirst23a) {
+                                failFirst23a = false;
+                                yield* turn.call('automation_stop', { reason: 'nope', failed: true });
+                                yield { type: 'done' };
+                                return;
+                            }
+                            if (stuck23a) {
+                                stuck23a = false;
+                                await new Promise(() => undefined);
+                            }
+                            yield* turn.call('automation_done', { result: 'ok' });
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: { ...FAST_AUTO, now: () => nowMs, forceCancelAfterMs: 300, stoppingPollMs: 20 },
+            }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+
+        // 23c
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23c_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Dropped Failure Report',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead23c' },
+                    { script: 'w', run: 'sleep 0.2', if_fails: 'stop' },
+                    {
+                        parallel: [
+                            { agent: 'rev', thread_of: 'lead', do: 'Rev23c' },
+                            {
+                                script: 'chk',
+                                run: `while [ ! -f "${gate23c}" ]; do sleep 0.02; done; test -f "${ok23c}"`,
+                                if_fails: 'stop',
+                            },
+                        ],
+                    },
+                    { agent: 'close', continue: 'lead', do: 'Close23c' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23c_reg')?.steps[1]?.state === 'running',
+            '23c wait step running'
+        );
+        const lead23c = h3.daemon.services.automations.getRun('atr_23c_reg')!.rootChatId!;
+        h3.ok('chat.send', { chatId: lead23c, text: 'Busy person' });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23c_reg')?.steps[2]?.state === 'failed',
+            '23c rev failed'
+        );
+        await Bun.sleep(100);
+        writeFileSync(gate23c, '');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'failed', '23c failed');
+        expect(getStoredAutomationRun(h3.store.db, 'atr_23c_reg')!.runtimeState.reportedFailedThreads ?? []).toEqual(
+            []
+        );
+        breakRev = false;
+        writeFileSync(ok23c, '');
+        holdPerson23c.release();
+        await h3.daemon.services.automations.retry('atr_23c_reg');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'succeeded', '23c retried');
+        expect(revRetried).toBe(true);
+
+        // 23a
+        const doc23a: AutomationDocument = {
+            name: 'Abandon Retry',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'Same23a' }],
+        };
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23a_reg0',
+            projectId: p3.id,
+            subject: 'sub-23a',
+            document: doc23a,
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23a_reg0')?.state === 'failed', '23a0 failed');
+        const abandonedChat = h3.daemon.services.automations.getRun('atr_23a_reg0')!.rootChatId!;
+        stuck23a = true;
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23a_reg1',
+            projectId: p3.id,
+            subject: 'sub-23a',
+            document: doc23a,
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => !stuck23a, '23a1 stuck');
+        const c1 = h3.daemon.services.automations.cancel('atr_23a_reg1', 'stop');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23a_reg1')?.state === 'stopping',
+            '23a1 stopping'
+        );
+        nowMs += 500;
+        await h3.daemon.services.automations.cancel('atr_23a_reg1', 'force');
+        await c1;
+        await h3.daemon.services.automations.retry('atr_23a_reg0');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23a_reg0')?.state === 'succeeded',
+            '23a0 retried in fresh chat'
+        );
+        expect(h3.daemon.services.automations.getRun('atr_23a_reg0')!.rootChatId).not.toBe(abandonedChat);
+    });
 });

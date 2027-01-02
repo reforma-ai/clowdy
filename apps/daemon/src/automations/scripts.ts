@@ -820,7 +820,7 @@ export async function executeScriptStep(
                     liveness: runtime.processLiveness,
                     onWaiting: pid => {
                         reportedProcessWait = true;
-                        runtime.setWaitingReason(runId, `Waiting for the process ${pid} to end`);
+                        runtime.setStepWaitingReason(live, step.script, `Waiting for the process ${pid} to end`);
                     },
                 }
             );
@@ -830,7 +830,7 @@ export async function executeScriptStep(
                 throw runtime.cancelledError('Stopped waiting for process');
             }
             if (reportedProcessWait) {
-                runtime.setWaitingReason(runId, undefined);
+                runtime.setStepWaitingReason(live, step.script, undefined);
             }
             runtime.deps.store.tx(() => {
                 const current = getStoredAutomationRun(runtime.deps.store.db, runId);
@@ -917,7 +917,7 @@ export async function executeScriptStep(
             processLiveness: runtime.processLiveness,
             onWaitingProcess: pid => {
                 reportedProcessWait = true;
-                runtime.setWaitingReason(runId, `Waiting for the process ${pid} to end`);
+                runtime.setStepWaitingReason(live, step.script, `Waiting for the process ${pid} to end`);
             },
             onSpawn: handle => {
                 live.activeScripts.set(step.script, { kill: handle.kill });
@@ -935,7 +935,7 @@ export async function executeScriptStep(
     } finally {
         live.activeScripts.delete(step.script);
         if (reportedProcessWait) {
-            runtime.setWaitingReason(runId, undefined);
+            runtime.setStepWaitingReason(live, step.script, undefined);
         }
     }
 

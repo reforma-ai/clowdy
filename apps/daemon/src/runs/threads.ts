@@ -23,9 +23,9 @@ import {
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
-import { getStoredAutomationRun } from '../db/automationRuns';
+import { activeAutomationRunForChat } from '../db/automationRuns';
 import { getChat, listChatDescendants, listChats, listChildChats, setChatAutomation } from '../db/chats';
-import { lastUserItem, lastUserSeq, listItems, nextSeq } from '../db/items';
+import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -509,31 +509,7 @@ export class ThreadService {
         const write = () => {
             const { parent, project, selection, base, branch, tasks } = plan();
             const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
-            const autoRunId = (() => {
-                const rid = parent.automationRunId;
-                if (!rid) return undefined;
-                if (parent.parentChatId !== undefined) return rid;
-                if (parent.orchestratorRunId) {
-                    const lastUser = lastUserItem(store.db, parent.orchestratorRunId);
-                    if (lastUser?.body.kind === 'user') {
-                        const from = lastUser.body.from;
-                        if (from?.kind === 'automation' && from.runId === rid) return rid;
-                        if (from?.kind === 'threadNotice') {
-                            return from.threads.some(entry => getChat(store.db, entry.chatId)?.automationRunId === rid)
-                                ? rid
-                                : undefined;
-                        }
-                        if (from === undefined) {
-                            const stored = getStoredAutomationRun(store.db, rid);
-                            const openHere =
-                                stored !== undefined &&
-                                Object.values(stored.runtimeState.activeSteps).some(step => step.chatId === parent.id);
-                            return openHere ? rid : undefined;
-                        }
-                    }
-                }
-                return undefined;
-            })();
+            const autoRunId = activeAutomationRunForChat(store.db, parent);
             const chat = fork
                 ? fork.apply({
                       title: input.title?.trim() || firstWords({ text: input.prompt }),
@@ -840,6 +816,12 @@ export class ThreadService {
                 throw conflict(
                     `"${target.title}" (${target.id}) is archived and takes no messages from threads. Start a new thread for the work instead.`
                 );
+            }
+
+            // If an active automation run's agent gives work to a thread in its tree, that thread belongs to this run.
+            const autoRunId = activeAutomationRunForChat(store.db, sender);
+            if (autoRunId && target.parentChatId !== undefined && target.automationRunId !== autoRunId) {
+                setChatAutomation(store.db, target.id, autoRunId);
             }
 
             const { delivery } = sendMessage(this.deps, target.id, {

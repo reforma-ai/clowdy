@@ -151,8 +151,16 @@ export function scriptFailurePrompt(
 }
 
 /** Reminder sent when a root or continuing agent rests with its step still open (at most 3 times in a row). */
-export function openStepReminderPrompt(stepId: string, reminderNumber: number, maxReminders: number): string {
-    return `Step "${stepId}" is still open (reminder ${reminderNumber} of ${maxReminders}). Continue the work, close the step with \`clowdy automation done "<result>"\`, stop the run with \`clowdy automation stop "<reason>"\`, or ask the user if you need a decision.`;
+export function openStepReminderPrompt(
+    stepId: string,
+    reminderNumber: number,
+    maxReminders: number,
+    backgroundCommands?: string
+): string {
+    const bgNote = backgroundCommands
+        ? ` Background command "${backgroundCommands}" has been running past the script time limit: stop it if it is no longer needed.`
+        : '';
+    return `Step "${stepId}" is still open (reminder ${reminderNumber} of ${maxReminders}).${bgNote} Continue the work, close the step with \`clowdy automation done "<result>"\`, stop the run with \`clowdy automation stop "<reason>"\`, or ask the user if you need a decision.`;
 }
 
 /** Continuation sent in the same chat after a crashed agent turn (at most 2 retries). */
