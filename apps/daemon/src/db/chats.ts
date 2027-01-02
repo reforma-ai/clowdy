@@ -152,7 +152,7 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
             archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id, owner_space_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, autopilot_policy = excluded.autopilot_policy, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
-            orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
+            orchestrator_run_id = excluded.orchestrator_run_id, delegation_role = excluded.delegation_role, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
     `).run(
         chat.id,

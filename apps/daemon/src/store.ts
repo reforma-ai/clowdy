@@ -31,6 +31,7 @@ export interface EventRow {
 }
 
 interface RawEventRow extends EventRow {
+    type: string;
     owner_scoped: number;
     owner_backend_id: string | null;
     owner_user_id: string | null;
@@ -404,23 +405,23 @@ export class Store {
                     ? projectId === undefined
                         ? this.db
                               .query(
-                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                                  "SELECT cursor, at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
                               )
                               .all(nextCursor, skipItemsUpTo, remaining)
                         : this.db
                               .query(
-                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                                  "SELECT cursor, at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
                               )
                               .all(projectId, nextCursor, skipItemsUpTo, remaining)
                     : projectId === undefined
                       ? this.db
                             .query(
-                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
+                                'SELECT cursor, at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
                             )
                             .all(nextCursor, remaining)
                       : this.db
                             .query(
-                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? ORDER BY cursor LIMIT ?'
+                                'SELECT cursor, at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? ORDER BY cursor LIMIT ?'
                             )
                             .all(projectId, nextCursor, remaining)
             ) as RawEventRow[];
@@ -436,7 +437,7 @@ export class Store {
             for (const row of batch) {
                 nextCursor = row.cursor;
                 if (!canAccessProject(actor, row.project_id)) continue;
-                if (actor.chatsOnly && row.owner_scoped !== 1) continue;
+                if (actor.chatsOnly && (row.owner_scoped !== 1 || row.type.startsWith('automation.'))) continue;
                 if (row.owner_scoped === 1) {
                     if (!isOwnerVisible(toChatOwner(row), actor)) continue;
                 }

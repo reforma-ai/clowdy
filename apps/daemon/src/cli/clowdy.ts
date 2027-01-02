@@ -48,14 +48,6 @@ export interface CliIo {
     stderr(text: string): void | Promise<void>;
 }
 
-/** The tools whose `content` is an automation: `--file` is the short name of `--content-file`. */
-export const AUTOMATION_FILE_TOOLS = new Set([
-    'automation_check',
-    'automation_new',
-    'automation_run',
-    'automation_save',
-]);
-
 /**
  * Examples of the common flow, by the tool each one uses, in the order of the flow: the overview shows those of the tools the session has, and a
  * command's help its own. `test/cli.test.ts` checks them against the real tools.
@@ -616,21 +608,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let input: Record<string, unknown>;
 
     try {
-        const normalized = AUTOMATION_FILE_TOOLS.has(tool.name)
-            ? (() => {
-                  const out: string[] = [];
-                  let stopped = false;
-                  for (const word of rest) {
-                      if (word === '--') stopped = true;
-                      if (!stopped && word === '--file') out.push('--content-file');
-                      else if (!stopped && word.startsWith('--file='))
-                          out.push(`--content-file=${word.slice('--file='.length)}`);
-                      else out.push(word);
-                  }
-                  return out;
-              })()
-            : rest;
-        const parsed = parseCommand(tool, hideLinkCommas(normalized));
+        const parsed = parseCommand(tool, hideLinkCommas(rest));
 
         if (parsed.help) {
             await io.stdout(helpOf(tool, tools, EXAMPLES[tool.name]));

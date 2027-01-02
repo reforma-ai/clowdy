@@ -357,7 +357,7 @@ export interface ToolDefinition {
      * that is only a tool. `stdin` names the positional field that reads its text from stdin when it is a bare `-` (the message of `thread_tell`), which the
      * help of the command says for that field only.
      */
-    cli?: { positional?: readonly string[]; stdin?: string };
+    cli?: { positional?: readonly string[]; stdin?: string; file?: string };
     /** Validates `input` and runs the tool. Rejects with an Error whose message the model may read. */
     execute(input: unknown, signal: AbortSignal, directQuestion?: boolean): Promise<unknown>;
 }

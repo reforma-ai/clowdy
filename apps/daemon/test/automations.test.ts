@@ -2439,4 +2439,143 @@ flow:
             'person thread finishes after cancel'
         );
     });
+
+    test('drops automation.run.upserted for chatsOnly actors, keeps chat role on continue without touching Default pool, and resets role on chat: same', async () => {
+        const seen: { word: string; alpha: boolean; beta: boolean; def: boolean; git: boolean }[] = [];
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            const prompt = turn.options.prompt;
+            const word = /STEP-([A-Z0-9]+)/.exec(prompt)?.[1] ?? 'other';
+            seen.push({
+                word,
+                alpha: turn.options.systemPrompt?.includes('ALPHA-ONLY') ?? false,
+                beta: turn.options.systemPrompt?.includes('BETA-ONLY') ?? false,
+                def: turn.options.systemPrompt?.includes('DEFAULT-ONLY') ?? false,
+                git: turn.options.tools.some(tool => tool.name === 'git_pr_create'),
+            });
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness(
+            { engine: 'claude', timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['claude', engine],
+                ]),
+                automations: { retryDelayMs: 10, reminderSettleMs: 10 },
+            }
+        );
+        harnesses.push(h);
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'default',
+                        label: 'Default',
+                        description: 'd',
+                        instructions: 'DEFAULT-ONLY',
+                        // Unavailable model in Default's pool: continue must not consult it.
+                        models: [{ kind: 'model', engine: 'opencode', model: 'missing-model' }],
+                    },
+                    {
+                        id: 'alpha',
+                        label: 'Alpha',
+                        description: 'a',
+                        instructions: 'ALPHA-ONLY',
+                        deny: { categories: ['git'] },
+                        models: [{ kind: 'model', engine: 'claude', model: 'c1' }],
+                    },
+                    {
+                        id: 'beta',
+                        label: 'Beta',
+                        description: 'b',
+                        instructions: 'BETA-ONLY',
+                        models: [{ kind: 'model', engine: 'claude', model: 'c1' }],
+                    },
+                ],
+            },
+        });
+        const project = h.openRepo();
+        const { automations, store } = h.daemon.services;
+        const accountOwner = { backendId: 'b_1', userId: 'usr_auto', spaceId: 'spc_1' };
+
+        // 1. Run with Alpha then continue without a role: keeps Alpha and succeeds despite unavailable Default pool.
+        await automations.start({
+            runId: 'atr_role_1',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            roleIds: { lead: 'alpha' },
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [
+                    { agent: 'lead', role: 'Alpha', do: 'STEP-FIRST' },
+                    { agent: 'follow', continue: 'lead', do: 'STEP-CONT' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_1')?.state === 'succeeded', 'atr_role_1');
+        expect(seen).toEqual([
+            { word: 'FIRST', alpha: true, beta: false, def: false, git: false },
+            { word: 'CONT', alpha: true, beta: false, def: false, git: false },
+        ]);
+
+        // 2. `chatsOnly` actor for the same Automations account sees chat events, never `automation.run.upserted`.
+        const chatsOnlyActor = {
+            owner: false,
+            backendId: accountOwner.backendId,
+            userId: accountOwner.userId,
+            spaceId: accountOwner.spaceId,
+            visibleProjectIds: new Set([project.id]),
+            chatsOnly: true as const,
+        };
+        const memberEvents = store
+            .eventBatchAfter(0, project.id, 200, chatsOnlyActor)
+            .rows.map(row => (JSON.parse(row.data) as { type: string }).type);
+        expect(memberEvents).toContain('chat.upserted');
+        expect(memberEvents).not.toContain('automation.run.upserted');
+
+        // 3. New `chat: same` run without a role resets role to Default with no Alpha leftovers, then Beta replaces it.
+        seen.length = 0;
+        await automations.start({
+            runId: 'atr_role_2',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'STEP-SECOND' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_2')?.state === 'succeeded', 'atr_role_2');
+        expect(seen).toEqual([{ word: 'SECOND', alpha: false, beta: false, def: true, git: true }]);
+        const sameChatId = automations.getRun('atr_role_2')!.rootChatId!;
+        expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('default');
+
+        seen.length = 0;
+        await automations.start({
+            runId: 'atr_role_3',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            roleIds: { lead: 'beta' },
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', role: 'Beta', do: 'STEP-THIRD' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_3')?.state === 'succeeded', 'atr_role_3');
+        expect(seen).toEqual([{ word: 'THIRD', alpha: false, beta: true, def: false, git: true }]);
+        expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('beta');
+    });
 });

@@ -237,7 +237,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     ...(checked.document && { name: checked.document.name }),
                 };
             },
-            { cli: {} }
+            { cli: { file: 'content' } }
         ),
 
         defineTool(
@@ -305,7 +305,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     warnings: checked.warnings,
                 };
             },
-            { cli: { positional: ['automation'] } }
+            { cli: { positional: ['automation'], file: 'content' } }
         ),
 
         defineTool(

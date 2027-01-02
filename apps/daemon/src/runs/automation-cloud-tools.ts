@@ -261,7 +261,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
             'Saves a new automation for this Space from YAML. It starts nothing until an admin confirms it in the app. Only for the agent of an admin on their own device.',
             z.strictObject({ content: automationContent }),
             async ({ content }) => describeSaved(await told(cloud.client().create(documentOf(content)))),
-            { cli: {} }
+            { cli: { file: 'content' } }
         ),
         defineTool(
             'automation_save',
@@ -287,7 +287,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
                     )
                 );
             },
-            { cli: { positional: ['automation'] } }
+            { cli: { positional: ['automation'], file: 'content' } }
         ),
         defineTool(
             'automation_history',
