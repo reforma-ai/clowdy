@@ -1104,15 +1104,12 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     return { db, upgradeBackup };
 }
 
-/** The one person a task had becomes the first of its list. */
+/** The one person a task had becomes the first of its list. `tasks.assigneeUserId` stays as it was (`TASK_SCHEMA`). */
 function moveAssigneesToList(db: Database): void {
-    const columns = db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
-    if (!columns.some(({ name }) => name === 'assigneeUserId')) return;
     db.exec(TASK_ASSIGNEES_SCHEMA);
     db.exec(`
-        INSERT INTO task_assignees (taskId, position, kind, assigneeId, name)
+        INSERT OR IGNORE INTO task_assignees (taskId, position, kind, assigneeId, name)
         SELECT t.id, 0, 'user', u.id, u.name FROM tasks t JOIN users u ON u.id = t.assigneeUserId;
-        ALTER TABLE tasks DROP COLUMN assigneeUserId;
     `);
 }
 

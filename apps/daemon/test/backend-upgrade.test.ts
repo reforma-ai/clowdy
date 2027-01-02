@@ -58,10 +58,7 @@ const V9_CORE = `
 `;
 
 /** The task tables before v55, when a task had one person and no list. */
-const SINGLE_ASSIGNEE_TASKS = `${TASK_SCHEMA.replace(
-    'parentId TEXT REFERENCES tasks(id),',
-    'parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),'
-)} DROP TABLE task_assignees;`;
+const SINGLE_ASSIGNEE_TASKS = `${TASK_SCHEMA} DROP TABLE task_assignees;`;
 
 /** A populated, disposable v9 database: two members of one Organization, a Space with a task and a private chat. */
 function v9Fixture(prepare?: (db: Database) => void) {
@@ -1648,7 +1645,6 @@ test('v54 turns the one person of a task into its list, and keeps every task, it
     const old = new Database(path);
     old.exec(`
         DROP TABLE task_assignees;
-        ALTER TABLE tasks ADD COLUMN assigneeUserId TEXT REFERENCES users(id);
         INSERT INTO users (id, name) VALUES ('usr_left', 'Dana, who left');
         PRAGMA user_version=54;
     `);
@@ -1668,11 +1664,16 @@ test('v54 turns the one person of a task into its list, and keeps every task, it
     expect(versionOf(store.upgradeBackup!)).toBe(54);
     expect(withSqlite(store, db => db.query(kept).all())).toEqual(rows);
     expect(withSqlite(store, db => db.query('PRAGMA foreign_key_check').all())).toEqual([]);
+    // The upgrade destroys nothing: the old column says what it said, so the way back stays open.
     expect(
-        withSqlite(store, db => db.query('PRAGMA table_info(tasks)').all() as { name: string }[]).map(
-            ({ name }) => name
-        )
-    ).not.toContain('assigneeUserId');
+        withSqlite(store, db => db.query('SELECT id, assigneeUserId FROM tasks WHERE assigneeUserId IS NOT NULL').all())
+    ).toEqual(
+        expect.arrayContaining([
+            { id: mine.id, assigneeUserId: local.user.id },
+            { id: archived.id, assigneeUserId: local.user.id },
+            { id: left.id, assigneeUserId: 'usr_left' },
+        ])
+    );
     const tasks = new BackendTasks(store);
     const of = async (id: string) =>
         (await store.db.read(tx => tasks.detail(tx, principal, space.id, id))).task.assignees;
