@@ -2,13 +2,17 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { TagGroup } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { CircleWarning, Plus } from '@clowdy/icons/14';
+import { labelKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { PickerList } from '../../shared/PickerPopover';
+import { CREATE_LABEL } from '../tasks/taskLabels';
 import styles from './Automations.module.css';
+import { refusalText } from './actions';
 import { useAutomations } from './context';
 import { Field } from './fields';
 import { patched } from './flowEdit';
@@ -91,6 +95,7 @@ const ConditionField = observer(function ConditionField({
     const { store } = useAutomations();
     const { value: choices, failure } = store.taskChoices;
     const add = useRef<HTMLButtonElement>(null);
+    const isAsked = name === 'labels' && draft.asks?.label === true;
     // The priorities are the same everywhere, so they wait for nothing.
     const options: readonly ConditionOption[] | undefined =
         name === 'priority' ? priorityChoices() : choices?.options[name];
@@ -107,7 +112,31 @@ const ConditionField = observer(function ConditionField({
     const error =
         gone.length > 0 ? m.automation_conditions_gone({ names: gone.join(', ') }) : other && issueText(other);
 
+    // Only a label can be made here, as on a task.
+    const canCreate = name === 'labels' && options !== undefined;
+    const [query, setQuery] = useState('');
+    const typed = query.trim();
+    const shownOptions = [
+        ...(options ?? []),
+        ...(canCreate && typed !== '' && !options.some(option => labelKey(option.name) === labelKey(typed))
+            ? [{ id: CREATE_LABEL, label: m.desktop_create_label_named({ name: typed }), icon: <Plus aria-hidden /> }]
+            : []),
+    ];
+    const latest = useRef({ values, onChange });
+    useEffect(() => {
+        latest.current = { values, onChange };
+    });
+    const create = async (wanted: string) => {
+        try {
+            const label = await store.createLabel(wanted);
+            latest.current.onChange([...latest.current.values, label.name]);
+        } catch (error) {
+            toast.error({ title: refusalText(error) });
+        }
+    };
+
     const toggle = (id: string) => {
+        if (id === CREATE_LABEL) return void create(typed);
         const option = options?.find(each => each.id === id);
         if (!options || !option) return;
         const rest = shown.filter(item => item.option?.id !== id).map(({ value }) => value);
@@ -148,20 +177,28 @@ const ConditionField = observer(function ConditionField({
                             ref={add}
                             size="sm"
                             variant="bordered"
-                            iconOnly={shown.length > 0}
+                            // A field that has to be filled in does not read as one where anything goes.
+                            iconOnly={shown.length > 0 || isAsked}
                             aria-label={m.automation_condition_add({ name: label })}
                         >
                             <Plus />
-                            {shown.length === 0 && m.automation_condition_any()}
+                            {shown.length === 0 && !isAsked && m.automation_condition_any()}
                         </Button>
                         <Popover placement="bottom start" className={styles.conditionPicker} data-picker-popover="">
                             <PickerList
-                                options={options ?? []}
+                                options={shownOptions}
                                 selectedIds={shown.flatMap(({ option }) => option?.id ?? [])}
                                 loading={!options && !failure}
-                                empty={!options && failure ? m.automation_conditions_failed() : undefined}
+                                empty={
+                                    !options && failure
+                                        ? m.automation_conditions_failed()
+                                        : canCreate
+                                          ? m.desktop_label_type_create()
+                                          : undefined
+                                }
                                 aria-label={label}
-                                placeholder={FIND[name]()}
+                                placeholder={canCreate ? m.desktop_label_find_create() : FIND[name]()}
+                                onQueryChange={setQuery}
                                 onPick={toggle}
                             />
                         </Popover>

@@ -192,7 +192,11 @@ const ScriptFields = observer(function ScriptFields({
                 draft={draft}
                 path={`${path}.run`}
                 label={m.automation_field_command()}
-                hint={m.automation_command_hint()}
+                hint={
+                    draft.asks?.testStep === step.script
+                        ? m.automation_test_command_hint()
+                        : m.automation_command_hint()
+                }
             >
                 <Textarea
                     autoResize

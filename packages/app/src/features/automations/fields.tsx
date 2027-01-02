@@ -10,6 +10,9 @@ import { issueText } from './text';
 import type { ReactNode } from 'react';
 import type { AutomationDraft } from './draft';
 
+/** A page shows one document, so the path of a field is its ID on the page too. */
+export const fieldId = (path: string): string => `automation-field:${path}`;
+
 /** A field of the document with its name, its hint and what is wrong with it. `path` is where it is in the document. */
 export function Field({
     draft,
@@ -31,6 +34,7 @@ export function Field({
     const wrong = error ?? (problem && issueText(problem));
     return (
         <FormField
+            id={fieldId(path)}
             size="sm"
             layout="vertical"
             className={styles.field}

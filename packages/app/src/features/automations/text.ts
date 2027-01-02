@@ -416,13 +416,19 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
                   ? m.automation_issue_command()
                   : field === 'device'
                     ? m.automation_issue_device()
-                    : field === 'days'
-                      ? m.automation_issue_days()
-                      : path === 'triggers'
-                        ? m.automation_issue_triggers()
-                        : path === 'flow'
-                          ? m.automation_issue_steps()
-                          : m.automation_issue_required();
+                    : field === 'folder'
+                      ? m.automation_issue_folder()
+                      : field === 'labels'
+                        ? m.automation_issue_label()
+                        : field === 'days'
+                          ? m.automation_issue_days()
+                          : path === 'triggers'
+                            ? m.automation_issue_triggers()
+                            : path === 'flow'
+                              ? m.automation_issue_steps()
+                              : path === 'name'
+                                ? m.automation_issue_name()
+                                : m.automation_issue_required();
         case 'too_long':
             return m.automation_issue_too_long();
         case 'unknown_device':
