@@ -178,7 +178,7 @@ const eventConditions = (
                 typeof value === 'string' ? inPlainSight(value) : isExact ? exactly(value) : inPlainSight(value.name)
             );
             const label = described?.conditions.find(({ id }) => id === field)?.label[getLocale()] ?? titleOfId(field);
-            return `${label}: ${new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(names)}`;
+            return `${label.charAt(0).toLocaleLowerCase(getLocale())}${label.slice(1)} ${new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(names)}`;
         });
 
 function eventText(trigger: AutomationEventTrigger, isExact = false, services?: IntegrationsList): string {

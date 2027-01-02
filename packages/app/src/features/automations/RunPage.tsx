@@ -327,12 +327,14 @@ function RunFacts({
         runTriggerText(run),
         formatMessageTime(run.createdAt, now),
         run.device.name,
+        ...(run.checkout ? [commitText(run.checkout)] : []),
         ...(run.git
             ? [run.git === 'organization' ? m.automation_run_git_organization() : m.automation_run_git_device()]
             : []),
         ...(run.workMs > 0 ? [m.automation_run_took({ time: formatDuration(run.workMs) })] : []),
         ...usageFacts(run.usage),
     ];
+    const subject = run.trigger.event?.subject;
     return (
         <div className={styles.facts}>
             <Text
@@ -369,8 +371,22 @@ function RunFacts({
             <Text variant="sm" color="secondary">
                 {m.automation_who_reads()}
             </Text>
-            {(task || run.pullRequests.length > 0) && (
+            {(task || subject?.url || run.pullRequests.length > 0) && (
                 <div className={styles.links}>
+                    {subject?.url && (
+                        <Button
+                            size="sm"
+                            variant="filled"
+                            color="secondary"
+                            truncate
+                            href={subject.url}
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {subject.title}
+                            <ArrowUpRight aria-hidden />
+                        </Button>
+                    )}
                     {task &&
                         (task.deleted || !openTask ? (
                             <Text variant="sm" color="secondary" wrap="anywhere">
@@ -413,6 +429,9 @@ function RunFacts({
         </div>
     );
 }
+
+const commitText = ({ commit, isForeign }: NonNullable<AutomationRunDetail['checkout']>): string =>
+    (isForeign ? m.automation_run_commit_fork : m.automation_run_commit)({ commit: commit.slice(0, 7) });
 
 /** The chosen step: what Cloud has of it, and its chat or its log from the device. */
 const StepOfRun = observer(function StepOfRun({

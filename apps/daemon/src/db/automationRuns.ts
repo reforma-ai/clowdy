@@ -89,6 +89,7 @@ export interface AutomationRuntimeState {
     activeSteps: Record<string, AutomationActiveStepState>;
     roleIds?: Record<string, string>;
     git?: AutomationGitAccess;
+    checkout?: AutomationRun['checkout'];
     /** Epoch ms when this run first entered `stopping` (persisted across restarts for the >1 min explicit cancel escape hatch). */
     stoppingStartedAt?: number;
     /** Persisted cancel reason written alongside `cancelRequestedAt` before stopping work. */
@@ -238,7 +239,11 @@ const toRun = (row: RunRow, steps: AutomationStepRun[]): AutomationRun =>
 const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun => {
     const runtimeState = parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME };
     return {
-        run: { ...toRun(row, steps), ...(runtimeState.git && { git: runtimeState.git }) },
+        run: {
+            ...toRun(row, steps),
+            ...(runtimeState.git && { git: runtimeState.git }),
+            ...(runtimeState.checkout && { checkout: runtimeState.checkout }),
+        },
         createdOrder: row.created_order ?? 0,
         ...(row.actor_backend_id && row.actor_user_id
             ? {

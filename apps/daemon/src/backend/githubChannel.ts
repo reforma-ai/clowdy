@@ -34,6 +34,8 @@ export interface EphemeralGitScope {
     operation: 'clone' | 'fetch' | 'push' | 'delete_branch';
     /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
     initial?: true;
+    /** Code beside the branches that this fetch brings too, as a pull request has it (`localAutomationRef`). */
+    ref?: string;
     removal?: RemovalGitScope;
     /** The device asked for this access itself, with this ID, and waits for it (`OrganizationGitHub`). */
     request?: string;
@@ -71,6 +73,7 @@ function validScope(input: EphemeralGitScope): boolean {
             : input.removal === undefined) &&
         (input.request === undefined ||
             (text(input.request) && !input.initial && ['fetch', 'push'].includes(input.operation))) &&
+        (input.ref === undefined || (input.initial === true && /^refs\/[a-z0-9][a-z0-9/-]{0,200}$/.test(input.ref))) &&
         (input.initial === undefined || (input.initial === true && input.operation === 'fetch'))
     );
 }
@@ -205,6 +208,7 @@ export class EphemeralGitReceiver {
                         'operation',
                         'token',
                         'initial',
+                        'ref',
                         'removal',
                         'request',
                     ].includes(key)
@@ -232,6 +236,7 @@ export class EphemeralGitReceiver {
                 repository,
                 operation,
                 ...(input.initial && { initial: true as const }),
+                ...(input.ref && { ref: input.ref }),
                 ...(input.removal && { removal: input.removal }),
                 ...(input.request && { request: input.request }),
             });

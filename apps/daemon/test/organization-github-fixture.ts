@@ -1,7 +1,9 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { gitHubIntegration } from '@clowdy/integrations';
 
+import { TEST_APP } from '../../../packages/integrations/src/github/payloads';
 import { getRunOwner } from '../src/actor';
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { BackendGitHub } from '../src/backend/github';
@@ -57,7 +59,10 @@ interface Pull {
     head: string;
     base: string;
     merged?: boolean;
+    /** From a repository of somebody else: only `refs/pull` has its code. */
+    isForeign?: boolean;
     comments: string[];
+    openedAt?: string;
 }
 
 /**
@@ -113,6 +118,20 @@ export class OrganizationGitHubFake {
         const run = Bun.spawnSync(['git', 'rev-parse', '--verify', '-q', `refs/heads/${branch}`], { cwd: bare });
         return run.stdout.toString().trim() || undefined;
     }
+    /** The newest commit of a pull request. GitHub keeps it under `refs/pull` too. */
+    private headOf(repository: string, pull: Pull): string | undefined {
+        const ref = `refs/pull/${pull.number}/head`;
+        const bare = join(this.root!, `${repository}.git`);
+        if (pull.isForeign) return git(bare, 'rev-parse', ref);
+        const sha = this.tip(repository, pull.head);
+        if (sha) git(bare, 'update-ref', ref, sha);
+        return sha;
+    }
+    /** Who may do what in the repositories. */
+    readonly people: Record<string, { id: number; permission: string }> = {
+        ann: { id: 501, permission: 'admin' },
+        eve: { id: 666, permission: 'read' },
+    };
     root?: string;
 
     readonly fetch = (async (input: string | URL, init: RequestInit = {}) => {
@@ -178,14 +197,26 @@ export class OrganizationGitHubFake {
             const sha = may('contents', 'read') && this.tip(repository!, decodeURIComponent(ref));
             return sha ? Response.json({ ref: `refs/heads/${ref}`, object: { sha } }) : no(404);
         }
+        const person = /^\/collaborators\/([^/]+)\/permission$/.exec(rest!)?.[1];
+        if (person) {
+            const found = this.people[person];
+            return found
+                ? Response.json({ permission: found.permission, user: { id: found.id, login: person } })
+                : no(404);
+        }
         const shown = (pull: Pull) => ({
             number: pull.number,
             title: pull.title,
             html_url: `https://github.com/${repository}/pull/${pull.number}`,
             state: pull.merged ? 'closed' : 'open',
             merged: pull.merged === true,
-            head: { ref: pull.head, sha: this.tip(repository!, pull.head) },
-            base: { ref: pull.base },
+            created_at: pull.openedAt ?? new Date().toISOString(),
+            head: {
+                ref: pull.head,
+                sha: this.headOf(repository!, pull),
+                repo: pull.isForeign ? { id: 999 } : { id: this.covered.get(repository!) },
+            },
+            base: { ref: pull.base, repo: { id: this.covered.get(repository!), default_branch: 'main' } },
         });
         if (rest === '/pulls' && method === 'GET') {
             if (!may('pull_requests', 'read')) return no(403);
@@ -195,7 +226,12 @@ export class OrganizationGitHubFake {
         if (rest === '/pulls' && method === 'POST') {
             if (!may('pull_requests', 'write')) return no(403);
             if (!may('contents', 'read')) return no(422, 'not all refs are readable');
-            const pull = { ...body, number: this.pulls.length + 1, comments: [] } as Pull;
+            const pull = {
+                ...body,
+                number: this.pulls.length + 1,
+                comments: [],
+                openedAt: new Date().toISOString(),
+            } as Pull;
             this.pulls.push(pull);
             return Response.json(shown(pull), { status: 201 });
         }
@@ -238,11 +274,14 @@ export async function organizationDevice({
     operations = EVERYTHING,
     here = true,
     dialect = 'sqlite',
+    service = false,
 }: {
     script?: Script;
     operations?: BackendGitHubOperation[];
     here?: boolean;
     dialect?: Dialect;
+    /** Cloud has the whole App, so the module of GitHub asks the same GitHub. */
+    service?: boolean;
 } = {}) {
     const github = new OrganizationGitHubFake();
     cleanup.push(() => github.git.stop());
@@ -261,6 +300,18 @@ export async function organizationDevice({
             check: input => issuer!.check(input),
             find: input => issuer!.find(input),
         } satisfies TeamGitHubIssuer,
+        ...(service && {
+            integrations: {
+                modules: [
+                    gitHubIntegration({
+                        ...TEST_APP,
+                        installation: id => issuer!.installation(id),
+                        withToken: (access, use) => issuer!.withConnectionToken(access, use),
+                    }),
+                ],
+                fetch: github.fetch,
+            },
+        }),
     };
     const d = await automationDevice(script, 'native', {
         backend,

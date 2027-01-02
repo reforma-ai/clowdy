@@ -702,6 +702,16 @@ describe('a script that failed and went to an agent', () => {
     });
 });
 
+describe('a run about a pull request', () => {
+    it('should name its commit, say that a fork is only read, and lead to it', async () => {
+        await open('full', { page: 'run', runId: 'run_of_fork' });
+
+        expect(container.textContent).toContain(m.automation_run_commit_fork({ commit: '3fa9c1e' }));
+        const link = container.querySelector('a[href="https://github.com/acme/website/pull/12"]');
+        expect(link?.textContent).toBe('Fix the login on Mondays');
+    });
+});
+
 describe('a question in a chat that cannot be read', () => {
     it('should still be there to answer, as Cloud takes the answer', async () => {
         const request = Backends.prototype.request;

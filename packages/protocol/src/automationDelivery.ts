@@ -74,6 +74,29 @@ export const messageAuthorSchema = z.object({
 /** `organization`: the GitHub connection of the Organization. `device`: the Git of the device, with its own sign-in. */
 export const AUTOMATION_GIT_ACCESS = ['organization', 'device'] as const;
 export type AutomationGitAccess = (typeof AUTOMATION_GIT_ACCESS)[number];
+/** A name of a branch that Git can have, and never one that a command could take for an option. */
+const branch$ = z
+    .string()
+    .max(255)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Git has none of these in a name
+    .regex(/^(?![-/.])(?!.*(?:\.\.|@\{|\/\/|\/\.|[/.]$))[^\x00-\x20\x7f~^:?*[\\]+$/);
+
+/** The code a run is about, such as the newest commit of a pull request. */
+export const automationCheckoutSchema = z.strictObject({
+    /** Where `origin` has it. */
+    ref: z.string().regex(/^refs\/[a-z0-9][a-z0-9/-]{0,200}$/),
+    commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    base: branch$,
+    /** The branch on `origin` that a push of the run goes to. */
+    branch: branch$.optional(),
+    /** It comes from a fork, so it is read and never checked out. */
+    isForeign: z.literal(true).optional(),
+});
+export type AutomationCheckout = z.infer<typeof automationCheckoutSchema>;
+
+/** Where the repository of a device keeps that code. */
+export const localAutomationRef = (ref: string) => ref.replace(/^refs\//, 'refs/clowdy/');
+
 const git$ = z.enum(AUTOMATION_GIT_ACCESS);
 
 export const automationRunStartSchema = z.strictObject({
@@ -85,6 +108,8 @@ export const automationRunStartSchema = z.strictObject({
     document: z.unknown(),
     /** Whose access the Git of the folder uses. Absent for a folder without a repository. */
     git: git$.optional(),
+    /** Absent when the run is about no code, and then it starts from the default branch. */
+    checkout: automationCheckoutSchema.optional(),
     roleIds: z.record(stepId$, id$),
     /** What is "the same" for `chat: same` and `overlap: cancel`. */
     subject: id$,

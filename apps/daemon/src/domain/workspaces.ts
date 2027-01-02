@@ -627,9 +627,10 @@ async function freshStart(
     root: string,
     folder: ProjectFolder,
     network: GitNetwork | undefined,
-    owner: ChatOwner | undefined
+    owner: ChatOwner | undefined,
+    start?: { base: string; commit?: string }
 ) {
-    const base = defaultWorktreeBase(store, await readRepository(folder));
+    const base = start?.base ?? defaultWorktreeBase(store, await readRepository(folder));
 
     if (!base) return undefined;
 
@@ -641,7 +642,7 @@ async function freshStart(
             ...(network && { network }),
         });
 
-        return { base, commit };
+        return { base, commit: start?.commit ?? commit };
     } catch (error) {
         throw error instanceof WorkspaceError ? conflict(error.message) : error;
     }
@@ -658,6 +659,8 @@ export async function createStandaloneWorktree(
         branchPrefix?: string;
         /** The checkout the worktree starts from, exactly as it is. Without it the worktree starts from the default base, fetched first. */
         sourcePath?: string;
+        /** Another base than the default one, and the commit to start from where that is not its newest. */
+        start?: { base: string; commit?: string };
         network?: GitNetwork;
     },
     owner?: ChatOwner
@@ -684,7 +687,7 @@ export async function createStandaloneWorktree(
     return exclusive(store, pathKey(path), undefined, async () => {
         const fresh =
             request.sourcePath === undefined
-                ? await freshStart(store, root, folder, request.network, owner)
+                ? await freshStart(store, root, folder, request.network, owner, request.start)
                 : undefined;
         const gitWarning = await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
             const start =
@@ -1743,6 +1746,19 @@ async function fetchFresh(folder: string, target: { remote: string; branch: stri
 
     return fetched;
 }
+
+/** Brings one thing of `origin` that is no branch, as `<there>:<here>` or by its hash. */
+export const fetchFromOrigin = (
+    folder: string,
+    what: string,
+    network: GitNetwork | undefined,
+    signal?: AbortSignal
+): Promise<GitRun> =>
+    fetchFresh(
+        folder,
+        { remote: 'origin', branch: what },
+        { log: () => undefined, ...(network && { network }), ...(signal && { signal }) }
+    );
 
 const fetchFailure = ({ timedOut, reason }: GitRun): string =>
     timedOut ? 'it took too long' : reason || 'git gave no reason';

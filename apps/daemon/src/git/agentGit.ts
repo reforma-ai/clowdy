@@ -4,6 +4,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
+import { pushBranchOf } from './pushBranch';
 import { workingTreeRoot } from './state';
 
 import type { OrganizationGitHub } from '../backend/worker/organizationGitHub';
@@ -119,8 +120,21 @@ export class AgentGit {
         }
 
         const root = await checkoutAt(asked.cwd);
+        const head = root && (await gitAnswer(root, ['symbolic-ref', '--quiet', 'HEAD']));
+        const branch = head?.startsWith(HEADS) ? head.slice(HEADS.length) : undefined;
+        // The worktree of a pull request: what it pushes goes to the branch of that, whoever's access is used.
+        const destination = root && branch && command === 'push' ? await pushBranchOf(root, branch) : undefined;
+        const isToPullRequest =
+            destination !== undefined && [undefined, 'HEAD', branch, destination].includes(asked.branch);
+        if (isToPullRequest && asked.unsupported !== undefined)
+            throw invalid(
+                `${asked.unsupported.replace(/\s+/g, ' ').slice(0, 200)} is not supported. Type plain "git push": it adds your commits to ${destination}, the branch of the pull request, and never by force`
+            );
 
-        if (!root || (!(await this.#isOrganizations(root, command)) && !(await this.usesApp(root)))) {
+        if (
+            !root ||
+            (!isToPullRequest && !(await this.#isOrganizations(root, command)) && !(await this.usesApp(root)))
+        ) {
             // Another checkout of a repository of the Organization, a bare one too, must not go out under the account of the device.
             const reached = await this.#reached(command, asked.cwd, request.args);
             if (reached === 'granted') throw invalid(carryRefusal(command, ONLY_ITS_CHECKOUT));
@@ -134,10 +148,7 @@ export class AgentGit {
         if (!place)
             throw invalid(carryRefusal(command, "This checkout is not the chat's own or a folder of its Space"));
 
-        const head = await gitAnswer(root, ['symbolic-ref', '--quiet', 'HEAD']);
-        const branch = head?.startsWith(HEADS) ? head.slice(HEADS.length) : undefined;
-
-        if (asked.branch !== undefined && asked.branch !== 'HEAD' && asked.branch !== branch)
+        if (!isToPullRequest && asked.branch !== undefined && asked.branch !== 'HEAD' && asked.branch !== branch)
             throw invalid(
                 carryRefusal(command, `${asked.branch} is not the current branch${branch ? ` (${branch})` : ''}`)
             );
@@ -209,6 +220,8 @@ export class AgentGit {
             const commit = branch && (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', 'HEAD']));
             // The commit that is there now, on this branch: another command of the agent's may switch while this waits.
             const pushed = await remote.push(place, branch && commit ? { branch, commit } : undefined);
+            const destination = await pushBranchOf(place.path, branch!);
+            if (destination) return { message: `Pushed to ${destination}, the branch of the pull request` };
             const isNew = pushed.state === 'done' && pushed.published;
             return { message: `Pushed ${branch} to origin/${branch}${isNew ? ' and set it as the upstream' : ''}` };
         }

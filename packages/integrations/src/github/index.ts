@@ -31,6 +31,14 @@ const LACKING = words(
 /** What the App has to have, beside what the Git of automations needs. */
 const NEEDED = { pull_requests: ['write'], issues: ['read', 'write'] } as const;
 
+/** What is read of a pull request just before a run works on it. */
+interface PullRequestCode {
+    state: string;
+    created_at: string;
+    head: { ref: string; sha: string; repo: { id: number } | null };
+    base: { ref: string; repo: { id: number; default_branch: string } };
+}
+
 /** GitHub for automations, through the one App of this Cloud. */
 export function gitHubIntegration(app: GitHubApp): IntegrationModule {
     const ask = (
@@ -154,6 +162,29 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
                     if (permission === 'admin' || permission === 'write') return true;
                     if (permission === 'read' || permission === 'none') return false;
                     throw new Error('unknown permission');
+                }
+            );
+        },
+
+        async checkout(subject, { values }, context) {
+            const { path, repositoryId, number } = repositoryOf(subject);
+            return app.withToken(
+                { installationId: Number(values.installation), repositoryId, permissions: { pull_requests: 'read' } },
+                async token => {
+                    const response = await ask(context, token, `${path}/pulls/${number}`);
+                    if (!response.ok) throw new Error(`pulls ${response.status}`);
+                    const { head, base, state, created_at } = (await response.json()) as PullRequestCode;
+                    // The repository of a fork can be deleted while the pull request is open.
+                    const isForeign = head.repo?.id !== base.repo.id;
+                    return {
+                        ref: `refs/pull/${number}/head`,
+                        commit: head.sha,
+                        base: base.ref,
+                        openedAt: Date.parse(created_at),
+                        ...(isForeign && { isForeign }),
+                        ...(!isForeign && state === 'open' && { branch: head.ref }),
+                        ...(!isForeign && head.ref === base.repo.default_branch && { isDefault: true as const }),
+                    };
                 }
             );
         },

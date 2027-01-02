@@ -54,6 +54,15 @@ export interface IntegrationModule {
         context: IntegrationContext
     ): Promise<boolean>;
 
+    /* Code */
+
+    /** The code that the subject is about now, such as the newest commit of a pull request. Nothing when it has none. Asked just before a run starts. */
+    checkout?(
+        subject: IntegrationSubject,
+        connection: ConnectedIntegration,
+        context: IntegrationContext
+    ): Promise<IntegrationCheckout | undefined>;
+
     /* Replies */
 
     /** Posts the words of an agent to the subject, as text that mentions and commands nobody. Answers the address of what was posted. */
@@ -63,6 +72,21 @@ export interface IntegrationModule {
         connection: ConnectedIntegration,
         context: IntegrationContext
     ): Promise<{ url?: string }>;
+}
+
+export interface IntegrationCheckout {
+    /** Where the repository of the event has it, also when it comes from a fork. */
+    ref: string;
+    commit: string;
+    /** The branch it is meant for. */
+    base: string;
+    /** The branch of the same repository that it is on, where a push adds to it. Absent when there is none to push to any more. */
+    branch?: string;
+    /** That branch is the default one of the repository. */
+    isDefault?: true;
+    /** It comes from a repository where others decide who may write. */
+    isForeign?: true;
+    openedAt: number;
 }
 
 /** What Cloud lends to a call that reaches the service. */

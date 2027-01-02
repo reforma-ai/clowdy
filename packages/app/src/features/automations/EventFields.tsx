@@ -21,6 +21,7 @@ import { issueText } from './text';
 
 import type {
     AutomationEventTrigger,
+    AutomationTrigger,
     AutomationWhoCanStart,
     IntegrationConnection,
     IntegrationFound,
@@ -61,6 +62,17 @@ export const EventFields = observer(function EventFields({
     const isConnectionAsked = list !== undefined && (!connection || fitting.length > 1);
     const folder = draft.document.where?.folder ?? folders?.[0]?.name;
     const foreign = described?.repository ? draft.problemAt('where.folder') : undefined;
+    // Strangers get in through a tag in their pull request, or where anyone can start.
+    const isWritten = (each: AutomationTrigger) => each.type === 'event' && Boolean(describedBy(list, each)?.write);
+    const isForkLikely =
+        isWritten(trigger) || (trigger.who_can_start === 'anyone' && !draft.document.triggers.some(isWritten));
+    const facts = [
+        described?.write ? undefined : described?.hint?.[getLocale()],
+        described?.repository && folder && !foreign && m.automation_event_repository({ folder }),
+        described?.repository && isForkLikely && m.automation_event_fork(),
+    ]
+        .filter(Boolean)
+        .join(' ');
     const setWhen = (id: string, values: IntegrationValue[]) => {
         const when = patched(trigger.when ?? {}, { [id]: values.length > 0 ? values : undefined });
         onChange(patched(trigger, { when: Object.keys(when).length > 0 ? when : undefined }));
@@ -70,27 +82,20 @@ export const EventFields = observer(function EventFields({
         <div className={styles.fields}>
             {described && (described.hint || described.write || described.repository) && (
                 <div className={styles.eventFacts}>
-                    {described.hint && (
+                    {described.write && described.hint && (
                         <Text variant="sm" color="secondary">
                             {described.hint[getLocale()]}
                         </Text>
                     )}
                     {described.write && <CopyField value={described.write} label={described.write} />}
-                    {foreign?.code === 'foreign_repository' ? (
+                    {foreign?.code === 'foreign_repository' && (
                         <Text role="alert" variant="sm" color="danger">
                             {issueText(foreign)}
                         </Text>
-                    ) : (
-                        described.repository &&
-                        folder && (
-                            <Text variant="sm" color="secondary">
-                                {m.automation_event_repository({ folder })}
-                            </Text>
-                        )
                     )}
-                    {described.repository && (
+                    {facts && (
                         <Text variant="sm" color="secondary">
-                            {m.automation_event_fork()}
+                            {facts}
                         </Text>
                     )}
                 </div>

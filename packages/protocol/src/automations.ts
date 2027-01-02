@@ -2,7 +2,7 @@ import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } 
 
 import { integrationValueId } from './integrations';
 
-import type { AutomationGitAccess } from './automationDelivery';
+import type { AutomationCheckout, AutomationGitAccess } from './automationDelivery';
 import type { AutomationUsage } from './automationStore';
 import type { TaskPriority } from './domain';
 import type {
@@ -283,6 +283,8 @@ export interface AutomationRun {
     folderPath: string;
     /** Whose access the Git of the folder uses, as Cloud said at the start. */
     git?: AutomationGitAccess;
+    /** The code the run is about. `isCheckedOut`: its worktree stands on that commit, and otherwise the code is only read. */
+    checkout?: AutomationCheckout & { isCheckedOut?: true };
     workspaceId?: string;
     worktreePath?: string;
     rootChatId?: string;

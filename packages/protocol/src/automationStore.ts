@@ -376,6 +376,8 @@ export interface AutomationRunListItem {
     error?: string;
     failure?: AutomationRunFailure;
     note?: AutomationRunNote;
+    /** The commit it works on, as it was at the start. That of a fork is read and not checked out. */
+    checkout?: { commit: string; isForeign?: true };
     /** Somebody asked to cancel it, and the device has not stopped it yet. `AUTOMATION_CLOSE_AFTER_MS` later another cancel closes it in Cloud. */
     cancelRequestedAt?: number;
     cancelledBy?: AutomationAuthor;

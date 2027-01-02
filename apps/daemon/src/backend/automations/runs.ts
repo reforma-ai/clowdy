@@ -37,6 +37,7 @@ import type { IntegrationSubject } from '@clowdy/integrations';
 import type {
     AutomationAnswer,
     AutomationAuthor,
+    AutomationCheckout,
     AutomationDocument,
     AutomationListItem,
     AutomationRunDetail,
@@ -85,6 +86,8 @@ export interface RunRow {
     subjectKey: string | null;
     /** The event it is about, as JSON of a `RunEvent`. */
     event: string | null;
+    /** The code it is about, as JSON of an `AutomationCheckout`. */
+    checkout: string | null;
     /** Whoever caused it is not known to be on the team. */
     outsider: number;
     /** Its place in a chain of runs that start each other, from 1. */
@@ -524,6 +527,7 @@ export class BackendAutomationRuns {
         const report = run.report === null ? undefined : (JSON.parse(run.report) as AutomationRunReport);
         const by = run.startedBy === null ? undefined : (JSON.parse(run.startedBy) as AutomationAuthor);
         const event = run.event === null ? undefined : (JSON.parse(run.event) as RunEvent).shown;
+        const checkout = run.checkout === null ? undefined : (JSON.parse(run.checkout) as AutomationCheckout);
         const wait = await this.waitOf(tx, run, report);
         const error = run.error ?? report?.error;
         const steps = report?.steps ?? [];
@@ -569,6 +573,9 @@ export class BackendAutomationRuns {
             ...(error && run.finishedAt !== null && { error }),
             ...(run.failure && { failure: run.failure }),
             ...(run.note && { note: run.note }),
+            ...(checkout && {
+                checkout: { commit: checkout.commit, ...(checkout.isForeign && { isForeign: true as const }) },
+            }),
             ...(run.cancelRequestedAt !== null && { cancelRequestedAt: run.cancelRequestedAt }),
             ...(run.cancelledBy !== null && { cancelledBy: JSON.parse(run.cancelledBy) as AutomationAuthor }),
             pullRequests: await this.pullRequestsOf(tx, run, report),

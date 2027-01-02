@@ -49,7 +49,9 @@ export async function prepareSpace(
     organizationGit: OrganizationGit,
     machineId: string,
     spaceId: string,
-    folderId?: string
+    folderId?: string,
+    /** Code of that folder beside its branches, which the work is about. */
+    ref?: string
 ): Promise<{ projectId: string; folder?: string; git?: AutomationGitAccess }> {
     const connection: AutomationConnection = { spaceId };
     const { ensured, spaceFolder, git } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
@@ -69,7 +71,7 @@ export async function prepareSpace(
         const spaceFolder = folderId === undefined ? folders[0] : folders.find(({ id }) => id === folderId);
         if (folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
         const ensure = async (folders: GitFolder[]) => {
-            const through = await organizationGit.prepare(machineId, spaceId, folders, spaceFolder?.id);
+            const through = await organizationGit.prepare(machineId, spaceId, folders, spaceFolder?.id, ref);
             try {
                 const ensured = await tunnel.ensureSpace(connection, machineId, {
                     spaceId,

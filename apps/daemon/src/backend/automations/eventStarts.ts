@@ -14,7 +14,7 @@ import {
     type TriggerRow,
 } from './triggers';
 
-import type { IntegrationEvent } from '@clowdy/integrations';
+import type { IntegrationCheckout, IntegrationEvent } from '@clowdy/integrations';
 import type { AutomationEventTrigger, IntegrationDescription, IntegrationTrigger } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendIntegrations, ConnectionRow } from '../integrations/connections';
@@ -266,6 +266,18 @@ export class AutomationEventStarts {
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
         const isUnsure = isOwn || (isOpened && working.some(({ outsider }) => Boolean(outsider)));
         return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, chain: chainOf([]) };
+    }
+
+    /** The code that a run is about, as the service has it now. Nothing for a service without code, and it throws when the service does not say. */
+    async checkoutOf({ connectionId, subject, shown }: RunEvent): Promise<IntegrationCheckout | undefined> {
+        if (!this.integrations.modules.get(shown.service)?.checkout) return undefined;
+        const row = await this.store.db.read(tx => connectionById(tx, connectionId));
+        const connection = row && this.integrations.open(row);
+        // A connection that is gone has no code to give, and a run about code must not start without it.
+        if (!connection || typeof connection === 'string') throw new Error('not connected');
+        return this.integrations.call(
+            async context => await connection.module.checkout?.(subject, connectedOf(connection), context)
+        );
     }
 
     private async isOnTeam(connectionId: string, { by, subject }: IntegrationEvent): Promise<boolean | undefined> {

@@ -1,3 +1,5 @@
+import { localAutomationRef } from '@clowdy/protocol';
+
 import { CommandError } from '../errors';
 import { mergeGitHubPullRequest } from '../git/mergePullRequest';
 import { readGitHubPullRequestMergeReadiness } from '../git/mergeReadiness';
@@ -35,6 +37,8 @@ export interface MappedTeamGit {
     cwd: string;
     cloneDestination?: string;
     pushBranch?: string;
+    /** What a fetch brings beside the branches. */
+    ref?: string;
     deleteOrigin?: { branch: string; commit: string; url: string };
     beforeEffect?: () => void;
     validate?: () => Promise<void>;
@@ -169,7 +173,20 @@ export async function runTeamGit(
                         ? // Without the files: checking them out may run a filter, and no program runs while the credential is there.
                           ['clone', '--no-checkout', '--', remote, mapping.cloneDestination!]
                         : operation === 'fetch'
-                          ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
+                          ? [
+                                // One more line for the remote, so its branches come as well.
+                                ...(mapping.ref
+                                    ? [
+                                          '-c',
+                                          `remote.${remote}.fetch=+${mapping.ref}:${localAutomationRef(mapping.ref)}`,
+                                      ]
+                                    : []),
+                                'fetch',
+                                '--prune',
+                                '--no-recurse-submodules',
+                                '--',
+                                remote,
+                            ]
                           : operation === 'delete_branch'
                             ? [
                                   'push',

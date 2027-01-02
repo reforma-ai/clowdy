@@ -47,13 +47,15 @@ import {
 import { getChat, listChatDescendants } from '../db/chats';
 import { listItems } from '../db/items';
 import { getRun } from '../db/runs';
-import { listWorkspacesOfProject } from '../db/workspaces';
+import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { requireProject } from '../domain/projects';
 import { queueOf } from '../domain/queue';
 import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
+import { workingTreeRoot } from '../git/state';
 import { describeItem } from '../runs/threads';
 import { chatsOfOtherSteps, executeAgentStep, isChatWorking, keepThreadReport, threadsBelow } from './agent-steps';
+import { fetchCheckout, moveToCheckout, standOnCheckout } from './checkout';
 import { runStepDisplayName, stepDisplayName } from './prompts';
 import { automationRunReport, chatIdsOfSteps } from './report';
 import {
@@ -67,6 +69,7 @@ import {
 import { countStepUsage } from './usage';
 
 import type {
+    AutomationCheckout,
     AutomationDocument,
     AutomationFlowItem,
     AutomationGitAccess,
@@ -130,6 +133,8 @@ export interface StartAutomationRunInput {
     roleIds?: Record<string, string>;
     /** Whose access the Git of the folder uses, as Cloud decided. */
     git?: AutomationGitAccess;
+    /** The code the run is about, as Cloud asked for it just before the start. */
+    checkout?: AutomationCheckout;
 }
 
 /** Small run-lifecycle interface consumed by Part 3 (Cloud), HTTP routes, commands, and UI screens. */
@@ -638,6 +643,7 @@ export class AutomationService implements AutomationRunController {
                 folderId: folder.id,
                 folderPath: folder.path,
                 ...(input.git && { git: input.git }),
+                ...(input.checkout && { checkout: input.checkout }),
                 workMs: 0,
                 seq: 0,
                 steps,
@@ -654,6 +660,7 @@ export class AutomationService implements AutomationRunController {
                     activeSteps: {},
                     ...(input.roleIds && { roleIds: { ...input.roleIds } }),
                     ...(input.git && { git: input.git }),
+                    ...(input.checkout && { checkout: input.checkout }),
                 },
             };
 
@@ -836,7 +843,8 @@ export class AutomationService implements AutomationRunController {
             delete stored.runtimeState.cancelReason;
             delete stored.runtimeState.pendingStop;
             delete stored.runtimeState.timedOutReason;
-            stored.run.state = 'running';
+            // One that failed before its steps has no place to work in yet.
+            stored.run.state = stored.run.startedAt === undefined ? 'preparing' : 'running';
             delete stored.run.error;
             delete stored.run.waitingReason;
             delete stored.run.waitingChatId;
@@ -1460,15 +1468,26 @@ export class AutomationService implements AutomationRunController {
 
         this.checkSignal(live);
 
+        const isFolderUsed = document.where?.checkout === 'existing' || (await this.worksInFolder(stored.run));
+        const { checkout } = stored.run;
+        const root = checkout && (await workingTreeRoot(stored.run.folderPath));
+        if (checkout && root)
+            await this.raceAbort(
+                fetchCheckout(root, checkout, this.deps.gitNetwork, live.controller.signal),
+                live.controller.signal
+            );
+        // The code of a fork can run commands as soon as it is checked out, and a folder of the person is not ours to move.
+        const kept = reusedWorkspaceId ? getWorkspace(this.deps.store.db, reusedWorkspaceId) : undefined;
+        const isOurs = reusedRootChatId ? Boolean(kept?.managed && kept.branch) : !isFolderUsed;
+        const isCheckedOut = Boolean(checkout && root && !checkout.isForeign && isOurs);
+        if (isCheckedOut && kept) await moveToCheckout(root!, kept.path, kept.branch!, checkout!);
+
+        this.checkSignal(live);
+
         let workspaceId = reusedWorkspaceId ?? stored.run.workspaceId;
         let worktreePath = reusedWorktreePath ?? stored.run.worktreePath;
 
-        if (
-            !reusedRootChatId &&
-            document.where?.checkout !== 'existing' &&
-            !workspaceId &&
-            !(await this.worksInFolder(stored.run))
-        ) {
+        if (!reusedRootChatId && !workspaceId && !isFolderUsed) {
             const project = requireProject(this.deps.store, projectId);
             const branchPrefix =
                 cachedSpaceBranchPrefix(this.deps.config.dataDir, project.id) ?? readBranchPrefix(this.deps.store.db);
@@ -1482,6 +1501,12 @@ export class AutomationService implements AutomationRunController {
                     branchName,
                     branchPrefix,
                     ...(this.deps.gitNetwork && { network: this.deps.gitNetwork }),
+                    ...(checkout && {
+                        start: {
+                            base: `origin/${checkout.base}`,
+                            ...(isCheckedOut && { commit: checkout.commit }),
+                        },
+                    }),
                 },
                 stored.actAs
             );
@@ -1490,6 +1515,7 @@ export class AutomationService implements AutomationRunController {
             );
             workspaceId = record?.id;
             worktreePath = created.path;
+            if (isCheckedOut) await standOnCheckout(created.path, created.branch, checkout!);
         }
 
         this.checkSignal(live);
@@ -1502,6 +1528,10 @@ export class AutomationService implements AutomationRunController {
             if (reusedRootChatId) current.run.rootChatId = reusedRootChatId;
             if (workspaceId) current.run.workspaceId = workspaceId;
             if (worktreePath) current.run.worktreePath = worktreePath;
+            if (checkout && isCheckedOut) {
+                current.runtimeState.checkout = { ...checkout, isCheckedOut: true };
+                current.run.checkout = current.runtimeState.checkout;
+            }
             current.run.state = 'running';
             delete current.run.waitingReason;
             current.run.startedAt = current.run.startedAt ?? at;

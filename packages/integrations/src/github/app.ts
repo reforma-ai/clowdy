@@ -23,7 +23,7 @@ export interface GitHubInstallation {
 
 export interface GitHubTokenPermissions {
     metadata?: 'read';
-    pull_requests?: 'write';
+    pull_requests?: 'read' | 'write';
 }
 
 export const GITHUB_API = 'https://api.github.com';

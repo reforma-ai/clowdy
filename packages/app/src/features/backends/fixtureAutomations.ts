@@ -440,7 +440,27 @@ export function fixtureAutomations({
         const big = seed('auto_big', [BIG], 1, { enabled: false });
 
         const fromTasks = seed('auto_from_tasks', [FROM_TASKS], 1);
-        seed('auto_from_github', [FROM_GITHUB], 1);
+        const fromGitHub = seed('auto_from_github', [FROM_GITHUB], 1);
+        makeRun(fromGitHub, ['succeeded'], {
+            id: 'run_of_fork',
+            startedAgo: 3 * HOUR,
+            state: 'succeeded',
+            finishedAt: now - 3 * HOUR + 4 * MINUTE,
+            result: 'Two findings, both in the comment.',
+            trigger: {
+                type: 'event',
+                at: now - 3 * HOUR,
+                event: {
+                    service: 'github',
+                    connection: 'acme',
+                    on: 'tagged',
+                    by: 'octocat',
+                    text: '@clowdy please review',
+                    subject: { title: 'Fix the login on Mondays', url: 'https://github.com/acme/website/pull/12' },
+                },
+            },
+            checkout: { commit: '3fa9c1e5d0b7428a96c1f2e4b8d7a0c35e6f9b12', isForeign: true },
+        });
         const waiting = makeRun(task, ['succeeded', 'waiting_user'], {
             task: LANDING,
             id: 'run_waiting',

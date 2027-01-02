@@ -98,7 +98,7 @@ describe('a start from a connected service', () => {
         await press([...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!);
 
         expect(draft.document.triggers.at(-1)).toEqual({ type: 'event', connection: 'acme', on: 'tagged' });
-        expect(text()).toContain('From acme: Agent tagged');
+        expect(text()).toContain('Agent tagged in acme');
         expect(named('[role="group"]', '@clowdy')[0]!.textContent).toBe('@clowdy');
         expect(text()).toContain(m.automation_event_repository({ folder: 'website' }));
         expect(text()).toContain(m.automation_event_fork());
