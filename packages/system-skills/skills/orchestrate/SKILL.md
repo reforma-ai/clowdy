@@ -55,6 +55,7 @@ Follow [autopilot](references/autopilot.md) for mode, review and delivery settin
 | **Work done on the spot** (clear and self-contained: copy, config or a small bug) | Do it yourself, check proportionately, commit your paths, report briefly. Bound chat: use its task. | Create a task just as a receipt; plan, delegate or write docs unless needed. |
 | **Work that needs tracking** (stages, dependencies, handoff or follow-up) | Run the loop below. Track coherent outcomes, whether done by you or a thread. | Skip verification or the report. |
 <!-- skill:workflows -->| **Work that fits a workflow** (known steps with checkable outputs, or 3+ independent pieces: review in dimensions, one change across many files, a long gate) | Choose a workflow, state call count and cost in the plan, validate, start and end your turn: [workflows](references/workflows.md). | Use one for tight dependencies, a single feature, or user-steered work. |<!-- /skill -->
+<!-- skill:automations -->| **Work that repeats** (each night, every Monday, "always do it this way", or a named automation) | Read clowdy:automations, save it, and say that an admin has to confirm it. | Promise to come back to it yourself. |<!-- /skill -->
 
 A message can hold both: answer the question first, then handle the work. If quick work grows or cannot finish now, record the remainder as a task and say why.
 

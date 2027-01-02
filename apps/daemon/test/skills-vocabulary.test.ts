@@ -25,6 +25,8 @@ const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_r
  * tools', which the skills teach as `clowdy task`, `clowdy thread`, `clowdy chat`, `clowdy workflow` and `clowdy git` commands and never as tools.
  */
 const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow|automation)_[a-z]+|git_[a-z_]+)\b/g;
+/** Fields of an automation's document that only look like a tool. */
+const DOCUMENT_FIELDS = new Set(['thread_of', 'run_minutes']);
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
 const COMMAND =
     /\bclowdy (task|thread|chat|workflow|automation|git|board|computer|lock|worktree|memory|image) ([a-z][a-z-]*)([^`\n]*)/g;
@@ -33,7 +35,7 @@ const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-com
 
 /** The tool names a text mentions, once each, sorted. */
 function toolNamesIn(text: string): string[] {
-    return [...new Set(text.match(TOOL_NAME))].sort();
+    return [...new Set(text.match(TOOL_NAME))].filter(name => !DOCUMENT_FIELDS.has(name)).sort();
 }
 
 /** The shell commands a text runs (`task get`, `thread spawn`), once each, sorted. */
@@ -153,8 +155,7 @@ describe('the system skills and the tools the daemon gives agents', () => {
         const { commands } = await daemonTools();
         const taught = commandsIn(skillTexts().join('\n'));
 
-        // Part 5 (CLO-1368) adds packages/system-skills/skills/automations/; until then keep them checked against validate.ts below.
-        expect(taught).toEqual([...commands.keys()].filter(name => !name.startsWith('automation ')).sort());
+        expect(taught).toEqual([...commands.keys()].sort());
         expect(
             commandsIn(
                 'Then run `clowdy thread fork cht_1`, `clowdy task delete CLW-1`, `clowdy git invent` and `clowdy thread spawn --prompt-file -`.'
