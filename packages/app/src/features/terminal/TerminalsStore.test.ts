@@ -413,6 +413,30 @@ describe('TerminalsStore', () => {
             vi.useRealTimers();
         }
     });
+
+    it('discovers a shell created by another client while all known shells are streamed', async () => {
+        vi.useFakeTimers();
+
+        try {
+            const { transport, store, projectId, folderId } = await setup();
+            const selected = await store.start(projectId, folderId);
+            selected!.setStatus('open');
+            const release = store.observeProject(projectId);
+            await store.load(projectId);
+
+            const elsewhere = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+            await vi.advanceTimersByTimeAsync(10000);
+
+            expect(store.sessionsOf(projectId, folderId).map(session => session.id)).toEqual([
+                selected!.id,
+                elsewhere.id,
+            ]);
+            expect(store.activeOf(projectId, folderId)).toBe(selected);
+            release();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe('the fixture shell', () => {

@@ -17,18 +17,22 @@ import type { TerminalSession } from './TerminalsStore';
 export function TerminalHost({
     session,
     onGone,
+    openLinkInPanel,
     className,
 }: {
     session: TerminalSession;
     onGone: () => void;
+    openLinkInPanel?: (uri: string) => boolean;
     className?: string;
 }) {
     const transport = usePlaceTransport();
     const hostRef = useRef<HTMLDivElement>(null);
     // The latest one, so a caller that makes a new function each time does not make the view start over.
     const gone = useRef(onGone);
+    const openLink = useRef(openLinkInPanel);
 
     gone.current = onGone;
+    openLink.current = openLinkInPanel;
 
     useEffect(() => {
         const host = hostRef.current;
@@ -41,6 +45,7 @@ export function TerminalHost({
                 : new TerminalView(session, { transport, allowLinks: true, onGone: () => gone.current() });
 
         session.view = view;
+        if (openLink.current) view.setOpenLinkInPanel(uri => openLink.current?.(uri) ?? false);
         view.mount(host);
 
         // Fitting xterm changes its dimensions. Defer that write out of ResizeObserver delivery so
