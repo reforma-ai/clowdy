@@ -14,6 +14,11 @@
     user-select: text;
 }
 
+.plate {
+    max-width: none;
+    margin-inline: calc(-1 * var(--spacing-xs));
+}
+
 .content {
     flex: 1;
     justify-content: flex-start;

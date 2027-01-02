@@ -437,7 +437,7 @@ export function RemoteMenu({
                 color="secondary"
                 size="sm"
                 wrap
-                fullWidth
+                className={styles.plate}
                 contentClassName={styles.content}
                 isDisabled={off}
                 isPending={pending}
