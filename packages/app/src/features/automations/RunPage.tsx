@@ -271,7 +271,7 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
                 </Text>
             )}
             {note && (
-                <Text variant="sm" color="warning">
+                <Text variant="sm" color="secondary">
                     {note}
                 </Text>
             )}
