@@ -214,6 +214,9 @@ export interface GitHubGitTransportOptions {
     server?: string;
 }
 
+/** The credential folders that were cleared of what an earlier daemon left. */
+const cleared = new Set<string>();
+
 /** How long the address of a remote is kept for the reads that only ask where it goes. */
 const ROUTE_KEEP_MS = 15_000;
 
@@ -390,6 +393,9 @@ export class GitHubGitTransport implements GitNetwork {
                     throw unavailable("Clowdy's GitHub credential folder is not private");
             }
 
+            // Once for each folder: several transports share one, and a later one would take the operations that run away.
+            if (cleared.has(this.#directory)) return;
+            cleared.add(this.#directory);
             for (const entry of await readdir(this.#directory)) {
                 if (entry.startsWith('op-')) await rm(join(this.#directory, entry), { recursive: true, force: true });
             }
