@@ -9,13 +9,41 @@ const emptyBody = (status: number) => status === 204 || status === 205 || status
 
 /** Explicit native I/O for authenticated backends. WebView fetch remains untouched. */
 export function createNativeFetch(plugin: ClowdyNativePlugin): FetchRequest {
+    interface StreamHandlers {
+        onChunk(event: NativeEvents['httpStreamChunk']): void;
+        onEnd(event: NativeEvents['httpStreamEnd']): void;
+    }
+
+    const activeStreams = new Map<string, StreamHandlers>();
+    let listening: Promise<void> | undefined;
+
+    const ensureStreamListening = (): Promise<void> => {
+        listening ??= (async () => {
+            const handles: PluginListenerHandle[] = [];
+            try {
+                handles.push(
+                    await plugin.addListener('httpStreamChunk', event =>
+                        activeStreams.get(event.requestId)?.onChunk(event)
+                    )
+                );
+                handles.push(
+                    await plugin.addListener('httpStreamEnd', event => activeStreams.get(event.requestId)?.onEnd(event))
+                );
+            } catch (error) {
+                listening = undefined;
+                for (const handle of handles) void handle.remove().catch(() => undefined);
+                throw error;
+            }
+        })();
+        return listening;
+    };
+
     return async (input, init) => {
         const request = new Request(input, init);
         const signal = init?.signal ?? request.signal;
         if (signal.aborted) throw abortError();
         const requestId = crypto.randomUUID();
         const streaming = request.headers.get('accept')?.includes('text/event-stream') ?? false;
-        const handles: PluginListenerHandle[] = [];
         let finished = false;
         let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
         let rejectAbort: (reason: DOMException) => void = () => undefined;
@@ -24,7 +52,7 @@ export function createNativeFetch(plugin: ClowdyNativePlugin): FetchRequest {
         });
         const cleanup = () => {
             signal.removeEventListener('abort', onAbort);
-            for (const handle of handles.splice(0)) void handle.remove().catch(() => undefined);
+            activeStreams.delete(requestId);
         };
         const cancelNative = () => {
             const cancel = streaming ? plugin.httpStreamCancel({ requestId }) : plugin.httpCancel({ requestId });
@@ -76,26 +104,19 @@ export function createNativeFetch(plugin: ClowdyNativePlugin): FetchRequest {
                     cleanup();
                 },
             });
-            const listen = async <K extends 'httpStreamChunk' | 'httpStreamEnd'>(
-                name: K,
-                listener: (event: NativeEvents[K]) => void
-            ) => {
-                const handle = await plugin.addListener(name, listener);
-                if (finished) await handle.remove();
-                else handles.push(handle);
-            };
-            await listen('httpStreamChunk', event => {
-                if (event.requestId === requestId && !finished) {
-                    controller?.enqueue(base64ToBytes(event.chunkBase64));
-                }
+            activeStreams.set(requestId, {
+                onChunk: event => {
+                    if (!finished) controller?.enqueue(base64ToBytes(event.chunkBase64));
+                },
+                onEnd: event => {
+                    if (finished) return;
+                    finished = true;
+                    if (event.error) controller?.error(new TypeError(event.error));
+                    else controller?.close();
+                    cleanup();
+                },
             });
-            await listen('httpStreamEnd', event => {
-                if (event.requestId !== requestId || finished) return;
-                finished = true;
-                if (event.error) controller?.error(new TypeError(event.error));
-                else controller?.close();
-                cleanup();
-            });
+            await ensureStreamListening();
             if (signal.aborted) throw abortError();
             const result = await plugin.httpStreamStart(options);
             if (signal.aborted) throw abortError();

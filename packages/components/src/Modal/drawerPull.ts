@@ -239,11 +239,17 @@ export function useDrawerPullToClose(modal: ModalInstance) {
             finishDrawerDrag(modal, shouldClose);
         };
 
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') cancel();
+        };
+
         overlay.addEventListener('touchstart', onStart, { capture: true, passive: true });
         overlay.addEventListener('touchmove', onMove, { passive: false });
         overlay.addEventListener('touchend', onEnd);
         overlay.addEventListener('touchcancel', cancel);
         overlay.addEventListener('contextmenu', cancel, true);
+        window.addEventListener('blur', cancel);
+        document.addEventListener('visibilitychange', onVisibilityChange);
 
         return () => {
             cancel();
@@ -252,6 +258,8 @@ export function useDrawerPullToClose(modal: ModalInstance) {
             overlay.removeEventListener('touchend', onEnd);
             overlay.removeEventListener('touchcancel', cancel);
             overlay.removeEventListener('contextmenu', cancel, true);
+            window.removeEventListener('blur', cancel);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
         };
     }, [modal, isDrawer]);
 }
