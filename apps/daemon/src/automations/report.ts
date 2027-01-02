@@ -1,5 +1,11 @@
-import { MAX_AUTOMATION_COPY_TEXT } from '@clowdy/protocol';
+import {
+    isTerminalAutomationRunState,
+    MAX_AUTOMATION_ANSWERS_SHOWN,
+    MAX_AUTOMATION_COPY_TEXT,
+    MAX_AUTOMATION_QUESTIONS,
+} from '@clowdy/protocol';
 
+import { listAutomationAnswers } from '../db/automationAnswers';
 import { automationRunWaitingSince } from '../db/automationRuns';
 import { listChatPullRequestLinks } from '../db/chatPullRequests';
 import { getChat, listChatDescendants } from '../db/chats';
@@ -27,13 +33,19 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
     const steps = run.steps.map(step => stepCopy(db, stored, step));
     const usage = totalUsage(run.steps, steps);
     const pullRequests = pullRequestsOf(db, run.steps);
+    const answered = listAutomationAnswers(db, run.id, MAX_AUTOMATION_ANSWERS_SHOWN);
+    // Other lanes may work while one waits for a person.
+    const isWaiting =
+        run.state === 'waiting_user' ||
+        (run.waitingStepId !== undefined && run.state !== 'stopping' && !isTerminalAutomationRunState(run.state));
     return {
         runId: run.id,
         seq: run.seq,
         state: run.state,
         projectId: run.projectId,
         steps,
-        ...(run.state === 'waiting_user' && { wait: waitOf(db, stored, now) }),
+        ...(isWaiting && { wait: waitOf(db, stored, now) }),
+        ...(answered.length > 0 && { answered: answered }),
         ...(run.result !== undefined && { result: short(run.result) }),
         ...(run.error !== undefined && { error: short(runReason(stored, run.error)) }),
         pullRequests,
@@ -123,10 +135,16 @@ function pullRequestsOf(db: Database, steps: readonly AutomationStepRun[]): Auto
     return [...byUrl.values()].slice(0, MAX_PULL_REQUESTS);
 }
 
-function waitOf(db: Database, { run }: StoredAutomationRun, now: number): NonNullable<AutomationRunReport['wait']> {
+function waitOf(
+    db: Database,
+    { run, runtimeState }: StoredAutomationRun,
+    now: number
+): NonNullable<AutomationRunReport['wait']> {
     const question = run.waitingChatId ? questionOf(db, run.waitingChatId) : undefined;
     return {
-        since: automationRunWaitingSince(db, run.id) ?? now,
+        since:
+            (run.waitingStepId && runtimeState.activeSteps[run.waitingStepId]?.waitingSince) ||
+            (automationRunWaitingSince(db, run.id) ?? now),
         ...(run.waitingReason && { text: short(run.waitingReason) }),
         ...(run.waitingStepId && { stepId: run.waitingStepId }),
         ...(run.waitingChatId && { chatId: run.waitingChatId }),
@@ -134,20 +152,33 @@ function waitOf(db: Database, { run }: StoredAutomationRun, now: number): NonNul
     };
 }
 
-/** The card a chat waits with, in words. */
-function questionOf(db: Database, chatId: string): NonNullable<AutomationRunReport['wait']>['question'] {
+/** The open card of a chat, with the run of the agent that asked. One that is not ready to be answered yet is none. */
+export function openQuestionOf(db: Database, chatId: string) {
     const runId = getChat(db, chatId)?.orchestratorRunId;
     const body = runId ? listOpenQuestions(db, runId).at(-1)?.body : undefined;
-    if (body?.kind !== 'question') return undefined;
-    const asked: Pick<QuestionEntry, 'prompt' | 'options'>[] = body.questions?.length
+    return runId && body?.kind === 'question' && body.state === undefined ? { runId, body } : undefined;
+}
+
+/** The words for one question of a card. An agent names its questions as it likes, so Cloud knows them by their place. */
+export const questionKey = (index: number) => `q${index + 1}`;
+
+/** The card a chat waits with, in words. One that is too long to be answered in Cloud is left to the chat. */
+function questionOf(db: Database, chatId: string): NonNullable<AutomationRunReport['wait']>['question'] {
+    const body = openQuestionOf(db, chatId)?.body;
+    if (!body) return undefined;
+    const asked: Pick<QuestionEntry, 'prompt' | 'description' | 'options' | 'multiSelect'>[] = body.questions?.length
         ? body.questions
-        : [{ prompt: body.description ?? body.title, options: body.options }];
+        : [{ prompt: body.title, description: body.description, options: body.options }];
+    if (asked.length > MAX_AUTOMATION_QUESTIONS) return undefined;
     return {
         questionId: body.questionId,
         title: short(body.title),
-        questions: asked.slice(0, 20).map(({ prompt, options }) => ({
+        questions: asked.map(({ prompt, description, options, multiSelect }, index) => ({
+            id: questionKey(index),
             prompt: short(prompt),
+            ...(description && { description: short(description) }),
             options: options.slice(0, 20).map(({ label }) => label.slice(0, 200)),
+            ...(multiSelect && { multiSelect: true as const }),
         })),
     };
 }

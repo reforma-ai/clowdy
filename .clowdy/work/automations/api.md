@@ -1,6 +1,6 @@
 # Automations: what the app reads and changes
 
-The contract of part 3 (`CLO-1351`, `CLO-282`) for the screens and the commands. The types, the routes and who may call them are in `packages/protocol/src/automationStore.ts`, and this page says how to use them.
+The contract of part 3 (`CLO-1351`, `CLO-282`) and of waiting for a person (`CLO-1356`) for the screens and the commands. The types, the routes and who may call them are in `packages/protocol/src/automationStore.ts`, and this page says how to use them.
 
 ## Lists and one automation
 
@@ -20,7 +20,7 @@ Show these actions by role. Admins edit, confirm, switch and delete. Everyone wi
 
 - `GET .../automation-runs?filter=active` and `filter=finished` are the two parts of the main screen. Both have pages.
 - Cloud has the state, the steps with their short results, the question, links to PRs, tokens and cost, so these work while the device is offline. `device.online: false` on a run that works means that its state is the last one known, from `reportedAt`.
-- `wait` says what it waits for: its turn, the device with the time Cloud gives up, or a person.
+- `wait` says what it waits for: its turn, the device with the time Cloud gives up, a person, or the device to take an answer.
 - Cancel can take a while. Until the device has stopped, the run has `cancelRequestedAt`. From `cancelRequestedAt + AUTOMATION_CLOSE_AFTER_MS` (one minute) a second cancel closes the run in Cloud as `cancelled` with `note: 'may_still_run'`, so offer it then under words that say so.
 - `note` is something to know beside the state, to translate. `report_unreadable`: the device told something Cloud cannot read, and what is shown may be older. `may_still_run`: closed in Cloud, and maybe still at work on the device.
 - A pull request has `url` or `text`. Only `url` is a link. `text` is an address that is not `https` or not on the Git host of the folder, or one where Cloud does not know that host: show it as plain text and never make a link of it.
@@ -37,9 +37,29 @@ They stay on the device and need it online. They go through `/v1/machines/:machi
 | --- | --- |
 | The chat of a step | `chats/:chatId/items`, and the events as in any chat |
 | The log of a step | `automation-runs/:run/steps/:step/log?tail=200`. This part opens it to members |
-| An answer to a question | The command `run.answer`, from the card in the chat |
+| An answer in the chat | The command `run.answer`, from the card in the chat |
 
-An answer while the device is offline is not in this part. The app shows the question and says that the device is offline.
+## Waiting for a person
+
+**Answer.** `wait.for: 'person'` with a `question` has a card on the page of the run. Send the answer with `POST .../automation-runs/:run/answer`, with words for every question by its `id`. It works the same while the device is online and while it is away. Afterwards the run has `wait.for: 'answer'` with who answered and when. That lasts a moment when the device is online, and as long as it takes when it is away: show **Waiting for device** then.
+
+- The first answer wins. `409` with `answered` carries `answer`: say who was first, and read the run again. `409` with `question_closed` means the run ended or asks something else.
+- The card in the chat works as before, and the two never both count. When both were given, the one the device had first stays, and the other is `not_taken` in `answers` of the run.
+- `answers` of a run says who answered what. Without `by` somebody answered on the device itself, or the device named a person without access to the Space.
+- Several lanes can ask at once. The run then shows the first question, and the next one after the device has the answer.
+- `wait.for: 'person'` without a `question` has no card. Show the chat, Retry where it applies and Cancel. Writing in the chat needs the device. A card with more than 20 questions comes this way too, and is answered in the chat.
+- A question stays open when the device restarts, with the same `questionId`.
+- `wait` can also be there while `state` is `running`, when other lanes work.
+
+**Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. It counts every run that waits and at most the newest 100 failures. A device that goes away or comes back changes this revision too.
+
+- Only whoever started a run is called, and a schedule calls nobody. Everybody with access to the Space sees `waitingRuns` on the Automations button.
+- A failed run leaves the list when it is retried, when a later run of the same automation succeeds or when the person takes it off with `POST /v1/automations/waiting/:run/dismiss`. That is for this person only. Only a row of the kind `failed` can be taken off.
+
+**Push.** Cloud sends it to the phones and installed web apps of the person who is called, 30 seconds after the run began to wait or failed and when that is still so. Its title is the name of the automation, its text is the one of every chat ("needs attention", "failed") and the Space stands beside it. It never has words of a question or an error. The choices for chat notifications apply.
+
+- `automationRunOfPush(data)` tells a push about a run from one about a chat, and gives the Space and the run to open. Use it in the tap handler of the phone (`mobilePush.ts`) and of the web app (`sw.js`, which passes the two fields on). Ask it before anything treats `projectId` as a project.
+- When the question is answered or the run ends, Android takes the notification away by itself. iOS and the web cannot, so the app removes what it shows for `chatId === run.id` when it opens the run or when the run left the list.
 
 ## Live changes
 
@@ -57,6 +77,8 @@ As with tasks, the app asks `GET .../automations/revision` every 3 seconds while
 - The second cancel closes a run also while its device is online, for a device that does not manage to stop it. The stop is kept until the device has written it down, and later reports of that run change nothing.
 - At most 1000 finished runs of an automation are kept, beside the 90 days. The oldest go first, once an hour.
 - At most four starts are on their way to one device at once. The others wait as `waiting_device`, and one that never left ends after its hour.
+- An answer is checked when it is given and again when it goes to the device. Somebody who lost access to the Space in between directs no agent any more: the answer is dropped and the question is open again.
+- A cancel wins over an answer that has not reached the device.
 - At most 50 runs of an automation stand in line. The next start by hand is refused with `too_many`.
 - Only a clear no of the readiness check holds a start back. Push and pull request access matter only when `work.result` needs them.
 - A save without changes by an admin in person confirms the newest version, like any other save of theirs.

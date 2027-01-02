@@ -1,6 +1,8 @@
+import { MAX_AUTOMATION_ANSWER_TEXT, MAX_AUTOMATION_QUESTIONS } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { type AutomationNeed, askerOf } from '../../automations/caller';
+import { BackendError } from '../../errors';
 import { idempotencyKeySchema } from '../../idempotency';
 import {
     decodeSegment,
@@ -32,6 +34,15 @@ const checkSchema = z.strictObject({ document: z.unknown(), automation: idSchema
 const verifySchema = z.strictObject({ version: safePositiveInt });
 const enabledSchema = z.strictObject({ enabled: z.boolean() });
 const onceSchema = z.strictObject(key);
+const answerText$ = z.string().max(MAX_AUTOMATION_ANSWER_TEXT);
+const answerSchema = z.strictObject({
+    questionId: idSchema,
+    answers: z
+        .record(idSchema, answerText$)
+        .refine(answers => Object.keys(answers).length <= MAX_AUTOMATION_QUESTIONS, 'Too many answers'),
+    note: answerText$.optional(),
+    ...key,
+});
 
 const number$ = z
     .string()
@@ -63,6 +74,7 @@ export function automationRoutes({
     idempotency,
     automationStore: automations,
     automationRuns: runs,
+    automationWaiting: waiting,
 }: BackendRouteServices): RouteEntry[] {
     const who = ({ tx, actor, machines, params, execution }: RouteContext, need: AutomationNeed) =>
         askerOf(tx, store, machines, actor, params[0]!, execution, need);
@@ -242,6 +254,27 @@ export function automationRoutes({
         ],
         [
             'POST',
+            at(`${RUN}/answer`),
+            context => {
+                const body = parseJson(context.body, answerSchema);
+                const { idempotencyKey: _, ...answer } = body;
+                return once(context, 'answer', body, 'POST answer', ({ author }) =>
+                    runs.answer(context.tx, author, context.params[0]!, context.params[1]!, answer)
+                );
+            },
+        ],
+        ['GET', /^\/v1\/automations\/waiting$/, context => waiting.list(context.tx, personOf(context))],
+        ['GET', /^\/v1\/automations\/waiting\/revision$/, context => waiting.revision(context.tx, personOf(context))],
+        [
+            'POST',
+            /^\/v1\/automations\/waiting\/([^/]+)\/dismiss$/,
+            context => {
+                parseJson(context.body, emptyBodySchema);
+                return waiting.dismiss(context.tx, personOf(context), context.params[0]!);
+            },
+        ],
+        [
+            'POST',
             at(`${RUN}/again`),
             context =>
                 once(context, 'run', parseJson(context.body, onceSchema), 'POST again', ({ author }) =>
@@ -249,6 +282,12 @@ export function automationRoutes({
                 ),
         ],
     ];
+}
+
+/** The list is the person's own, so no device or agent reads or changes it. */
+function personOf({ actor }: RouteContext): string {
+    if (actor.kind !== 'client') throw new BackendError('forbidden', 'Only a person has such a list, in the app');
+    return actor.userId;
 }
 
 const RETRY_ROUTE = at(`${RUN}/retry`);

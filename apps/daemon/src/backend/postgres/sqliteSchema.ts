@@ -32,6 +32,42 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'automation_answers_first',
+        tbl_name: 'automation_answers',
+        sql: 'CREATE UNIQUE INDEX automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>\'not_taken\'',
+    },
+    {
+        type: 'index',
+        name: 'automation_answers_run',
+        tbl_name: 'automation_answers',
+        sql: 'CREATE INDEX automation_answers_run ON automation_answers ("runId")',
+    },
+    {
+        type: 'index',
+        name: 'automation_answers_waiting',
+        tbl_name: 'automation_answers',
+        sql: 'CREATE INDEX automation_answers_waiting ON automation_answers ("runId") WHERE state=\'waiting\'',
+    },
+    {
+        type: 'index',
+        name: 'automation_calls_open',
+        tbl_name: 'automation_calls',
+        sql: 'CREATE INDEX automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL',
+    },
+    {
+        type: 'index',
+        name: 'automation_calls_push',
+        tbl_name: 'automation_calls',
+        sql: 'CREATE INDEX automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL',
+    },
+    {
+        type: 'index',
+        name: 'automation_calls_shown',
+        tbl_name: 'automation_calls',
+        sql: 'CREATE INDEX automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL',
+    },
+    {
+        type: 'index',
         name: 'automations_name',
         tbl_name: 'automations',
         sql: 'CREATE UNIQUE INDEX automations_name ON automations ("spaceId", "nameKey") WHERE "deletedAt" IS NULL',
@@ -338,6 +374,18 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'automation_answers',
+        tbl_name: 'automation_answers',
+        sql: 'CREATE TABLE automation_answers (\n        id TEXT PRIMARY KEY,\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "questionId" TEXT NOT NULL,\n        answer TEXT,\n        "answeredBy" TEXT,\n        source TEXT NOT NULL,\n        state TEXT NOT NULL,\n        "answeredAt" INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_calls',
+        tbl_name: 'automation_calls',
+        sql: 'CREATE TABLE automation_calls (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        "userId" TEXT NOT NULL REFERENCES users(id),\n        since INTEGER,\n        failed INTEGER NOT NULL,\n        failures INTEGER NOT NULL,\n        "pushAt" INTEGER,\n        "pushedKey" TEXT,\n        "shownAt" INTEGER,\n        "dismissedKey" TEXT,\n        PRIMARY KEY("runId", "userId")\n    )',
+    },
+    {
+        type: 'table',
         name: 'automation_device_checks',
         tbl_name: 'automation_device_checks',
         sql: 'CREATE TABLE automation_device_checks (\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "spaceId" TEXT NOT NULL,\n        report TEXT NOT NULL,\n        "checkedAt" INTEGER NOT NULL,\n        PRIMARY KEY("teamId", "machineId", "spaceId")\n    )',
@@ -346,7 +394,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        error TEXT,\n        failure TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
     },
     {
         type: 'table',
@@ -1002,6 +1050,101 @@ export const TABLES: {
         sequenceColumn: 'seq',
     },
     {
+        name: 'automation_answers',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'questionId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'answer',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'answeredBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'source',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'answeredAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_calls',
+        columns: [
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'since',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'failed',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'failures',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'pushAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'pushedKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'shownAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'dismissedKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'automation_device_checks',
         columns: [
             {
@@ -1155,12 +1298,42 @@ export const TABLES: {
                 pk: 0,
             },
             {
+                name: 'askedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'questionId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'askedIds',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'answerId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'callKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
                 name: 'error',
                 type: 'TEXT',
                 pk: 0,
             },
             {
                 name: 'failure',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'note',
                 type: 'TEXT',
                 pk: 0,
             },
@@ -3060,9 +3233,21 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
-            { name: 'kind', type: 'TEXT', pk: 0 },
-            { name: 'url', type: 'TEXT', pk: 0 },
-            { name: 'title', type: 'TEXT', pk: 0 },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'url',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'title',
+                type: 'TEXT',
+                pk: 0,
+            },
         ],
     },
     {
@@ -3363,7 +3548,11 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
-            { name: 'credentialHash', type: 'TEXT', pk: 0 },
+            {
+                name: 'credentialHash',
+                type: 'TEXT',
+                pk: 0,
+            },
         ],
     },
     {
@@ -3514,112 +3703,376 @@ export const TABLES: {
     {
         name: 'organization_mcp_servers',
         columns: [
-            { name: 'id', type: 'TEXT', pk: 1 },
-            { name: 'teamId', type: 'TEXT', pk: 0 },
-            { name: 'spaceId', type: 'TEXT', pk: 0 },
-            { name: 'scopeKey', type: 'TEXT', pk: 0 },
-            { name: 'name', type: 'TEXT', pk: 0 },
-            { name: 'nameLower', type: 'TEXT', pk: 0 },
-            { name: 'transport', type: 'TEXT', pk: 0 },
-            { name: 'enabled', type: 'INTEGER', pk: 0 },
-            { name: 'command', type: 'TEXT', pk: 0 },
-            { name: 'args', type: 'TEXT', pk: 0 },
-            { name: 'envEncrypted', type: 'TEXT', pk: 0 },
-            { name: 'envKeys', type: 'TEXT', pk: 0 },
-            { name: 'url', type: 'TEXT', pk: 0 },
-            { name: 'headersEncrypted', type: 'TEXT', pk: 0 },
-            { name: 'headerNames', type: 'TEXT', pk: 0 },
-            { name: 'hasBearerToken', type: 'INTEGER', pk: 0 },
-            { name: 'createdByUserId', type: 'TEXT', pk: 0 },
-            { name: 'createdAt', type: 'INTEGER', pk: 0 },
-            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'scopeKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nameLower',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'transport',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'enabled',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'command',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'args',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'envEncrypted',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'envKeys',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'url',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'headersEncrypted',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'headerNames',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'hasBearerToken',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'createdByUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'user_mcp_preferences',
         columns: [
-            { name: 'userId', type: 'TEXT', pk: 1 },
-            { name: 'serverId', type: 'TEXT', pk: 2 },
-            { name: 'enabled', type: 'INTEGER', pk: 0 },
-            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'serverId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'enabled',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'usage_sources',
         columns: [
-            { name: 'userId', type: 'TEXT', pk: 1 },
-            { name: 'sourceId', type: 'TEXT', pk: 2 },
-            { name: 'machineId', type: 'TEXT', pk: 0 },
-            { name: 'startedAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'sourceId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'startedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'usage_periods',
         columns: [
-            { name: 'userId', type: 'TEXT', pk: 1 },
-            { name: 'sourceId', type: 'TEXT', pk: 2 },
-            { name: 'period', type: 'TEXT', pk: 3 },
-            { name: 'digest', type: 'TEXT', pk: 0 },
-            { name: 'value', type: 'TEXT', pk: 0 },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'sourceId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'period',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'digest',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'value',
+                type: 'TEXT',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'push_registrations',
         columns: [
-            { name: 'credentialId', type: 'TEXT', pk: 1 },
-            { name: 'platform', type: 'TEXT', pk: 0 },
-            { name: 'appId', type: 'TEXT', pk: 0 },
-            { name: 'token', type: 'TEXT', pk: 0 },
-            { name: 'locale', type: 'TEXT', pk: 0 },
-            { name: 'scope', type: 'TEXT', pk: 0 },
-            { name: 'replies', type: 'INTEGER', pk: 0 },
-            { name: 'completionSound', type: 'INTEGER', pk: 0 },
-            { name: 'attentionSound', type: 'INTEGER', pk: 0 },
-            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
-            { name: 'drawsStatus', type: 'INTEGER', pk: 0 },
+            {
+                name: 'credentialId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'platform',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'appId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'token',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'locale',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'replies',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'completionSound',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'attentionSound',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'drawsStatus',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'push_deliveries',
         columns: [
-            { name: 'credentialId', type: 'TEXT', pk: 1 },
-            { name: 'machineId', type: 'TEXT', pk: 2 },
-            { name: 'chatId', type: 'TEXT', pk: 3 },
-            { name: 'revision', type: 'INTEGER', pk: 0 },
-            { name: 'active', type: 'INTEGER', pk: 0 },
-            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'credentialId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'active',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'push_sync_state',
         columns: [
-            { name: 'machineId', type: 'TEXT', pk: 1 },
-            { name: 'revision', type: 'INTEGER', pk: 0 },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'web_push_keys',
         columns: [
-            { name: 'id', type: 'INTEGER', pk: 1 },
-            { name: 'publicKey', type: 'TEXT', pk: 0 },
-            { name: 'privateKey', type: 'TEXT', pk: 0 },
-            { name: 'subject', type: 'TEXT', pk: 0 },
-            { name: 'createdAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'id',
+                type: 'INTEGER',
+                pk: 1,
+            },
+            {
+                name: 'publicKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'privateKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'subject',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
         name: 'web_push_registrations',
         columns: [
-            { name: 'sessionId', type: 'TEXT', pk: 1 },
-            { name: 'endpoint', type: 'TEXT', pk: 0 },
-            { name: 'p256dh', type: 'TEXT', pk: 0 },
-            { name: 'auth', type: 'TEXT', pk: 0 },
-            { name: 'locale', type: 'TEXT', pk: 0 },
-            { name: 'scope', type: 'TEXT', pk: 0 },
-            { name: 'replies', type: 'INTEGER', pk: 0 },
-            { name: 'completionSound', type: 'INTEGER', pk: 0 },
-            { name: 'attentionSound', type: 'INTEGER', pk: 0 },
-            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+            {
+                name: 'sessionId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'endpoint',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'p256dh',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'auth',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'locale',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'replies',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'completionSound',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'attentionSound',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
 ];

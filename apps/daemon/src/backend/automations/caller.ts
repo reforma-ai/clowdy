@@ -18,9 +18,9 @@ export interface AutomationAsker {
 
 /**
  * What a request needs. `read`: access to the Space. `run`: the same, by a person or an agent of theirs. `change`: an administrator, or an agent in a chat of an
- * administrator on that person's own device. `confirm`: an administrator in person.
+ * administrator on that person's own device. `answer`: a person in person. `confirm`: an administrator in person.
  */
-export type AutomationNeed = 'read' | 'run' | 'change' | 'confirm';
+export type AutomationNeed = 'read' | 'run' | 'change' | 'answer' | 'confirm';
 
 /** Decides who asks, and refuses when they may not. It is asked inside the transaction that does the work. */
 export async function askerOf(
@@ -42,6 +42,7 @@ export async function askerOf(
         if (need === 'change' || need === 'confirm') await store.assertTeamAdmin(tx, principal, space.teamId);
         return { author: { kind: 'person', ...(await nameOf(tx, principal.userId)) }, inPerson: true };
     }
+    if (need === 'answer') throw new BackendError('forbidden', 'Only a person can answer, in the app');
     if (!machine || need === 'confirm') throw new BackendError('forbidden', 'Only an admin can do this in the app');
     // The device names the owner of the chat when it is somebody else than its own owner.
     const userId = execution.ownerUserId ?? machine.ownerUserId;

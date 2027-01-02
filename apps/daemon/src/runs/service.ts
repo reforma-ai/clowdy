@@ -18,12 +18,14 @@ import {
     canReusePendingSession,
     findApproval,
     findQuestion,
+    lastQuestion,
     listOpenApprovals,
     listOpenAssistantMessages,
     listOpenQuestions,
     listOpenThoughts,
     listPendingQuestionAnswers,
     listRunningTools,
+    nextSeq,
 } from '../db/items';
 import { effectiveAutopilotProfiles, getProject } from '../db/projects';
 import {
@@ -191,6 +193,8 @@ export class RunService {
     private answers = new Map<string, (answer: QuestionAnswer) => void>();
     /** Runs with a question card open: a run asks one question at a time, because a reply wakes the run and a second open card could no longer be answered. */
     private asking = new Set<string>();
+    /** The daemon is going away, and what it aborts now goes on with the next start. */
+    private isStopping = false;
     private questionCalls = new Map<string, { controller: AbortController; turnEnded: boolean }>();
     /**
      * What each run waits on the person for: how many questions and approvals are open, and whether the run is parked (`waiting_user`, which frees its
@@ -810,7 +814,13 @@ export class RunService {
         } catch (error) {
             failure = error;
             const item = findQuestion(this.store.db, runId, questionId);
-            if (item?.body.kind === 'question' && item.body.answer === undefined && item.body.state === undefined) {
+            if (
+                item?.body.kind === 'question' &&
+                item.body.answer === undefined &&
+                item.body.state === undefined &&
+                // The next start keeps this card open (`recover`).
+                !(this.isStopping && this.isOfAutomation(this.require(runId)))
+            ) {
                 const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
                 updateItem(this.store, runId, item.seq, { ...rest, state: 'cancelled' });
             }
@@ -1436,6 +1446,7 @@ export class RunService {
 
     /** Aborts everything in flight without touching statuses; used when the daemon stops. */
     abortAll(): void {
+        this.isStopping = true;
         for (const timer of this.ladders) {
             clearTimeout(timer);
         }
@@ -1644,6 +1655,28 @@ export class RunService {
                     )
                     .map(run => run.id)
             );
+            // Nobody watches an automation, and its question may have an answer on the way from Cloud, so the card outlives the session that asked. An answer the session may not
+            // have read goes to the turn that continues the work.
+            for (const run of listActiveRuns(this.store.db)) {
+                if (mayLive.has(run.id) || !this.isOfAutomation(run)) continue;
+                const item = lastQuestion(this.store.db, run.id);
+                if (item?.body.kind !== 'question' || item.body.durable || item.body.state !== undefined) continue;
+                if (item.body.answer === undefined) {
+                    if (['running', 'waiting_user'].includes(run.status))
+                        updateItem(this.store, run.id, item.seq, { ...item.body, durable: true, state: 'preparing' });
+                } else if (
+                    nextSeq(this.store.db, run.id) === item.seq + 1 &&
+                    ['queued', 'running', 'waiting_user'].includes(run.status)
+                ) {
+                    updateItem(this.store, run.id, item.seq, { ...item.body, durable: true });
+                    setRunWork(this.store.db, run.id, { process: null });
+                    withProcess.delete(run.id);
+                    this.closeOpenItems(run.id);
+                    if (run.status === 'running')
+                        this.setStatus(run.id, 'waiting_user', { reason: 'Waiting for your answer' });
+                    if (run.status !== 'queued') this.setStatus(run.id, 'queued');
+                }
+            }
             // A crash may land between preparing the card and confirming the session stopped. Open it only once recovery can prove the recorded process is gone.
             for (const run of listActiveRuns(this.store.db)) {
                 if (!['running', 'waiting_user'].includes(run.status)) continue;
@@ -1668,27 +1701,7 @@ export class RunService {
                 }
                 const { state: _state, autoAnswerAt: _autoAnswerAt, ...body } = pending.body;
                 updateItem(this.store, run.id, pending.seq, body);
-                for (const item of listRunningTools(this.store.db, run.id)) {
-                    if (item.body.kind === 'tool')
-                        updateItem(this.store, run.id, item.seq, {
-                            ...item.body,
-                            state: 'error',
-                            error: STOPPED_TOOL,
-                            errorMessage: STOPPED_TOOL_MESSAGE,
-                        });
-                }
-                for (const item of listOpenThoughts(this.store.db, run.id)) {
-                    if (item.body.kind === 'reasoning')
-                        updateItem(this.store, run.id, item.seq, { ...item.body, done: true });
-                }
-                for (const item of listOpenAssistantMessages(this.store.db, run.id)) {
-                    if (item.body.kind === 'assistant')
-                        updateItem(this.store, run.id, item.seq, { ...item.body, done: true });
-                }
-                for (const item of listOpenApprovals(this.store.db, run.id)) {
-                    if (item.body.kind === 'approval')
-                        updateItem(this.store, run.id, item.seq, { ...item.body, state: 'expired' });
-                }
+                this.closeOpenItems(run.id);
                 if (run.status === 'running')
                     this.setStatus(run.id, 'waiting_user', { reason: 'Waiting for your answer' });
                 durableWaiting.add(run.id);
@@ -1717,34 +1730,7 @@ export class RunService {
                 });
                 this.setStatus(run.id, 'interrupted', { reason: 'Daemon restarted' });
 
-                for (const { seq, body } of listRunningTools(this.store.db, run.id)) {
-                    if (body.kind === 'tool') {
-                        updateItem(this.store, run.id, seq, {
-                            ...body,
-                            state: 'error',
-                            error: STOPPED_TOOL,
-                            errorMessage: STOPPED_TOOL_MESSAGE,
-                        });
-                    }
-                }
-
-                // A thought the crash cut short is over: the app shows an open one as still going.
-                for (const { seq, body } of listOpenThoughts(this.store.db, run.id)) {
-                    if (body.kind === 'reasoning') {
-                        updateItem(this.store, run.id, seq, { ...body, done: true });
-                    }
-                }
-
-                for (const { seq, body } of listOpenAssistantMessages(this.store.db, run.id)) {
-                    if (body.kind === 'assistant') updateItem(this.store, run.id, seq, { ...body, done: true });
-                }
-
-                // An approval the agent was waiting on is lost with its process: the card says so instead of offering buttons that do nothing.
-                for (const { seq, body } of listOpenApprovals(this.store.db, run.id)) {
-                    if (body.kind === 'approval') {
-                        updateItem(this.store, run.id, seq, { ...body, state: 'expired' });
-                    }
-                }
+                this.closeOpenItems(run.id);
 
                 for (const { seq, body } of listOpenQuestions(this.store.db, run.id)) {
                     if (body.kind === 'question') updateItem(this.store, run.id, seq, { ...body, state: 'expired' });
@@ -1779,6 +1765,31 @@ export class RunService {
 
             return dead.length;
         });
+    }
+
+    private isOfAutomation({ chatId }: Run): boolean {
+        return chatId !== undefined && getChat(this.store.db, chatId)?.automationRunId !== undefined;
+    }
+
+    /** Ends what a session that is gone left open: its tools, its thoughts, its message and the approvals it waited for. */
+    private closeOpenItems(runId: string): void {
+        const { db } = this.store;
+        for (const { seq, body } of listRunningTools(db, runId))
+            if (body.kind === 'tool')
+                updateItem(this.store, runId, seq, {
+                    ...body,
+                    state: 'error',
+                    error: STOPPED_TOOL,
+                    errorMessage: STOPPED_TOOL_MESSAGE,
+                });
+        // A thought the crash cut short is over: the app shows an open one as still going.
+        for (const { seq, body } of listOpenThoughts(db, runId))
+            if (body.kind === 'reasoning') updateItem(this.store, runId, seq, { ...body, done: true });
+        for (const { seq, body } of listOpenAssistantMessages(db, runId))
+            if (body.kind === 'assistant') updateItem(this.store, runId, seq, { ...body, done: true });
+        // An approval the agent was waiting on is lost with its process: the card says so instead of offering buttons that do nothing.
+        for (const { seq, body } of listOpenApprovals(db, runId))
+            if (body.kind === 'approval') updateItem(this.store, runId, seq, { ...body, state: 'expired' });
     }
 
     /** Holds admission across the idle check and restart, for as long as this updater process is alive. */

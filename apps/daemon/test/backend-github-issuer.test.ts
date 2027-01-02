@@ -153,7 +153,9 @@ test('trusted issuer configuration is optional, paired and requires a private ke
     const dir = mkdtempSync(join(tmpdir(), 'github-key-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, 'key.pem');
-    writeFileSync(path, pem, { mode: 0o644 });
+    writeFileSync(path, pem);
+    // Not as an option of the write: a strict umask would make the file private.
+    chmodSync(path, 0o644);
     const env = { CLOWDY_BACKEND_GITHUB_APP_ID: '7', CLOWDY_BACKEND_GITHUB_PRIVATE_KEY: path };
     if (process.platform !== 'win32') expect(() => configuredGitHubIssuer(f.store, env)).toThrow();
     chmodSync(path, 0o600);

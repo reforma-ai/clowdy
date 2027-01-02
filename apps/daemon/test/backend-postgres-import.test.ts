@@ -265,6 +265,8 @@ postgres('PostgreSQL snapshot import', () => {
     test('upgrades PostgreSQL v53 with a place for automations and their runs', async () => {
         const tables = [
             'automation_stops',
+            'automation_answers',
+            'automation_calls',
             'automation_runs',
             'automation_schedules',
             'automation_versions',

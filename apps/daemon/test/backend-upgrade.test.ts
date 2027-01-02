@@ -1584,6 +1584,8 @@ test('v52 upgrades with a place for what devices say about automations, and keep
 
 const AUTOMATION_TABLES = [
     'automation_stops',
+    'automation_answers',
+    'automation_calls',
     'automation_runs',
     'automation_schedules',
     'automation_versions',

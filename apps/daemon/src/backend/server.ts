@@ -13,6 +13,7 @@ import { BackendAutomationStore } from './automations/automations';
 import { DeviceRuns } from './automations/deviceRuns';
 import { type AutomationRunnerTimes, BackendAutomationRunner } from './automations/runner';
 import { BackendAutomationRuns } from './automations/runs';
+import { BackendAutomationWaiting } from './automations/waiting';
 import { BackendClientTrust } from './clientTrust';
 import { digest } from './crypto';
 import { BackendError } from './errors';
@@ -169,8 +170,22 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         machineId => deviceRuns.isOnline(machineId),
         automations?.now
     );
+    const automationWaiting = new BackendAutomationWaiting(
+        automationRuns,
+        machineId => deviceRuns.isOnline(machineId),
+        automations?.now
+    );
     const automationRunner = new BackendAutomationRunner(
-        { store, tunnel, withEnsureLock, automations: automationStore, runs: automationRuns, device: deviceRuns },
+        {
+            store,
+            tunnel,
+            withEnsureLock,
+            automations: automationStore,
+            runs: automationRuns,
+            waiting: automationWaiting,
+            device: deviceRuns,
+            push,
+        },
         automations?.times,
         automations?.now
     );
@@ -179,6 +194,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         store,
         automationStore,
         automationRuns,
+        automationWaiting,
         automationRunner,
         automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
         auth,

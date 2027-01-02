@@ -24,6 +24,7 @@ import {
 } from '../actor';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
+import { insertAutomationAnswer, type StoredAutomationAnswer } from '../db/automationAnswers';
 import {
     type AutomationPendingStop,
     type AutomationRunQuery,
@@ -1049,6 +1050,16 @@ export class AutomationService implements AutomationRunController {
         });
     }
 
+    /** Somebody answered a question card in a chat. Called in the transaction that answers it, so what is known about the answer and the answer itself are never apart. */
+    personAnswered(chatId: string, answer: Omit<StoredAutomationAnswer, 'at'>): void {
+        this.deps.store.tx(() => {
+            const runId = getChat(this.deps.store.db, chatId)?.automationRunId;
+            if (!runId || !getStoredAutomationRun(this.deps.store.db, runId)) return;
+            insertAutomationAnswer(this.deps.store.db, runId, { ...answer, at: this.now() });
+            this.personWrote(chatId);
+        });
+    }
+
     /* -------------------------- Lifecycle & Recovery ------------------------- */
 
     /**
@@ -1549,6 +1560,7 @@ export class AutomationService implements AutomationRunController {
                 return;
             }
             const at = this.now();
+            if (row.state !== 'waiting_user' || active.chatId !== chatId) active.waitingSince = at;
             row.state = 'waiting_user';
             updateAutomationStep(this.deps.store.db, runId, row);
             if (active.phase !== 'starting') {

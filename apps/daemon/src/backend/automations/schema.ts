@@ -2,6 +2,9 @@
  * v54: automations with their versions and the next times of their schedules, the runs Cloud made of them, and the stops a device has yet to hear of.
  * `automation_versions.document` names devices, folders and roles by their IDs, and `names` has what they were called then.
  * `automation_stops` names no Space: a run is stopped on its device also after the Space is gone.
+ * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, `"askedIds"` the last ones it asked with, and `"answerId"` the answer to it that the device has yet to take.
+ * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, since when it is on their list (`since`, empty when it is not), whether their
+ * phone shows it and what they took off. The list and the pushes read only these open rows, so old failures cost nothing.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
  */
 export const AUTOMATIONS_SCHEMA = `
@@ -62,6 +65,11 @@ export const AUTOMATIONS_SCHEMA = `
         "deviceSeq" INTEGER NOT NULL,
         report TEXT,
         "reportedAt" INTEGER,
+        "askedAt" INTEGER,
+        "questionId" TEXT,
+        "askedIds" TEXT,
+        "answerId" TEXT,
+        "callKey" TEXT,
         error TEXT,
         failure TEXT,
         note TEXT,
@@ -72,6 +80,28 @@ export const AUTOMATIONS_SCHEMA = `
         "startedAt" INTEGER,
         "finishedAt" INTEGER,
         revision INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS automation_answers (
+        id TEXT PRIMARY KEY,
+        "runId" TEXT NOT NULL REFERENCES automation_runs(id),
+        "questionId" TEXT NOT NULL,
+        answer TEXT,
+        "answeredBy" TEXT,
+        source TEXT NOT NULL,
+        state TEXT NOT NULL,
+        "answeredAt" INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS automation_calls (
+        "runId" TEXT NOT NULL REFERENCES automation_runs(id),
+        "userId" TEXT NOT NULL REFERENCES users(id),
+        since INTEGER,
+        failed INTEGER NOT NULL,
+        failures INTEGER NOT NULL,
+        "pushAt" INTEGER,
+        "pushedKey" TEXT,
+        "shownAt" INTEGER,
+        "dismissedKey" TEXT,
+        PRIMARY KEY("runId", "userId")
     );
     CREATE TABLE IF NOT EXISTS automation_stops (
         "runId" TEXT PRIMARY KEY,
@@ -90,6 +120,12 @@ export const AUTOMATIONS_SCHEMA = `
     CREATE INDEX IF NOT EXISTS automation_runs_automation ON automation_runs ("automationId", position);
     CREATE INDEX IF NOT EXISTS automation_runs_open ON automation_runs ("machineId") WHERE "finishedAt" IS NULL;
     CREATE INDEX IF NOT EXISTS automation_runs_finished ON automation_runs ("finishedAt");
+    CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
+    CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
+    CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';
+    CREATE INDEX IF NOT EXISTS automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL;
 `;
 
 export const POSTGRES_AUTOMATIONS_SCHEMA = `
@@ -150,6 +186,11 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "deviceSeq" BIGINT NOT NULL,
     "report" TEXT COLLATE "C",
     "reportedAt" BIGINT,
+    "askedAt" BIGINT,
+    "questionId" TEXT COLLATE "C",
+    "askedIds" TEXT COLLATE "C",
+    "answerId" TEXT COLLATE "C",
+    "callKey" TEXT COLLATE "C",
     "error" TEXT COLLATE "C",
     "failure" TEXT COLLATE "C",
     "note" TEXT COLLATE "C",
@@ -160,6 +201,28 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "startedAt" BIGINT,
     "finishedAt" BIGINT,
     "revision" BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "automation_answers" (
+    "id" TEXT COLLATE "C" PRIMARY KEY,
+    "runId" TEXT COLLATE "C" NOT NULL REFERENCES "automation_runs"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "questionId" TEXT COLLATE "C" NOT NULL,
+    "answer" TEXT COLLATE "C",
+    "answeredBy" TEXT COLLATE "C",
+    "source" TEXT COLLATE "C" NOT NULL,
+    "state" TEXT COLLATE "C" NOT NULL,
+    "answeredAt" BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "automation_calls" (
+    "runId" TEXT COLLATE "C" NOT NULL REFERENCES "automation_runs"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "since" BIGINT,
+    "failed" BIGINT NOT NULL,
+    "failures" BIGINT NOT NULL,
+    "pushAt" BIGINT,
+    "pushedKey" TEXT COLLATE "C",
+    "shownAt" BIGINT,
+    "dismissedKey" TEXT COLLATE "C",
+    PRIMARY KEY("runId", "userId")
 );
 CREATE TABLE IF NOT EXISTS "automation_stops" (
     "runId" TEXT COLLATE "C" PRIMARY KEY,
@@ -178,4 +241,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS automation_runs_space ON automation_runs ("spa
 CREATE INDEX IF NOT EXISTS automation_runs_automation ON automation_runs ("automationId", position);
 CREATE INDEX IF NOT EXISTS automation_runs_open ON automation_runs ("machineId") WHERE "finishedAt" IS NULL;
 CREATE INDEX IF NOT EXISTS automation_runs_finished ON automation_runs ("finishedAt");
+CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
+CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
+CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';
+CREATE INDEX IF NOT EXISTS automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL;
 `;

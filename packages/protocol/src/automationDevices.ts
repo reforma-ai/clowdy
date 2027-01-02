@@ -1,13 +1,12 @@
 import { z } from 'zod';
 
 import {
+    AUTOMATION_RUN_ANSWER_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
 } from './automationDelivery';
-
-import type { MessageAuthor } from './domain';
 
 /**
  * Work that Cloud starts on a device for an Organization, and who may open it. Such a chat belongs to the Automations account of the
@@ -18,20 +17,6 @@ import type { MessageAuthor } from './domain';
 /** Who stands behind a request made as the account: a person with access to the Space, or Cloud itself. */
 export type AutomationCaller = 'member' | 'cloud';
 
-/** The person behind a request of a `member`, as Cloud knows them. A name is shown and told to an agent, so it has no control character. */
-export const messageAuthorSchema = z.object({
-    userId: z.string().min(1).max(200),
-    name: z
-        .string()
-        .transform(name =>
-            name
-                .replace(/\p{Cc}+/gu, ' ')
-                .trim()
-                .slice(0, 200)
-        )
-        .pipe(z.string().min(1)),
-}) satisfies z.ZodType<MessageAuthor>;
-
 /** From this contract revision a device knows requests made as the account. An older one would give them the access of an ordinary member. */
 export const AUTOMATION_ACCESS_REVISION = 12;
 
@@ -41,6 +26,7 @@ export const AUTOMATION_READINESS_OPERATION = 'automation-readiness';
 export const AUTOMATION_CLOUD_RUN_OPERATIONS: readonly string[] = [
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
+    AUTOMATION_RUN_ANSWER_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
 ];
