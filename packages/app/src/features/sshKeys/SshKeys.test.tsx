@@ -197,14 +197,34 @@ it('shows, shares and deletes the key of a phone, deleting only after a dialog',
     expect(document.body.textContent).toContain('No SSH key on this phone yet');
 });
 
-it('makes a key on a phone before any device may ask', async () => {
+it('hides phone keys while sharing is off and creates one after switching on', async () => {
     const { update } = await showSettings('?sshKeys=mobile-empty');
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Keys your devices can use');
+    expect(button('Create key')).toBeUndefined();
+
+    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: true });
+
     await press(button('Create key'));
     expect(update).toHaveBeenCalledWith({ type: 'createKey' });
     expect(document.querySelector('code')!.textContent).toMatch(/^ecdsa-sha2-nistp256 /);
     // No share sheet was registered.
     expect(labelled('Share public key of iPhone')).toBeNull();
     expect(button('Create key')).toBeDefined();
+});
+
+it('hides existing phone keys and biometrics when sharing is switched off', async () => {
+    const { update } = await showSettings('?sshKeys=mobile');
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(2);
+    expect(document.body.textContent).toContain('Keys your devices can use');
+    expect(document.body.textContent).toContain('Confirm with Face ID');
+
+    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: false });
+    expect(document.querySelectorAll('input[role=switch]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Keys your devices can use');
+    expect(document.body.textContent).not.toContain('Confirm with Face ID');
 });
 
 it('announces that a bridge came, which decides whether Settings have the page', async () => {

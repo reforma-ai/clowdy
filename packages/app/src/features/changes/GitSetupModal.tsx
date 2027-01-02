@@ -186,7 +186,14 @@ const GitSetupModalBody = observer(function GitSetupModalBody({
                     {root && !showsGitHub ? (
                         <>
                             {forge.kind !== 'site' && <GitLabCards host={forge.host} />}
-                            {showsSshKey && <SshKeyCard site={keySiteOf(presented, forge)} />}
+                            {showsSshKey && (
+                                <SshKeyCard
+                                    site={keySiteOf(presented, forge)}
+                                    deviceName={
+                                        transport.capabilities?.localFilesystem === false ? resolvedDevice : undefined
+                                    }
+                                />
+                            )}
                         </>
                     ) : root ? (
                         <GitHubCards />
