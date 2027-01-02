@@ -859,6 +859,8 @@ export class AutomationService implements AutomationRunController {
         for (const activeStep of Object.values(stored.runtimeState.activeSteps)) {
             if (activeStep.chatId !== chatId) continue;
             if (activeStep.phase === 'starting') continue;
+            // The agent does not know of a step whose message still waits, so its word is about something else.
+            if (queueOf(chat).some(({ id }) => id === activeStep.queuedMessageId)) continue;
             // Threads finish when their turn ends and do not use done/stop.
             if (activeStep.kind === 'agent' && chat.parentChatId !== undefined) continue;
             if (activeStep.kind === 'script' && !activeStep.scriptHandedOff && activeStep.phase !== 'telling_agent') {

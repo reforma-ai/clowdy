@@ -274,3 +274,34 @@ test('a thread that failed for good leaves none of its own threads at work', asy
     const [deep] = listChildChats(h.store.db, stepOf(h, 'review').chatId!);
     expect(getRun(h.store.db, deep!.orchestratorRunId!)!.status).toBe('cancelled');
 });
+
+test('done does not close a step whose words still wait in the queue of the chat', async () => {
+    const gate = join(tempDir('restart-queue'), 'go');
+    const isOver = latch();
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        if (turn.options.prompt.includes('A question')) {
+            await isOver.wait(turn.options.signal);
+            return yield* say('An answer');
+        }
+        yield* close(turn, turn.options.prompt.includes('step "close"') ? 'closed' : 'ok');
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { script: 'gate', run: waitsFor(gate) },
+        { agent: 'close', continue: 'lead', do: 'Close' },
+    ]);
+    await waitFor(() => stepOf(h, 'gate').state === 'running', 'the script');
+    const chatId = stepOf(h, 'lead').chatId!;
+    await waitFor(
+        () => getRun(h.store.db, getChat(h.store.db, chatId)!.orchestratorRunId!)!.status === 'succeeded',
+        'the lead'
+    );
+    h.ok('chat.send', { chatId, text: 'A question' });
+    writeFileSync(gate, '');
+    await waitFor(() => stepOf(h, 'close').chatId !== undefined, 'the step to stand in the queue');
+    expect(() => h.daemon.services.automations.completeStep(chatId, 'too early')).toThrow('no open automation step');
+    isOver.release();
+    await ends(h, 'succeeded');
+    expect(stepOf(h, 'close').result).toBe('closed');
+});
