@@ -305,30 +305,31 @@ export function AppearancePage() {
                             </Tooltip>
                         </div>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row searchId="appearance.mascot-color" title={m.desktop_settings_copy_color()}>
-                        <div
-                            className={styles.choices}
-                            role="group"
-                            aria-label={m.desktop_settings_copy_mascot_color()}
-                        >
-                            {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
-                                <button
-                                    key={color}
-                                    type="button"
-                                    className={styles.choice}
-                                    aria-label={color}
-                                    aria-pressed={mascot.color === color}
-                                    disabled={mascot.shape === NO_MASCOT_SHAPE}
-                                    onClick={() => setMascotAppearance({ color })}
-                                >
-                                    <span
-                                        className={styles.swatch}
-                                        style={{ background: colors[color] || 'var(--mascot-default-fill)' }}
-                                    />
-                                </button>
-                            ))}
-                        </div>
-                    </SettingsLayout.Row>
+                    {mascot.shape !== NO_MASCOT_SHAPE && (
+                        <SettingsLayout.Row searchId="appearance.mascot-color" title={m.desktop_settings_copy_color()}>
+                            <div
+                                className={styles.choices}
+                                role="group"
+                                aria-label={m.desktop_settings_copy_mascot_color()}
+                            >
+                                {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
+                                    <button
+                                        key={color}
+                                        type="button"
+                                        className={styles.choice}
+                                        aria-label={color}
+                                        aria-pressed={mascot.color === color}
+                                        onClick={() => setMascotAppearance({ color })}
+                                    >
+                                        <span
+                                            className={styles.swatch}
+                                            style={{ background: colors[color] || 'var(--mascot-default-fill)' }}
+                                        />
+                                    </button>
+                                ))}
+                            </div>
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <PanelOrderSettings />

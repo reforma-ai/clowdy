@@ -39,6 +39,7 @@ export interface SettingsSearchContext {
     hasComputerUse?: boolean;
     showsIdleActivity?: boolean;
     isDarwin?: boolean;
+    mascotHidden?: boolean;
 }
 
 export interface SettingsSearchEntry {
@@ -182,6 +183,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_color,
         options: () => Object.keys(colors),
         keywords: 'mascot swatch corner',
+        when: context => !context.mascotHidden,
     },
     {
         id: 'appearance.side-panel',

@@ -178,10 +178,11 @@ describe('AppearancePage', () => {
         act(() => card('Side rail').click());
         expect([spaceSwitcher.mode, card('Side rail').getAttribute('aria-pressed')]).toEqual(['rail', 'true']);
     });
-    it('defaults to the tilted square in the bright primary color and maps the removed cloud to flower', () => {
+    it('defaults to the tilted square in the theme color and maps the removed cloud to flower', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
         expect(button('Tilted square').getAttribute('aria-pressed')).toBe('true');
-        expect(button('Bright primary').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Default').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Bright primary')).toBeNull();
         act(() => {
             localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Cloud', color: 'Pink' }));
             window.dispatchEvent(new Event('storage'));
@@ -228,16 +229,18 @@ describe('AppearancePage', () => {
         expect(button('Pink').getAttribute('aria-pressed')).toBe('true');
     });
 
-    it('keeps the mascot off when reopened and restores its color when a shape is chosen', () => {
+    it('hides colors while the mascot is off and restores its color when a shape is chosen', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        const colors = () => container.querySelector('[aria-label="Mascot color"]');
         act(() => {
             button('Pink').click();
             button('None').click();
         });
+        expect(colors()).toBeNull();
         act(() => root.unmount());
         root = createRoot(container);
         act(() => root.render(<Settings />));
-        expect([button('None').getAttribute('aria-pressed'), button('Pink').disabled]).toEqual(['true', true]);
+        expect([button('None').getAttribute('aria-pressed'), colors()]).toEqual(['true', null]);
 
         act(() => button('Star').click());
         expect([
@@ -248,13 +251,14 @@ describe('AppearancePage', () => {
     });
 
     it.each([
-        ['Orange', 'Bright primary'],
-        ['Yellow', 'Bright primary'],
-        ['Mint', 'Bright primary'],
-        ['Purple', 'Bright primary'],
+        ['Orange', 'Default'],
+        ['Yellow', 'Default'],
+        ['Mint', 'Default'],
+        ['Purple', 'Default'],
+        ['Bright primary', 'Default'],
         ['Muted green', 'Muted green'],
         ['Muted accent', 'Muted accent'],
-        ['__proto__', 'Bright primary'],
+        ['__proto__', 'Default'],
         ['Default', 'Default'],
     ])('restores the saved color %s as %s', (saved, expected) => {
         act(() => {

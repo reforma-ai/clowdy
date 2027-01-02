@@ -277,10 +277,6 @@
     width: 100%;
     height: 100%;
 }
-.choice:disabled {
-    cursor: default;
-    opacity: var(--opacity-disabled);
-}
 .noMascot {
     display: grid;
     place-items: center;
