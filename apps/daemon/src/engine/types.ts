@@ -13,6 +13,7 @@ import type {
 } from '@clowdy/protocol';
 import type { z } from 'zod';
 import type { AgentFile } from '../attachments/message';
+import type { AgentIsolationScope } from './agentIsolation';
 
 /**
  * The seam between the run runtime and an agent engine (an ACP agent, or the scripted fake).
@@ -48,6 +49,7 @@ export interface EngineForkOptions {
     cwd: string;
     /** As for a turn that resumes the session: the project's other folders, the system prompt and the tools the new session is opened with. */
     additionalDirectories?: string[];
+    isolationScope?: () => AgentIsolationScope;
     systemPrompt?: string;
     tools?: ToolDefinition[];
     mcpServers?: McpServerConfig[];
@@ -126,6 +128,8 @@ export interface EngineStartOptions {
      * says it takes them; the system prompt names every folder for all agents.
      */
     additionalDirectories?: string[];
+    /** The run's own Space and visible worktrees, read only when device isolation is enabled. */
+    isolationScope?: () => AgentIsolationScope;
     /** The user's message, or the task a chat was started from. */
     prompt: string;
     /** Files belonging to the prompt, available for engines that support native attachments. */

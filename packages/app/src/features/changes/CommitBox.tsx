@@ -11,7 +11,7 @@ import { SplitButton, type SplitButtonProps } from '@clowdy/components/SplitButt
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
+import { AiStar, Archive, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
@@ -20,6 +20,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgents, useRootStore } from '../../stores';
 import { PathMenu, placeTarget, refreshFolderGit } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
+import { saveStashChanges } from './BranchStash';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
@@ -31,6 +32,7 @@ import { discardableFiles } from './discardRules';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
 import { binarySizeLabel } from './gitSummary';
+import { useBranchStashes } from './useBranchSwitch';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { GitChangedFile, GitStatusEntry } from '@clowdy/protocol';
@@ -61,7 +63,7 @@ function mergeChecklist(entries: readonly GitStatusEntry[], files: readonly GitC
 }
 
 /** The same file row is used for selectable commits and for showing Git's merge index. */
-export function CommitFileRow({
+export const CommitFileRow = observer(function CommitFileRow({
     file,
     draft,
     mergeGroup,
@@ -119,7 +121,7 @@ export function CommitFileRow({
             </Text>
         </GridListItem>
     );
-}
+});
 
 /**
  * The uncommitted files of a checklist whose changes may be discarded, by path: none while a commit is written or the branch is being changed, and none in the conflicts group. The checklist always
@@ -158,7 +160,7 @@ const isMacControl = (event: { ctrlKey: boolean; metaKey: boolean }) =>
  * the copies of the path, `Open in…`), with `Discard changes…` at its end for a file whose uncommitted changes can be discarded; on a row of a selection of several, the menu is `Discard N files…`
  * for the files of the selection that can be.
  */
-function CommitFileList({
+const CommitFileList = observer(function CommitFileList({
     files,
     place,
     draft,
@@ -171,6 +173,7 @@ function CommitFileList({
 }) {
     const { model } = draft;
     const transport = usePlaceTransport();
+    const stashes = useBranchStashes(model.facts);
     const contextMenu = useContextMenu();
     const [menuPath, setMenuPath] = useState<string>();
     const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -183,6 +186,7 @@ function CommitFileList({
     const selection = files.filter(file => selected.has(file.path));
     const severalMenu = menuFile !== undefined && selection.length > 1 && selected.has(menuFile.path);
     const selectionDiscardable = severalMenu ? discardableOf(files, discardable, selected) : [];
+    const allowStash = mergeGroup === undefined && !draft.writing && stashes.canSaveSelection;
 
     useEffect(() => () => close(), [close, model]);
     useEffect(() => {
@@ -303,11 +307,23 @@ function CommitFileList({
                     <Menu
                         aria-label={m.common_file_actions()}
                         size="sm"
-                        onAction={() => {
+                        onAction={key => {
                             close();
-                            discardSelection();
+                            if (key === 'stash')
+                                void saveStashChanges(
+                                    stashes,
+                                    selection.map(file => file.path)
+                                );
+                            else discardSelection();
                         }}
                     >
+                        {allowStash && (
+                            <MenuItem
+                                id="stash"
+                                icon={<Archive aria-hidden="true" />}
+                                text={m.desktop_git_stash_files_menu({ count: selection.length })}
+                            />
+                        )}
                         <MenuItem
                             id="discard"
                             icon={<Undo aria-hidden="true" />}
@@ -323,8 +339,18 @@ function CommitFileList({
                     <PathMenu
                         target={placeTarget(model.facts.key.projectId, place, menuFile.path)}
                         expectGone={menuFile.kind === 'deleted'}
-                        extra={
-                            discardFile
+                        extra={[
+                            ...(allowStash
+                                ? [
+                                      {
+                                          id: 'stash',
+                                          label: m.desktop_git_stash_changes(),
+                                          icon: <Archive aria-hidden="true" />,
+                                          run: () => void saveStashChanges(stashes, [menuFile.path]),
+                                      },
+                                  ]
+                                : []),
+                            ...(discardFile
                                 ? [
                                       {
                                           id: 'discard',
@@ -334,21 +360,21 @@ function CommitFileList({
                                           run: discard,
                                       },
                                   ]
-                                : undefined
-                        }
+                                : []),
+                        ]}
                         onClose={close}
                     />
                 </Popover>
             )}
         </div>
     );
-}
+});
 
 /**
  * The heading of the checklist, with the tick of every file. A right-click on it (or the menu key on its tick) opens a menu with `Discard all changes…` for every file of the list that can be
  * discarded.
  */
-function ChangedFilesHeading({
+const ChangedFilesHeading = observer(function ChangedFilesHeading({
     files,
     draft,
     children,
@@ -359,6 +385,7 @@ function ChangedFilesHeading({
 }) {
     const { model } = draft;
     const transport = usePlaceTransport();
+    const stashes = useBranchStashes(model.facts);
     const contextMenu = useContextMenu();
     const { close } = contextMenu;
     const discardable = discardableOf(files, checklistDiscardable(draft));
@@ -398,11 +425,19 @@ function ChangedFilesHeading({
                     <Menu
                         aria-label={m.desktop_conversation_changed_files()}
                         size="sm"
-                        onAction={() => {
+                        onAction={key => {
                             close();
-                            discardAll();
+                            if (key === 'stash-all') void saveStashChanges(stashes);
+                            else discardAll();
                         }}
                     >
+                        {stashes.canSave && !draft.writing && (
+                            <MenuItem
+                                id="stash-all"
+                                icon={<Archive aria-hidden="true" />}
+                                text={m.desktop_git_stash_all_changes_menu()}
+                            />
+                        )}
                         <MenuItem
                             id="discard-all"
                             icon={<Undo aria-hidden="true" />}
@@ -419,7 +454,7 @@ function ChangedFilesHeading({
             )}
         </div>
     );
-}
+});
 
 function CommitSectionHeading({
     label,

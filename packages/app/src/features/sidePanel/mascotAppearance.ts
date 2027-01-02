@@ -11,7 +11,6 @@ export const shapes = {
 } as const;
 export const colors = {
     Default: '',
-    'Bright primary': 'light-dark(var(--color-primary-400), var(--color-primary-300))',
     'Muted accent': 'light-dark(var(--color-accent-300), var(--color-accent-200))',
     'Bright accent': 'light-dark(var(--color-accent-400), var(--color-accent-300))',
     'Muted green': 'light-dark(var(--color-success-300), var(--color-success-200))',
@@ -20,10 +19,11 @@ export const colors = {
     Pink: '#ff78b4',
     Tomato: '#ff6347',
 } as const;
-type Shape = keyof typeof shapes;
+export const NO_MASCOT_SHAPE = 'None';
+type Shape = keyof typeof shapes | typeof NO_MASCOT_SHAPE;
 type Color = keyof typeof colors;
 const defaultShape: Shape = 'Tilted square';
-const defaultColor: Color = 'Bright primary';
+const defaultColor: Color = 'Default';
 const key = 'clowdy:mascot-appearance';
 const fallback = JSON.stringify({ shape: defaultShape, color: defaultColor });
 const event = 'clowdy:mascot-appearance-change';
@@ -47,7 +47,7 @@ export function useMascotAppearance() {
                 ? 'Flower'
                 : parsed.shape === 'Square' || parsed.shape === 'Diamond'
                   ? 'Tilted square'
-                  : Object.hasOwn(shapes, parsed.shape)
+                  : parsed.shape === NO_MASCOT_SHAPE || Object.hasOwn(shapes, parsed.shape)
                     ? parsed.shape
                     : defaultShape) as Shape,
             color: (typeof parsed.color === 'string' && Object.hasOwn(colors, parsed.color)

@@ -18,7 +18,7 @@ import {
 export type AutomationCaller = 'member' | 'cloud';
 
 /** From this contract revision a device knows requests made as the account. An older one would give them the access of an ordinary member. */
-export const AUTOMATION_ACCESS_REVISION = 12;
+export const AUTOMATION_ACCESS_REVISION = 13;
 
 export const AUTOMATION_READINESS_OPERATION = 'automation-readiness';
 

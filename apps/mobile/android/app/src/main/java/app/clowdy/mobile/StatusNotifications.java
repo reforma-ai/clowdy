@@ -9,12 +9,20 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.Person;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.pm.ShortcutInfoCompat;
+import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.drawable.IconCompat;
 import java.util.List;
 
 /** One presentation for remote pushes and activity received by the running app. */
@@ -104,6 +112,21 @@ public final class StatusNotifications {
         }
     }
 
+    public static int dotColorRes(String kind) {
+        String tone = dotTone(kind);
+        if (tone == null) return 0;
+        switch (tone) {
+            case "warning": return R.color.status_warning;
+            case "accent": return R.color.status_accent;
+            case "danger": return R.color.status_danger;
+            default: return 0;
+        }
+    }
+
+    static String conversationShortcutId(String machineId, String chatId) {
+        return "chat:" + SpaceNotificationIcons.sha256Hex(SpaceNotificationIcons.cacheKey(machineId, chatId));
+    }
+
     private static RemoteViews statusView(Context context, int layout, String title, String body, int dot) {
         RemoteViews views = new RemoteViews(context.getPackageName(), layout);
         views.setTextViewText(R.id.notification_title, title);
@@ -174,23 +197,79 @@ public final class StatusNotifications {
         if (eventId != null && !eventId.isEmpty()) extras.putString("clowdy.eventId", eventId);
         PendingIntent content = PendingIntent.getActivity(context, 0, tap,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        RemoteViews collapsed = statusView(context, R.layout.notification_status_collapsed, title, body, dot);
-        RemoteViews expanded = statusView(context, R.layout.notification_status_expanded, title, body, dot);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context,
             sound ? "chat-activity" : "chat-activity-silent")
             .setSmallIcon(R.drawable.ic_stat_clowdy)
             .setContentTitle(title)
             .setContentText(body)
             .setSubText(space == null || space.isEmpty() ? null : space)
-            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(collapsed)
-            .setCustomBigContentView(expanded)
-            .setCustomHeadsUpContentView(collapsed)
             .setContentIntent(content)
             .setAutoCancel(true)
             .setOnlyAlertOnce(silentUpgrade)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .addExtras(extras);
+
+        if (isChatActivity(kind)) {
+            String projectId = extras.getString("projectId");
+            Bitmap avatar = SpaceNotificationIcons.loadOrFallback(context, machineId, projectId, space);
+            IconCompat avatarIcon = IconCompat.createWithBitmap(avatar);
+            String shortcutId = conversationShortcutId(machineId, chatId);
+            String senderName = (title == null || title.isEmpty()) ? context.getString(R.string.app_name) : title;
+            Person sender = new Person.Builder()
+                .setName(senderName)
+                .setKey(shortcutId)
+                .setIcon(avatarIcon)
+                .build();
+            Person me = new Person.Builder()
+                .setName(context.getString(R.string.app_name))
+                .setKey("clowdy-self")
+                .build();
+            Intent shortcutIntent = new Intent(tap);
+            if (shortcutIntent.getAction() == null) shortcutIntent.setAction(Intent.ACTION_VIEW);
+            ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(context, shortcutId)
+                .setShortLabel(senderName)
+                .setIcon(avatarIcon)
+                .setPerson(sender)
+                .setIntent(shortcutIntent)
+                .setLongLived(true)
+                .setExcludedFromSurfaces(ShortcutInfoCompat.SURFACE_LAUNCHER)
+                .build();
+            try {
+                ShortcutManagerCompat.pushDynamicShortcut(context, shortcut);
+            } catch (RuntimeException ignored) {
+                // Restricted or legacy launchers still render the Person avatar on MessagingStyle.
+            }
+
+            long timestamp = sentAt > 0 ? sentAt : System.currentTimeMillis();
+            SpannableStringBuilder styledBody = new SpannableStringBuilder();
+            int dotColor = dotColorRes(kind);
+            if (dotColor != 0) {
+                styledBody.append("● ");
+                styledBody.setSpan(
+                    new ForegroundColorSpan(ContextCompat.getColor(context, dotColor)),
+                    0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                );
+            }
+            styledBody.append(body);
+
+            NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me)
+                .setGroupConversation(false)
+                .setConversationTitle(null)
+                .addMessage(new NotificationCompat.MessagingStyle.Message(styledBody, timestamp, sender));
+            builder
+                .setStyle(style)
+                .setShortcutId(shortcutId)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setWhen(timestamp);
+        } else {
+            RemoteViews collapsed = statusView(context, R.layout.notification_status_collapsed, title, body, dot);
+            RemoteViews expanded = statusView(context, R.layout.notification_status_expanded, title, body, dot);
+            builder
+                .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(collapsed)
+                .setCustomBigContentView(expanded)
+                .setCustomHeadsUpContentView(collapsed);
+        }
         try {
             manager.notify(chatId, 0, builder.build());
         } catch (SecurityException ignored) {

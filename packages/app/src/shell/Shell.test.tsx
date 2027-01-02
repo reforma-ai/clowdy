@@ -12,6 +12,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, CLOUD_OUT, mockBackends, ok, refused } from '../features/backends/testing';
+import { setMascotAppearance } from '../features/sidePanel/mascotAppearance';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Shell } from './Shell';
@@ -32,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    localStorage.removeItem('clowdy:mascot-appearance');
     container.remove();
     store?.dispose();
     spaceSwitcher.setMode('tabs');
@@ -70,6 +72,13 @@ describe('Shell mascot placement', () => {
             expect(poke.closest('[data-rail-mascot]')).not.toBeNull();
         }
         expect(container.querySelector('[data-leading-rail]') !== null).toBe(mode === 'rail');
+
+        const next = poke.parentElement!.nextElementSibling!;
+        await act(async () => setMascotAppearance({ shape: 'None' }));
+        expect([
+            container.querySelector(`button[aria-label="${m.desktop_workspace_poke_mascot()}"]`),
+            next.previousElementSibling !== null,
+        ]).toEqual([null, platform === 'darwin']);
     });
 });
 

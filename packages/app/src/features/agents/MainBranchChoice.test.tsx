@@ -153,6 +153,9 @@ describe('creating a branch from a workspace choice', () => {
     for (const mode of ['main', 'new'] as const) {
         it(`creates a branch and selects it for ${mode}`, async () => {
             const createBranch = vi.spyOn(transport, 'createGitBranch');
+            const status = await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
+            const statusRead = Promise.withResolvers<typeof status>();
+            vi.spyOn(transport, 'getGitStatus').mockReturnValueOnce(statusRead.promise);
             await press(chip()!);
             if (mode === 'main') await press(branchButton()!);
             else await press(document.body.querySelector<HTMLButtonElement>('button[aria-label^="Start from"]')!);
@@ -161,6 +164,9 @@ describe('creating a branch from a workspace choice', () => {
             const create = [...document.body.querySelectorAll('button')].find(
                 button => button.textContent === 'New branch…'
             );
+            expect(create?.disabled).toBe(true);
+            await act(async () => statusRead.resolve(status));
+            await settle();
             expect(create?.disabled).toBe(false);
             await press(create!);
             const input = document.body.querySelector<HTMLInputElement>('input[placeholder="feature/new-thing"]')!;

@@ -1,4 +1,4 @@
-import { automationLine, autopilotLine, ciLine, noticeLine, workflowLine } from './threadMessages';
+import { automationLine, autopilotLine, ciLine, mcpAuthLine, noticeLine, workflowLine } from './threadMessages';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 
@@ -61,6 +61,7 @@ function titleOf(item: StreamItem, body: UserBody): string {
     if (body.from?.kind === 'workflow') return workflowLine(body.from);
     if (body.from?.kind === 'automation') return automationLine(body.from);
     if (body.from?.kind === 'ci') return ciLine(body.from);
+    if (body.from?.kind === 'mcpAuth') return mcpAuthLine(body.from);
     if (body.from?.kind === 'autopilot') return autopilotLine(body.from);
 
     const text = plainOf(item, body.text);

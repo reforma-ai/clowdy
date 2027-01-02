@@ -161,6 +161,74 @@ describe('the time a provider keeps trying', () => {
         expect(left[0]).toBeLessThanOrEqual(90);
         expect(left[1]).toBeGreaterThan(3500);
     });
+
+    test('sets mutable-content and Space metadata on iOS chat pushes but not SSH approvals', async () => {
+        const payloads: Record<string, unknown>[] = [];
+        const server = createHttp2Server();
+        server.on('stream', stream => {
+            let raw = '';
+            stream.setEncoding('utf8');
+            stream.on('data', chunk => {
+                raw += chunk;
+            });
+            stream.on('end', () => {
+                payloads.push(JSON.parse(raw) as Record<string, unknown>);
+                stream.respond({ ':status': 200 });
+                stream.end();
+            });
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(() => void server.close());
+        const provider = new ApnsProvider(
+            { key: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey, keyId: 'KEY', teamId: 'TEAM' },
+            { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+        );
+        cleanup.push(() => provider.close());
+
+        expect(
+            await provider.send(target, {
+                title: 'Work',
+                body: 'Finished',
+                data: { projectId: 'p1', chatId: 'c1', machineId: 'm1' },
+                sound: true,
+                kind: 'completion',
+                spaceName: 'Reforma',
+            })
+        ).toBe('sent');
+        expect(
+            await provider.send(target, {
+                title: 'Box',
+                body: 'Approve SSH key request',
+                data: { projectId: 'ssh-approval', chatId: 'ssh-approval', machineId: 'm1' },
+                sound: true,
+                kind: 'ssh-approval',
+                ttlSeconds: 90,
+            })
+        ).toBe('sent');
+
+        expect(payloads[0]).toEqual({
+            aps: {
+                alert: { title: 'Work', body: 'Finished', subtitle: 'Reforma' },
+                sound: 'default',
+                'mutable-content': 1,
+            },
+            projectId: 'p1',
+            chatId: 'c1',
+            machineId: 'm1',
+            kind: 'completion',
+            space: 'Reforma',
+        });
+        expect(payloads[1]).toEqual({
+            aps: {
+                alert: { title: 'Box', body: 'Approve SSH key request' },
+                sound: 'default',
+            },
+            projectId: 'ssh-approval',
+            chatId: 'ssh-approval',
+            machineId: 'm1',
+            kind: 'ssh-approval',
+        });
+    });
 });
 
 for (const dialect of ['sqlite', 'postgres'] as const) {

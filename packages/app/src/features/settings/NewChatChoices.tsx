@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
+import { Autopilot, Robot } from '@clowdy/icons/14';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useRootStore } from '../../stores';
@@ -55,6 +56,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange }: N
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
                     searchId="chat.default-agent"
+                    icon={<Robot size={16} />}
                     title={m.desktop_settings_extra_agent()}
                     description={m.desktop_new_chat_agent_description()}
                 >
@@ -74,6 +76,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange }: N
 
                 <SettingsLayout.Row
                     searchId="chat.default-mode"
+                    icon={<Autopilot size={16} />}
                     title={m.desktop_conversation_autopilot()}
                     description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >

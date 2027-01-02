@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
-import { colors, shapes, useMascotAppearance } from './mascotAppearance';
+import { colors, NO_MASCOT_SHAPE, shapes, useMascotAppearance } from './mascotAppearance';
 
 /** The height of the title band, which the main process answers for: `titlePointer` is `null` below it. */
 const TITLE_BAND_HEIGHT = 44;
@@ -24,8 +24,25 @@ const BLINK_EVERY_MS = 6000;
 const codingSymbols = ['<', '!', '/', '~', '$', '&', '*', '#', '(', ')', '>'];
 const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbols.length)];
 
-export const CornerMascot = observer(function CornerMascot({ placement }: { placement?: 'title' }) {
-    const appearance = useMascotAppearance();
+export function CornerMascot({ placement }: { placement?: 'title' }) {
+    const { shape, color } = useMascotAppearance();
+    if (shape === NO_MASCOT_SHAPE) {
+        // Keep the rail's tabs in place. Title band controls use the freed space.
+        return placement === 'title' ? null : <div className={styles.host} aria-hidden="true" />;
+    }
+
+    return <AnimatedMascot placement={placement} shape={shape} color={color} />;
+}
+
+const AnimatedMascot = observer(function AnimatedMascot({
+    placement,
+    shape,
+    color,
+}: {
+    placement?: 'title';
+    shape: keyof typeof shapes;
+    color: keyof typeof colors;
+}) {
     const root = useRootStore();
     // The mascot tires with the computer it sits on, whichever device the open chat works on.
     const healthTransport = root.cloudOnly ? undefined : root.computer;
@@ -479,7 +496,7 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
             data-mascot-chrome=""
             data-working={working || undefined}
             data-high-load={highLoad || undefined}
-            data-default-color={appearance.color === 'Default' || undefined}
+            data-default-color={color === 'Default' || undefined}
             data-expression={expression}
         >
             <div className={styles.sparks} aria-hidden="true">
@@ -500,11 +517,7 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
             <div ref={pokeMotion} className={styles.pokeMotion} aria-hidden="true">
                 <div className={styles.loadLean}>
                     <svg ref={svg} className={styles.mascot} viewBox="0 0 100 100">
-                        <path
-                            className={styles.cloud}
-                            d={shapes[appearance.shape]}
-                            style={{ fill: colors[appearance.color] || undefined }}
-                        />
+                        <path className={styles.cloud} d={shapes[shape]} style={{ fill: colors[color] || undefined }} />
                         <g transform={placement === 'title' ? 'translate(4 4)' : 'translate(-4 4)'}>
                             <g ref={face} className={styles.face}>
                                 <g ref={eyes} className={styles.openEyes}>

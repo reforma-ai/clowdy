@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+import UserNotifications
 
 // Each connection owns a serial URLSession delegate queue. The registry lock only
 // protects ownership, never network I/O or calls into the JavaScript bridge.
@@ -14,6 +15,7 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         "httpRequest", "httpCancel", "httpStreamStart", "httpStreamCancel",
         "wsConnect", "wsSend", "wsClose", "wsCloseAll",
         "secretGet", "secretSet", "secretDelete", "isPushConfigured",
+        "showStatusNotification", "cacheSpaceIcon", "clearSpaceIcon",
         "sshKeyCapabilities", "sshKeyList", "sshKeyCreate", "sshKeyDelete", "sshKeySign",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let lock = NSLock()
@@ -234,6 +236,98 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
     }
     @objc public func isPushConfigured(_ call: CAPPluginCall) {
         call.resolve(["configured": true])
+    }
+
+    private let iconCacheQueue = DispatchQueue(label: "app.clowdy.mobile.space-icons", qos: .utility)
+
+    private func iconCacheKeys(_ call: CAPPluginCall) -> [String]? {
+        guard let raw = call.getArray("keys", String.self) else { return nil }
+        guard (1...SpaceNotificationIcons.maxKeysPerCall).contains(raw.count) else { return nil }
+        let filtered = raw.filter { !$0.isEmpty && $0.count <= 512 }
+        return filtered.isEmpty ? nil : filtered
+    }
+
+    @objc public func cacheSpaceIcon(_ call: CAPPluginCall) {
+        guard let keys = iconCacheKeys(call),
+              let encoded = call.getString("pngBase64"),
+              encoded.count <= 240_000,
+              let data = Data(base64Encoded: encoded),
+              SpaceNotificationIcons.isValidPng(data)
+        else {
+            call.reject("Invalid space icon")
+            return
+        }
+        iconCacheQueue.async {
+            do {
+                try SpaceNotificationIcons.save(keys: keys, pngData: data)
+                call.resolve()
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc public func clearSpaceIcon(_ call: CAPPluginCall) {
+        guard let keys = iconCacheKeys(call) else {
+            call.reject("Invalid space icon keys")
+            return
+        }
+        iconCacheQueue.async {
+            SpaceNotificationIcons.delete(keys: keys)
+            call.resolve()
+        }
+    }
+
+    @objc public func showStatusNotification(_ call: CAPPluginCall) {
+        guard let extra = call.getObject("extra"),
+              let projectId = extra["projectId"] as? String, !projectId.isEmpty, projectId.count <= 200,
+              let chatId = extra["chatId"] as? String, !chatId.isEmpty, chatId.count <= 200,
+              let title = call.getString("title"),
+              let body = call.getString("body"),
+              let kind = call.getString("kind"), !kind.isEmpty
+        else {
+            call.reject("Invalid notification")
+            return
+        }
+        let daemonId = extra["daemonId"] as? String
+        let space = call.getString("space")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machineId = call.getString("machineId")
+        let sound = call.getBool("sound") ?? false
+
+        iconCacheQueue.async {
+            var capExtra: [String: String] = ["projectId": projectId, "chatId": chatId]
+            if let daemonId, !daemonId.isEmpty { capExtra["daemonId"] = daemonId }
+
+            let mutable = UNMutableNotificationContent()
+            mutable.title = title
+            mutable.body = body
+            if let space, !space.isEmpty { mutable.subtitle = space }
+            if sound { mutable.sound = .default }
+            mutable.userInfo = [
+                "cap_schedule": [String: String](),
+                "cap_extra": capExtra,
+            ]
+
+            let content: UNNotificationContent = kind == "ssh-approval"
+                ? mutable
+                : SpaceNotificationIcons.applyCommunicationStyle(
+                    to: mutable,
+                    title: title,
+                    body: body,
+                    spaceName: space,
+                    machineId: machineId,
+                    projectId: projectId,
+                    chatId: chatId
+                )
+            let request = UNNotificationRequest(identifier: chatId, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request) { error in
+                if let error {
+                    call.reject(error.localizedDescription)
+                } else {
+                    call.resolve()
+                }
+            }
+        }
     }
 
     // Signing waits for the user, so it has its own queue and never holds up the list. Both queues are serial:

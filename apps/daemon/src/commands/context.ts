@@ -12,6 +12,7 @@ import type { RemoteBrowserTurns } from '../browser/remoteBrowserTurns';
 import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
+import type { AgentIsolationService } from '../engine/agentIsolationSettings';
 import type { FilesService } from '../files/service';
 import type { FilePreviewServer } from '../fs/previewServer';
 import type { FsService } from '../fs/service';
@@ -53,6 +54,7 @@ import type { ThreadService } from '../runs/threads';
 import type { ServerService } from '../servers/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
+import type { SudoService } from '../sudo/service';
 import type { TerminalService } from '../terminals/service';
 import type { ToolsService } from '../tools/service';
 import type { WorkflowService } from '../workflows/service';
@@ -87,6 +89,7 @@ export interface Services {
     store: Store;
     runs: RunService;
     power: PowerService;
+    agentIsolation: AgentIsolationService;
     /** Deletes the chats that stayed archived longer than the person chose, and says how many a choice would delete. */
     archiveRetention: ArchiveRetentionService;
     driver: RunDriver;
@@ -118,6 +121,8 @@ export interface Services {
     models: ModelCatalog;
     /** The shells the app's terminal runs. */
     terminals: TerminalService;
+    /** Interactive sudo approval and execution for agent shells and installer operations. */
+    sudo: SudoService;
     /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
     servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */

@@ -25,7 +25,37 @@
 		C10D00000000000000000032 /* WebOtaCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000022 /* WebOtaCrypto.swift */; };
 		C10D00000000000000000033 /* WebOtaZip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000023 /* WebOtaZip.swift */; };
 		C10D00000000000000000034 /* WebOtaDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000024 /* WebOtaDownloader.swift */; };
+		C10D00000000000000000046 /* SpaceNotificationIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000040 /* SpaceNotificationIcons.swift */; };
+		C10D00000000000000000047 /* SpaceNotificationIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000040 /* SpaceNotificationIcons.swift */; };
+		C10D00000000000000000048 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000041 /* NotificationService.swift */; };
+		C10D00000000000000000049 /* Intents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000045 /* Intents.framework */; };
+		C10D0000000000000000004A /* Intents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000045 /* Intents.framework */; };
+		C10D0000000000000000004B /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000044 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C10D00000000000000000058 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C10D00000000000000000050;
+			remoteInfo = NotificationService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C10D00000000000000000057 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C10D0000000000000000004B /* NotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -48,6 +78,12 @@
 		C10D00000000000000000022 /* WebOtaCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebOtaCrypto.swift; sourceTree = "<group>"; };
 		C10D00000000000000000023 /* WebOtaZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebOtaZip.swift; sourceTree = "<group>"; };
 		C10D00000000000000000024 /* WebOtaDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebOtaDownloader.swift; sourceTree = "<group>"; };
+		C10D00000000000000000040 /* SpaceNotificationIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceNotificationIcons.swift; sourceTree = "<group>"; };
+		C10D00000000000000000041 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		C10D00000000000000000042 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C10D00000000000000000043 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
+		C10D00000000000000000044 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C10D00000000000000000045 /* Intents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Intents.framework; path = System/Library/Frameworks/Intents.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +92,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
+				C10D00000000000000000049 /* Intents.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10D00000000000000000052 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10D0000000000000000004A /* Intents.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,6 +111,9 @@
 			isa = PBXGroup;
 			children = (
 				504EC3061FED79650016851F /* App */,
+				C10D0000000000000000004C /* Shared */,
+				C10D0000000000000000004D /* NotificationService */,
+				C10D0000000000000000004E /* Frameworks */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -74,8 +122,35 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				C10D00000000000000000044 /* NotificationService.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C10D0000000000000000004C /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				C10D00000000000000000040 /* SpaceNotificationIcons.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		C10D0000000000000000004D /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				C10D00000000000000000041 /* NotificationService.swift */,
+				C10D00000000000000000042 /* Info.plist */,
+				C10D00000000000000000043 /* NotificationService.entitlements */,
+			);
+			path = NotificationService;
+			sourceTree = "<group>";
+		};
+		C10D0000000000000000004E /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				C10D00000000000000000045 /* Intents.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		504EC3061FED79650016851F /* App */ = {
@@ -114,10 +189,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				C10D00000000000000000057 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C10D00000000000000000059 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -126,6 +203,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C10D00000000000000000050 /* NotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C10D00000000000000000054 /* Build configuration list for PBXNativeTarget "NotificationService" */;
+			buildPhases = (
+				C10D00000000000000000051 /* Sources */,
+				C10D00000000000000000052 /* Frameworks */,
+				C10D00000000000000000053 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NotificationService;
+			productName = NotificationService;
+			productReference = C10D00000000000000000044 /* NotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -139,6 +233,10 @@
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
+						ProvisioningStyle = Automatic;
+					};
+					C10D00000000000000000050 = {
+						CreatedOnToolsVersion = 16.0;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -160,6 +258,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				C10D00000000000000000050 /* NotificationService */,
 			);
 		};
 /* End PBXProject section */
@@ -175,6 +274,13 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				C10D00000000000000000012 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10D00000000000000000053 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -194,12 +300,30 @@
 				C10D00000000000000000032 /* WebOtaCrypto.swift in Sources */,
 				C10D00000000000000000033 /* WebOtaZip.swift in Sources */,
 				C10D00000000000000000034 /* WebOtaDownloader.swift in Sources */,
+				C10D00000000000000000046 /* SpaceNotificationIcons.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C10D00000000000000000051 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10D00000000000000000047 /* SpaceNotificationIcons.swift in Sources */,
+				C10D00000000000000000048 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C10D00000000000000000059 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C10D00000000000000000050 /* NotificationService */;
+			targetProxy = C10D00000000000000000058 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {
@@ -378,6 +502,62 @@
 			};
 			name = Release;
 		};
+		C10D00000000000000000055 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLOWDY_IOS_BUNDLE_ID = app.clowdy.mobile;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CLOWDY_IOS_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C10D00000000000000000056 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLOWDY_IOS_BUNDLE_ID = app.clowdy.mobile;
+				CLOWDY_IOS_SIGNING_IDENTITY = "Apple Development";
+				CLOWDY_IOS_SIGNING_STYLE = Automatic;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(CLOWDY_IOS_SIGNING_IDENTITY)";
+				CODE_SIGN_STYLE = "$(CLOWDY_IOS_SIGNING_STYLE)";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CLOWDY_IOS_BUNDLE_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(CLOWDY_IOS_NOTIFICATION_SERVICE_PROVISIONING_PROFILE)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -395,6 +575,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C10D00000000000000000054 /* Build configuration list for PBXNativeTarget "NotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10D00000000000000000055 /* Debug */,
+				C10D00000000000000000056 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { isTerminalRunStatus, MAX_PUSH_TITLE_LENGTH, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
@@ -14,6 +14,7 @@ import {
     isAutomationAccount,
     isOwnersWork,
     isSomeoneElsesWork,
+    sameChatOwner,
 } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { AutomationService, type AutomationServiceOptions } from './automations';
@@ -46,19 +47,25 @@ import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
 import { CARRY_GITHUB_ENV } from './cli/git-carry';
 import { installShimOrWarn, writeAppRepositories } from './cli/shim';
+import { automationRunOfChat } from './db/automationRuns';
 import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
+import { listPendingMcpAuthItems } from './db/items';
 import { readMemberProfile } from './db/memberProfiles';
 import { getPersonalProject, listProjects } from './db/projects';
+import { getRun } from './db/runs';
 import { foldUsage } from './db/usage';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
+import { updateItem } from './domain/items';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
 import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
 import { readLoginPath } from './engine/acp/discovery';
 import { AgentRegistry } from './engine/acp/registry';
+import { AgentIsolationRunner } from './engine/agentIsolation';
+import { AgentIsolationService } from './engine/agentIsolationSettings';
 import { FilesService } from './files/service';
 import { FilePreviewServer } from './fs/previewServer';
 import { FsService } from './fs/service';
@@ -122,6 +129,7 @@ import { CiRuns, type CiSource } from './runs/ciRuns';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { dropImageCopies, pruneImageCopies } from './runs/image-copies';
+import { sendMessage } from './runs/messages';
 import { ThreadNotices } from './runs/notices';
 import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
 import { PullRequestMerge } from './runs/pullRequestMerge';
@@ -133,6 +141,8 @@ import { ServerService } from './servers/service';
 import { SkillsService } from './skills/service';
 import { SshAgents } from './ssh/agents';
 import { Store } from './store';
+import { announceSudoRequestsChanged } from './sudo/announce';
+import { SudoService } from './sudo/service';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
 import { announceToolsChanged } from './tools/announce';
@@ -191,6 +201,8 @@ export interface DaemonOptions {
     models?: ModelCatalog;
     /** Replaces the terminal service; tests use it to run a shell of their own on a PTY of their own. */
     terminals?: TerminalService;
+    /** Replaces the sudo approval service; tests use it to verify sudo flows without real root passwords. */
+    sudo?: SudoService;
     /** The timings of the preview servers' look at their ports and of the sweep of those whose place is gone; tests shorten them. */
     servers?: ServerTuning;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
@@ -254,17 +266,26 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         setPrivateIndexDir(gitIndexes);
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
+        const sudo =
+            options.sudo ??
+            new SudoService({
+                dataDir: config.dataDir,
+                announce: () => announceSudoRequestsChanged(store),
+            });
         const agents =
             options.agents ??
             new AgentRegistry({ dataDir: config.dataDir, configDir: config.configDir ?? config.dataDir });
         const mcp = new McpService(store, config, agents);
         // Before the engines: the agents of sessions with shell commands get the `clowdy` command on their `PATH`.
         const shim = installShimOrWarn(config.dataDir);
-        const created = options.engines ? undefined : createEngines(config, agents, process.env, shim);
+        const isolation: AgentIsolationRunner = new AgentIsolationRunner(config, () => agentIsolation.policy);
+        const agentIsolation = new AgentIsolationService(config.dataDir, () => isolation.support());
+        const created = options.engines ? undefined : createEngines(config, agents, process.env, shim, isolation);
         const engines = options.engines ?? (created as EngineRegistry);
 
         undo = () => {
             created?.stop();
+            sudo.stop();
             skills.stop();
             mcp.stop();
             store.db.close();
@@ -397,6 +418,28 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     ...(run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })),
                 };
             },
+            sudoScope:
+                process.platform === 'win32'
+                    ? undefined
+                    : (run, signal) => {
+                          // Nobody sits at an automation, and what it reads may come from a stranger, so it asks no person for their password.
+                          if (run.chatId && automationRunOfChat(store.db, run.chatId)) return undefined;
+                          const chat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+                          const scopeKey = run.chatId ? `chat:${run.chatId}` : `run:${run.id}`;
+                          return sudo.registerScope(
+                              scopeKey,
+                              {
+                                  kind: 'chat',
+                                  ...(run.chatId && { id: run.chatId }),
+                                  ...(chat?.title && { title: chat.title }),
+                              },
+                              signal,
+                              {
+                                  waitForDecision: work =>
+                                      runs.withUserWait(run.id, 'Waiting for sudo approval', signal, work),
+                              }
+                          );
+                      },
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
             gitNetwork,
@@ -502,10 +545,28 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onRemoved: id => sshAgents?.forget({ kind: 'terminal', id }),
             });
         // What an install runs in: a terminal of the personal space, which the person watches.
-        const operationRunner: OperationRunner = (command, signal, onStart) => {
+        const operationRunner: OperationRunner = async (command, signal, onStart) => {
             const project = getPersonalProject(store.db);
             if (!project) throw new Error('The personal space is not available on this machine');
-            return runTerminalOperation(terminals, project, command, signal, onStart);
+            if (process.platform === 'win32' || !shim) {
+                return runTerminalOperation(terminals, project, command, signal, onStart);
+            }
+            const scopeKey = `install:${randomUUID()}`;
+            const scope = sudo.registerScope(scopeKey, { kind: 'install', title: command.title ?? 'Install' }, signal);
+            const pathKey = Object.keys(command.env).find(key => /^path$/i.test(key)) ?? 'PATH';
+            const existingPath = command.env[pathKey];
+            const env: Record<string, string> = {
+                ...command.env,
+                [pathKey]: existingPath ? `${shim.dir}${delimiter}${existingPath}` : shim.dir,
+                CLOWDY_CLI: shim.command,
+                CLOWDY_SUDO_URL: scope.url,
+                CLOWDY_SUDO_AUTH: scope.auth,
+            };
+            try {
+                return await runTerminalOperation(terminals, project, { ...command, env }, signal, onStart);
+            } finally {
+                scope.dispose();
+            }
         };
         const hostedBrowserSetup = new HostedBrowserSetupService({ operationRunner });
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
@@ -560,6 +621,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 if (data.type === 'chat.deleted') {
                     void dropImageCopies(config.dataDir, data.chatId);
                     sshAgents?.forget({ kind: 'chat', id: data.chatId });
+                    sudo.forgetScope(`chat:${data.chatId}`);
                 }
         });
         const files = new FilesService();
@@ -622,6 +684,63 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             source: ciSource,
             pullRequestCi,
             dataDir: config.dataDir,
+        });
+        mcp.setOnAuthorized(event => {
+            if (stopping) return;
+            const callerOwner = actorChatOwner(event.actor);
+            let continueServerName: string | undefined;
+            store.tx(() => {
+                const pending = listPendingMcpAuthItems(store.db, event.serverId, event.projectId);
+                for (const item of pending) {
+                    if (item.body.kind !== 'mcp_auth' || item.body.state !== 'pending') continue;
+                    if (!sameChatOwner(getRunOwner(store.db, item.runId), callerOwner)) continue;
+                    const { detail: _detail, ...rest } = item.body;
+                    updateItem(store, item.runId, item.seq, {
+                        ...rest,
+                        state: 'authorized',
+                        authorizedAt: event.authorizedAt,
+                    });
+                    if (event.continueRunId && item.runId === event.continueRunId) {
+                        continueServerName = item.body.serverName;
+                    }
+                }
+            });
+            if (!event.continueRunId || !continueServerName) return;
+            const serverName = continueServerName;
+            const targetRun = getRun(store.db, event.continueRunId);
+            const targetChat = targetRun?.chatId ? getChat(store.db, targetRun.chatId) : undefined;
+            if (!targetRun || !targetChat || targetChat.archivedAt !== undefined) return;
+            const continuationText =
+                targetRun.status === 'waiting_background'
+                    ? `Signed in to ${serverName}. Background work is still open in this session, so the server's tools will load once a fresh turn starts.`
+                    : `Signed in to ${serverName}. The MCP server is now authorized and connected. Continue with the user's request.`;
+            try {
+                store.tx(() =>
+                    sendMessage(
+                        {
+                            store,
+                            actor: event.actor,
+                            runs,
+                            driver,
+                            attachments,
+                            agents,
+                            queue,
+                            config,
+                            autopilot,
+                            prTriage,
+                            ciRuns,
+                        },
+                        targetChat.id,
+                        {
+                            text: continuationText,
+                            mode: 'queue',
+                            from: { kind: 'mcpAuth', serverName },
+                        }
+                    )
+                );
+            } catch (error) {
+                console.warn(`[clowdy] Could not auto-continue chat ${targetChat.id} after MCP OAuth sign-in`, error);
+            }
         });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
         runs.onOrchestratorStatus = run => {
@@ -739,6 +858,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             store,
             runs,
             power,
+            agentIsolation,
             archiveRetention,
             driver,
             queue,
@@ -759,6 +879,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             providers,
             models,
             terminals,
+            sudo,
             servers: new ServerService({ ...options.servers, store, terminals }),
             pullRequests,
             createPullRequests,
@@ -870,6 +991,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Before the terminals, which hang their shells up and let go of what a server's group would still hold.
                 await services.servers.stopAll();
                 services.terminals.stop();
+                sudo.stop();
                 sshAgents?.stop();
                 services.pullRequests.stop();
                 services.createPullRequests.stop();
@@ -944,8 +1066,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const atRest = new Set<string>();
         unsubscribePower = store.subscribe(events => {
             for (const event of events) {
-                if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
+                if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status)) {
                     browser.closeRun(event.data.run.id);
+                    sudo.forgetScope(
+                        event.data.run.chatId ? `chat:${event.data.run.chatId}` : `run:${event.data.run.id}`
+                    );
+                }
             }
             treeReadsAfterRest(events, atRest);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
@@ -1008,7 +1134,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     options.heartbeatMs,
                     {
                         protectedLoopbackPorts: () =>
-                            [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
+                            [info.port, mcp.proxyPort, created?.toolBridgePort, sudo.port].filter(
+                                port => port !== undefined
+                            ),
                     },
                     routedControllers?.bind,
                     sshAgents?.bind,

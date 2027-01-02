@@ -69,6 +69,23 @@ public class StatusNotificationsTest {
         assertEquals(R.drawable.ic_status_dot_danger, StatusNotifications.dot("failure"));
         assertEquals(0, StatusNotifications.dot("unknown"));
         assertEquals(0, StatusNotifications.dot(null));
+
+        assertEquals(R.color.status_warning, StatusNotifications.dotColorRes("completion"));
+        assertEquals(R.color.status_warning, StatusNotifications.dotColorRes("reply"));
+        assertEquals(R.color.status_accent, StatusNotifications.dotColorRes("attention"));
+        assertEquals(R.color.status_accent, StatusNotifications.dotColorRes("ssh-approval"));
+        assertEquals(R.color.status_danger, StatusNotifications.dotColorRes("failure"));
+        assertEquals(0, StatusNotifications.dotColorRes("unknown"));
+        assertEquals(0, StatusNotifications.dotColorRes(null));
+    }
+
+    @Test public void createsStablePerChatConversationShortcutIds() {
+        String id = StatusNotifications.conversationShortcutId("m1", "cht_1");
+        assertTrue(id.startsWith("chat:"));
+        assertEquals(69, id.length());
+        assertEquals(id, StatusNotifications.conversationShortcutId("m1", "cht_1"));
+        assertNotEquals(id, StatusNotifications.conversationShortcutId("m2", "cht_1"));
+        assertNotEquals(id, StatusNotifications.conversationShortcutId("m1", "cht_2"));
     }
 
     @Test public void sshApprovalStaysOutOfTheUnreadLedger() {

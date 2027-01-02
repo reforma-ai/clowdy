@@ -55,11 +55,12 @@ export function DirtyChoiceForm({
         );
     };
     const creating = choice.create !== undefined;
+    const pending = creating && model.running === choice.branch;
     const from = source ?? 'this branch';
     const action = creating ? m.desktop_workspace_create_branch() : 'Switch branch';
 
     const go = async () => {
-        if (policy === undefined) return;
+        if (policy === undefined || model.busy) return;
 
         const outcome = await model.choose(policy);
 
@@ -83,6 +84,7 @@ export function DirtyChoiceForm({
                     size="sm"
                     iconOnly
                     aria-label={m.desktop_workspace_back_without_switching()}
+                    isDisabled={pending}
                     onPress={cancel}
                 >
                     <ChevronLeft aria-hidden="true" />
@@ -101,6 +103,7 @@ export function DirtyChoiceForm({
                     className={styles.choices}
                     aria-labelledby="dirty-choice-changes"
                     value={policy ?? null}
+                    isReadOnly={pending}
                     onChange={value => setPolicy(value as DirtyPolicy)}
                 >
                     <Radio value="leave" className={styles.radio}>
@@ -122,7 +125,8 @@ export function DirtyChoiceForm({
                         type="submit"
                         color="primary"
                         size="sm"
-                        isDisabled={policy === undefined || model.busy}
+                        isDisabled={!pending && (policy === undefined || model.busy)}
+                        isPending={pending}
                         disabledReason={policy === undefined ? m.desktop_git_changes_choice() : undefined}
                     >
                         {action}

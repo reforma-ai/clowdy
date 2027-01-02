@@ -61,7 +61,7 @@ export interface ClowdyNativePlugin {
     secretSet(options: { key: string; value: string }): Promise<void>;
     secretDelete(options: { key: string }): Promise<void>;
     isPushConfigured(): Promise<{ configured: boolean }>;
-    /** Android only. Uses the same native presentation as background pushes. */
+    /** Uses the same native Space-icon presentation as background pushes on Android and iOS. */
     showStatusNotification(options: {
         id: number;
         title: string;
@@ -75,6 +75,10 @@ export interface ClowdyNativePlugin {
     }): Promise<void>;
     removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;
     takePushSyncNeeded(): Promise<{ needed: boolean }>;
+    /** Stores a rasterized Space avatar PNG under each `(machineId, projectId)` cache key for native notifications. */
+    cacheSpaceIcon(options: { keys: string[]; pngBase64: string }): Promise<void>;
+    /** Removes cached Space avatar PNGs for the given keys. */
+    clearSpaceIcon(options: { keys: string[] }): Promise<void>;
     sshKeyCapabilities(): Promise<{
         supported: boolean;
         biometric: 'faceId' | 'touchId' | 'biometrics' | 'none';

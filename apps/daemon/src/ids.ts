@@ -24,7 +24,8 @@ export type IdPrefix =
     | 'atr'
     | 'cpr'
     | 'cho'
-    | 'cci';
+    | 'cci'
+    | 'sdo';
 
 let lastTime = 0;
 let lastRandom = 0n;

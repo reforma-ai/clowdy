@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
-import { ROUTES } from '@clowdy/protocol';
+import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1274,11 +1274,11 @@ describe('Machines page', () => {
         expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
         expect(container.querySelector('[role="listitem"] [aria-label="Docker 2"]')).not.toBeNull();
 
-        // Renaming from the actions menu opens the same dialog.
+        // Device settings can also rename the selected device.
         const renamedRow = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
         await press(buttonNamed(renamedRow, 'Docker 2 actions'));
         await settle();
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="settings"]'));
         await settle();
         dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -1315,7 +1315,7 @@ describe('Machines page', () => {
         }
     });
 
-    it('has one control for sleep, also when remote access is enabled', async () => {
+    it('opens the one sleep control from this device even with remote access enabled', async () => {
         const enrolledMine = machine({
             id: 'machine_me',
             name: 'Studio Mac',
@@ -1331,6 +1331,13 @@ describe('Machines page', () => {
 
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
         daemon.transport.setSleepMode = vi.fn(async sleepMode => ({ sleepMode }));
+        daemon.transport.getHealth = vi.fn(async () => ({
+            ok: true as const,
+            protocol: PROTOCOL_VERSION,
+            version: 'test',
+            pid: 1,
+            startedAt: 0,
+        }));
 
         const rootStore = new RootStore(daemon.transport);
         try {
@@ -1345,7 +1352,11 @@ describe('Machines page', () => {
 
             expect(container.querySelectorAll('input[role="switch"]')).toHaveLength(1);
             expect(text(container)).not.toContain('Keep this Mac awake');
-            const mode = named<HTMLElement>(container, 'button', 'Sleep mode')!;
+            expect(named(container, 'button', 'Sleep mode')).toBeNull();
+            await press(buttonNamed(container, 'Studio Mac actions'));
+            await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="settings"]'));
+            await settle();
+            const mode = named<HTMLElement>(document.body, 'button', 'Sleep mode')!;
             expect(mode.textContent).toBe('Keep awake while agents work');
 
             await press(mode);
@@ -2150,10 +2161,10 @@ describe('Machines page', () => {
         expect(ssh.save).toHaveBeenCalledExactlyOnceWith({ ...BUILD, name: 'Compiler' });
         expect(ssh.connect).not.toHaveBeenCalled();
 
-        // Rename is also available from the SSH actions menu.
+        // The SSH actions menu opens the device settings form.
         await press(buttonNamed(row, 'Build server actions'));
         await settle();
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="settings"]'));
         await settle();
         const menuDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         type(menuDialog.querySelector<HTMLInputElement>('input[type="text"]')!, 'Compiler Menu');
@@ -2232,7 +2243,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
-        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).not.toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="settings"]')).not.toBeNull();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
@@ -2688,10 +2699,12 @@ describe('Machines page', () => {
                 return ok({ ok: true });
             },
         });
-        expect(buttonNamed(container, m.device_sharing_organizations())).toBeUndefined();
+        expect(buttonNamed(container, m.device_sharing_menu_entry())).toBeUndefined();
         await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
         await settle();
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="organizations"]'));
+        const shareAction = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="organizations"]');
+        expect(shareAction?.textContent).toContain(m.device_sharing_menu_entry());
+        await press(shareAction);
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
@@ -2712,16 +2725,9 @@ describe('Machines page', () => {
     it('attaches an owned device to an administered organization with automations-only access', async () => {
         let attached = false;
         const share = { teamId: 'team_a', mode: 'automations' as const, userIds: [], canUse: true, canManage: true };
+        const directory = Promise.withResolvers<ReturnType<typeof ok>>();
         await draw([CLOUD_IN, TEAM_BACKEND], [OTHER], [], {
-            'GET /v1/directory': ok({
-                account: CLOUD_IN.user,
-                organizations: [
-                    { id: 'personal', shortId: 'person', name: 'Personal', personal: true, role: 'admin' },
-                    { id: 'team_a', shortId: 'teamaa', name: 'Team A', role: 'admin' },
-                    { id: 'team_b', shortId: 'teambb', name: 'Team B', role: 'member' },
-                ],
-                spaces: [],
-            }),
+            'GET /v1/directory': () => directory.promise,
             'GET /v1/machines': () => ok([{ ...OTHER, organizationShares: attached ? [share] : [] }]),
             'PUT /v1/organizations/team_a/resources/machine/machine_other/access': request => {
                 expect(request.body).toEqual({ mode: 'automations' });
@@ -2743,14 +2749,31 @@ describe('Machines page', () => {
             )
         );
         await settle();
-        expect(buttonNamed(container, m.device_sharing_organizations())).toBeUndefined();
+        expect(buttonNamed(container, m.device_sharing_menu_entry())).toBeUndefined();
         const row = () => container.querySelector<HTMLElement>(`[aria-label="${OTHER.name}"]`)!;
         expect(row().textContent).not.toContain('Team A');
         await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
         await settle();
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="organizations"]'));
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="settings"]'));
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        await press(
+            [...dialog.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === m.org_devices_access())
+        );
+        await act(async () =>
+            directory.resolve(
+                ok({
+                    account: CLOUD_IN.user,
+                    organizations: [
+                        { id: 'personal', shortId: 'person', name: 'Personal', personal: true, role: 'admin' },
+                        { id: 'team_a', shortId: 'teamaa', name: 'Team A', role: 'admin' },
+                        { id: 'team_b', shortId: 'teambb', name: 'Team B', role: 'member' },
+                    ],
+                    spaces: [],
+                })
+            )
+        );
+        await settle();
         expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
         await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
         await settle();

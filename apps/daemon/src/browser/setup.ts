@@ -86,6 +86,7 @@ export class HostedBrowserSetupService {
                     args: ['-c', script],
                     cwd: tmpdir(),
                     env,
+                    title: 'Install browser',
                     onOutput: text => {
                         output = `${output}${text}`.slice(-4096);
                         job.log = outputLog(output);
@@ -126,7 +127,10 @@ export class HostedBrowserSetupService {
         const release = await readFile(this.options.distroFile ?? '/etc/os-release', 'utf8').catch(() => '');
         const distro = /^ID=(?:"([^"\n]+)"|([^\s]+))$/m.exec(release);
         const id = distro?.[1] ?? distro?.[2];
-        return id === 'ubuntu' || id === 'debian' ? browserInstallScript(id, apt, sudo) : undefined;
+        // Invoke bare `sudo` so `operationRunner`'s prepended `<dataDir>/bin/sudo` shim intercepts it via `PATH`.
+        return id === 'ubuntu' || id === 'debian'
+            ? browserInstallScript(id, apt, sudo ? 'sudo' : undefined)
+            : undefined;
     }
 
     async executable(signal?: AbortSignal): Promise<string | undefined> {

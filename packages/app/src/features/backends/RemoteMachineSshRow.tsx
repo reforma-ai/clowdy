@@ -10,10 +10,12 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Business, EditPen, LinkBroken, More, Plug, Refresh, Sliders, Trash } from '@clowdy/icons/14';
+import { Business, LinkBroken, More, Plug, Refresh, Settings, Sliders, Trash } from '@clowdy/icons/14';
 import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
+import { sshDaemonId } from '../../bridge/daemons';
+import { useOptionalRootStore } from '../../stores';
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { EnvironmentNotice } from '../remote/EnvironmentNotice';
 import { fieldsOf, inputOf, NAME_MAX_LENGTH } from '../remote/environmentFields';
@@ -25,13 +27,15 @@ import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
 import { systemIcon } from './DeviceIcon';
 import { DeviceName } from './DeviceName';
-import { openRenameDeviceDialog, openRenameMachineDialog } from './RenameMachineDialog';
+import { type DeviceSettingsTarget, openDeviceSettingsDialog } from './DeviceSettingsDialog';
+import { openRenameDeviceDialog } from './RenameMachineDialog';
 import {
     ServerAutoUpdateMenuSection,
     type ServerAutoUpdateRequest,
     ServerUpdateMenuSection,
     type ServerUpdateRequest,
 } from './ServerAutoUpdateMenu';
+import { openShareMachineDialog, type ShareMachineAccessProps } from './ShareMachineDialog';
 import { leavesOrganizations } from './sharedOrganizations';
 
 import type { BackendMachineView } from '@clowdy/protocol';
@@ -57,7 +61,8 @@ export interface RemoteMachineSshRowProps {
     status: RemoteStatus;
     paired?: PairedSshMachine;
     sharedWithLabel?: string;
-    onShareOrganizations?: () => void;
+    organizationAccess?: ShareMachineAccessProps;
+    showShareOrganizations?: boolean;
     trailingActions?: ReactNode;
     accountMenuItem?: ReactNode;
     cloudUpdate?: ServerUpdateRequest;
@@ -71,6 +76,34 @@ export interface RemoteMachineSshRowProps {
     isUpdating?: boolean;
     isUninstalling?: boolean;
     isInstallationRunning?: boolean;
+}
+
+export function sshDeviceSettings(
+    bridge: RemoteBridge,
+    environment: RemoteEnvironment,
+    paired?: PairedSshMachine,
+    access?: ShareMachineAccessProps
+): DeviceSettingsTarget {
+    const canRename = !paired || (paired.isOwner && !paired.needsCode);
+    return {
+        daemonId: sshDaemonId(environment.id),
+        name: paired?.machine.name ?? environment.name,
+        access,
+        ...(canRename && {
+            rename: {
+                maxLength: NAME_MAX_LENGTH,
+                save: async name => {
+                    if (paired) await renameMachine(backends, paired.connection, paired.machine, name);
+                    const current =
+                        bridge === remoteEnvironments.bridge
+                            ? remoteEnvironments.environments.find(item => item.id === environment.id)
+                            : environment;
+                    if (!current) throw new Error(m.desktop_connections_couldn_t_read_saved_ssh_machines());
+                    await bridge.save({ ...inputOf(fieldsOf(current), current.id), name });
+                },
+            },
+        }),
+    };
 }
 
 function sshStatusDisplay(
@@ -120,7 +153,6 @@ function RemoveMachineModal({
     environment: RemoteEnvironment;
     paired?: PairedSshMachine;
     sharedWithLabel?: string;
-    onShareOrganizations?: () => void;
     trailingActions?: ReactNode;
     unpairTargets?: readonly PairedMachineRef[];
     sharedOrganizations?: readonly string[];
@@ -227,7 +259,8 @@ export function RemoteMachineSshRow({
     status,
     paired,
     sharedWithLabel,
-    onShareOrganizations,
+    organizationAccess,
+    showShareOrganizations,
     trailingActions,
     accountMenuItem,
     cloudAutoUpdate,
@@ -241,6 +274,7 @@ export function RemoteMachineSshRow({
     isUninstalling = false,
     isInstallationRunning = false,
 }: RemoteMachineSshRowProps) {
+    const root = useOptionalRootStore();
     const [running, setRunning] = useState<string>();
     const installing = isInstalling || running === 'install';
     const useSharedCache = bridge === remoteEnvironments.bridge;
@@ -413,24 +447,10 @@ export function RemoteMachineSshRow({
         });
     };
 
-    const displayName = paired?.machine.name ?? environment.name;
-    const rename = () => {
-        const saveName = async (name: string) => {
-            const current = useSharedCache
-                ? remoteEnvironments.environments.find(item => item.id === environment.id)
-                : environment;
-            if (!current) throw new Error(m.desktop_connections_couldn_t_read_saved_ssh_machines());
-            await bridge.save({ ...inputOf(fieldsOf(current), current.id), name });
-        };
-        if (paired) {
-            openRenameMachineDialog(backends, paired.connection, paired.machine, {
-                maxLength: NAME_MAX_LENGTH,
-                onRenamed: saveName,
-            });
-        } else {
-            openRenameDeviceDialog(environment.name, saveName, NAME_MAX_LENGTH);
-        }
-    };
+    const settings = sshDeviceSettings(bridge, environment, paired, organizationAccess);
+    const displayName = settings.name;
+    const rename =
+        settings.rename && (() => openRenameDeviceDialog(displayName, settings.rename!.save, NAME_MAX_LENGTH));
     const confirmInstallServer = () => {
         openConfirmModal({
             title: m.desktop_connections_install_clowdy_server_on_v0({ v0: displayName }),
@@ -579,7 +599,6 @@ export function RemoteMachineSshRow({
         platform: paired?.machine.platform,
         distro: sshDistroOf(environment, status) ?? paired?.machine.capabilities?.distro,
     });
-    const canRename = !paired || (paired.isOwner && !paired.needsCode);
     const sshAutoUpdate =
         environment.transport !== 'direct' &&
         status.state === 'connected' &&
@@ -609,7 +628,7 @@ export function RemoteMachineSshRow({
                         <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <DeviceName name={displayName} onRename={canRename ? rename : undefined} />
+                        <DeviceName name={displayName} onRename={rename} />
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}
                         </Text>
@@ -671,8 +690,9 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update' || key === 'use-on-account') return;
-                                    else if (key === 'organizations') onShareOrganizations?.();
-                                    else if (key === 'rename') rename();
+                                    else if (key === 'settings') openDeviceSettingsDialog(root, settings);
+                                    else if (key === 'organizations' && organizationAccess && showShareOrganizations)
+                                        openShareMachineDialog(organizationAccess);
                                     else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
@@ -749,14 +769,18 @@ export function RemoteMachineSshRow({
                                 )}
                                 {hasTopMenuActions && accountMenuItem && <MenuSeparator />}
                                 {accountMenuItem}
-                                {onShareOrganizations && (
+                                <MenuItem
+                                    id="settings"
+                                    text={m.desktop_settings_device_section()}
+                                    icon={<Settings />}
+                                />
+                                {organizationAccess && showShareOrganizations && (
                                     <MenuItem
                                         id="organizations"
-                                        text={m.device_sharing_organizations()}
+                                        text={m.device_sharing_menu_entry()}
                                         icon={<Business />}
                                     />
                                 )}
-                                {canRename && <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />}
                                 <MenuItem
                                     id="edit"
                                     text={m.desktop_connections_edit_ssh_connection()}

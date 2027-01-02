@@ -23,6 +23,12 @@ const REFRESH_SKEW_MS = 60_000;
 const PENDING_TTL_MS = 10 * 60_000;
 const MAX_PENDING_FLOWS = 64;
 
+export interface McpOAuthFinishDetailedResult {
+    auth: McpServerAuthState;
+    serverId: string;
+    projectId?: string;
+}
+
 interface PendingOAuthFlow {
     authOwnerKey: string;
     state: string;
@@ -254,6 +260,13 @@ export class McpOAuthManager {
     }
 
     async finishOAuth(input: McpOAuthFinishInput, authOwnerKey = 'owner'): Promise<McpServerAuthState> {
+        return (await this.finishOAuthDetailed(input, authOwnerKey)).auth;
+    }
+
+    async finishOAuthDetailed(
+        input: McpOAuthFinishInput,
+        authOwnerKey = 'owner'
+    ): Promise<McpOAuthFinishDetailedResult> {
         this.pruneExpiredPending();
         const flow = this.pending.get(input.state);
         if (!flow || flow.authOwnerKey !== authOwnerKey) {
@@ -332,7 +345,11 @@ export class McpOAuthManager {
             authOwnerKey
         );
         this.onAuthChanged?.(flow.serverId, flow.projectId);
-        return { status: 'authorized', checkedAt: now };
+        return {
+            auth: { status: 'authorized', checkedAt: now },
+            serverId: flow.serverId,
+            ...(flow.projectId && { projectId: flow.projectId }),
+        };
     }
 
     signOut(

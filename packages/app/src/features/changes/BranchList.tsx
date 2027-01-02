@@ -214,7 +214,7 @@ export function BranchList({
                     {m.desktop_git_show_unavailable_branches()}
                 </Button>
             )}
-            <SwitchReasons model={model} showRunning={false} />
+            <SwitchReasons model={model} />
             <Separator spacing={0} />
             <div className={styles.footer}>
                 <Button
@@ -225,7 +225,7 @@ export function BranchList({
                     truncate
                     className={styles.action}
                     contentClassName={styles.actionContent}
-                    isDisabled={!listing || !canCreate}
+                    isDisabled={!model.canStartCreation || !canCreate}
                     onPress={onCreate}
                 >
                     <Plus aria-hidden="true" />

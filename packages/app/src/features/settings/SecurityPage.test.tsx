@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { FIXTURE_SSH_KEY } from '../../daemon/fixtureSshKey';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { RootStore, RootStoreProvider } from '../../stores';
 import { fixtureSshKeys } from '../sshKeys/fixtureSshKeys';
 import { sshKeySharing } from '../sshKeys/sshKeySharing';
 import { SecurityPage } from './SecurityPage';
@@ -13,6 +18,48 @@ afterEach(() => {
     sshKeySharing.start(undefined);
     Reflect.deleteProperty(window, 'desktop');
     document.body.innerHTML = '';
+});
+
+it('copies the replacement SSH key only after the user confirms', async () => {
+    const transport = new FixtureTransport({ sshKey: 'ready' });
+    const store = new RootStore(transport, { storage: undefined });
+    await store.load();
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const press = (container: ParentNode, label: string) =>
+        act(async () => {
+            [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!.click();
+        });
+
+    try {
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <SecurityPage />
+                </RootStoreProvider>
+            )
+        );
+        const replace = m.desktop_ssh_key_rotate();
+        const copy = m.desktop_ssh_key_copy();
+        await press(element, replace);
+        await press(Modal.opened.at(-1)!.windowEl!, m.common_cancel());
+        await press(element, copy);
+        expect(await navigator.clipboard.readText()).toBe(FIXTURE_SSH_KEY);
+
+        await press(element, replace);
+        await press(Modal.opened.at(-1)!.windowEl!, replace);
+        await press(element, copy);
+        const { key } = await transport.getSshKey();
+        const copied = await navigator.clipboard.readText();
+        expect(copied).toBe(key?.publicKey);
+        expect(copied).not.toBe(FIXTURE_SSH_KEY);
+        expect(element.textContent).not.toContain(copied);
+    } finally {
+        for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+        await act(async () => root.unmount());
+        store.dispose();
+    }
 });
 
 it('shows macOS access and opens the selected settings pane without requesting access', async () => {

@@ -165,7 +165,13 @@ describe('heldRowWords', () => {
 
 describe('the form of a new branch', () => {
     it('names the two starts as GitHub Desktop does, with the branches they are now', () => {
-        const starts = newBranchStarts(listing(), { kind: 'branch', name: 'feature/menu', commit: 'a'.repeat(40) });
+        const starts = newBranchStarts(listing(), {
+            isRepository: true,
+            head: { kind: 'branch', name: 'feature/menu', commit: 'a'.repeat(40) },
+            base: { state: 'no_base' },
+            origin: false,
+            entries: [],
+        });
 
         expect(starts).toEqual({ default: 'main', current: 'feature/menu' });
         expect(START_WORDS.default.label(starts.default)).toBe('The default branch (main)');
@@ -180,7 +186,13 @@ describe('the form of a new branch', () => {
 
     it('names a detached HEAD by its commit, and has no start for what the repository does not have', () => {
         expect(
-            newBranchStarts(listing({ defaultBranch: undefined }), { kind: 'detached', commit: '1234567890abcdef' })
+            newBranchStarts(listing({ defaultBranch: undefined }), {
+                isRepository: true,
+                head: { kind: 'detached', commit: '1234567890abcdef' },
+                base: { state: 'no_base' },
+                origin: false,
+                entries: [],
+            })
         ).toEqual({ current: '1234567' });
         expect(newBranchStarts(undefined, undefined)).toEqual({});
         expect(START_WORDS.default.label(undefined)).toBe('The default branch');

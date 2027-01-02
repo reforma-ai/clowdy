@@ -249,7 +249,7 @@ Cloud starts the work of an Organization's automations on its devices as the Aut
 - **The person who wrote** is added by Cloud from its own records as `person` and never read from the request. The device stores it as `author` of the message, in the queue too, and as `answeredBy` of a question, and tells the agent the name. `GET /v1/spaces/:space/members/:user/profile` gives the picture, without a Gravatar address, which is a digest of an email.
 - **Access that ends** closes open streams within about 250 ms and refuses every new request. A message that the person queued before that is still delivered, because they could send it when they did. Anybody with access to the chat can remove it from the queue.
 
-Cloud itself has no credential for this. Its connection is an object of the process, and the device learns only that the request is from Cloud or a member. Devices below workspace contract revision 12 are refused, because they would read such a request as one of an ordinary member.
+Cloud itself has no credential for this. Its connection is an object of the process, and the device learns only that the request is from Cloud or a member. Devices below workspace contract revision 13 are refused, because they would read such a request as one of an ordinary member.
 
 `GET /v1/organizations/:team/automation-devices` and `GET /v1/spaces/:space/automation-devices` answer an administrator. An agent asks the second one with `clowdy automation devices`. On the path of a device only its own owner counts as the user, so an agent in a chat of somebody else gets no answer, even when that person is an administrator. `folder` names the one an automation works in (empty for the first), and the others then count for nothing.
 
