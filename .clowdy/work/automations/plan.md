@@ -2,7 +2,9 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [document and commands](format.md), mockups of the [graph](mockup-graph.html) (a concept, not for sizes) and the [lists](mockup.html).
 
-Status: the user approved the split and the start of the code on 2027-01-02 (decision 52). The outcome and checks of each part are on its tasks. This file holds order, ownership and contracts.
+Status on 2027-01-02: the first version and waiting for a person are done and checked on `kachurun/automations-software-factories` at `8caa4d428`. They wait for the user to merge them. Roles, assignees and the start from a task are in work on their own branches. The user approved the split and the start of the code on the same day (decision 52). The outcome and checks of each part are on its tasks. This file holds order, ownership and contracts.
+
+How the first version was checked: the whole daemon suite (371 files) has no failure that the base `47b64b755` does not have, the other packages were run whole and their failures compared in the same way, the engine was killed at 208 points of one flow with a restart after each, and the flows ran live with Claude and Codex against a real Cloud with separate devices. Not checked: a pull request on GitHub, a push on a real phone, the macOS island, builds for macOS and Windows, a computer that really sleeps.
 
 ## The first version
 
