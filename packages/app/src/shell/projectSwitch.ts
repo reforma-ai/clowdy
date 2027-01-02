@@ -44,7 +44,8 @@ export function slotOfProject(
  * The markers are the ones the key dispatcher reads (`isOverlayOpen`): a `Modal` overlay, and a popover or a dialog in it.
  */
 export function projectKeysMayRun(settingsOpen: boolean): boolean {
-    if (document.querySelector(`[data-modal-clickout-layer], [role="dialog"], ${ALERT_DIALOG}`)) return false;
+    const dialogSelector = settingsOpen ? '[role="dialog"]:not([data-name="settings"])' : '[role="dialog"]';
+    if (document.querySelector(`[data-modal-clickout-layer], ${dialogSelector}, ${ALERT_DIALOG}`)) return false;
 
     const overlays = document.querySelectorAll('[data-modal-overlay]').length;
 

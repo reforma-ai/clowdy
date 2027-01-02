@@ -17,6 +17,7 @@
     flex: 0 1 auto;
     align-items: center;
     padding-inline: var(--spacing-4);
+    app-region: no-drag;
 }
 
 .rail {
@@ -58,6 +59,11 @@
 
 .item {
     --clowdy-button-transform-pressed: none;
+}
+
+/* Keep the plus button quiet next to colorful Space icons until hovered. */
+.manage {
+    --clowdy-button-color: var(--color-secondary-muted-text);
 }
 
 .glyph {
