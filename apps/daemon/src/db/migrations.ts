@@ -1694,4 +1694,11 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        // What each session of an agent has cost so far, so a turn after a restart is charged only what it added.
+        version: 93,
+        up(db) {
+            db.run('ALTER TABLE runs ADD COLUMN session_cost TEXT;');
+        },
+    },
 ];

@@ -913,6 +913,7 @@ export class V2Layer implements ProtocolLayer {
                 current = created.sessionId;
                 configOptions = created.configOptions;
                 deps.costs.set(created.sessionId, 0);
+                options.onSessionCost?.(created.sessionId, 0);
             }
 
             const id = current as string;
@@ -1378,6 +1379,7 @@ export class V2Layer implements ProtocolLayer {
     private costed(id: string, mapper: UpdateMapperV2): void {
         if (mapper.cost !== undefined) {
             this.host.deps.costs.set(id, mapper.cost);
+            this.host.options.onSessionCost?.(id, mapper.cost);
         }
     }
 

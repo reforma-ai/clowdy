@@ -1264,10 +1264,8 @@ export class RunDriver {
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
             resumeSessionId: reconstruction ? undefined : run.sessionId,
-            costBefore:
-                !reconstruction && run.sessionId && lastSessionHandoffSeq(store.db, run.id) === 0
-                    ? (run.usage?.costUsd ?? 0)
-                    : undefined,
+            costBefore: work.sessionCost?.sessionId === run.sessionId ? work.sessionCost?.usd : undefined,
+            onSessionCost: (sessionId, usd) => setRunWork(store.db, runId, { sessionCost: { sessionId, usd } }),
             // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
             refreshSystemPrompt:
                 ownChat?.parentChatId !== undefined &&

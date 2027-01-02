@@ -135,8 +135,10 @@ export interface EngineStartOptions {
     env?: Record<string, string>;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
-    /** Known cumulative USD cost already recorded for `resumeSessionId` (restored after a daemon restart). */
+    /** What `resumeSessionId` had cost in USD at the last `onSessionCost`. Absent when unknown: the first turn then has no cost. */
     costBefore?: number;
+    /** What a session has cost so far, in USD: told when the session is made and after each turn that changed it. */
+    onSessionCost?: (sessionId: string, usd: number) => void;
     /** Deliver the current system prompt when resuming a session inherited from another chat. */
     refreshSystemPrompt?: boolean;
     /**
