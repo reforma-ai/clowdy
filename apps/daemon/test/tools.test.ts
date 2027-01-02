@@ -448,6 +448,15 @@ describe('the tool vocabulary', () => {
             'workflow_list',
             'workflow_stop',
         ];
+        const automations = [
+            'automation_check',
+            'automation_run',
+            'automation_runs',
+            'automation_run_get',
+            'automation_log',
+            'automation_cancel',
+            'automation_retry',
+        ];
 
         // Copilot (safe) has Grill enabled by default, so ask_user is exposed; disabling Grill omits it.
         expect(names(orchestrator)).toContain('ask_user');
@@ -486,6 +495,7 @@ describe('the tool vocabulary', () => {
             'plan_update',
             ...threads,
             ...workflows,
+            ...automations,
             'chat_read',
             'chat_find',
             'chat_field',
@@ -537,6 +547,7 @@ describe('the tool vocabulary', () => {
             'plan_update',
             ...threads,
             ...workflows,
+            ...automations,
             'chat_read',
             'chat_find',
             'chat_field',
@@ -635,6 +646,13 @@ describe('the tool vocabulary', () => {
             'workflow_history',
             'workflow_list',
             'workflow_stop',
+            'automation_check',
+            'automation_run',
+            'automation_runs',
+            'automation_run_get',
+            'automation_log',
+            'automation_cancel',
+            'automation_retry',
             'chat_read',
             'chat_find',
             'chat_field',

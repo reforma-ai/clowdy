@@ -1,10 +1,12 @@
 import { z } from 'zod';
 
 import type { QuestionEntry, QuestionOption } from '@clowdy/protocol';
+import type { AutomationService } from '../automations/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { HostedAdmissionRuntime } from '../browser/hostedAdmission';
 import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
+import type { AgentRegistry } from '../engine/acp/registry';
 import type { ToolDefinition } from '../engine/types';
 import type { AgentGit } from '../git/agentGit';
 import type { CreatePullRequests } from '../git/createPullRequest';
@@ -46,6 +48,10 @@ export interface ToolDeps {
     threads: ThreadService;
     /** Runs the scripts of the `workflow_*` tools. */
     workflows: WorkflowService;
+    /** Runs declarative automations (`automation_*` tools). */
+    automations?: AutomationService;
+    /** Agent registry for permission checks. */
+    agents?: AgentRegistry;
     /** The limits the tools tell the agent about and the depth they enforce: the thread limits (`readThreadLimits`) and the `workflow*` settings. */
     config: Pick<
         Config,

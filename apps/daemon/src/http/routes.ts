@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+    AUTOMATION_RUN_STATES,
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
     browserAnnotationSchema,
@@ -35,6 +36,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    validateAutomationYaml,
     worktreeCleanupUpdateSchema,
     worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
@@ -127,9 +129,11 @@ import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { newId } from '../ids';
 import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
+import { localAutomationResolvers } from '../runs/automation-tools';
 import { chatCiRuns } from '../runs/ciRuns';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -1271,6 +1275,125 @@ export function createRoutes(context: RouteContext): Route[] {
                         actor: actorOf(request),
                     }) satisfies WorkflowRunDetail
                 ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/automation-runs$/,
+            handle: (request, url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation runs');
+                requireProject(store, id);
+                const stateParam = url.searchParams.get('state') ?? undefined;
+                if (stateParam && !(AUTOMATION_RUN_STATES as readonly string[]).includes(stateParam)) {
+                    throw invalid(`Invalid automation run state "${stateParam}"`);
+                }
+                return json(
+                    services.automations.listRuns({
+                        projectId: id,
+                        ...(stateParam && { states: [stateParam as (typeof AUTOMATION_RUN_STATES)[number]] }),
+                        ...(url.searchParams.get('name') && { automationName: url.searchParams.get('name')! }),
+                        limit: integerParam(url.searchParams.get('limit'), 'limit', 20),
+                        cursor: url.searchParams.get('cursor') ?? undefined,
+                    })
+                );
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/automation-runs\/([^/]+)$/,
+            handle: (request, _url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation runs');
+                const run = services.automations.getRun(id);
+                if (!run) throw notFound('Automation run', id);
+                return json(run);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/automation-runs\/([^/]+)\/steps\/([^/]+)\/log$/,
+            handle: (request, url, [id, stepId]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can inspect automation logs');
+                const tail = url.searchParams.has('tail')
+                    ? integerParam(url.searchParams.get('tail'), 'tail', 200)
+                    : 200;
+                return json(services.automations.getStepLog(id, stepId, { tailLines: tail }));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/automations\/check$/,
+            handle: async (request, _url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can check automations');
+                const project = requireProject(store, id);
+                const body = await readJson(
+                    request,
+                    z.strictObject({
+                        yaml: z
+                            .string()
+                            .min(1)
+                            .max(512 * 1024),
+                    })
+                );
+                const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const checked = validateAutomationYaml(body.yaml, {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog()),
+                    maxThreadDepth,
+                });
+                return json({
+                    ok: checked.ok,
+                    errors: checked.errors,
+                    warnings: checked.warnings,
+                    ...(checked.document && { name: checked.document.name }),
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/automations\/run$/,
+            handle: async (request, _url, [id]) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can start automations');
+                const project = requireProject(store, id);
+                const body = await readJson(
+                    request,
+                    z.strictObject({
+                        yaml: z
+                            .string()
+                            .min(1)
+                            .max(512 * 1024),
+                        runId: z.string().min(1).max(120).optional(),
+                        subject: z.string().min(1).max(200).optional(),
+                    })
+                );
+                const { maxThreadDepth } = readThreadLimits(store.db, services.config);
+                const checked = validateAutomationYaml(body.yaml, {
+                    resolvers: localAutomationResolvers(project, services.threads.roleCatalog()),
+                    maxThreadDepth,
+                });
+                if (!checked.ok || !checked.document) {
+                    const summary = checked.errors
+                        .map(
+                            err =>
+                                `${err.path || '<root>'}${err.line !== undefined ? ` (line ${err.line})` : ''}: ${err.message}`
+                        )
+                        .join('\n');
+                    throw invalid(`Invalid automation document:\n${summary}`);
+                }
+                const run = await services.automations.start({
+                    runId: body.runId ?? newId('atr'),
+                    projectId: project.id,
+                    document: checked.document,
+                    ...(checked.resolved?.folderId && { folderId: checked.resolved.folderId }),
+                    trigger: { type: 'manual', firedAt: Date.now() },
+                    ...(body.subject && { subject: body.subject }),
+                    ...(checked.resolved?.roles && { roleIds: checked.resolved.roles }),
+                });
+                return json({
+                    runId: run.id,
+                    state: run.state,
+                    automationName: run.automationName,
+                    subject: run.subject,
+                    warnings: checked.warnings,
+                });
+            },
         },
         {
             method: 'GET',

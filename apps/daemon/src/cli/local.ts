@@ -173,7 +173,7 @@ async function get<T>(device: Device, path: string): Promise<T> {
 
 async function command<T>(
     device: Device,
-    type: 'chat.create' | 'chat.send',
+    type: 'chat.create' | 'chat.send' | 'automation.cancel' | 'automation.retry',
     payload: Record<string, string>
 ): Promise<T> {
     const response = await device(
@@ -355,6 +355,187 @@ export async function runLocalCli(args: readonly string[], io: CliIo): Promise<n
         if (rest.includes('--events')) await json({ type: 'result', ...failure });
         else if (rest.includes('--json')) await json(failure);
         await io.stderr(`${message}${ids.chatId ? ` (chat ${ids.chatId})` : ''}`);
+        return exit;
+    }
+}
+
+const LOCAL_AUTOMATION_HELP = `Usage: clowdy automation <command> [arguments] [options]
+
+Commands for a local terminal:
+  check --file <path|-> [--space ID] [--json]
+  run --file <path|-> [--space ID] [--run-id ID] [--subject TEXT] [--json]
+  runs [--space ID] [--state STATE] [--name NAME] [--limit N] [--cursor TOKEN] [--json]
+  run-get <run> [--json]
+  log <run> <step> [--tail N] [--json]
+  cancel <run> [--reason TEXT] [--json]
+  retry <run> [--json]
+
+If --space is omitted and only one non-personal Space exists, it is used automatically.`;
+
+/** Runs `clowdy automation ...` directly from a local terminal against the local daemon. */
+export async function runLocalAutomationCli(argv: readonly string[], io: CliIo): Promise<number> {
+    const wantsJson = argv.includes('--json');
+    const jsonOut = (value: unknown) => io.stdout(JSON.stringify(value));
+    const sub = argv[0];
+    if (!sub || sub === '--help' || sub === '-h' || sub === 'help') {
+        await io.stdout(LOCAL_AUTOMATION_HELP);
+        return 0;
+    }
+    const rest = argv.slice(1);
+    if (rest.includes('--help') || rest.includes('-h')) {
+        await io.stdout(LOCAL_AUTOMATION_HELP);
+        return 0;
+    }
+
+    let exit = 1;
+    try {
+        const { values, positionals } = parseArgs({
+            args: [...rest],
+            allowPositionals: true,
+            strict: true,
+            options: {
+                json: { type: 'boolean' },
+                help: { type: 'boolean', short: 'h' },
+                file: { type: 'string' },
+                space: { type: 'string' },
+                'run-id': { type: 'string' },
+                subject: { type: 'string' },
+                state: { type: 'string' },
+                name: { type: 'string' },
+                limit: { type: 'string' },
+                cursor: { type: 'string' },
+                tail: { type: 'string' },
+                reason: { type: 'string' },
+            },
+        });
+
+        const resolveSpace = async (device: Device): Promise<string> => {
+            if (values.space) return values.space;
+            const snapshot = await get<RootSnapshot>(device, ROUTES.snapshot);
+            const nonPersonal = snapshot.projects.filter(p => !p.personal);
+            if (nonPersonal.length === 1) return nonPersonal[0]!.id;
+            if (snapshot.projects.length === 1) return snapshot.projects[0]!.id;
+            exit = 2;
+            throw new Error('Pass --space <id> to choose which Space to use');
+        };
+
+        const postJson = async <T>(device: Device, path: string, body: unknown): Promise<T> => {
+            const response = await device(path, JSON.stringify(body));
+            const text = await (async () => {
+                let acc = '';
+                for await (const chunk of response.setEncoding('utf8')) acc += chunk;
+                return acc;
+            })();
+            const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+            if (response.statusCode && response.statusCode >= 400) {
+                const msg =
+                    (parsed.error as { message?: string } | undefined)?.message ??
+                    (typeof parsed.message === 'string' ? parsed.message : `HTTP ${response.statusCode}`);
+                throw new Error(msg);
+            }
+            return parsed as T;
+        };
+
+        let device: Device;
+        try {
+            device = await connect(io.env);
+        } catch (error) {
+            exit = 4;
+            throw error;
+        }
+
+        let result: unknown;
+        switch (sub) {
+            case 'check': {
+                if (!values.file) {
+                    exit = 2;
+                    throw new Error('Missing --file <path|->');
+                }
+                const yaml = await io.readText(values.file);
+                const space = await resolveSpace(device);
+                result = await postJson(device, `/v1/projects/${encodeURIComponent(space)}/automations/check`, {
+                    yaml,
+                });
+                break;
+            }
+            case 'run': {
+                if (!values.file) {
+                    exit = 2;
+                    throw new Error('Missing --file <path|->');
+                }
+                const yaml = await io.readText(values.file);
+                const space = await resolveSpace(device);
+                result = await postJson(device, `/v1/projects/${encodeURIComponent(space)}/automations/run`, {
+                    yaml,
+                    ...(values['run-id'] && { runId: values['run-id'] }),
+                    ...(values.subject && { subject: values.subject }),
+                });
+                break;
+            }
+            case 'runs': {
+                const space = await resolveSpace(device);
+                const params = new URLSearchParams();
+                if (values.state) params.set('state', values.state);
+                if (values.name) params.set('name', values.name);
+                if (values.limit) params.set('limit', values.limit);
+                if (values.cursor) params.set('cursor', values.cursor);
+                const qs = params.toString();
+                result = await get(device, `${ROUTES.projectAutomationRuns(space)}${qs ? `?${qs}` : ''}`);
+                break;
+            }
+            case 'run-get': {
+                const runId = positionals[0];
+                if (!runId) {
+                    exit = 2;
+                    throw new Error('Missing <run>');
+                }
+                result = await get(device, ROUTES.automationRun(runId));
+                break;
+            }
+            case 'log': {
+                const [runId, stepId] = positionals;
+                if (!runId || !stepId) {
+                    exit = 2;
+                    throw new Error('Missing <run> <step>');
+                }
+                const qs = values.tail ? `?tail=${encodeURIComponent(values.tail)}` : '';
+                result = await get(device, `${ROUTES.automationStepLog(runId, stepId)}${qs}`);
+                break;
+            }
+            case 'cancel': {
+                const runId = positionals[0];
+                if (!runId) {
+                    exit = 2;
+                    throw new Error('Missing <run>');
+                }
+                result = await command(device, 'automation.cancel', {
+                    runId,
+                    ...(values.reason && { reason: values.reason }),
+                });
+                break;
+            }
+            case 'retry': {
+                const runId = positionals[0];
+                if (!runId) {
+                    exit = 2;
+                    throw new Error('Missing <run>');
+                }
+                result = await command(device, 'automation.retry', { runId });
+                break;
+            }
+            default: {
+                exit = 2;
+                throw new Error(`Unknown automation command "${sub}"`);
+            }
+        }
+
+        await (wantsJson ? jsonOut({ ok: true, result }) : io.stdout(JSON.stringify(result, null, 2)));
+        return 0;
+    } catch (error) {
+        const message = (error as Error).message;
+        const code = exit === 2 ? 'usage' : exit === 4 ? 'unreachable' : 'refused';
+        if (wantsJson) await jsonOut({ ok: false, error: { code, message } });
+        await io.stderr(message);
         return exit;
     }
 }
