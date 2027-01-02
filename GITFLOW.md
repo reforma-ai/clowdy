@@ -172,7 +172,13 @@ The concurrency limit keeps other package tasks from competing with the daemon t
 
 **Prepare Stable release** runs automatically on `main` after **Release Canary desktop and Linux** or **Release Stable** succeeds, and keeps one rolling pull request on `stable-release/pending` up to date for the latest successful Desktop Canary. You can also run **Actions → Prepare Stable release → Run workflow** on `main` manually (or supply a full commit SHA to promote another tested revision from `main`).
 
-Review the generated PR and merge it with a merge commit. It records the exact tested source, the planned targets and the changes since the last published builds. Later commits in `main` stay out of that release. If the source requires a new desktop or mobile shell, the PR includes the corresponding package version bump. The workflow cannot open a PR until [release preparation permissions](apps/desktop/RELEASING.md#3-prepare-a-stable-release) are configured.
+A user's request to merge work into `main` also authorizes the agent to publish that merged revision to Stable. Carry the release through without asking for a second approval. If the user asks to stop at `main` or Canary, stop at that point.
+
+1. Record the revision merged into `main` and follow its Canary and Stable preparation runs. Use the chat's CI follow mechanism to resume when an outstanding run finishes.
+2. Review the rolling release PR. Check that the changeset pins the authorized revision, verify its publication targets, and read any checks or review comments. If the rolling PR points to a different revision, use **Prepare Stable release** with the authorized, tested SHA. If preparation finds no unpublished changes, report that result.
+3. Merge the release PR with a merge commit, pinning its reviewed head with `gh pr merge <n> --merge --match-head-commit <sha>`. Follow **Release Stable** and report the publication result.
+
+The generated PR records the exact tested source, the planned targets and the changes since the last published builds. Later commits in `main` stay out of that release. If the source requires a new desktop or mobile shell, the PR includes the corresponding package version bump. The workflow cannot open a PR until [release preparation permissions](apps/desktop/RELEASING.md#3-prepare-a-stable-release) are configured.
 
 - **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages. After the shell is available, the same signed bundle also goes to Stable OTA.
 - **Cloud.** Approved Stable releases with changes to server, web, shared packages, root lockfile/package manifest or Cloud deploy workflow deploy to `cloud.clowdy.app` from the pinned release revision. Manual dispatch on **Deploy Cloud** remains available on `main`.
