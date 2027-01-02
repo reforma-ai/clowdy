@@ -1,3 +1,4 @@
+import { type ActorContext, actorChatOwner, type ChatOwner } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -13,7 +14,6 @@ import type {
     AutomationStepState,
     AutomationTriggerData,
 } from '@clowdy/protocol';
-import type { ChatOwner } from '../actor';
 import type { RunProcess } from './runs';
 
 export interface AutomationAgentChatRef {
@@ -453,11 +453,23 @@ export interface AutomationRunQuery {
     subject?: string;
     automationName?: string;
     states?: readonly AutomationRunState[];
+    /** When given, restricts results to runs whose `actAs` matches `actor` under the same rule as chats. */
+    actor?: ActorContext;
 }
 
 export interface AutomationRunPosition {
     createdAt: number;
     id: AutomationRunId;
+}
+
+function sqlActAsCondition(actAs?: ChatOwner, alias = 'automation_runs'): { sql: string; params: string[] } {
+    if (!actAs) {
+        return { sql: `(${alias}.actor_backend_id IS NULL AND ${alias}.actor_user_id IS NULL)`, params: [] };
+    }
+    return {
+        sql: `(${alias}.actor_backend_id = ? AND ${alias}.actor_user_id = ?)`,
+        params: [actAs.backendId, actAs.userId],
+    };
 }
 
 function whereClause(
@@ -482,6 +494,15 @@ function whereClause(
     if (filter.states !== undefined && filter.states.length > 0) {
         conditions.push(`state IN (${filter.states.map(() => '?').join(', ')})`);
         params.push(...filter.states);
+    }
+    if (filter.actor !== undefined) {
+        if (!filter.actor.owner && (!filter.actor.backendId || !filter.actor.userId)) {
+            conditions.push('0');
+        } else {
+            const cond = sqlActAsCondition(actorChatOwner(filter.actor));
+            conditions.push(cond.sql);
+            params.push(...cond.params);
+        }
     }
     if (after) {
         conditions.push('(created_at, id) < (?, ?)');
@@ -534,16 +555,24 @@ export function countAutomationRuns(db: Database, filter: AutomationRunQuery = {
     return (db.query(`SELECT COUNT(*) AS n FROM automation_runs ${where}`).get(...params) as { n: number }).n;
 }
 
-export function listActiveAutomationRuns(db: Database, projectId?: string, subject?: string): StoredAutomationRun[] {
+export function listActiveAutomationRuns(
+    db: Database,
+    filter?: { projectId?: string; subject?: string; actAs?: ChatOwner; matchActAs?: boolean }
+): StoredAutomationRun[] {
     const conditions = ["state NOT IN ('succeeded', 'failed', 'cancelled')"];
     const params: string[] = [];
-    if (projectId !== undefined) {
+    if (filter?.projectId !== undefined) {
         conditions.push('project_id = ?');
-        params.push(projectId);
+        params.push(filter.projectId);
     }
-    if (subject !== undefined) {
+    if (filter?.subject !== undefined) {
         conditions.push('subject = ?');
-        params.push(subject);
+        params.push(filter.subject);
+    }
+    if (filter?.matchActAs) {
+        const cond = sqlActAsCondition(filter.actAs);
+        conditions.push(cond.sql);
+        params.push(...cond.params);
     }
     const rows = db
         .query(`SELECT rowid AS created_order, * FROM automation_runs WHERE ${conditions.join(' AND ')} ORDER BY rowid`)
@@ -551,40 +580,44 @@ export function listActiveAutomationRuns(db: Database, projectId?: string, subje
     return rows.map(row => toStored(row, listAutomationSteps(db, row.id)));
 }
 
-/** Most recent earlier run for a `(projectId, subject)` (including finished ones), strictly older than `beforeOrder`. */
+/** Most recent earlier run for a `(projectId, subject, actAs)` (including finished ones), strictly older than `beforeOrder`. */
 export function latestSubjectRun(
     db: Database,
     projectId: string,
     subject: string,
+    actAs: ChatOwner | undefined,
     excludeRunId: string,
     beforeOrder: number
 ): StoredAutomationRun | undefined {
+    const act = sqlActAsCondition(actAs);
     const row = db
         .query(`
             SELECT rowid AS created_order, *
             FROM automation_runs
-            WHERE project_id = ? AND subject = ? AND id <> ? AND rowid < ?
+            WHERE project_id = ? AND subject = ? AND ${act.sql} AND id <> ? AND rowid < ?
             ORDER BY rowid DESC
             LIMIT 1
         `)
-        .get(projectId, subject, excludeRunId, beforeOrder) as RunRow | null;
+        .get(projectId, subject, ...act.params, excludeRunId, beforeOrder) as RunRow | null;
     if (!row) return undefined;
     return toStored(row, listAutomationSteps(db, row.id));
 }
 
-/** Most recent run for a `(projectId, subject)` that established a root chat, excluding `excludeRunId`. */
+/** Most recent run for a `(projectId, subject, actAs)` that established a root chat, excluding `excludeRunId`. */
 export function latestSubjectRootChat(
     db: Database,
     projectId: string,
     subject: string,
+    actAs: ChatOwner | undefined,
     excludeRunId?: string,
     beforeOrder?: number
 ): { runId: string; rootChatId: string; workspaceId?: string; worktreePath?: string } | undefined {
+    const act = sqlActAsCondition(actAs);
     const row = db
         .query(`
             SELECT id, root_chat_id, workspace_id, worktree_path
             FROM automation_runs
-            WHERE project_id = ? AND subject = ? AND root_chat_id IS NOT NULL
+            WHERE project_id = ? AND subject = ? AND ${act.sql} AND root_chat_id IS NOT NULL
               AND (? IS NULL OR id <> ?)
               AND (? IS NULL OR rowid < ?)
             ORDER BY rowid DESC
@@ -593,6 +626,7 @@ export function latestSubjectRootChat(
         .get(
             projectId,
             subject,
+            ...act.params,
             excludeRunId ?? null,
             excludeRunId ?? null,
             beforeOrder ?? null,

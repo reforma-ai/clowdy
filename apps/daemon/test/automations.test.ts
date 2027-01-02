@@ -11,7 +11,7 @@ import {
 
 import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
-import { setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
+import { getDelegationSnapshot, setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems, listOpenQuestions } from '../src/db/items';
 import { getProject } from '../src/db/projects';
@@ -26,6 +26,7 @@ import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
     latch,
+    makeRepo,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -1824,17 +1825,249 @@ flow:
         expect(readFileSync(join(outsideLogs, 's1.log'), 'utf8')).toBe('external-secret');
         expect(existsSync(join(outsideLogs, 's1.context.json'))).toBe(false);
 
-        // 3. Direct tool `--file` symlink escaping the working folder is refused.
-        const outsideDir = tempDir('outside-yaml');
-        const secretYaml = join(outsideDir, 'external.yaml');
-        writeFileSync(secretYaml, validYaml, 'utf8');
-        symlinkSync(secretYaml, join(project.path, 'escape-link.yaml'));
+        // 3. Tool form drops `file` completely: CLI reads `--file` and sends `content`, so direct tool `{ file }` is rejected.
+        const checkTool = toolsFor(toolDeps(h.daemon.services), caller, runs.modeOf(caller)).find(
+            t => t.name === 'automation_check'
+        )!;
+        const runTool = toolsFor(toolDeps(h.daemon.services), caller, runs.modeOf(caller)).find(
+            t => t.name === 'automation_run'
+        )!;
+        expect(Object.hasOwn((checkTool.inputSchema.properties ?? {}) as Record<string, unknown>, 'file')).toBe(false);
+        expect(Object.hasOwn((runTool.inputSchema.properties ?? {}) as Record<string, unknown>, 'file')).toBe(false);
+        await expect(execTool('automation_check', { file: 'escape-link.yaml' })).rejects.toThrow();
+        await expect(execTool('automation_run', { file: 'escape-link.yaml' })).rejects.toThrow();
+    });
 
-        await expect(execTool('automation_check', { file: 'escape-link.yaml' })).rejects.toMatchObject({
+    test('applies delegation role snapshots and instructions to root, thread, and continued agents, and blocks restricted callers from run/retry', async () => {
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('ROOT-REVIEW') || turn.options.prompt.includes('CONT-REVIEW')) {
+                yield* turn.call('automation_done', { result: 'reviewed' });
+            }
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness(
+            { engine: 'claude', timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['claude', engine],
+                ]) as unknown as ReturnType<typeof scriptEngines>,
+                automations: { retryDelayMs: 10, reminderSettleMs: 10 },
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'review',
+                        label: 'Review',
+                        description: 'Read-only review',
+                        instructions: 'REVIEW-ONLY-INSTRUCTIONS',
+                        deny: { claude: ['edits', 'shell'], categories: ['git', 'threads', 'automations'] },
+                        contextPolicy: { mcpServers: false },
+                    },
+                ],
+            },
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_role_snap',
+            projectId: project.id,
+            document: {
+                name: 'Role Enforcement',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'root', role: 'Review', do: 'ROOT-REVIEW' },
+                    { agent: 'rev', role: 'Review', thread_of: 'root', do: 'THREAD-REVIEW' },
+                    { agent: 'cont', role: 'Review', continue: 'root', do: 'CONT-REVIEW' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_role_snap')?.state === 'succeeded',
+            'role-restricted run to finish'
+        );
+
+        const run = h.daemon.services.automations.getRun('atr_role_snap')!;
+        for (const step of run.steps) {
+            const snap = getDelegationSnapshot(h.store.db, step.chatId!);
+            expect(snap?.id).toBe('review');
+            expect(snap?.instructions).toBe('REVIEW-ONLY-INSTRUCTIONS');
+            expect(snap?.deny?.claude).toEqual(['edits', 'shell']);
+        }
+        const rootTurn = engine.turns.find(t => t.prompt.includes('ROOT-REVIEW'))!;
+        const threadTurn = engine.turns.find(t => t.prompt.includes('THREAD-REVIEW'))!;
+        expect(rootTurn.systemPrompt).toContain('REVIEW-ONLY-INSTRUCTIONS');
+        expect(threadTurn.systemPrompt).toContain('REVIEW-ONLY-INSTRUCTIONS');
+        expect(rootTurn.nativeToolDeny?.tools).toContain('Edit');
+        expect(rootTurn.nativeToolDeny?.tools).toContain('Bash');
+        expect(rootTurn.tools.some(t => t.name === 'git_pr_create')).toBe(false);
+        expect(rootTurn.tools.some(t => t.name === 'automation_run')).toBe(false);
+        expect(rootTurn.tools.some(t => t.name === 'automation_done')).toBe(true);
+
+        // Caller whose role denies ANY tool (even leaving shell allowed) is refused `automation_run` and `automation_retry`.
+        const entity = getProject(h.store.db, project.id)!;
+        const limitedChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot', engine: 'claude' }).chat;
+        setChatAutopilot(h.store, limitedChat.id, defaultAutopilotPolicy('full'));
+        setDelegationSnapshot(h.store.db, limitedChat.id, {
+            id: 'limited',
+            deny: { categories: ['git', 'threads'] },
+        });
+        const caller = h.daemon.services.runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: limitedChat.id,
+            summary: 'Restricted role caller',
+            engine: 'claude',
+        });
+        const yaml = formatAutomationYaml({
+            name: 'Blocked',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        const tools = toolsFor(toolDeps(h.daemon.services), caller, 'autopilot');
+        await expect(
+            tools.find(t => t.name === 'automation_run')!.execute({ content: yaml }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'unauthorized' });
+        await expect(
+            tools
+                .find(t => t.name === 'automation_retry')!
+                .execute({ run: 'atr_role_snap' }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'unauthorized' });
+    });
+
+    test('enforces where.device (warning on check, error on run), cross-Space runId isolation, and actAs isolation on chat: same and reads', async () => {
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('WORK')) yield* turn.call('automation_done', { result: 'done' });
+            yield { type: 'text', delta: 'private reply', done: true };
+            yield { type: 'done', result: 'done' };
+        });
+
+        const otherProject = h.ok('project.add', { folders: [makeRepo(tempDir('other-space'), 'other')] }).project;
+        const { runs, automations } = h.daemon.services;
+        const entity = getProject(h.store.db, project.id)!;
+
+        // 1. `where.device` naming another machine: warning on `check`, error on `run`.
+        const remoteDeviceYaml = formatAutomationYaml({
+            name: 'Remote Device Flow',
+            triggers: [{ type: 'manual' }],
+            where: { device: 'other-build-server-never-local', checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        const ownerChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat;
+        setChatAutopilot(h.store, ownerChat.id, defaultAutopilotPolicy('full'));
+        const ownerCaller = runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: ownerChat.id,
+            summary: 'Owner',
+        });
+        const ownerTools = toolsFor(toolDeps(h.daemon.services), ownerCaller, 'autopilot');
+        const execOwner = (name: string, input: Record<string, unknown>) =>
+            ownerTools.find(t => t.name === name)!.execute(input, new AbortController().signal);
+
+        const checkRes = (await execOwner('automation_check', { content: remoteDeviceYaml })) as {
+            ok: boolean;
+            warnings: { path: string; message: string }[];
+        };
+        expect(checkRes.ok).toBe(true);
+        expect(checkRes.warnings.some(w => w.path === 'where.device')).toBe(true);
+        await expect(execOwner('automation_run', { content: remoteDeviceYaml })).rejects.toMatchObject({
             code: 'invalid',
         });
-        await expect(execTool('automation_run', { file: 'escape-link.yaml' })).rejects.toMatchObject({
-            code: 'invalid',
+
+        // 2. `run --run-id` of another Space returns not_found instead of leaking the foreign run.
+        await automations.start({
+            runId: 'atr_other_space',
+            projectId: otherProject.id,
+            document: {
+                name: 'Foreign Secret',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_other_space')?.state === 'succeeded', 'other space run');
+        const localYaml = formatAutomationYaml({
+            name: 'Mine',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        await expect(
+            execOwner('automation_run', { content: localYaml, runId: 'atr_other_space' })
+        ).rejects.toMatchObject({ code: 'not_found' });
+
+        // 3. `actAs` isolation: `chat: same` never continues another actor's chat, and visibility matches chat-read (`isOwnerVisible`).
+        const bob = { backendId: 'b_1', userId: 'usr_bob' };
+        const sameDoc: AutomationDocument = {
+            name: 'Shared Subject',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'WORK' }],
+        };
+        await automations.start({
+            runId: 'atr_act_owner',
+            projectId: project.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_act_owner')?.state === 'succeeded', 'owner run');
+        await automations.start({
+            runId: 'atr_act_bob',
+            projectId: project.id,
+            document: sameDoc,
+            actAs: bob,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_act_bob')?.state === 'succeeded', 'bob run');
+
+        expect(automations.getRun('atr_act_bob')!.rootChatId).not.toBe(automations.getRun('atr_act_owner')!.rootChatId);
+
+        // Owner cannot see Bob's run, list it, read its log, or start with its runId.
+        const ownerList = (await execOwner('automation_runs', {})) as { runs: { id: string }[] };
+        expect(ownerList.runs.map(r => r.id)).toContain('atr_act_owner');
+        expect(ownerList.runs.map(r => r.id)).not.toContain('atr_act_bob');
+        await expect(execOwner('automation_run_get', { run: 'atr_act_bob' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+        await expect(execOwner('automation_log', { run: 'atr_act_bob', step: 'lead' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+        await expect(execOwner('automation_run', { content: localYaml, runId: 'atr_act_bob' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+
+        // Bob sees only his own run and can read its log, not the owner's.
+        const bobChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat;
+        h.store.db
+            .query('UPDATE chats SET owner_backend_id = ?, owner_user_id = ? WHERE id = ?')
+            .run(bob.backendId, bob.userId, bobChat.id);
+        const bobCaller = runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: bobChat.id,
+            summary: 'Bob',
+        });
+        const bobTools = toolsFor(toolDeps(h.daemon.services), bobCaller, 'autopilot');
+        const execBob = (name: string, input: Record<string, unknown>) =>
+            bobTools.find(t => t.name === name)!.execute(input, new AbortController().signal);
+
+        const bobList = (await execBob('automation_runs', {})) as { runs: { id: string }[] };
+        expect(bobList.runs.map(r => r.id)).toEqual(['atr_act_bob']);
+        const bobLog = (await execBob('automation_log', { run: 'atr_act_bob', step: 'lead' })) as { content: string };
+        expect(bobLog.content).toContain('private reply');
+        await expect(execBob('automation_run_get', { run: 'atr_act_owner' })).rejects.toMatchObject({
+            code: 'not_found',
         });
     });
 });
