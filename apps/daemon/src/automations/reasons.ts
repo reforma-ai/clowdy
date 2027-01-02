@@ -12,7 +12,7 @@ const OWN = [
     new RegExp(
         `^Script ${QUOTED} (?:timed out after \\d+ ms|exited with code (?:-?\\d+|unknown)|was interrupted by a restart, it may have done a part of its work)(?: \\(agent ${QUOTED} has no chat\\))?$`
     ),
-    new RegExp(`^(?:Chat|Thread chat) [\\w-]+ was deleted or archived while step ${QUOTED} was (?:open|running)$`),
+    new RegExp(`^The chat was deleted or archived while step ${QUOTED} was open$`),
     new RegExp(`^(?:Chat|Parent chat) of agent ${QUOTED} was deleted$`),
     new RegExp(`^Step ${QUOTED} failed$`),
     /^The (?:agent|thread) (?:failed without saying why|was stopped)$/,

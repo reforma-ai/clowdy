@@ -379,6 +379,8 @@ export interface RunWork {
     lostBackground?: BackgroundItem[];
     /** The chat's Autopilot settings the agent was last told: the next turn's message says when they changed. */
     toldPolicy?: ToldPolicy;
+    /** What the agent says one session has cost so far: a later turn of that session costs what is added to it. */
+    sessionCost?: { sessionId: string; usd: number };
 }
 
 /** `key` is `autopilotPolicyKey`; `notice` says that a message of this session told them, not only the system prompt it started with. */
@@ -403,12 +405,13 @@ interface WorkRow {
     process_started_at: number | null;
     lost_background: string | null;
     told_policy: string | null;
+    session_cost: string | null;
 }
 
 export function getRunWork(db: Database, runId: string): RunWork {
     const row = db
         .query(
-            'SELECT cwd, next_prompt, pending_edit_item_id, next_attachments, pid, pgid, process_started_at, lost_background, strict_model, told_policy FROM runs WHERE id = ?'
+            'SELECT cwd, next_prompt, pending_edit_item_id, next_attachments, pid, pgid, process_started_at, lost_background, strict_model, told_policy, session_cost FROM runs WHERE id = ?'
         )
         .get(runId) as WorkRow | null;
 
@@ -426,6 +429,7 @@ export function getRunWork(db: Database, runId: string): RunWork {
             row.pid === null ? undefined : clean({ pid: row.pid, pgid: row.pgid, startedAt: row.process_started_at }),
         lostBackground: parseJson<BackgroundItem[]>(row.lost_background),
         toldPolicy: parseJson<ToldPolicy>(row.told_policy),
+        sessionCost: parseJson<RunWork['sessionCost']>(row.session_cost),
     }) as RunWork;
 }
 
@@ -463,6 +467,10 @@ export function setRunWork(db: Database, runId: string, work: WorkPatch): void {
 
     if (work.toldPolicy !== undefined) {
         columns.push(['told_policy', work.toldPolicy === null ? null : toJson(work.toldPolicy)]);
+    }
+
+    if (work.sessionCost !== undefined) {
+        columns.push(['session_cost', work.sessionCost === null ? null : toJson(work.sessionCost)]);
     }
 
     if (work.nextAttachments !== undefined) {

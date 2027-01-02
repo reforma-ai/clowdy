@@ -2448,7 +2448,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         expect(getChat(h3.store.db, rev18d)!.archivedAt).toBeUndefined();
     });
 
-    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, unmarks dropped failure reports, and retries abandoned chats in fresh chats', async () => {
+    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, retries threads whose failure nobody was told of, and retries abandoned chats in fresh chats', async () => {
         // 1. Thread continue respects person-paused queue (`22a`), cancel drops run's queued message keeping person's (`22c`).
         const gate1 = join(tempDir('auto-22ac'), 'go');
         let asked = false;
@@ -2568,7 +2568,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         await waitFor(() => order22b.length === 2, 'person message runs after retry');
         expect(order22b).toEqual(['step-retry', 'person-later']);
 
-        // 3. Dropped failed-thread report is removed from `reportedFailedThreads` so retry re-runs it (`23c`),
+        // 3. A thread that failed for good runs again on retry when no later step was told of it (`23c`),
         //    and retry of an older failed run whose chat was later force-cancelled takes a fresh chat (`23a`).
         const gate23c = join(tempDir('auto-23c'), 'go');
         const ok23c = join(tempDir('auto-23c'), 'ok');
@@ -2658,9 +2658,6 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         await Bun.sleep(100);
         writeFileSync(gate23c, '');
         await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'failed', '23c failed');
-        expect(getStoredAutomationRun(h3.store.db, 'atr_23c_reg')!.runtimeState.reportedFailedThreads ?? []).toEqual(
-            []
-        );
         breakRev = false;
         writeFileSync(ok23c, '');
         holdPerson23c.release();
@@ -2871,6 +2868,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         let nowMs = 1_700_200_000_000;
         const holdMidTurn = latch();
         const engine1 = new ScriptEngine(async function* (turn: Turn) {
+            turn.options.onSessionCost?.('sess_kill_cost', 0);
             yield { type: 'session', sessionId: 'sess_kill_cost' };
             yield { type: 'text', delta: 'working before kill', done: true };
             await holdMidTurn.wait(turn.options.signal);
@@ -2914,16 +2912,14 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         const agentRunId1 = getChat(h1.store.db, rootChat1)!.orchestratorRunId!;
         await h1.stop();
 
-        // Simulate a hard kill (no flushActiveWorkMs: workStartedAt still set, last stream item at t0 + 22s),
-        // followed by a 3s restart gap (t0 + 25s).
+        // Simulate a hard kill at t0 + 22s, when the clock was last saved, followed by a 3s restart gap. What the new start of the daemon writes (t0 + 25s) is no work.
         const db = openDatabase(join(h1.config.dataDir, 'clowdy.db'));
         try {
             const stored = getStoredAutomationRun(db, 'atr_kill_align')!;
-            stored.run.workMs = 0;
-            stored.run.workStartedAt = nowMs;
-            delete stored.runtimeState.pausedAt;
+            stored.run.workMs = 22_000;
+            stored.run.workStartedAt = nowMs + 22_000;
             updateAutomationRun(db, stored);
-            db.query('UPDATE stream_items SET at = ? WHERE run_id = ?').run(nowMs + 22_000, agentRunId1);
+            db.query('UPDATE stream_items SET at = ? WHERE run_id = ?').run(nowMs + 25_000, agentRunId1);
             db.query('UPDATE runs SET created_at = ?, started_at = ?, finished_at = NULL WHERE id = ?').run(
                 nowMs,
                 nowMs,
@@ -2966,6 +2962,8 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             cacheReadTokens: 0,
             outputTokens: 500,
             costUsd: 0.42,
+            // Nobody knows the tokens of the turn that was cut off.
+            incomplete: true,
         });
 
         // 2. Overlap replacement reason and preparing waitingReason never expose raw atr_/cht_/run_ IDs.

@@ -11,7 +11,7 @@ import {
     MAX_WORKER_MESSAGE_BYTES,
 } from '../src/backend/worker/worker';
 
-async function fixture() {
+async function fixture(machineName?: string) {
     const messages: Record<string, unknown>[] = [];
     let peer: { send(data: string): unknown };
     let closed = false;
@@ -39,6 +39,7 @@ async function fixture() {
     store.saveMembership({
         backendId: 'b',
         machineId: 'm',
+        machineName,
         token: 'test',
         url: `http://127.0.0.1:${server.port}`,
         ca: null,
@@ -53,6 +54,7 @@ async function fixture() {
     worker.start();
     await wait(() => worker.connected('b'));
     return {
+        store,
         messages,
         releases,
         gitReleases,
@@ -151,7 +153,7 @@ test('background Git cannot take the slots reserved for durable requests', async
         // The remaining slots up to the shared ceiling still accept durable requests
         const reserved = MAX_WORKER_IN_FLIGHT - MAX_WORKER_GIT_IN_FLIGHT;
         for (let i = 0; i < reserved; i++) f.send(request(`req-${i}`));
-        await wait(() => f.releases.length === reserved);
+        await wait(() => f.releases.length === reserved && reply(f, `req-${reserved - 1}`).length > 0);
         for (let i = 0; i < reserved; i++)
             expect(reply(f, `req-${i}`)).toEqual([{ type: 'ack', id: `req-${i}`, state: 'accepted' }]);
 
@@ -188,6 +190,19 @@ test('durable requests at the ceiling still refuse Git transfers', async () => {
         await wait(() => reply(f, 'git-full').length > 0);
         expect(reply(f, 'git-full')).toEqual([{ type: 'github.git.result', id: 'git-full', ok: false }]);
         expect(f.gitReleases).toHaveLength(0);
+    } finally {
+        f.stop();
+    }
+});
+
+test('the name of the device is the one Cloud tells, and none when Cloud tells none', async () => {
+    const f = await fixture('Old name');
+    const name = () => f.store.membership('b')!.machineName ?? null;
+    try {
+        // An older Cloud welcomed the worker without a name.
+        expect(name()).toBeNull();
+        f.send({ type: 'welcome', backendId: 'b', machineId: 'm', machineName: 'New name' });
+        await wait(() => name() === 'New name');
     } finally {
         f.stop();
     }

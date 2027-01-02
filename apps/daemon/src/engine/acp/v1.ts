@@ -542,6 +542,7 @@ export class V1Layer implements ProtocolLayer {
                 modes = created.modes;
                 legacyModels = legacyModelsOf(created);
                 deps.costs.set(created.sessionId, 0);
+                options.onSessionCost?.(created.sessionId, 0);
             }
 
             const id = current as string;
@@ -821,6 +822,7 @@ export class V1Layer implements ProtocolLayer {
 
                 if (mapper.cost !== undefined) {
                     deps.costs.set(id, mapper.cost);
+                    options.onSessionCost?.(id, mapper.cost);
                 }
 
                 const failure = stopFailure(item.response.stopReason, agent.name) ?? mapper.failure;

@@ -1,3 +1,4 @@
+import { hideSpace } from '../automations/caller';
 import { BackendError } from '../errors';
 import { assertChatOwner } from '../tasks/context';
 import { type AutomationActor, automationActor } from './access';
@@ -56,11 +57,6 @@ export class BackendAutomationDevices {
         query: { teamId?: string; spaceId?: string; machineId?: string; agents?: string[] }
     ): Promise<{ devices: AutomationDevice[] }> {
         const { store, tunnel } = this.services;
-        const hideForbiddenSpace = (error: unknown): never => {
-            if (error instanceof BackendError && error.code === 'forbidden' && !error.detail)
-                throw new BackendError('not_found', 'Space not found');
-            throw error;
-        };
         const assertAdmin = async () => {
             const principal = await authenticate();
             return store.db.read(async tx => {
@@ -70,9 +66,7 @@ export class BackendAutomationDevices {
                     // An agent asks from a chat of a Space, for the owner of the device.
                     if (!query.spaceId)
                         throw new BackendError('forbidden', 'Name a Space to check its automation devices');
-                    const { space, machine } = await store
-                        .spaceFor(tx, principal, query.spaceId)
-                        .catch(hideForbiddenSpace);
+                    const { space, machine } = await store.spaceFor(tx, principal, query.spaceId).catch(hideSpace);
                     const userId = machine!.ownerUserId;
                     // The device names the owner of the chat itself. Only its own owner is known to stand behind it, so nobody else's rights are lent.
                     if (execution.ownerUserId !== undefined && execution.ownerUserId !== userId)
@@ -80,14 +74,12 @@ export class BackendAutomationDevices {
                             'forbidden',
                             'Only an agent on your own device can list automation devices'
                         );
-                    await assertChatOwner(store, machines, tx, machine!.id, userId, query.spaceId).catch(
-                        hideForbiddenSpace
-                    );
+                    await assertChatOwner(store, machines, tx, machine!.id, userId, query.spaceId).catch(hideSpace);
                     actor = { backendId: store.backendId, kind: 'client', userId };
                     teamId ??= space.teamId;
                 }
                 if (query.spaceId !== undefined) {
-                    const { space } = await store.spaceFor(tx, actor, query.spaceId).catch(hideForbiddenSpace);
+                    const { space } = await store.spaceFor(tx, actor, query.spaceId).catch(hideSpace);
                     teamId ??= space.teamId;
                     if (space.teamId !== teamId) throw new BackendError('not_found', 'Space not found');
                 }
