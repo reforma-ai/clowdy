@@ -177,7 +177,10 @@ describe('an answer that Cloud brings', () => {
         expect(await c.answer({ questionId: 'qst_other', ...words })).toMatchObject(no('closed'));
         expect(await c.answer({ questionId })).toMatchObject(no('invalid'));
         expect(await c.answer({ questionId, answers: { q1: 'Left', q2: ' ' } })).toMatchObject(no('invalid'));
-        await c.automations().cancel(RUN);
+        // The agent has not stopped yet, and its card is still open.
+        const cancelling = c.automations().cancel(RUN);
+        expect(await c.answer({ questionId, ...words })).toMatchObject(no('closed'));
+        await cancelling;
         expect(await c.answer({ questionId, ...words })).toMatchObject(no('closed'));
         expect(c.report().answered).toBeUndefined();
     });

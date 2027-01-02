@@ -4,12 +4,7 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { refusal } from './refusal';
 
-import type {
-    AutomationRunReport,
-    AutomationWaitingItem,
-    AutomationWaitingList,
-    AutomationWaitingRevision,
-} from '@clowdy/protocol';
+import type { AutomationWaitingItem, AutomationWaitingList, AutomationWaitingRevision } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
 import type { BackendAutomationRuns, RunRow } from './runs';
@@ -171,17 +166,12 @@ export class BackendAutomationWaiting {
     }
 
     private async pushOf(tx: BackendTransaction, run: CalledRun): Promise<RunPush['show']> {
-        const kind = kindOf(run);
-        const space = (await queryOne<{ name: string; isPersonal: number }>(
-            tx,
-            `SELECT name, CASE WHEN EXISTS (SELECT 1 FROM personal_organizations p WHERE p."teamId"=s."teamId") THEN 1 ELSE 0 END AS "isPersonal"
-             FROM spaces s WHERE id=$1`,
-            [run.spaceId]
-        ))!;
-        // In a Personal organization the chats of a run are the person's own, and their device tells about a question or a failed turn by itself.
-        if (space.isPersonal === 1 && (kind === 'question' || (kind === 'failed' && hasFailedInChat(run))))
-            return undefined;
-        return { kind: kind === 'failed' ? 'failure' : 'attention', title: run.name, spaceName: space.name };
+        const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [run.spaceId]);
+        return {
+            kind: kindOf(run) === 'failed' ? 'failure' : 'attention',
+            title: run.name,
+            spaceName: space!.name,
+        };
     }
 
     /* ---------------------------------- Rows --------------------------------- */
@@ -243,10 +233,4 @@ export class BackendAutomationWaiting {
         const revision = createHash('sha256').update(JSON.stringify(state)).digest('base64url').slice(0, 22);
         return { revision, count: rows.length };
     }
-}
-
-/** Whether the run failed in the work of an agent, and not in a script. */
-function hasFailedInChat(run: RunRow): boolean {
-    const steps = run.report === null ? [] : (JSON.parse(run.report) as AutomationRunReport).steps;
-    return steps.some(({ kind, state }) => kind === 'agent' && state === 'failed');
 }

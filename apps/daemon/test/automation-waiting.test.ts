@@ -419,6 +419,24 @@ for (const dialect of DIALECTS) {
             expect((await list(c, 'bob')).items).toEqual([]);
         });
 
+        test('has a row of its own for a new run that starts while the one before waits', async () => {
+            const c = await automationStore(dialect);
+            const automation = await c.create();
+            const start = async () => {
+                const { id } = await c.startRun(automation.id);
+                await c.settle();
+                await c.take(id);
+                await c.report(id, { seq: 2, state: 'waiting_user', wait: { ...card()!, since: c.clock.now } });
+                c.clock.now += MINUTE;
+                return id;
+            };
+            const [first, second] = [await start(), await start()];
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([first, second]);
+            c.ok(await answer(c, 'bob', second));
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([first]);
+            expect((await detail(c, first)).wait).toMatchObject({ for: 'person' });
+        });
+
         test('is for the one behind an agent, for nobody behind a schedule, and for no agent', async () => {
             const c = await automationStore(dialect);
             const automation = await c.create({ name: 'Nightly' });
@@ -648,6 +666,19 @@ for (const dialect of DIALECTS) {
             expect(phones.sent.map(({ kind }) => kind)).toEqual(['attention', 'attention', 'failure']);
         });
 
+        test('does not come again for a failure that a refused retry left as it was', async () => {
+            const { c, phones } = await phonesOf('alice');
+            const id = await working(c);
+            await c.report(id, { seq: 2, state: 'failed' });
+            await c.pass(AUTOMATION_PUSH_DELAY_MS);
+            expect(phones.sent).toHaveLength(1);
+            await playDevice(c, () => ({ taken: false, later: false, reason: 'busy' }));
+            expect((await c.alice('POST', `automation-runs/${id}/retry`, {})).status).toBe(409);
+            await c.pass(HOUR);
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([id]);
+            expect(phones.sent).toHaveLength(1);
+        });
+
         test('comes again when an answer was dropped, for the one who started the run', async () => {
             const { c, phones } = await phonesOf('alice');
             const id = await asking(c);
@@ -657,33 +688,6 @@ for (const dialect of DIALECTS) {
             await c.settle();
             await c.pass(AUTOMATION_PUSH_DELAY_MS);
             expect(phones.sent).toHaveLength(2);
-        });
-
-        test('leaves a question and a failed turn to the device in a Personal organization', async () => {
-            const { c, phones } = await phonesOf('alice');
-            await c.store.db.write(async tx => {
-                await tx.execute('DELETE FROM personal_organizations WHERE "userId"=$1', [c.people.user.id]);
-                await tx.execute('INSERT INTO personal_organizations ("userId","teamId") VALUES ($1,$2)', [
-                    c.people.user.id,
-                    c.org.id,
-                ]);
-            });
-            await asking(c, 'Question');
-            const agent = await working(c, 'Agent');
-            await c.report(agent, {
-                seq: 2,
-                state: 'failed',
-                steps: [{ stepId: 'work', kind: 'agent', state: 'failed', attempts: 1 }],
-            });
-            const script = await working(c, 'Script');
-            await c.report(script, {
-                seq: 2,
-                state: 'failed',
-                steps: [{ stepId: 'work', kind: 'script', state: 'failed', attempts: 1 }],
-            });
-            await c.pass(AUTOMATION_PUSH_DELAY_MS);
-            expect(phones.sent.map(({ title }) => title)).toEqual(['Script']);
-            expect((await list(c)).count).toBe(3);
         });
     });
 }
