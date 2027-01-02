@@ -152,3 +152,77 @@ describe('a step that failed while other lanes were still ending', () => {
         expect(readFileSync(ran, 'utf8')).toBe('x');
     });
 });
+
+describe('the report of a thread', () => {
+    const flow: AutomationFlowItem[] = [
+        { agent: 'lead', do: 'Lead' },
+        {
+            parallel: [
+                { agent: 'review', thread_of: 'lead', do: 'Look' },
+                { agent: 'talk', continue: 'lead', do: 'Talk' },
+            ],
+        },
+    ];
+
+    test.each(['fails', 'is cut off by a restart'])('stays when its answer to the parent %s', async how => {
+        const [isWorking, isAsked] = [latch(), latch()];
+        let reviewer = '';
+        let isAnswering = false;
+        const script: Script = async function* (turn: Turn) {
+            yield session(turn);
+            const { prompt, signal } = turn.options;
+            if (prompt.includes('How far')) {
+                isAnswering = true;
+                if (how === 'fails') throw new EngineFailure('broken');
+                await latch().wait(signal);
+            }
+            if (prompt.includes('step "review"') && !isAnswering) {
+                isWorking.release();
+                await isAsked.wait(signal);
+                return yield* say('THE REPORT');
+            }
+            if (prompt.includes('step "review"')) return yield* say('I am back');
+            if (prompt.includes('step "talk"') && !isAnswering) {
+                await isWorking.wait(signal);
+                yield* turn.call('thread_tell', { thread: reviewer, message: 'How far?', mode: 'queue' });
+                isAsked.release();
+            }
+            yield* close(turn);
+        };
+        const before = await harness(script);
+        before.daemon.services.automations.subscribe(({ run }) => {
+            reviewer = run.steps.find(({ stepId }) => stepId === 'review')?.chatId ?? reviewer;
+        });
+        await start(before, flow);
+        await waitFor(() => isAnswering, 'the question');
+        let after = before;
+        if (how !== 'fails') {
+            await before.stop();
+            after = await harness(script, {}, before);
+        }
+        await ends(after, 'succeeded');
+        expect(stepOf(after, 'review').result).toBe('THE REPORT');
+        expect(stepOf(after, 'review').attempts).toBe(1);
+    });
+
+    test('has what it told a person beside it', async () => {
+        const [isWorking, isThanked] = [latch(), latch()];
+        const h = await harness(async function* (turn: Turn) {
+            yield session(turn);
+            const { prompt, signal } = turn.options;
+            if (prompt.includes('Thanks')) return yield* say('You are welcome');
+            if (prompt.includes('step "review"')) {
+                isWorking.release();
+                await isThanked.wait(signal);
+                return yield* say('THE REPORT');
+            }
+            yield* close(turn);
+        });
+        await start(h, flow.slice(0, 1).concat({ agent: 'review', thread_of: 'lead', do: 'Look' }));
+        await isWorking.wait(new AbortController().signal);
+        h.ok('chat.send', { chatId: stepOf(h, 'review').chatId!, text: 'Thanks', mode: 'queue' });
+        isThanked.release();
+        await ends(h, 'succeeded');
+        expect(stepOf(h, 'review').result).toBe('THE REPORT\n\nYou are welcome');
+    });
+});

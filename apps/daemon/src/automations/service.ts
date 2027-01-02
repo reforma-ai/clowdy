@@ -53,7 +53,7 @@ import { queueOf } from '../domain/queue';
 import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
-import { chatsOfOtherSteps, executeAgentStep, isChatWorking } from './agent-steps';
+import { chatsOfOtherSteps, executeAgentStep, isChatWorking, keepThreadReport } from './agent-steps';
 import { runStepDisplayName, stepDisplayName } from './prompts';
 import { automationRunReport, chatIdsOfSteps } from './report';
 import {
@@ -351,6 +351,7 @@ export class AutomationService implements AutomationRunController {
     private logTimer?: ReturnType<typeof setInterval>;
     private clockTimer?: ReturnType<typeof setInterval>;
     private readonly previousUsage: RunService['onUsage'];
+    private readonly previousTurnEnd: RunDriver['onTurnEnd'];
     private stopped = false;
 
     constructor(
@@ -398,6 +399,12 @@ export class AutomationService implements AutomationRunController {
         deps.runs.onUsage = (run, usage) => {
             this.previousUsage(run, usage);
             countStepUsage(deps.store, run.chatId, usage);
+        };
+
+        this.previousTurnEnd = deps.driver.onTurnEnd;
+        deps.driver.onTurnEnd = (run, text) => {
+            this.previousTurnEnd(run, text);
+            if (run.chatId && text?.trim()) keepThreadReport(deps.store.db, run.chatId, text.trim());
         };
 
         this.unsubscribeStore = deps.store.subscribe(events => {
@@ -1157,6 +1164,7 @@ export class AutomationService implements AutomationRunController {
         clearInterval(this.clockTimer);
         this.unsubscribeStore();
         this.deps.runs.onUsage = this.previousUsage;
+        this.deps.driver.onTurnEnd = this.previousTurnEnd;
         this.deps.notices.onFlushed = this.previousNoticeFlushed;
 
         const running = [...this.active.values()];

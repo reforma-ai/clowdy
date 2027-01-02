@@ -30,7 +30,7 @@ import {
     updateAutomationRun,
 } from '../db/automationRuns';
 import { getChat, listChildChats, setChatAutomation } from '../db/chats';
-import { lastUserSeq, listItems, listOpenQuestions } from '../db/items';
+import { lastUserItem, lastUserSeq, listOpenQuestions } from '../db/items';
 import { getRun, setRunWork } from '../db/runs';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { listWorkspacesOfProject } from '../db/workspaces';
@@ -42,6 +42,7 @@ import { conflict, invalid } from '../errors';
 import { waitsForCi } from '../runs/ciRuns';
 import { sendMessage } from '../runs/messages';
 import { isAtRest } from '../runs/queue';
+import { lastTurnText } from '../runs/threads';
 import { STOPPED_TO_SEND_REASON } from '../runs/transitions';
 import {
     agentStepPrompt,
@@ -53,6 +54,7 @@ import {
     stepDisplayName,
 } from './prompts';
 
+import type { Database } from 'bun:sqlite';
 import type {
     AutomationAgentStep,
     AutomationRun,
@@ -834,24 +836,33 @@ export async function drainPendingReportsForChat(
     }
 }
 
+/** Whether the last turn of a thread only answered its parent or a person, after the thread had given its report. */
+function isTalkAfterReport(db: Database, chat: Chat, { report }: AutomationActiveStepState): boolean {
+    const last = chat.orchestratorRunId ? lastUserItem(db, chat.orchestratorRunId)?.body : undefined;
+    if (report === undefined || last?.kind !== 'user') return false;
+    return last.from === undefined || isAskedByParent(chat, last.from);
+}
+
 /**
- * What a thread says when its step ends. Its parent may have asked it something meanwhile, and the answer must not take the place of the report, so both are in it.
+ * Keeps what a thread of a flow said at the end of a turn, in the transaction that ends the turn. A later turn of its work brings a newer report. What it answers its parent
+ * or a person after the report stands beside it and never takes its place.
  */
-function threadReport(deps: AutomationServiceDeps, chat: Chat, run: Run, afterSeq = 0): string {
-    let isAnswer = false;
-    let report: string | undefined;
-    let answer: string | undefined;
-    const say = (text: string | undefined) => {
-        if (!text?.trim()) return;
-        if (isAnswer) answer = text.trim();
-        else report = text.trim();
-    };
-    for (const { body } of listItems(deps.store.db, run.id, afterSeq)) {
-        if (body.kind === 'user') isAnswer = isAskedByParent(chat, body.from);
-        else if (body.kind === 'assistant' && body.presentation !== 'progress') say(body.text);
-    }
-    say(run.result);
-    return [report, answer].filter(Boolean).join('\n\n');
+export function keepThreadReport(db: Database, chatId: string, text: string): void {
+    const chat = getChat(db, chatId);
+    const stored =
+        chat?.automationRunId && chat.parentChatId ? getStoredAutomationRun(db, chat.automationRunId) : undefined;
+    const active = Object.values(stored?.runtimeState.activeSteps ?? {}).find(
+        step => step.kind === 'agent' && step.chatId === chatId && step.phase !== 'starting'
+    );
+    if (!chat || !stored || !active || queueOf(chat).some(({ id }) => id === active.queuedMessageId)) return;
+    if (isTalkAfterReport(db, chat, active)) active.answers = [...(active.answers ?? []), text];
+    else active.report = text;
+    updateAutomationRun(db, stored);
+}
+
+/** The result of a thread: its report and what it answered after it. */
+function threadResult(db: Database, run: Run, { report, answers = [] }: AutomationActiveStepState): string {
+    return [report ?? (run.result?.trim() || lastTurnText(db, run.id)), ...answers].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -947,6 +958,23 @@ export async function waitForStep(
             runtime.setStepWaitingReason(live, stepId, undefined);
             await runtime.waitForWake(live, signal);
             continue;
+        }
+
+        // The report is there, so an answer that broke off is no reason to do the work again.
+        if (
+            isThread &&
+            (agentRun.status === 'failed' || agentRun.status === 'interrupted') &&
+            isTalkAfterReport(db, chat, activeStep)
+        ) {
+            const work = isChatWorking(runtime.deps, chatId, {
+                ignoreSubtreeRoots: chatsOfOtherSteps(runtime.deps, stored, chatId),
+            });
+            if (work.ownUnwinding || work.workingThreads.length > 0 || work.workingWorkflows) {
+                await runtime.waitForWake(live, signal, 250);
+                continue;
+            }
+            runtime.completeStepRow(live, stepId, threadResult(db, agentRun, activeStep));
+            return;
         }
 
         // Crashed: retry up to 2 times in the same chat.
@@ -1045,7 +1073,7 @@ export async function waitForStep(
 
         if (isThread) {
             const run = getRun(db, agentRun.id) ?? agentRun;
-            runtime.completeStepRow(live, stepId, threadReport(runtime.deps, chat, run, activeStep.afterSeq));
+            runtime.completeStepRow(live, stepId, threadResult(db, run, activeStep));
             return;
         }
         if (stepRow.reminders < AUTOMATION_MAX_REMINDERS) {

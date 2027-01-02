@@ -48,6 +48,10 @@ export interface AutomationActiveStepState {
     /** Stream seq on `chatId` before this step's message was sent (or queued message ID). */
     afterSeq?: number;
     queuedMessageId?: string;
+    /** What a thread said at the end of the last turn of its work. */
+    report?: string;
+    /** What a thread answered its parent or a person after its report. */
+    answers?: string[];
     /** Accepted result when `done` was called while the turn is still closing. */
     acceptedResult?: string;
     /** Whether the step requested a run stop via `automation stop`. */
