@@ -116,21 +116,22 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
                 </div>
             )}
 
-            {isPending && detailError && (
-                <Text variant="xs" color="danger" className={styles.error}>
-                    {detailError}
-                </Text>
-            )}
-
             {isPending && (!onSignIn || !desktopOAuthAvailable) && (
-                <Text variant="sm" color="secondary">
-                    {m.desktop_settings_mcp_oauth_unavailable()}
-                </Text>
+                <>
+                    {detailError && (
+                        <Text variant="sm" color="danger" className={styles.error}>
+                            {detailError}
+                        </Text>
+                    )}
+                    <Text variant="sm" color="secondary">
+                        {m.desktop_settings_mcp_oauth_unavailable()}
+                    </Text>
+                </>
             )}
 
             {isPending && onSignIn && desktopOAuthAvailable && (
                 <div className={styles.actions}>
-                    {signingIn && (
+                    {signingIn ? (
                         <>
                             <Text variant="sm" color="secondary" className={styles.status}>
                                 {m.desktop_conversation_mcp_signing_in()}
@@ -139,6 +140,12 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
                                 {m.common_cancel()}
                             </Button>
                         </>
+                    ) : (
+                        detailError && (
+                            <Text variant="sm" color="danger" className={styles.status}>
+                                {detailError}
+                            </Text>
+                        )
                     )}
                     <Button
                         type="button"

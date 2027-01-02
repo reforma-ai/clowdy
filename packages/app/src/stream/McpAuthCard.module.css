@@ -48,5 +48,7 @@
 }
 
 .status {
-    margin-right: auto;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
