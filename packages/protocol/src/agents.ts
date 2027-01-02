@@ -203,6 +203,8 @@ export interface AgentUsageWindow {
     labelMessage?: MessageDescriptor;
     /** How this window contributes to the usage badge. Absent on older daemons. */
     kind?: 'quota' | 'scoped' | 'spend';
+    /** Model families that share this quota when the provider reports separate pools. */
+    modelFamilies?: string[];
     /** 0-100, how much of the window is used. */
     usedPercent: number;
     /** Length of the quota window in minutes, when reported by the provider. */

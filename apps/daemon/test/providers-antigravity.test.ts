@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { providerQuotaWeight } from '@clowdy/protocol';
 
 import { antigravity, readAntigravityUsage } from '../src/providers/antigravity';
 import { antigravityCommitMessage, antigravityPullRequest } from '../src/providers/antigravity-text';
@@ -76,6 +77,7 @@ describe('Antigravity provider', () => {
                 id: 'weekly',
                 label: 'Week',
                 kind: 'quota',
+                modelFamilies: ['gemini'],
                 durationMinutes: 10080,
                 usedPercent: 9,
                 resetsAt: Date.parse('2026-12-10T00:45:50Z'),
@@ -97,6 +99,7 @@ describe('Antigravity provider', () => {
                 id: 'session',
                 label: 'Session',
                 kind: 'quota',
+                modelFamilies: ['gemini'],
                 durationMinutes: 300,
                 usedPercent: 2,
                 resetsAt: Date.parse('2026-12-03T03:00:00Z'),
@@ -105,6 +108,7 @@ describe('Antigravity provider', () => {
                 id: 'weekly',
                 label: 'Week',
                 kind: 'quota',
+                modelFamilies: ['gemini'],
                 durationMinutes: 10080,
                 usedPercent: 9,
                 resetsAt: Date.parse('2026-12-10T00:45:50Z'),
@@ -113,6 +117,7 @@ describe('Antigravity provider', () => {
                 id: 'session:claude-and-gpt-models',
                 label: 'Session (Claude and GPT)',
                 kind: 'scoped',
+                modelFamilies: ['claude', 'gpt'],
                 durationMinutes: 300,
                 usedPercent: 60,
                 resetsAt: Date.parse('2026-12-03T03:00:00Z'),
@@ -121,6 +126,7 @@ describe('Antigravity provider', () => {
                 id: 'weekly:claude-and-gpt-models',
                 label: 'Claude and GPT',
                 kind: 'scoped',
+                modelFamilies: ['claude', 'gpt'],
                 durationMinutes: 10080,
                 usedPercent: 0,
             },
@@ -128,7 +134,14 @@ describe('Antigravity provider', () => {
         expect(readAntigravityUsage('Fetching usage...\n')).toEqual([]);
         // A reset that does not parse is left out, and a remainder past 100% does not make a negative use.
         expect(readAntigravityUsage('Gemini Models\tWeekly Limit Remaining\t120%\tsoon\n')).toEqual([
-            { id: 'weekly', label: 'Week', kind: 'quota', durationMinutes: 10080, usedPercent: 0 },
+            {
+                id: 'weekly',
+                label: 'Week',
+                kind: 'quota',
+                modelFamilies: ['gemini'],
+                durationMinutes: 10080,
+                usedPercent: 0,
+            },
         ]);
     });
 
@@ -172,6 +185,7 @@ describe('Antigravity provider', () => {
                 id: 'session',
                 label: 'Session',
                 kind: 'quota',
+                modelFamilies: ['gemini'],
                 durationMinutes: 300,
                 usedPercent: 2,
                 resetsAt: Date.parse('2026-12-12T01:05:48Z'),
@@ -180,6 +194,7 @@ describe('Antigravity provider', () => {
                 id: 'weekly',
                 label: 'Week',
                 kind: 'quota',
+                modelFamilies: ['gemini'],
                 durationMinutes: 10080,
                 usedPercent: 1,
                 resetsAt: Date.parse('2026-12-18T20:05:48Z'),
@@ -188,6 +203,7 @@ describe('Antigravity provider', () => {
                 id: 'session:claude-and-gpt-models',
                 label: 'Session (Claude and GPT)',
                 kind: 'scoped',
+                modelFamilies: ['claude', 'gpt'],
                 durationMinutes: 300,
                 usedPercent: 20,
             },
@@ -195,6 +211,7 @@ describe('Antigravity provider', () => {
                 id: 'weekly:claude-and-gpt-models',
                 label: 'Claude and GPT',
                 kind: 'scoped',
+                modelFamilies: ['claude', 'gpt'],
                 durationMinutes: 10080,
                 usedPercent: 0,
             },
@@ -208,6 +225,30 @@ describe('Antigravity provider', () => {
             signIn: { status: 'signed-in' },
             usage: { state: 'ok', windows: [{ id: 'weekly', usedPercent: 9 }] },
         });
+    });
+
+    test.each([false, true])('scores Antigravity models against their own quota pool (legacy: %s)', legacy => {
+        const score = (geminiRemaining: number, otherRemaining: number) => {
+            const gemini = `Gemini Models\tWeekly Limit Remaining\t${geminiRemaining}%\t\n`;
+            const other = `Claude and GPT models\tWeekly Limit Remaining\t${otherRemaining}%\t\n`;
+            return [gemini + other, other + gemini].map(reading => {
+                const parsed = readAntigravityUsage(reading);
+                const windows = legacy ? parsed.map(({ modelFamilies: _, ...window }) => window) : parsed;
+                const agent = { id: 'antigravity', usage: { state: 'ok' as const, windows } };
+                return ['gemini-neon', 'claude-sonnet', 'gpt-sol'].map(model => providerQuotaWeight(agent, model));
+            });
+        };
+
+        expect([score(100, 0), score(0, 100)]).toEqual([
+            [
+                [1, 0, 0],
+                [1, 0, 0],
+            ],
+            [
+                [0, 1, 1],
+                [0, 1, 1],
+            ],
+        ]);
     });
 
     test('says signed in with the quota when agy usage lists it, and signed out for the message it printed', async () => {
