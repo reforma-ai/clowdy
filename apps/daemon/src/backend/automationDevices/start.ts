@@ -16,9 +16,9 @@ export interface AutomationStartInput {
     startId: string;
     prompt: string;
     title?: string;
-    /** The folder of the Space to work in, by its ID in Cloud. */
+    /** The folder of the Space to work in, by its ID in Cloud. The first one when it is not named. */
     folderId?: string;
-    /** A new worktree, or the folder itself on a branch. */
+    /** A new worktree, which is the default for a folder with a repository, or the folder itself on a branch: members of the Space then see no changes. */
     workspace?: Extract<NonNullable<ChatCreate['workspace']>, { mode: 'new' | 'main' }>;
     mode?: ChatMode;
     autopilotPolicy?: AutopilotPolicy;
@@ -39,7 +39,8 @@ export interface AutomationStarted {
 
 /**
  * Prepares the Space on the device (its folders, cloned when they are not there) and starts one chat there as the account `automationActor` names. Access is decided
- * here and again by every request on the way, so a start that waited for a clone does not outlive it.
+ * here and again by every request on the way, so a start that waited for a clone does not outlive it. A start that failed can be repeated with its ID: it goes on in
+ * the chat that was made. An ID belongs to one Space, and the device refuses it for another.
  */
 export async function startAutomationChat(
     store: BackendStore,
@@ -47,9 +48,9 @@ export async function startAutomationChat(
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
     input: AutomationStartInput
 ): Promise<AutomationStarted> {
-    const { machineId, spaceId, startId, prompt, folderId, ...chat } = input;
+    const { machineId, spaceId, startId, prompt, ...chat } = input;
     const connection: AutomationConnection = { spaceId };
-    const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
+    const { ensured, spaceFolder } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
         const { space, folders, personal } = await store.db.read(async tx => {
             const actor = await automationActor(tx, store, machineId, spaceId);
             const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [spaceId]);
@@ -63,12 +64,18 @@ export async function startAutomationChat(
                 personal: Boolean(personal),
             };
         });
-        if (folderId !== undefined && !folders.some(folder => folder.id === folderId))
-            throw new BackendError('not_found', 'Space folder not found');
-        return tunnel.ensureSpace(connection, machineId, { spaceId, spaceName: space.name, folders, personal });
+        const spaceFolder = chat.folderId === undefined ? folders[0] : folders.find(({ id }) => id === chat.folderId);
+        if (chat.folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
+        const ensured = await tunnel.ensureSpace(connection, machineId, {
+            spaceId,
+            spaceName: space.name,
+            folders,
+            personal,
+        });
+        return { ensured, spaceFolder };
     });
-    const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === folderId);
-    if (folderId !== undefined && !folder) throw new BackendError('conflict', 'The device has no such folder');
+    const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === spaceFolder?.id);
+    if (spaceFolder && !folder) throw new BackendError('conflict', 'The device has no such folder');
 
     const { projectId } = ensured;
     const created = (await command(tunnel, connection, machineId, {
@@ -76,7 +83,8 @@ export async function startAutomationChat(
         requestId: `${startId}:create`,
         type: 'chat.create',
         projectId,
-        ...(folder && { folderId: folder.id }),
+        folderId: folder?.id,
+        workspace: chat.workspace ?? (spaceFolder?.git ? { mode: 'new' } : undefined),
     })) as { chat: { id: string } };
     const chatId = created.chat.id;
     const sent = (await command(tunnel, connection, machineId, {

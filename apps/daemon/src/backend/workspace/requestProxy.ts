@@ -86,6 +86,13 @@ async function commitProfile(tx: BackendTransaction, userId: string): Promise<{ 
     );
 }
 
+/** The person behind a request made as the Automations account, as Cloud knows them: nothing of it is taken from the request. */
+async function personOf(tx: BackendTransaction, userId: string): Promise<{ userId: string; name: string }> {
+    const user = await tx.one<{ name: string }>('SELECT name FROM users WHERE id=$1', [userId]);
+    if (!user) throw new BackendError('forbidden');
+    return { userId, name: user.name };
+}
+
 interface PendingRequest {
     policy: BackendMachines;
     token: TunnelCaller;
@@ -108,13 +115,16 @@ interface PendingRequest {
     started: boolean;
     hasBody?: boolean;
     lastValidatedAt: number;
-    validating?: Promise<void>;
     output?: ReadableStreamDefaultController<Uint8Array>;
     removeAbort: () => void;
     resolve: (response: Response) => void;
     reject: (error: unknown) => void;
     timer: ReturnType<typeof setTimeout>;
 }
+
+/** What a check of a request decides on, besides the connection of its device. */
+const contextKey = ({ token, machineId, ownerUserId, epochs }: PendingRequest): string =>
+    JSON.stringify([token, machineId, ownerUserId, epochs]);
 
 /** A device sends its JSON as it is, and a Space with thousands of chats is megabytes of it to a phone. */
 function compressed(request: Request, answer: Response): Response {
@@ -134,6 +144,8 @@ function compressed(request: Request, answer: Response): Response {
 export class TunnelRequestProxy {
     private requests = new Map<string, PendingRequest>();
     private validationEpoch = 0;
+    /** The checks being read now, by what they decide on. Requests of one client to one machine have the same answer and share the read. */
+    private validations = new Map<string, { peer: TunnelPeer; epoch: number; run: Promise<number> }>();
 
     constructor(private readonly host: TunnelHost) {}
 
@@ -171,7 +183,7 @@ export class TunnelRequestProxy {
         if (automations) {
             // Without a Space there is nothing to work in: the device can only be asked whether it is ready.
             const isReachable = automations.spaceId !== undefined || route.operation === AUTOMATION_READINESS_OPERATION;
-            if (websocket || !isReachable || !allowsAutomationOperation(automations.caller, route.operation))
+            if (!isReachable || !allowsAutomationOperation(automations.caller, route.operation))
                 throw new BackendError('forbidden', 'Automation chats do not give access to this');
             // The worker of an older device would take the request for one of an ordinary member.
             if ((peer.data.workspaceRevision ?? 0) < AUTOMATION_ACCESS_REVISION)
@@ -368,7 +380,7 @@ export class TunnelRequestProxy {
                 const validationEpoch = this.validationEpoch;
                 const wantsProfile =
                     access.access !== 'owner' && (peer.data.workspaceRevision ?? 0) >= MEMBER_PROFILE_REVISION;
-                const { spaceIds, profile } = await this.host.store.db.write(async tx => {
+                const { spaceIds, profile, person } = await this.host.store.db.write(async tx => {
                     await validateTunnelContext(
                         tx,
                         this.host,
@@ -383,6 +395,7 @@ export class TunnelRequestProxy {
                         return {
                             spaceIds: automations.spaceId === undefined ? [] : [automations.spaceId],
                             profile: AUTOMATIONS_COMMIT_PROFILE,
+                            person: automations.caller === 'member' ? await personOf(tx, countedAs) : undefined,
                         };
                     const spaces = await this.host.store.access.spacesOf(tx, access.userId);
                     const usableTeams = new Set(access.usableTeamIds === 'all' ? [] : access.usableTeamIds);
@@ -391,6 +404,7 @@ export class TunnelRequestProxy {
                             .filter(space => access.access === 'owner' || usableTeams.has(space.teamId))
                             .map(space => space.id),
                         profile: wantsProfile ? await commitProfile(tx, access.userId) : undefined,
+                        person: undefined,
                     };
                 });
                 if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
@@ -440,7 +454,7 @@ export class TunnelRequestProxy {
                             spaceIds,
                             ...(profile !== undefined && access.access !== 'owner' && { profile }),
                             ...(automations
-                                ? { automations: automations.caller }
+                                ? { automations: automations.caller, ...(person && { person }) }
                                 : (peer.data.executionGrantVersion ?? 0) >= 1 && { clientId: opaqueClientId }),
                         },
                     })
@@ -576,7 +590,6 @@ export class TunnelRequestProxy {
         for (const p of this.requests.values()) {
             if (machineId === undefined || p.machineId === machineId) {
                 p.lastValidatedAt = 0;
-                p.validating = undefined;
             }
         }
     }
@@ -585,28 +598,33 @@ export class TunnelRequestProxy {
         for (const [id, p] of this.requests) if (p.peer === peer) this.cancel(id);
     }
 
+    /**
+     * Checks every open request again, each group with one context once. It always starts a read of its own, since one that runs already may have
+     * begun before the change the sweep is for. Reads take no backend-wide lock, so a check of many streams holds up no write.
+     */
     async sweep(now: number): Promise<void> {
-        for (const [id, p] of this.requests) {
+        const groups = new Map<string, [string, PendingRequest][]>();
+        for (const entry of this.requests) {
+            const [id, p] = entry;
+            if (now >= p.expiresAt) {
+                this.cancel(id);
+                continue;
+            }
+            const key = contextKey(p);
+            groups.set(key, [...(groups.get(key) ?? []), entry]);
+        }
+        for (const group of groups.values()) {
             if (this.host.isStopped()) return;
+            const [, first] = group[0]!;
             const validationEpoch = this.validationEpoch;
             try {
-                if (now >= p.expiresAt) throw new Error('Stream expired');
-                await this.host.store.db.write(tx =>
-                    validateTunnelContext(
-                        tx,
-                        this.host,
-                        p.token,
-                        p.machineId,
-                        p.ownerUserId,
-                        p.epochs,
-                        p.peer,
-                        p.policy
-                    )
-                );
-                if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
+                const readAt = await this.validate(first, first.peer);
+                if (this.validationEpoch === validationEpoch) for (const [, p] of group) p.lastValidatedAt = readAt;
             } catch {
-                p.lastValidatedAt = 0;
-                if (this.requests.get(id) === p) this.cancel(id);
+                for (const [id, p] of group) {
+                    p.lastValidatedAt = 0;
+                    if (this.requests.get(id) === p) this.cancel(id);
+                }
             }
         }
     }
@@ -615,10 +633,25 @@ export class TunnelRequestProxy {
         for (const id of [...this.requests.keys()]) this.cancel(id);
     }
 
+    /** Reads the whole authorization of a request and answers when that read began. Later callers with the same context join it. */
+    private validate(p: PendingRequest, peer: TunnelPeer): Promise<number> {
+        const key = contextKey(p);
+        const readAt = Date.now();
+        const run = this.host.store.db
+            .read(tx =>
+                validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
+            )
+            .then(() => readAt)
+            .finally(() => {
+                if (this.validations.get(key)?.run === run) this.validations.delete(key);
+            });
+        this.validations.set(key, { peer, epoch: this.validationEpoch, run });
+        return run;
+    }
+
     /**
-     * Reuses a recent authorization check within `TUNNEL_VALIDATION_CACHE_MS` and coalesces
-     * concurrent refreshes into one read transaction; `begin()`, `respond()`, and `sweep()`
-     * still run unconditional write-serialized checks.
+     * Reuses a recent authorization check within `TUNNEL_VALIDATION_CACHE_MS` and joins one that is being read; `begin()` and `respond()` still run
+     * unconditional write-serialized checks.
      */
     private async ensureContextFresh(p: PendingRequest, peer: TunnelPeer): Promise<void> {
         for (;;) {
@@ -629,33 +662,15 @@ export class TunnelRequestProxy {
                 return;
             }
             const validationEpoch = this.validationEpoch;
-            if (!p.validating) {
-                const run = this.host.store.db
-                    .read(tx =>
-                        validateTunnelContext(
-                            tx,
-                            this.host,
-                            p.token,
-                            p.machineId,
-                            p.ownerUserId,
-                            p.epochs,
-                            peer,
-                            p.policy
-                        )
-                    )
-                    .then(() => {
-                        if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
-                    })
-                    .catch(error => {
-                        p.lastValidatedAt = 0;
-                        throw error;
-                    })
-                    .finally(() => {
-                        if (p.validating === run) p.validating = undefined;
-                    });
-                p.validating = run;
+            const current = this.validations.get(contextKey(p));
+            const isCurrent = current?.peer === peer && current.epoch === validationEpoch;
+            try {
+                const readAt = await (isCurrent ? current.run : this.validate(p, peer));
+                if (this.validationEpoch === validationEpoch) p.lastValidatedAt = readAt;
+            } catch (error) {
+                p.lastValidatedAt = 0;
+                throw error;
             }
-            await p.validating;
             if (this.validationEpoch === validationEpoch) return;
         }
     }

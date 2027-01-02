@@ -8,6 +8,7 @@ import { classifyCloneFailure } from '../../git/cloneEngine';
 import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
 import { runGitWrite } from '../../git/remote';
 import { GitHubApi } from '../../github/api';
+import { checkOfAgents, no, shownName, unknown, worst, YES, yes } from '../automationDevices/checks';
 
 import type {
     AgentInfo,
@@ -31,28 +32,6 @@ const GIT_TIMEOUT_MS = 15_000;
 const TOTAL_MS = 50_000;
 const AGENT_TIMEOUT_MS = 20_000;
 const PARALLEL_FOLDERS = 4;
-
-const YES: AutomationCheck = { answer: 'yes', reason: 'ready', fixedBy: 'nobody' };
-const no = (reason: AutomationCheck['reason'], subject?: string): AutomationCheck => ({
-    answer: 'no',
-    reason,
-    fixedBy: 'owner',
-    ...(subject && { subject: nameOf(subject) }),
-});
-const unknown = (reason: AutomationCheck['reason'], subject?: string): AutomationCheck => ({
-    ...no(reason, subject),
-    answer: 'unknown',
-});
-const nameOf = (text: string) => text.replace(/\p{Cc}/gu, ' ').slice(0, 200) || '?';
-/** The answer that needs somebody first: a no, then an unknown, then whichever yes says more. */
-function worst(checks: AutomationCheck[]): AutomationCheck {
-    return (
-        checks.find(check => check.answer === 'no') ??
-        checks.find(check => check.answer === 'unknown') ??
-        checks.find(check => check.reason !== 'ready') ??
-        YES
-    );
-}
 
 const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> =>
     Promise.race([work, Bun.sleep(ms).then(() => undefined)]).catch(() => undefined);
@@ -95,13 +74,7 @@ async function checkAgents(
             )
         )
     );
-    const problem = ({ answer, reason, name }: AutomationAgentReadiness): AutomationCheck =>
-        answer === 'yes' ? YES : { answer, reason, fixedBy: 'owner', subject: name };
-    if (agentList.length === 0) return { agents: no('no_agents'), agentList };
-    // Agents the work names must all do. Of those the device merely has, one is enough.
-    const checks = agentList.map(problem);
-    const some = !wanted && checks.some(check => check.answer === 'yes');
-    return { agents: some ? YES : worst(checks), agentList };
+    return { agents: checkOfAgents(agentList, wanted !== undefined), agentList };
 }
 
 async function checkAgent(
@@ -109,7 +82,7 @@ async function checkAgent(
     id: string,
     info: AgentInfo | undefined
 ): Promise<AutomationAgentReadiness> {
-    const known = { id: nameOf(id), name: nameOf(info?.name ?? id) };
+    const known = { id: shownName(id), name: shownName(info?.name ?? id) };
     if (info?.status !== 'ready') return { ...known, answer: 'no', reason: 'agent_missing' };
     await within(services.providers.signedIn(id), AGENT_TIMEOUT_MS);
     const signIn = services.providers.decorate([info])[0]?.signIn;
@@ -129,7 +102,7 @@ type GitReport = Pick<AutomationDeviceReport, 'git' | 'project' | 'pullRequestAc
 
 /** Without a Space there is no repository to ask about: only whether there is git and an account for pull requests. */
 async function checkAccounts(services: Services): Promise<GitReport> {
-    if (!Bun.which('git')) return { git: no('git_missing'), pullRequestAccounts: [] };
+    if (!Bun.which('git')) return { git: no('git_missing', 'owner'), pullRequestAccounts: [] };
     const found = await Promise.all([
         appAccount(services),
         nativeAccount(services),
@@ -142,14 +115,14 @@ async function checkAccounts(services: Services): Promise<GitReport> {
             pullRequestAccounts.length > 0
                 ? YES
                 : isUnknown
-                  ? unknown('pull_requests_unknown')
-                  : no('pull_requests_signed_out'),
+                  ? unknown('pull_requests_unknown', 'owner')
+                  : no('pull_requests_signed_out', 'owner'),
         pullRequestAccounts,
     };
 }
 
-/** An account, that there is none, or that nobody could say. */
-type AccountAnswer = Account | 'none' | 'unknown';
+/** An account, that there is none, that nobody could say, or that Clowdy opens no pull requests on that host. */
+type AccountAnswer = Account | 'none' | 'unknown' | 'unsupported';
 
 const uniqueAccounts = (answers: AccountAnswer[]): Account[] => [
     ...new Map(
@@ -165,14 +138,14 @@ async function appAccount({ githubApp }: Services): Promise<AccountAnswer> {
         api.account(async call => ((await call('GET', '/user')) as { login?: unknown } | undefined)?.login),
         GIT_TIMEOUT_MS
     );
-    return typeof login === 'string' && login ? { host: 'github.com', login: nameOf(login) } : 'unknown';
+    return typeof login === 'string' && login ? { host: 'github.com', login: shownName(login) } : 'unknown';
 }
 
 /** The account of the device's own `gh`. */
 async function nativeAccount({ gitPublish }: Services): Promise<AccountAnswer> {
     const account = await within(gitPublish.account(), GIT_TIMEOUT_MS);
     if (!account) return 'unknown';
-    return account.state === 'ready' ? { host: 'github.com', login: nameOf(account.login) } : 'none';
+    return account.state === 'ready' ? { host: 'github.com', login: shownName(account.login) } : 'none';
 }
 
 async function gitLabAccount({ glab }: Services, host: string): Promise<AccountAnswer> {
@@ -181,7 +154,7 @@ async function gitLabAccount({ glab }: Services, host: string): Promise<AccountA
         GIT_TIMEOUT_MS
     );
     if (!login) return 'unknown';
-    return login.signedIn ? { host: nameOf(host), login: nameOf(login.login) } : 'none';
+    return login.signedIn ? { host: shownName(host), login: shownName(login.login) } : 'none';
 }
 
 type Folder = NonNullable<AutomationReadinessRequest['space']>['folders'][number];
@@ -195,9 +168,9 @@ async function checkRepositories(
     signal: AbortSignal
 ): Promise<GitReport> {
     const repositories = space.folders.filter((folder): folder is Repository => folder.git !== null);
-    if (repositories.length === 0)
-        return { project: YES, git: { ...YES, reason: 'no_repository' }, pullRequestAccounts: [] };
-    if (!Bun.which('git')) return { project: no('git_missing'), git: no('git_missing'), pullRequestAccounts: [] };
+    if (repositories.length === 0) return { project: YES, git: yes('no_repository'), pullRequestAccounts: [] };
+    if (!Bun.which('git'))
+        return { project: no('git_missing', 'owner'), git: no('git_missing', 'owner'), pullRequestAccounts: [] };
 
     const roots = new Map(worker.folderLinks(backendId, space.id).map(link => [link.folderId, link.rootPath]));
     const results: { project: AutomationCheck; git: AutomationCheck; account: AccountAnswer }[] = [];
@@ -235,14 +208,14 @@ async function checkRepository(
     const project = clone
         ? YES
         : granted
-          ? willClone(name)
+          ? yes('will_clone', name)
           : isApp
-            ? no('clone_denied', name)
+            ? no('clone_denied', 'owner', name)
             : await canRead(services, url, name, signal);
     const push = isApp
         ? granted
             ? YES
-            : no('push_denied', name)
+            : no('push_denied', 'owner', name)
         : await canPush(services, clone ? { root: clone } : { url }, name, signal);
     const throughApp = isApp || (push.answer !== 'yes' && !clone && granted);
     const account = throughApp
@@ -251,22 +224,17 @@ async function checkRepository(
           ? await nativeAccount(services)
           : remote && services.gitLabHosts.has(remote.host)
             ? await gitLabAccount(services, remote.host)
-            : 'unknown';
+            : 'unsupported';
     const pullRequests =
         typeof account === 'object'
             ? YES
-            : account === 'none'
-              ? no('pull_requests_signed_out', name)
-              : unknown('pull_requests_unknown', name);
+            : account === 'unsupported'
+              ? yes('pull_requests_unsupported', name)
+              : account === 'none'
+                ? no('pull_requests_signed_out', 'owner', name)
+                : unknown('pull_requests_unknown', 'owner', name);
     return { project, git: worst([throughApp && granted ? YES : push, pullRequests]), account };
 }
-
-const willClone = (name: string): AutomationCheck => ({
-    answer: 'yes',
-    reason: 'will_clone',
-    fixedBy: 'nobody',
-    subject: nameOf(name),
-});
 
 const NO_NETWORK =
     /Could not resolve host|Connection (?:timed out|refused|reset)|Operation timed out|Network is unreachable|No route to host/i;
@@ -300,13 +268,13 @@ async function canRead(services: Services, url: string, name: string, signal: Ab
         signal,
         GIT_TIMEOUT_MS
     );
-    if (run.code === 0 && run.error === undefined) return willClone(name);
+    if (run.code === 0 && run.error === undefined) return yes('will_clone', name);
     const why = refusal(run);
     return why === 'denied'
-        ? no('clone_denied', name)
+        ? no('clone_denied', 'owner', name)
         : why === 'missing'
-          ? no('git_missing')
-          : unknown('clone_unknown', name);
+          ? no('git_missing', 'owner')
+          : unknown('clone_unknown', 'owner', name);
 }
 
 /** Asks the other side for a push of a new branch and sends none: the server checks the sign-in before it lists what it has. */
@@ -351,10 +319,10 @@ async function canPush(
         if (run.code === 0 && run.error === undefined) return YES;
         const why = refusal(run);
         return why === 'denied'
-            ? no('push_denied', name)
+            ? no('push_denied', 'owner', name)
             : why === 'missing'
-              ? no('git_missing')
-              : unknown('push_unknown', name);
+              ? no('git_missing', 'owner')
+              : unknown('push_unknown', 'owner', name);
     } finally {
         if (scratch) await rm(scratch, { recursive: true, force: true });
     }

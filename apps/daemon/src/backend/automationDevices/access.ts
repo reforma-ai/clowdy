@@ -121,7 +121,7 @@ export interface AutomationAuthorization {
     caller: AutomationCaller;
     /** Whose requests these count as. */
     countedAs: string;
-    /** Changes with everything the decision was made from, so access that was lost and given back does not revive an open stream. */
+    /** Changes with everything the decision was made from, so a change of it ends an open stream, also one that leaves the access in place. */
     epochs: string;
 }
 

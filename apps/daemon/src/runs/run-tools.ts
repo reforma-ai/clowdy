@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { messageWithFiles } from '../attachments/message';
 import { withResultFiles } from '../engine/tool-result';
 import { withIcons } from './preview-icons';
+import { authorNote } from './prompts';
 import { formatAutoAnswerNote } from './service';
 import { defineTool } from './tool-kit';
 
@@ -224,7 +225,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                 });
             }
 
-            const { words, files, byQuestion, note, autoAnsweredAfterMinutes } = await runs.ask(
+            const { words, files, byQuestion, note, autoAnsweredAfterMinutes, answeredBy } = await runs.ask(
                 run.id,
                 payload,
                 signal
@@ -257,7 +258,9 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
             const autoNote =
                 autoAnsweredAfterMinutes !== undefined ? formatAutoAnswerNote(autoAnsweredAfterMinutes) : undefined;
             const noteSection = note ? `Additional comment:\n${messageWithFiles(note.text, note.files)}` : undefined;
-            const suffix = [autoNote, noteSection].filter(Boolean).join('\n\n');
+            const suffix = [autoNote, noteSection, answeredBy && authorNote(answeredBy, 'answer')]
+                .filter(Boolean)
+                .join('\n\n');
 
             // What the person put beside their words is read as a message's files are: after a blank line, or alone when they wrote nothing.
             return withResultFiles(

@@ -13,12 +13,20 @@ import { assertChatAvailable, assertNoPendingChatChange, hasPendingChatChange } 
 import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, invalid, unavailable } from '../errors';
 import { sessionHandoffRecord } from './history';
-import { boundNote, FORKED_THREAD_ASSIGNMENT, firstMessage } from './prompts';
+import { authorNote, boundNote, FORKED_THREAD_ASSIGNMENT, firstMessage } from './prompts';
 import { isAtRest } from './queue';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
-import type { Chat, Command, MessageSource, QueuedMessageMode, Run, StreamItemBody } from '@clowdy/protocol';
+import type {
+    Chat,
+    Command,
+    MessageAuthor,
+    MessageSource,
+    QueuedMessageMode,
+    Run,
+    StreamItemBody,
+} from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { HostedExecutions } from '../browser/hostedExecution';
@@ -76,6 +84,8 @@ export interface MessageInput {
     handoffDoc?: unknown;
     /** Who wrote it when the person did not: the stream's `user` item and the queued message carry it. */
     from?: MessageSource;
+    /** The person who wrote it, when that is not the owner of the chat: shown with the message and told to the agent by name. */
+    author?: MessageAuthor;
     /**
      * The message opens a session with no history behind it, though the chat's orchestrator exists already (an edit of the chat's first message cleared its
      * session): it gets the first message's prefix (`firstMessage`), as the session's first message does, since nothing else tells the agent the entry skill.
@@ -362,6 +372,7 @@ export function sendMessage(
         ...(annotationContext ? [annotationContext] : []),
         ...(handoffNotes ?? []),
         ...(replyNote ? [replyNote] : []),
+        ...(input.author ? [authorNote(input.author, 'message')] : []),
     ].join('\n\n');
     const attached = files.length > 0 ? files.map(toAttachment) : undefined;
     const body: StreamItemBody = {
@@ -372,6 +383,7 @@ export function sendMessage(
         ...(annotations.length && { annotations }),
         ...(quotes.length && { quotes }),
         ...(input.from && { from: input.from }),
+        ...(input.author && { author: input.author }),
         ...(input.handoffs?.length && { handoffs: input.handoffs }),
         ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
     };
@@ -422,6 +434,7 @@ export function sendMessage(
             handoffs: input.handoffs,
             handoffDoc: input.handoffDoc,
             from: input.from,
+            author: input.author,
         });
 
         return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'queued' };

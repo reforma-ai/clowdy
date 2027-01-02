@@ -67,6 +67,11 @@ function actorContextOf(
     ) {
         throw new Error('Worker membership changed');
     }
+    const automation: ActorContext['automation'] = actor.automations && {
+        caller: actor.automations,
+        spaceId: actor.spaceIds[0] ?? '',
+        ...(actor.person && { person: actor.person }),
+    };
     if (actor.owner) {
         const enrollmentId = workerStore.membershipGeneration(membership.backendId);
         if (!actor.userId || !enrollmentId) throw new Error('Worker owner identity is unavailable');
@@ -80,6 +85,7 @@ function actorContextOf(
             ...LOCAL_OWNER_ACTOR,
             backendId,
             userId,
+            ...(automation && { automation }),
             workerScope: { backendId, machineId, enrollmentId, spaceIds: new Set(spaces) },
         };
         const assertCurrent = (projectId: string) => {
@@ -292,7 +298,7 @@ function actorContextOf(
         values: () => ids()[Symbol.iterator](),
     };
     const member = memberActor(membership.backendId, actor.userId, visibleProjectIds);
-    return actor.automations ? { ...member, chatsOnly: true } : member;
+    return automation ? { ...member, chatsOnly: true, automation } : member;
 }
 
 function bodyValidationFailure(

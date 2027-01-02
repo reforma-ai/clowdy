@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { notFound, unauthorized } from './errors';
 
 import type { Database } from 'bun:sqlite';
+import type { AutomationCaller, MessageAuthor } from '@clowdy/protocol';
 
 /** Backend + user identity of a non-owner chat creator. Machine-owner chats use `undefined` (`NULL, NULL`). */
 export interface ChatOwner {
@@ -22,6 +23,17 @@ export interface ActorContext {
     readonly visibleProjectIds?: ReadonlySet<string>;
     /** Sees the chats it may open and nothing else of the device: no settings, and no events that are not of such a chat. */
     readonly chatsOnly?: true;
+    /**
+     * Set for a request on a connection that acts as the Automations account, or as the only member of a Personal organization: several callers then share
+     * one identity, so this says which of them it is.
+     */
+    readonly automation?: {
+        readonly caller: AutomationCaller;
+        /** The one Space the connection reaches. */
+        readonly spaceId: string;
+        /** The person, for a `member`. */
+        readonly person?: MessageAuthor;
+    };
     /** Present for machine owners connecting through an enrolled worker. */
     readonly workerScope?: {
         readonly backendId: string;
@@ -67,6 +79,19 @@ export function actorKey(actor: ActorContext = LOCAL_OWNER_ACTOR): string {
     if (!actor.backendId || !actor.userId) return 'anonymous';
 
     return `${actor.backendId}\0${actor.userId}`;
+}
+
+/** Whose request IDs a command belongs to. Callers who share one identity have IDs of their own, so nobody is answered with the result of another. */
+export function commandKey(actor: ActorContext = LOCAL_OWNER_ACTOR): string {
+    const { automation } = actor;
+    if (!automation) return actorKey(actor);
+
+    return [
+        actorKey(actor),
+        automation.caller,
+        automation.spaceId,
+        ...(automation.person ? [automation.person.userId] : []),
+    ].join('\0');
 }
 
 /** The owner of what is stored under an `actorKey`, as `actorChatOwner` says it for the actor itself. */

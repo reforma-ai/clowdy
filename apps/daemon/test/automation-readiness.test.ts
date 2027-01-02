@@ -1,10 +1,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { appendFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { AUTOMATION_REASON_TEXT, automationDeviceReportSchema } from '@clowdy/protocol';
 
 import { automationDeviceTools } from '../src/runs/automation-device-tools';
-import { automationDevice } from './automation-devices-fixture';
+import { automationDevice, linkFolder, repository } from './automation-devices-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
-import { cleanTempDirs, git, toolDeps, waitFor } from './helpers';
+import { cleanTempDirs, git, tempDir, toolDeps, waitFor } from './helpers';
 
 import type { AgentSignIn, AutomationDevice } from '@clowdy/protocol';
 import type { AutomationDeviceFixture } from './automation-devices-fixture';
@@ -31,22 +33,6 @@ function play(
     });
     Object.assign(services.githubApp, { connected: async () => false });
     Object.assign(services.gitPublish, { account: async () => account });
-}
-
-/** The repository of the shared project as a folder of the Space in Cloud. `at`: its address there. `here`: the device has the clone. */
-async function repository(d: AutomationDeviceFixture, at: string, here: boolean) {
-    const response = await d.f.call(d.f.client.token, `/v1/spaces/${d.space.id}/folders`, 'POST', {
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'app', gitUrl: 'https://github.com/acme/app.git' }),
-    });
-    expect(response.status).toBe(200);
-    const folder = (await response.json()) as { id: string };
-    await d.f.store.db.write(tx => tx.execute('UPDATE space_folders SET "gitUrl"=$1 WHERE id=$2', [at, folder.id]));
-    if (here) linkFolder(d, folder.id);
-    return folder.id;
-}
-function linkFolder(d: AutomationDeviceFixture, folderId: string) {
-    d.worker.mapFolder(d.f.backendId, d.space.id, folderId, d.path);
 }
 
 const check = (device: AutomationDevice, id: string) => device.readiness.checks.find(entry => entry.id === id);
@@ -195,8 +181,61 @@ test('only an admin of the Organization lists the devices, and an agent does for
     const ofSpace = `/v1/spaces/${d.space.id}/automation-devices`;
     const named = (owner: string) => ({ headers: { 'x-clowdy-chat-owner': owner } });
     expect((await d.f.call(d.workerToken, ofSpace, 'GET', named(d.f.user.id))).status).toBe(200);
-    for (const owner of [d.bob.user.id, d.dan.user.id, d.account])
+    expect((await d.f.call(d.workerToken, ofSpace)).status).toBe(200);
+    // Carol is an administrator, and a device of somebody else cannot speak for her.
+    await d.f.store.db.write(tx =>
+        d.f.store.setMembership(tx, d.f.admin.principal, d.org.id, d.carol.user.id, 'admin')
+    );
+    expect((await d.f.call(d.carol.credential.token, path)).status).toBe(200);
+    for (const owner of [d.carol.user.id, d.bob.user.id, d.dan.user.id, d.account])
         expect((await d.f.call(d.workerToken, ofSpace, 'GET', named(owner))).status).toBe(403);
+
+    // The devices take a while to answer: who is no administrator any more by then gets nothing of it.
+    const { agents } = d.h.daemon.services;
+    const list = agents.list.bind(agents);
+    agents.list = async () => {
+        await d.f.store.db.write(tx =>
+            tx.execute('UPDATE memberships SET role=\'member\' WHERE "userId"=$1 AND "teamId"=$2', [
+                d.carol.user.id,
+                d.org.id,
+            ])
+        );
+        return list();
+    };
+    expect((await d.f.call(d.carol.credential.token, path)).status).toBe(403);
+});
+
+test('a Git host where no pull requests are opened is ready when the push works, with a note', async () => {
+    const d = await automationDevice();
+    play(d, { claude: { signIn: SIGNED_IN } });
+    await repository(d, 'https://git.example.com/acme/app.git');
+    const device = await ask(d);
+    expect(check(device, 'git')).toEqual({
+        id: 'git',
+        answer: 'yes',
+        reason: 'pull_requests_unsupported',
+        fixedBy: 'nobody',
+        subject: 'app',
+    });
+    expect(device.readiness.ready).toBe(true);
+    git(d.path, 'remote', 'set-url', 'origin', `${d.server.url}/acme/app.git`);
+    expect(check(await ask(d), 'git')).toMatchObject({ answer: 'no', reason: 'push_denied' });
+});
+
+test('the check runs no hook of the device and no program an address names', async () => {
+    const d = await automationDevice();
+    play(d, { claude: { signIn: SIGNED_IN } });
+    const hooks = tempDir('hooks');
+    const marks = tempDir('marks');
+    for (const hook of ['pre-commit', 'post-commit', 'pre-push'])
+        writeFileSync(join(hooks, hook), `#!/bin/sh\ntouch ${join(marks, hook)}\n`, { mode: 0o755 });
+    appendFileSync(
+        d.personal.GIT_CONFIG_GLOBAL!,
+        `[core]\n\thooksPath = ${hooks}\n[protocol "ext"]\n\tallow = always\n`
+    );
+    await repository(d, `ext::sh -c touch% ${join(marks, 'ext')}`, false);
+    await ask(d);
+    expect(readdirSync(marks)).toEqual([]);
 });
 
 test('clowdy automation devices says in words what is missing, and refuses in the chat of a member', async () => {

@@ -1,13 +1,13 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifyBackendWorkspaceHttpRoute } from '@clowdy/protocol';
+import { classifyBackendWorkspaceHttpRoute, turnScope } from '@clowdy/protocol';
 
 import { memberActor } from '../src/actor';
 import { guardAutomationRequest } from '../src/backend/worker/automationAccess';
-import { automationDevice } from './automation-devices-fixture';
+import { automationDevice, repository } from './automation-devices-fixture';
 import { cleanup, closeFixtures, frames } from './backend-workspace-fixture';
-import { cleanTempDirs, waitFor } from './helpers';
+import { cleanTempDirs, git, waitFor } from './helpers';
 import { json } from './shared-device-fixture';
 
 import type { AutomationDeviceFixture } from './automation-devices-fixture';
@@ -23,6 +23,17 @@ const idle = (d: AutomationDeviceFixture, chatId: string) =>
             .get(chatId) as { last: string | null };
         return last && !['queued', 'running'].includes(last) ? last : undefined;
     }, 'the run to end');
+/** The scope of what the last turn of a chat changed, as the app asks for it. */
+const turnOf = async (d: AutomationDeviceFixture, chatId: string): Promise<string> => {
+    const { startTree, endTree } = await waitFor(() => {
+        const { last } = d.h.store.db.query('SELECT last_run AS last FROM chats WHERE id=?').get(chatId) as {
+            last: string | null;
+        };
+        const run = last ? (JSON.parse(last) as { startTree?: string; endTree?: string }) : {};
+        return run.startTree && run.endTree ? { startTree: run.startTree, endTree: run.endTree } : undefined;
+    }, 'the trees of the turn');
+    return turnScope(startTree, endTree);
+};
 const chatIds = async (response: Response) =>
     ((await response.json()) as { chats: { id: string }[] }).chats.map(({ id }) => id);
 
@@ -301,17 +312,20 @@ describe('what an automation chat gives', () => {
     });
 
     test('changes of its own worktree, and never of a folder or worktree of somebody else', async () => {
-        const d = await automationDevice();
-        const { chatId } = await d.start({ workspace: { mode: 'new' } });
-        const workspace = await waitFor(
-            () =>
-                d.h.store.db
-                    .query('SELECT w.id, w.path FROM chats c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?')
-                    .get(chatId) as { id: string; path: string } | undefined,
-            'the worktree'
-        );
-        await waitFor(() => (d.engine.prompts.length > 0 ? true : undefined), 'the agent to start');
-        writeFileSync(join(workspace.path, 'made.txt'), 'made by the automation\n');
+        const d = await automationDevice(async function* (turn) {
+            yield { type: 'session', sessionId: 's1' };
+            await Bun.sleep(300);
+            writeFileSync(join(turn.options.cwd, 'made.txt'), 'made by the automation\n');
+            yield { type: 'done' };
+        });
+        await repository(d);
+        const { chatId } = await d.start();
+        await idle(d, chatId);
+        // A folder with a repository gets a new worktree when nothing else is asked for.
+        const workspace = d.h.store.db
+            .query('SELECT w.id, w.path FROM chats c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?')
+            .get(chatId) as { id: string; path: string };
+        const head = git(workspace.path, 'rev-parse', 'HEAD').trim();
         writeFileSync(join(d.path, 'private.txt'), 'of the owner\n');
         const owners = await d.worktree(d.actors.owner, 'owners-own');
         const bob = d.bob.credential.token;
@@ -324,15 +338,61 @@ describe('what an automation chat gives', () => {
         const file = await d.open(bob, at(workspace.id, 'file', '&path=made.txt'));
         expect(await file.text()).toContain('made by the automation');
 
-        for (const target of [
-            at(undefined, 'changes'),
-            at(undefined, 'file', '&path=private.txt'),
-            at(owners.workspaceId, 'changes'),
-            at(owners.workspaceId, 'file', '&path=owners-own.txt'),
-            at(workspace.id, 'changes', '&scope=commit:HEAD'),
-            at(undefined, 'file', `&path=private.txt&scope=turn:${'a'.repeat(40)}..${'b'.repeat(40)}`),
-        ])
-            expect([target, [400, 404].includes((await d.open(bob, target)).status)]).toEqual([target, true]);
+        const refusals: [string, number][] = [
+            [at(undefined, 'changes'), 409],
+            [at(undefined, 'file', '&path=private.txt'), 409],
+            [at(owners.workspaceId, 'changes'), 404],
+            [at(owners.workspaceId, 'file', '&path=owners-own.txt'), 404],
+            // Any commit and any two trees of the repository could be named, so these are refused in its own worktree too.
+            [at(workspace.id, 'changes', `&scope=commit:${head}`), 404],
+            [at(workspace.id, 'changes', `&scope=${await turnOf(d, chatId)}`), 404],
+        ];
+        for (const [target, status] of refusals)
+            expect([target, (await d.open(bob, target)).status]).toEqual([target, status]);
+
+        // The start of the list is the worktree's own, whatever commit the request names.
+        const actor = { ...memberActor(d.f.backendId, d.account, new Set([d.projectId])), chatsOnly: true as const };
+        const route = classifyBackendWorkspaceHttpRoute(
+            'GET',
+            `/v1/${at(workspace.id, 'file', `&path=a&from=${head}`)}`
+        )!;
+        expect(guardAutomationRequest(d.h.store, 'member', actor, route, undefined)).not.toContain('from=');
+
+        // Somebody else came to work in the same worktree, or Clowdy did not make it: what changed there is not only the automation's.
+        const { db } = d.h.store;
+        db.query('UPDATE chats SET workspace_id=? WHERE id=?').run(workspace.id, owners.chatId);
+        expect((await d.open(bob, at(workspace.id, 'changes'))).status).toBe(409);
+        db.query('UPDATE chats SET workspace_id=? WHERE id=?').run(owners.workspaceId, owners.chatId);
+        expect((await d.open(bob, at(workspace.id, 'changes'))).status).toBe(200);
+        db.query('UPDATE workspaces SET managed=0 WHERE id=?').run(workspace.id);
+        expect((await d.open(bob, at(workspace.id, 'changes'))).status).toBe(409);
+        db.query('UPDATE workspaces SET managed=1, owner_user_id=NULL, owner_backend_id=NULL WHERE id=?').run(
+            workspace.id
+        );
+        expect((await d.open(bob, at(workspace.id, 'changes'))).status).toBe(409);
+    });
+
+    test('a turn in a folder people share shows nothing of what changed there, and says why', async () => {
+        const d = await automationDevice(async function* () {
+            yield { type: 'session', sessionId: 's1' };
+            await Bun.sleep(300);
+            writeFileSync(join(d.path, 'owner-notes.txt'), 'of the owner, during the turn\n');
+            yield { type: 'done' };
+        });
+        const { chatId } = await d.start();
+        await idle(d, chatId);
+        const scope = await turnOf(d, chatId);
+        for (const route of ['changes', 'file']) {
+            const answer = await d.open(
+                d.bob.credential.token,
+                `${d.P}/git/${route}?folderId=${d.folderId}&path=owner-notes.txt&scope=${scope}`.replace(
+                    route === 'changes' ? '&path=owner-notes.txt' : '\0',
+                    ''
+                )
+            );
+            expect(answer.status).toBe(409);
+            expect(await answer.json()).toMatchObject({ error: { details: { reason: 'shared_folder' } } });
+        }
     });
 
     test('the project of the Space comes without its settings, and no setting of the device', async () => {
@@ -342,8 +402,22 @@ describe('what an automation chat gives', () => {
         const bob = d.bob.credential.token;
         const root = await (await d.open(bob, 'snapshot')).json();
         expect(root.projects.map(({ id }: { id: string }) => id)).toEqual([d.projectId]);
-        expect(Object.keys(root)).not.toContain('delegation');
-        expect(JSON.stringify([root, await (await d.open(bob, `${d.P}/snapshot`)).json()])).not.toContain('secret');
+        expect(Object.keys(root).sort()).toEqual(['activity', 'cursor', 'projects', 'spaceLinks']);
+        const project = await (await d.open(bob, `${d.P}/snapshot`)).json();
+        expect(Object.keys(project).sort()).toEqual(
+            [
+                'chatTaskLinks',
+                'chats',
+                'cursor',
+                'labels',
+                'project',
+                'runTaskLinks',
+                'runs',
+                'statuses',
+                'tasks',
+            ].sort()
+        );
+        expect(JSON.stringify([root, project])).not.toContain('secret');
     });
 });
 

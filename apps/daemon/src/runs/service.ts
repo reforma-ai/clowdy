@@ -65,6 +65,7 @@ import type {
     Chat,
     ChatMode,
     EngineId,
+    MessageAuthor,
     Project,
     QuestionEntryAnswer,
     QuestionNoteInput,
@@ -102,6 +103,8 @@ export interface QuestionAnswer {
     byQuestion?: Record<string, { words: string; files: AgentFile[]; note?: { text: string; files: AgentFile[] } }>;
     note?: { text: string; files: AgentFile[] };
     autoAnsweredAfterMinutes?: number;
+    /** The person who answered, when that is not the owner of the chat. */
+    answeredBy?: MessageAuthor;
 }
 
 export interface QuestionAnswerInput {
@@ -1063,7 +1066,7 @@ export class RunService {
      * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts). A note has
      * its own text and files, claimable only in the same transaction as the answer.
      */
-    answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput): void {
+    answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput, answeredBy?: MessageAuthor): void {
         if (input.answers === undefined) {
             const words = (input.answer ?? '').trim();
             const ids = input.attachmentIds ?? [];
@@ -1212,6 +1215,7 @@ export class RunService {
             updateItem(this.store, runId, item.seq, {
                 ...baseBody,
                 answer: words,
+                ...(answeredBy && { answeredBy }),
                 ...(storedAnswers && { answers: storedAnswers }),
                 ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
@@ -1235,6 +1239,7 @@ export class RunService {
                     ...((noteText || noteFiles.length > 0) && {
                         note: { text: noteText, files: noteFiles.map(file => this.attachments.agentFile(file)) },
                     }),
+                    ...(answeredBy && { answeredBy }),
                 })
             );
         });

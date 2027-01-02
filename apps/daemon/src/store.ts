@@ -496,6 +496,15 @@ export class Store {
         return row ? (JSON.parse(row.result) as CommandResult) : undefined;
     }
 
+    /** The other callers that have a result for this request ID, by their key. */
+    otherCommandKeys(requestId: string, actorKey: string): string[] {
+        const rows = this.db
+            .query('SELECT actor_key FROM commands WHERE request_id = ? AND actor_key <> ?')
+            .all(requestId, actorKey) as { actor_key: string }[];
+
+        return rows.map(row => row.actor_key);
+    }
+
     saveCommandResult(result: CommandResult, actorKey = 'owner'): void {
         this.db
             .query('INSERT INTO commands (actor_key, request_id, result, at) VALUES (?, ?, ?, ?)')

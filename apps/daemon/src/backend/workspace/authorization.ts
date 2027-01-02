@@ -44,7 +44,7 @@ export interface TunnelAuthorization {
     automations?: { caller: AutomationCaller; spaceId: string | undefined };
 }
 
-/** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always re-validates immediately. */
+/** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always reads it again. */
 export const TUNNEL_VALIDATION_CACHE_MS = 250;
 
 async function computeWorkspaceEpochs(

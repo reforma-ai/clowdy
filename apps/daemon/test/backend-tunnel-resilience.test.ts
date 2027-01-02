@@ -329,8 +329,8 @@ test('BackendDaemonTunnel.sweep() coalesces concurrent mutations into an immedia
     const workerToken = workerStoreFor(f.h.daemon.services.config.dataDir).membership(f.backendId)!.token;
     const tunnel = new BackendDaemonTunnel(f.store, f.machines);
     const gate = latch();
-    let sweepWrites = 0;
-    const originalWrite = f.store.db.write.bind(f.store.db);
+    let sweepReads = 0;
+    const originalRead = f.store.db.read.bind(f.store.db);
 
     try {
         const sent: string[] = [];
@@ -375,28 +375,28 @@ test('BackendDaemonTunnel.sweep() coalesces concurrent mutations into an immedia
         );
         await reqPromise;
 
-        // Pause the first sweep's db.write so we can queue multiple revocation sweeps mid-flight.
+        // A sweep reads the device's own token, then the access of the stream. Pause the first one after both, so revocation sweeps queue up mid-flight.
         let gateSweep = true;
-        const writeSpy = spyOn(f.store.db, 'write').mockImplementation(async fn => {
+        const readSpy = spyOn(f.store.db, 'read').mockImplementation(async fn => {
             if (gateSweep) {
-                sweepWrites++;
-                if (sweepWrites === 1) {
-                    const result = await originalWrite(fn);
+                sweepReads++;
+                if (sweepReads === 2) {
+                    const result = await originalRead(fn);
                     await gate.wait();
                     return result;
                 }
             }
-            return originalWrite(fn);
+            return originalRead(fn);
         });
 
         try {
             const firstSweep = tunnel.sweep();
-            await waitFor(() => sweepWrites === 1, 'first sweep paused mid-flight');
+            await waitFor(() => sweepReads === 2, 'first sweep paused mid-flight');
 
             // Revoke the session mid-sweep (bypassing the gate) and request two overlapping sweeps.
             gateSweep = false;
             const auth = new BackendAuth(f.store);
-            await originalWrite(tx => auth.revokeToken(tx, f.user.id, f.client.token));
+            await f.store.db.write(tx => auth.revokeToken(tx, f.user.id, f.client.token));
             gateSweep = true;
 
             const queued1 = tunnel.sweep();
@@ -408,7 +408,7 @@ test('BackendDaemonTunnel.sweep() coalesces concurrent mutations into an immedia
             gate.release();
             await firstSweep;
 
-            expect(sweepWrites).toBe(2);
+            expect(sweepReads).toBe(4);
             expect(
                 sent.some(raw => {
                     const parsed = JSON.parse(raw) as { type?: string; id?: string };
@@ -417,7 +417,7 @@ test('BackendDaemonTunnel.sweep() coalesces concurrent mutations into an immedia
             ).toBe(true);
         } finally {
             gate.release();
-            writeSpy.mockRestore();
+            readSpy.mockRestore();
         }
     } finally {
         tunnel.stop();

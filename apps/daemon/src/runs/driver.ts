@@ -51,6 +51,7 @@ import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
 import {
+    authorNote,
     autopilotPolicyChanged,
     autopilotPolicyKey,
     backgroundEndedMessage,
@@ -1157,6 +1158,7 @@ export class RunDriver {
                           (question.note.attachments ?? []).map(file => this.deps.attachments.agentFile(file))
                       )}`
                     : '';
+                const author = question.answeredBy ? `\n\n${authorNote(question.answeredBy, 'answer')}` : '';
                 if (question.questions && question.questions.length > 1 && question.answers) {
                     const blocks = question.questions.map(q => {
                         const entry = question.answers?.[q.id];
@@ -1169,7 +1171,7 @@ export class RunDriver {
                             : '';
                         return `Question: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}\nAnswer: ${messageWithFiles(entry?.answer ?? '', qFiles)}${qNote}`;
                     });
-                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${autoNote}${note}\n\nUse these answers in the current work.`;
+                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${autoNote}${note}${author}\n\nUse these answers in the current work.`;
                 }
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
                 const singleEntry =
@@ -1181,7 +1183,7 @@ export class RunDriver {
                       )}`
                     : '';
 
-                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\n${question.autoAnswered ? 'Auto-answered' : "The user's answer"}: ${messageWithFiles(question.answer ?? '', files)}${singleNote}${autoNote}${note}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\n${question.autoAnswered ? 'Auto-answered' : "The user's answer"}: ${messageWithFiles(question.answer ?? '', files)}${singleNote}${autoNote}${note}${author}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');

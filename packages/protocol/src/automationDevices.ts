@@ -1,13 +1,29 @@
 import { z } from 'zod';
 
+import type { MessageAuthor } from './domain';
+
 /**
  * Work that Cloud starts on a device for an Organization, and who may open it. Such a chat belongs to the Automations account of the
  * Organization, so no person sees it with their ordinary access to the device. A person opens it through a connection of its own that
- * acts as the account inside one Space (`automationWorkspacePath`) and can do only what is listed here.
+ * acts as the account inside one Space (`/v1/machines/:machine/spaces/:space/automations/daemon`) and can do only what is listed here.
  */
 
 /** Who stands behind a request made as the account: a person with access to the Space, or Cloud itself. */
 export type AutomationCaller = 'member' | 'cloud';
+
+/** The person behind a request of a `member`, as Cloud knows them. A name is shown and told to an agent, so it has no control character. */
+export const messageAuthorSchema = z.object({
+    userId: z.string().min(1).max(200),
+    name: z
+        .string()
+        .transform(name =>
+            name
+                .replace(/\p{Cc}+/gu, ' ')
+                .trim()
+                .slice(0, 200)
+        )
+        .pipe(z.string().min(1)),
+}) satisfies z.ZodType<MessageAuthor>;
 
 /** From this contract revision a device knows requests made as the account. An older one would give them the access of an ordinary member. */
 export const AUTOMATION_ACCESS_REVISION = 12;
@@ -69,7 +85,6 @@ const COMMANDS: Record<AutomationCaller, Record<string, readonly string[]>> = {
             'workspace',
         ],
         'chat.send': SEND,
-        'run.cancel': ['runId'],
     },
 };
 
@@ -86,9 +101,11 @@ export function allowsAutomationCommand(caller: AutomationCaller, command: unkno
     return Object.entries(fields).every(([name, value]) => value === undefined || allowed.includes(name));
 }
 
-/** Where a person opens the automation chats of one Space on a device: the daemon's own routes below this path. */
-export const automationWorkspacePath = (machineId: string, spaceId: string) =>
-    `/v1/machines/${encodeURIComponent(machineId)}/spaces/${encodeURIComponent(spaceId)}/automations/daemon`;
+/** The `details` of a refusal to show the changes of an automation chat: why there are none to show. */
+export interface AutomationChangesRefusal {
+    /** The chat works in a folder, or a worktree, where somebody else may work too, so what changed there is not only its own. */
+    reason: 'shared_folder';
+}
 
 // --- Whether a device is ready ---
 
@@ -122,6 +139,7 @@ export const AUTOMATION_REASONS = [
     'push_unknown',
     'pull_requests_signed_out',
     'pull_requests_unknown',
+    'pull_requests_unsupported',
 ] as const;
 export type AutomationReason = (typeof AUTOMATION_REASONS)[number];
 
@@ -222,4 +240,5 @@ export const AUTOMATION_REASON_TEXT: Record<AutomationReason, string> = {
     push_unknown: 'Access to push could not be checked',
     pull_requests_signed_out: 'No GitHub or GitLab account can open pull requests',
     pull_requests_unknown: 'Access to open pull requests could not be checked',
+    pull_requests_unsupported: 'Pull requests will not be opened on this Git host',
 };

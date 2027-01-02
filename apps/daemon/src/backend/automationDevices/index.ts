@@ -46,7 +46,7 @@ export class BackendAutomationDevices {
     }
 
     /**
-     * The devices as an administrator of the Organization sees them: a person, or the agent of a chat a person owns. Asked again after the
+     * The devices as an administrator of the Organization sees them: a person, or the agent in a chat of the device's owner. Asked again after the
      * devices answered, since that takes a while.
      */
     async devicesFor(
@@ -62,10 +62,13 @@ export class BackendAutomationDevices {
                 let teamId = query.teamId;
                 let actor = principal;
                 if (principal.kind === 'worker') {
-                    // An agent asks from a chat of a Space, for the chat's owner.
+                    // An agent asks from a chat of a Space, for the owner of the device.
                     if (!query.spaceId) throw new BackendError('forbidden');
                     const { space, machine } = await store.spaceFor(tx, principal, query.spaceId);
-                    const userId = execution.ownerUserId ?? machine!.ownerUserId;
+                    const userId = machine!.ownerUserId;
+                    // The device names the owner of the chat itself. Only its own owner is known to stand behind it, so nobody else's rights are lent.
+                    if (execution.ownerUserId !== undefined && execution.ownerUserId !== userId)
+                        throw new BackendError('forbidden');
                     await assertChatOwner(store, machines, tx, machine!.id, userId, query.spaceId);
                     actor = { backendId: store.backendId, kind: 'client', userId };
                     teamId ??= space.teamId;

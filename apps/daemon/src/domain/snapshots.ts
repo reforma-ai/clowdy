@@ -45,21 +45,26 @@ import type { Store } from '../store';
 
 /** The cursor and the state are read in one transaction, so a client resuming at `cursor` misses and repeats nothing. */
 export function rootSnapshot(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): RootSnapshot {
-    return store.read(() => ({
-        cursor: store.headCursor(),
-        projects: listProjects(store.db)
-            .filter(project => canAccessProject(actor, project.id))
-            .map(project => projectFor(actor, project)),
-        activity: activitySnapshot(store, actor),
-        ...(actor.owner && { home: homedir() }),
-        ...(!actor.chatsOnly && {
+    return store.read(() => {
+        const seen = {
+            cursor: store.headCursor(),
+            projects: listProjects(store.db)
+                .filter(project => canAccessProject(actor, project.id))
+                .map(project => projectFor(actor, project)),
+            activity: activitySnapshot(store, actor),
+        };
+        // Somebody who sees only chats gets this and no more: a setting added below stays out of their snapshot.
+        if (actor.chatsOnly) return seen;
+        return {
+            ...seen,
+            ...(actor.owner && { home: homedir() }),
             branchPrefix: readBranchPrefix(store.db),
             worktreeStart: readWorktreeStart(store.db),
             autopilotProfiles: readAutopilotProfiles(store.db),
             delegation: readDelegation(store.db),
             memory: readMemorySettings(store.db),
-        }),
-    }));
+        };
+    });
 }
 
 /** A project as the actor may see it: somebody who sees only chats gets no settings of it, such as the setup command of its worktrees. */
@@ -198,8 +203,7 @@ export function projectSnapshot(
         const chats = listChats(store.db, projectId, actor);
         const chatIds = new Set(chats.map(chat => chat.id));
         const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
-        const uiOrder = getProjectUiOrder(store.db, projectId, actor);
-        return {
+        const seen = {
             cursor: store.headCursor(),
             project: projectFor(actor, requireProject(store, projectId)),
             statuses: [],
@@ -209,6 +213,11 @@ export function projectSnapshot(
             runs: listRuns(store.db, projectId, actor).map(options?.omitResults ? withoutResult : run => run),
             chatTaskLinks: backendLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: [],
+        };
+        if (actor.chatsOnly) return seen;
+        const uiOrder = getProjectUiOrder(store.db, projectId, actor);
+        return {
+            ...seen,
             composerDrafts: listProjectComposerDrafts(store.db, projectId, actor),
             newChatDrafts: listProjectNewChatDrafts(store.db, projectId, actor),
             ...(uiOrder && { uiOrder }),

@@ -976,10 +976,11 @@ export function createRoutes(context: RouteContext): Route[] {
                                       (actor.backendId === undefined || link.backendId === actor.backendId)
                               )
                         : [];
+                // Also when there are none: a snapshot without them is one of an older daemon.
+                const seen = { ...rootSnapshot(store, actor), spaceLinks: links };
+                if (actor.chatsOnly) return json(seen);
                 return json({
-                    ...rootSnapshot(store, actor),
-                    // Also when there are none: a snapshot without them is one of an older daemon.
-                    spaceLinks: links,
+                    ...seen,
                     threadLimits: readThreadLimits(store.db, services.config),
                     runConcurrency: services.runs.runConcurrency,
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(

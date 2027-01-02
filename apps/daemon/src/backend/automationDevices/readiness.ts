@@ -14,6 +14,7 @@ import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { readSpaceFolders } from '../tasks/folders';
 import { type AutomationConnection, deviceOpenness } from './access';
+import { checkOfAgents, no, unknown, YES } from './checks';
 
 import type { AutomationReadinessRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
@@ -30,18 +31,6 @@ export interface AutomationReadinessInput {
 }
 
 const PARALLEL_DEVICES = 8;
-
-const YES: AutomationCheck = { answer: 'yes', reason: 'ready', fixedBy: 'nobody' };
-const no = (reason: AutomationCheck['reason'], fixedBy: AutomationCheck['fixedBy']): AutomationCheck => ({
-    answer: 'no',
-    reason,
-    fixedBy,
-});
-const unknown = (reason: AutomationCheck['reason']): AutomationCheck => ({
-    answer: 'unknown',
-    reason,
-    fixedBy: 'nobody',
-});
 
 interface Kept {
     report: AutomationDeviceReport;
@@ -134,7 +123,7 @@ export async function readinessOfDevice(
             kept = { report, checkedAt: Date.now() };
             // What was asked about other agents than the device's own says less than the last whole answer.
             if (!agents) await keep(store, input, kept);
-        } else online = { ...no('no_answer', 'owner'), answer: 'unknown' };
+        } else online = unknown('no_answer', 'owner');
     }
 
     return {
@@ -155,9 +144,9 @@ function readinessOf(
     const answers: Record<AutomationCheckId, AutomationCheck | undefined> = {
         organization,
         online,
-        agents: kept?.report.agents ?? unknown('not_checked'),
-        project: hasSpace ? (kept?.report.project ?? unknown('not_checked')) : undefined,
-        git: kept?.report.git ?? unknown('not_checked'),
+        agents: kept?.report.agents ?? unknown('not_checked', 'nobody'),
+        project: hasSpace ? (kept?.report.project ?? unknown('not_checked', 'nobody')) : undefined,
+        git: kept?.report.git ?? unknown('not_checked', 'nobody'),
     };
     const checks = AUTOMATION_CHECKS.flatMap(id => (answers[id] ? [{ id, ...answers[id] }] : []));
     return {
@@ -181,11 +170,7 @@ function forAgents(kept: Kept, agents: string[] | undefined): Kept {
                 reason: 'not_checked' as const,
             }
     );
-    const problem = agentList.find(agent => agent.answer === 'no') ?? agentList.find(agent => agent.answer !== 'yes');
-    const check: AutomationCheck = problem
-        ? { answer: problem.answer, reason: problem.reason, fixedBy: 'owner', subject: problem.name }
-        : YES;
-    return { ...kept, report: { ...kept.report, agents: check, agentList } };
+    return { ...kept, report: { ...kept.report, agents: checkOfAgents(agentList, true), agentList } };
 }
 
 /** The device's own answer, or none when it gave none that can be read. */

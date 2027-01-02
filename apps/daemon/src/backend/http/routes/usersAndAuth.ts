@@ -271,6 +271,17 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
         ],
         [
             'GET',
+            /^\/v1\/spaces\/([^/]+)\/members\/([^/]+)\/profile$/,
+            async ({ tx, actor, params: [space, user] }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await store.spaceFor(tx, actor, space!);
+                if (!(await store.access.canUseSpace(tx, space!, user!))) throw new BackendError('not_found');
+                const avatar = await profiles.avatar(tx, user!);
+                return { avatar: avatar.kind === 'gravatar' ? { kind: 'gaze' } : avatar };
+            },
+        ],
+        [
+            'GET',
             /^\/v1\/client-trust$/,
             ({ tx, actor, credentialId }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');

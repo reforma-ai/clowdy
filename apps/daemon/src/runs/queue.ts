@@ -22,6 +22,7 @@ import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type {
     Chat,
+    MessageAuthor,
     MessageSource,
     QueuedMessage,
     QueuedMessageMode,
@@ -64,6 +65,8 @@ export interface QueueInput {
     handoffDoc?: unknown;
     /** Who wrote it when the person did not (another thread); the stream's `user` item carries it once the agent gets the message. */
     from?: MessageSource;
+    /** The person who wrote it, when that is not the owner of the chat. */
+    author?: MessageAuthor;
 }
 
 /**
@@ -154,6 +157,7 @@ export class ChatQueue {
             ...(input.handoffs?.length && { handoffs: input.handoffs }),
             ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
             ...(input.from && { from: input.from }),
+            ...(input.author && { author: input.author }),
             createdAt: Date.now(),
         };
 
