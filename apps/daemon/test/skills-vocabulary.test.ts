@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { BrowserBroker } from '../src/browser/broker';
 import { commandOf, flagsOf } from '../src/cli/args';
 import { getProject } from '../src/db/projects';
+import { automationReplyTool } from '../src/runs/automation-cloud-tools';
 import { automationStepToolDefinitions } from '../src/runs/automation-tools';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
@@ -92,6 +93,8 @@ async function daemonTools() {
             ),
             worktreeNameTool(toolDeps(h.daemon.services), orchestrator, chat.id),
             ...automationStepToolDefinitions(toolDeps(h.daemon.services), orchestrator),
+            // Only the chats of a run that Cloud started have it.
+            automationReplyTool({} as never, 'atr_1'),
         ];
 
         // The task, thread and chat tools are shell commands for the agent (`ToolDefinition.cli`); the skills teach them as `clowdy` commands, not as tools.
