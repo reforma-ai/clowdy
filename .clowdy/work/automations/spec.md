@@ -79,15 +79,27 @@ Everything else is written in words in an agent's instruction: how to choose a p
 - **Tell an agent** (**Default** when there is one): the exit code and the end of the output go to the chosen agent like a thread's report. The agent deals with it, and the flow goes on
 - **Stop the run** as failed. This is the one hard gate, since no agent can talk its way past it
 
-**When a step is over.** Its agent, everything under it and the agent that got its report are all at rest, and none of them waits for a person. This is the one rule that joins the flow with the ordinary reports of threads: the orchestrator always has time to react before the next step starts.
+**How a step and a run end.** **Proposed.** Silence is never taken for success. An agent with a chat of its own, or one that continues, ends its step with one of three words:
 
-- Reviewers that run at the same time each report when they finish, as threads do now. Their agent is told who is still working and decides whether to wait.
-- A turn that ends is success. An agent that crashed is retried twice in the same chat. A thread that still fails is reported to its parent, and a root agent that still fails stops the run. **Default**
-- An agent can end the whole run early, as done or as failed, with a reason (`clowdy automation end`). For example, the task turned out to be a question.
+| The agent | Then |
+| --- | --- |
+| `clowdy automation done "<result>"` | The next step starts. After the last one the run is done |
+| `clowdy automation stop "<reason>"` | The whole run ends here, as done, or as failed with `--failed`. For example, it was not a bug |
+| Asks a person with its question card | The run waits, and after the answer the same agent goes on |
+
+- An agent at rest that said none of these is reminded, at most three times in a row. Then the run waits for a person with the reason "stopped without a result". Work of its threads, workflows and CI it waits for is not a stop.
+- This is today's rule for open tasks (`runs/autopilot.ts`: `decideContinue`, `MAX_CONTINUES`), with the step in place of a task. So an automation of one step has the same guarantee: it does not stop halfway in silence.
+- A thread needs no such word. It ends by its report, and the agent that got the report says `done` when it has dealt with it. A review as a thread is therefore a part of its parent's work.
+- An agent with a root chat of its own reports to nobody. Its result goes to the next step, so a step that continues the orchestrator has to follow if it should react.
+- After a failed Script was told to an agent, that agent says `done` as well.
+- An agent that crashed is retried twice in the same chat. A thread that still fails is reported to its parent, and a root agent that still fails stops the run. **Default**
+- The run ends when the PR is open. What comes later, such as CI or a tag, goes on in the same chat (see After the pull request).
+
+**A run and a task.** **Proposed.** The run is itself the record that holds the state, the log and the talk: in progress, waits for you, done, failed. It is not one more task on the board, since an hourly schedule would fill the board. When there is real work, there is a real task: the one that fired the run, or one the agent creates and links with today's commands. Then Clowdy keeps its status in step with the run.
 
 **Folder.** A step works where the step before it worked. An agent can get a copy of its own, and the later steps of its lane stay there. After the lanes the flow is back in the run's folder, and bringing the copies together is the work of the agent that comes next, as with threads today.
 
-**Limits.** 30 steps, 30 minutes for a Script and 6 hours of work for the whole run, editable. Waiting for a person does not count. The time of the run is the only guard against agents that go in circles. **Default**
+**Limits.** 30 steps, 30 minutes for a Script and 6 hours of work for the whole run, editable. Waiting for a person does not count. The time of the run is the only guard against agents that go in circles while they work. **Default**
 
 **What is not guaranteed.** The order of steps and the exit codes of Scripts are facts kept by Clowdy. That an agent took a finding seriously, or stopped after three rounds, is its own judgment. The user prefers this to more rules.
 
@@ -95,7 +107,7 @@ Everything else is written in words in an agent's instruction: how to choose a p
 
 The automation has the settings a chat has today: ask about important decisions, run tests, review, and what to do with the result (commit, push, pull request, merge, nothing). They are shown open in its form (18) and given to every agent of the run. Permissions are full by default (16). Questions never answer themselves on a timer.
 
-**Result.** The agent commits, pushes, opens the pull request or comments by itself, as in a chat. Runs act as the Automations account, so these commands must work in its chats through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy says if the chosen result is not possible there. Merge happens only when an admin chose it for that automation (28). That is an instruction and not a barrier: only branch protection blocks a merge, and the form says so when a repository has none.
+**Result.** The agent commits, pushes, opens the pull request or comments by itself, as in a chat. The chosen result is added to its instructions, and the last step usually says it in words. `clowdy automation reply "<text>"` answers where the run came from: the Slack thread, the PR or the task. Runs act as the Automations account, so these commands must work in its chats through the Organization's connected GitHub or GitLab. When an automation is saved, Clowdy says if the chosen result is not possible there. Merge happens only when an admin chose it for that automation (28). That is an instruction and not a barrier: only branch protection blocks a merge, and the form says so when a repository has none.
 
 **After the pull request** (31). The chat that opened it goes on with it. Clowdy already wakes a chat when its CI ends. A tag from someone who can start the automation is delivered to that chat as a message, and does not start the flow again.
 
@@ -112,7 +124,7 @@ Each step and run shows tokens, and cost when the agent reports it (27). Threads
 3. Anyone with access to the Space answers in the task or in the chat. The first answer wins.
 4. The answer becomes a message in that chat. The agent continues with its memory and worktree, and the task returns to In progress.
 
-**Who is called** (26, 32). A question or a failed run calls the people assigned to the task. If there are none, it calls whoever started the run. If nobody did, as with a schedule, it calls no one.
+**Who is called** (26, 32). A question or a failed run calls the people assigned to the task. If there are none, it calls whoever started the run. If nobody did, as with a schedule or a person in Slack who has no account here, it calls no one.
 
 - Those who are called get a notification, on the phone too, and a row in "Waiting for you" across all Spaces.
 - Everyone with access sees the number on the Automations button and can answer. They get no push.
@@ -158,7 +170,7 @@ GitHub, GitLab and Slack are separate packages behind one contract (10, 11). The
 - **Conditions**: the fields a trigger can filter by, from which the form is drawn
 - **Subject**: which PR or thread an event belongs to
 - **People**: whether a person is on the team
-- **Replies**: how to post a result, and later how to receive an answer
+- **Replies**: how to post what an agent sends with `automation reply`, and later how to receive an answer
 
 Connection secrets are encrypted in Cloud and never leave it. A device receives only short-lived access to one repository for its own Git operation, and it never reaches a log or an agent.
 

@@ -51,6 +51,27 @@ flow:
       When all is clean, run the tests and open a PR. Otherwise open a draft PR and ask a person.
 ```
 
+The same blocks for a bug from Slack:
+
+```yaml
+flow:
+  - agent: lead
+    do: |
+      Check whether this is a real bug.
+      If not, explain why in Slack with `automation reply` and stop the run.
+      If it is, create a task, link it, fix the bug and add a test.
+  - script: tests
+    run: bun run test --affected
+    if_fails: { tell: lead }
+  - agent: review
+    role: Review
+    thread_of: lead
+    do: Check the changes. Return what is wrong to the orchestrator.
+  - agent: deliver
+    continue: lead
+    do: Open a PR, and write its link in Slack and in the task.
+```
+
 Steps in a list run in order. A lane that is a list is a chain: `- [ {agent: ...}, {script: ...} ]`. An agent without `thread_of` and `continue` gets a root chat. `folder: own copy` gives an agent its own worktree.
 
 The names of fields are a draft. Stage 3 fixes them together with the validator.
@@ -74,7 +95,7 @@ Each command of the group is declared once, and its flags, help and agent tool c
 | `automation runs`, `automation run-get <run>`, `automation log <run> <step>` | Runs, the state of each step, the log | Runs, run |
 | `automation cancel`, `retry`, `again <run>` | The same as the buttons | Run |
 
-Inside a run an agent also has `automation end --done|--failed "<reason>"`.
+Inside a run an agent also has `automation done "<result>"`, `automation stop "<reason>" [--failed]` and `automation reply "<text>"`. They work only for the run of its own chat.
 
 Two things are on purpose not for agents: **confirming** a change and **answering** a question for a person. An agent can see what waits and say so.
 

@@ -37,8 +37,8 @@ Status: approved by the user on 2027-01-01, then put on hold by them until the s
    - [ ] Manual start, run again, retry step, parallel limit, retention, admin rights
 4. - [ ] Worktree per run, Script, Agent with an own chat, a thread or a continued chat, in order and at the same time
    - [ ] Agents start through the layer of `workflows/workers.ts`, and threads report through the existing notices
-   - [ ] A step is over when its agents and the one they report to are at rest. A failed Script tells its agent or stops the run
-   - [ ] `automation end`, instructions of automation chats, time limits, durable progress stream, tokens and cost
+   - [ ] A step is over when the responsible agent says so. A failed Script tells its agent or stops the run
+   - [ ] `automation done`, `stop` and `reply`, a reminder to a silent agent on the base of `runs/autopilot.ts`, instructions of automation chats, time limits, durable progress stream, tokens and cost
 5. - [ ] Attempt numbers and deadlines, confirmation by Cloud before a late start
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts

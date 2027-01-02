@@ -54,6 +54,7 @@ Answers the user gave while challenging the draft specification. Anything not li
 
 Open:
 
+- How a step and a run end, and whether a run is a task. The user asked how, and suggested a special task for each run. Proposed: the run is that record but not on the board, and an agent ends its step with done, stop or a question. Silence is reminded three times and then calls a person
 - The look of the graph in `mockup-graph.html`.
 
 Running the flow through agent-written workflow scripts is not proposed: the engine has no wait for a person, no return to an existing chat and no shell, and a picture cannot be drawn from a script. The launch of agents is shared with it (`apps/daemon/src/workflows/workers.ts`).
