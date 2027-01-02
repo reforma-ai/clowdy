@@ -108,10 +108,16 @@ Existing settings are classified as follows:
 | --- | --- |
 | Device UI | Window and panel sizes, what is open, navigation, notifications and hardware choices stay in the app |
 | Personal preferences (`/v1/preferences`) | Language, panel order and list layout, chat and diff behavior, new chat defaults, and the agent and Git habits the app writes to each device: Autopilot profiles without permissions, delegation, worktree start, branch prefix, attribution, Sync after commit, archive retention |
-| Team policy, Space override | Branch prefix, PR attribution, delegation roles/model pool preferences and archive retention |
+| Organization (`/v1/organizations/:team/roles`) | AI roles with their model pools |
+| Team policy, Space override | Branch prefix, PR attribution and archive retention. `delegation` is still accepted here, and its roles are used only by devices older than the roles of an Organization |
 | Worker configuration | Physical paths, clone mappings, thread/process/concurrency limits, installed providers/models, agent configuration, provider quota observations and per-machine model selection |
 | Worker security | Browser enablement/site access, filesystem/tool permissions and local credential use remain worker-local |
 | Private local state | Provider/GitHub tokens, backend memberships and pinned CAs, native provider sessions, recovery, retention sweep/emptying markers and event purge state |
+
+**AI roles** (`organizationRoles.ts`). One list for each Organization in `scoped_settings`, scope `organization-roles`. Every member reads it with `GET`, and only an administrator replaces it with `PUT`, naming the revision the change was made from. A stale one answers `409` with `reason: 'stale'` and the current list. Without a saved list the roles are the built-in ones at revision 0.
+
+- **On a device.** `settings/resolved` of a Space carries the list as `roles`, and the device keeps the last answer for when it is offline. `runs/roles.ts` picks it for a project linked to the Space. A project that is not linked, a server that sends no `roles` and a Personal organization still at revision 0 use the list of the device. Limits and model usage are always those of the device.
+- **Moving.** On each connection a device offers its own list with `POST /v1/roles/import`, which puts it in the Personal organization of its owner. The first device fills an empty list, a later one adds only the roles whose ID is missing, and each is taken once. Nothing is removed on the device.
 
 **Personal preferences** (`preferences.ts`). `GET /v1/preferences` answers `{ values, revision }` and `PATCH /v1/preferences` takes `{ values, onlyIfUnset? }` with the changed names only: the others keep what they have, so the latest change of each name wins and no revision is asked for. `onlyIfUnset` fills only the missing ones, which is how a device offers the choices it had before. The backend does not read the values, so a new preference needs no backend release. Clients only: a machine gets `403`. Limits are `PREFERENCE_LIMITS`. An older backend answers `404`, and each device then keeps its own. The app side is `packages/app/src/stores/accountPreferences.ts`.
 
