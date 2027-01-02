@@ -64,7 +64,10 @@ export function SharedImages({ items }: { items: StreamItem[] }) {
         const container = containerRef.current;
         if (!container) return;
 
-        const update = () => setAvailableWidth(container.clientWidth);
+        const update = () => {
+            const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(container);
+            setAvailableWidth(container.clientWidth - parseFloat(paddingInlineStart) - parseFloat(paddingInlineEnd));
+        };
         update();
 
         if (typeof ResizeObserver === 'undefined') return;
@@ -143,6 +146,7 @@ export function SharedImages({ items }: { items: StreamItem[] }) {
                 scrollbar={false}
                 edgeFade
                 className={styles.scroll}
+                containerClass={styles.viewport}
                 containerRef={containerRef}
                 contentClass={styles.row}
                 data-shared-images=""
