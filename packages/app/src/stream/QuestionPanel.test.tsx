@@ -1139,6 +1139,452 @@ describe('QuestionPanel', () => {
             expect(container.textContent).toContain('Auto-answered');
         });
     });
+
+    describe('keeping active answer fields in view', () => {
+        afterEach(() => {
+            vi.unstubAllGlobals();
+            vi.restoreAllMocks();
+            dropQuestionDraft('q-scroll-comment');
+            dropQuestionDraft('q-scroll-mobile');
+            dropQuestionDraft('q-scroll-caret');
+            dropQuestionDraft('q-scroll-manual');
+        });
+
+        function setupScrollableContainer(initialHeight: number, scrollHeight: number) {
+            let clientHeight = initialHeight;
+            container.style.overflowY = 'auto';
+            Object.defineProperties(container, {
+                clientHeight: { configurable: true, get: () => clientHeight },
+                scrollHeight: { configurable: true, get: () => scrollHeight },
+            });
+            container.scrollTop = 0;
+            vi.spyOn(container, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 0,
+                        bottom: clientHeight,
+                        height: clientHeight,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 0,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+            return {
+                setClientHeight(next: number) {
+                    clientHeight = next;
+                },
+            };
+        }
+
+        function mockStickyFooter(footerHeight: number, docTop?: () => number) {
+            const footer = container.querySelector<HTMLElement>('[data-question-footer]')!;
+            vi.spyOn(footer, 'getBoundingClientRect').mockImplementation(() => {
+                // When docTop is supplied, the sticky footer stays below the fold if the form itself is below the viewport.
+                const bottom =
+                    docTop !== undefined
+                        ? Math.max(container.clientHeight, docTop() - container.scrollTop + footerHeight)
+                        : container.clientHeight;
+                return {
+                    top: bottom - footerHeight,
+                    bottom,
+                    height: footerHeight,
+                    left: 0,
+                    right: 400,
+                    width: 400,
+                    x: 0,
+                    y: bottom - footerHeight,
+                    toJSON: () => ({}),
+                } as DOMRect;
+            });
+            return footer;
+        }
+
+        it('scrolls the stream to keep a growing per-question comment above the sticky footer', async () => {
+            const resizeCallbacks: ResizeObserverCallback[] = [];
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    callback: ResizeObserverCallback;
+                    constructor(callback: ResizeObserverCallback) {
+                        this.callback = callback;
+                        resizeCallbacks.push(callback);
+                    }
+                    observe() {}
+                    unobserve() {}
+                    disconnect() {}
+                }
+            );
+            vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+                callback(0);
+                return 1;
+            });
+
+            setupScrollableContainer(400, 900);
+            const subNote = {
+                empty: true,
+                focus: vi.fn(),
+                take: () => undefined,
+                clear: vi.fn(),
+                render: (controls: { label?: string }) => (
+                    <div contentEditable suppressContentEditableWarning aria-label={controls.label}>
+                        Line 1
+                    </div>
+                ),
+            };
+            const own = {
+                empty: true,
+                focus: vi.fn(),
+                take: () => undefined,
+                clear: vi.fn(),
+                render: () => <div contentEditable suppressContentEditableWarning aria-label="Other" />,
+            };
+
+            await act(async () => {
+                root.render(
+                    <OwnAnswerContext
+                        value={{ questionId: 'q-scroll-comment', own, note: own, noteForQuestion: () => subNote }}
+                    >
+                        <QuestionPanel
+                            question={question({
+                                questionId: 'q-scroll-comment',
+                                acceptsQuestionNotes: true,
+                                options: [
+                                    { id: 'a', label: 'Option 1', recommended: true },
+                                    { id: 'b', label: 'Option 2' },
+                                ],
+                            })}
+                            onAnswer={vi.fn()}
+                        />
+                    </OwnAnswerContext>
+                );
+            });
+
+            // Pick Option 1 so the per-question comment tray mounts below the options.
+            await act(async () => {
+                row('Option 1')?.click();
+            });
+
+            mockStickyFooter(60);
+            const tray = container.querySelector<HTMLElement>('[data-question-note-tray]')!;
+            const editable = tray.querySelector<HTMLElement>('[contenteditable="true"]')!;
+            let trayBottomDoc = 330;
+            vi.spyOn(tray, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 260 - container.scrollTop,
+                        bottom: trayBottomDoc - container.scrollTop,
+                        height: trayBottomDoc - 260,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 260 - container.scrollTop,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+
+            // Focus comment tray while it is still above the sticky footer (340 - 24 = 316).
+            await act(async () => {
+                editable.focus();
+                editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            });
+            expect(container.scrollTop).toBe(14);
+
+            // User types more lines and the comment tray grows behind the sticky footer.
+            trayBottomDoc = 430;
+            await act(async () => {
+                for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+            });
+            // Visible unobstructed bottom is 400 - 60 = 340, minus 24px gap = 316 -> scrollTop = 430 - 316 = 114.
+            expect(container.scrollTop).toBe(114);
+        });
+
+        it('keeps the focused Other field above an off-screen sticky footer when a mobile keyboard shrinks the viewport', async () => {
+            const observed = new Map<Element, ResizeObserverCallback[]>();
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    callback: ResizeObserverCallback;
+                    constructor(callback: ResizeObserverCallback) {
+                        this.callback = callback;
+                    }
+                    observe(target: Element) {
+                        const list = observed.get(target) ?? [];
+                        list.push(this.callback);
+                        observed.set(target, list);
+                    }
+                    unobserve() {}
+                    disconnect() {}
+                }
+            );
+            vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+                callback(0);
+                return 1;
+            });
+
+            const viewport = new EventTarget() as EventTarget & { height: number };
+            viewport.height = 700;
+            vi.stubGlobal('visualViewport', viewport);
+
+            const { setClientHeight } = setupScrollableContainer(600, 1200);
+            await act(async () => {
+                root.render(
+                    <QuestionPanel question={question({ questionId: 'q-scroll-mobile' })} onAnswer={vi.fn()} />
+                );
+            });
+
+            // Footer sits below the form at docY = 524, so after a 300px shrink it starts off-screen below scrollRect.bottom.
+            mockStickyFooter(60, () => 524);
+            const ownBox = container.querySelector<HTMLElement>('[data-own-answer]')!;
+            const textarea = ownBox.querySelector<HTMLTextAreaElement>('textarea')!;
+            vi.spyOn(ownBox, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 440 - container.scrollTop,
+                        bottom: 500 - container.scrollTop,
+                        height: 60,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 440 - container.scrollTop,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+
+            // Initially in view above footer (600 - 60 - 24 = 516).
+            await act(async () => {
+                textarea.focus();
+                textarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            });
+            expect(container.scrollTop).toBe(0);
+
+            // First shrink via scroller ResizeObserver alone (e.g. Android adjustResize) with footer off-screen below fold.
+            setClientHeight(340);
+            await act(async () => {
+                for (const cb of observed.get(container) ?? []) cb([], {} as ResizeObserver);
+            });
+            // Unobstructed bottom is 340 - 60 = 280, minus 24px clearance = 256 -> scrollTop = 500 - 256 = 244.
+            expect(container.scrollTop).toBe(244);
+
+            // Further shrink via visualViewport resize alone (e.g. iOS keyboard animation).
+            viewport.height = 400;
+            setClientHeight(300);
+            await act(async () => {
+                viewport.dispatchEvent(new Event('resize'));
+            });
+            // Unobstructed bottom is now 300 - 60 = 240, minus 24px clearance = 216 -> scrollTop = 500 - 216 = 284.
+            expect(container.scrollTop).toBe(284);
+        });
+
+        it('tracks contenteditable caret inside a scrollable editor on a multi-question card without jumping to the bottom', async () => {
+            vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+                callback(0);
+                return 1;
+            });
+
+            setupScrollableContainer(400, 1400);
+            const makeRich = (label: string) => ({
+                empty: true,
+                focus: vi.fn(),
+                take: () => undefined,
+                clear: vi.fn(),
+                render: () => (
+                    <div contentEditable suppressContentEditableWarning aria-label={label}>
+                        Active line
+                    </div>
+                ),
+            });
+            const q1Own = makeRich('Q1 Other');
+            const q2Own = makeRich('Q2 Other');
+
+            await act(async () => {
+                root.render(
+                    <OwnAnswerContext
+                        value={{
+                            questionId: 'q-scroll-caret',
+                            own: q1Own,
+                            note: q2Own,
+                            forQuestion: id => (id === 'first' ? q1Own : q2Own),
+                        }}
+                    >
+                        <QuestionPanel
+                            question={question({
+                                questionId: 'q-scroll-caret',
+                                questions: [
+                                    { id: 'first', prompt: 'First?', options: [{ id: 'a', label: 'Alpha' }] },
+                                    { id: 'second', prompt: 'Second?', options: [{ id: 'b', label: 'Beta' }] },
+                                ],
+                            })}
+                            onAnswerQuestions={vi.fn()}
+                        />
+                    </OwnAnswerContext>
+                );
+            });
+
+            mockStickyFooter(60);
+            const ownBoxes = [...container.querySelectorAll<HTMLElement>('[data-own-answer]')];
+            const q1Box = ownBoxes[0]!;
+            const q1Editable = q1Box.querySelector<HTMLElement>('[contenteditable="true"]')!;
+            Object.defineProperties(q1Editable, {
+                clientHeight: { configurable: true, value: 120 },
+                scrollHeight: { configurable: true, value: 260 },
+            });
+            q1Editable.scrollTop = 0;
+
+            vi.spyOn(q1Box, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 260 - container.scrollTop,
+                        bottom: 400 - container.scrollTop,
+                        height: 140,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 260 - container.scrollTop,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+            vi.spyOn(q1Editable, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 270 - container.scrollTop,
+                        bottom: 390 - container.scrollTop,
+                        height: 120,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 270 - container.scrollTop,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+
+            // Caret sits 20px past the bottom of the maxed-out inner editor (docY = 410 - q1Editable.scrollTop).
+            const textNode = q1Editable.firstChild!;
+            const range = {
+                startContainer: textNode,
+                getClientRects: () => [
+                    {
+                        top: 392 - q1Editable.scrollTop - container.scrollTop,
+                        bottom: 410 - q1Editable.scrollTop - container.scrollTop,
+                        height: 18,
+                        left: 10,
+                        right: 12,
+                        width: 2,
+                        x: 10,
+                        y: 392 - q1Editable.scrollTop - container.scrollTop,
+                        toJSON: () => ({}),
+                    } as DOMRect,
+                ],
+                getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect,
+            };
+            vi.spyOn(document, 'getSelection').mockReturnValue({
+                rangeCount: 1,
+                isCollapsed: true,
+                anchorNode: textNode,
+                anchorOffset: 5,
+                getRangeAt: () => range,
+            } as unknown as Selection);
+
+            await act(async () => {
+                q1Editable.focus();
+                q1Editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            });
+
+            // Inner editor scrolled down 20px so caret sits inside q1Editable (bottom 390).
+            expect(q1Editable.scrollTop).toBe(20);
+            // Outer stream scrolled only enough to put Q1's box above the sticky footer (400 - 316 = 84), not to scrollHeight (1000).
+            expect(container.scrollTop).toBe(84);
+            expect(container.scrollTop).toBeLessThan(container.scrollHeight - container.clientHeight);
+        });
+
+        it('does not yank scroll back on manual scroll or non-shrinking resize while a field stays focused', async () => {
+            const observed = new Map<Element, ResizeObserverCallback[]>();
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    callback: ResizeObserverCallback;
+                    constructor(callback: ResizeObserverCallback) {
+                        this.callback = callback;
+                    }
+                    observe(target: Element) {
+                        const list = observed.get(target) ?? [];
+                        list.push(this.callback);
+                        observed.set(target, list);
+                    }
+                    unobserve() {}
+                    disconnect() {}
+                }
+            );
+            vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+                callback(0);
+                return 1;
+            });
+
+            const viewport = new EventTarget() as EventTarget & { height: number };
+            viewport.height = 400;
+            vi.stubGlobal('visualViewport', viewport);
+
+            const { setClientHeight } = setupScrollableContainer(400, 900);
+            await act(async () => {
+                root.render(
+                    <QuestionPanel question={question({ questionId: 'q-scroll-manual' })} onAnswer={vi.fn()} />
+                );
+            });
+
+            mockStickyFooter(60);
+            const ownBox = container.querySelector<HTMLElement>('[data-own-answer]')!;
+            const textarea = ownBox.querySelector<HTMLTextAreaElement>('textarea')!;
+            vi.spyOn(ownBox, 'getBoundingClientRect').mockImplementation(
+                () =>
+                    ({
+                        top: 320 - container.scrollTop,
+                        bottom: 380 - container.scrollTop,
+                        height: 60,
+                        left: 0,
+                        right: 400,
+                        width: 400,
+                        x: 0,
+                        y: 320 - container.scrollTop,
+                        toJSON: () => ({}),
+                    }) as DOMRect
+            );
+
+            await act(async () => {
+                textarea.focus();
+                textarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            });
+            expect(container.scrollTop).toBe(64);
+
+            // Advance past the initial focus keyboard-open window, then user scrolls up manually to re-read.
+            vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+            await act(async () => {
+                container.scrollTop = 0;
+                container.dispatchEvent(new Event('scroll'));
+            });
+            expect(container.scrollTop).toBe(0);
+
+            // Non-shrinking resize (e.g. sidebar drag or keyboard closing) must not yank the user back down.
+            viewport.height = 500;
+            setClientHeight(450);
+            await act(async () => {
+                viewport.dispatchEvent(new Event('resize'));
+                for (const cb of observed.get(container) ?? []) cb([], {} as ResizeObserver);
+            });
+            expect(container.scrollTop).toBe(0);
+
+            // Resuming typing brings the field back into view above the footer (450 - 60 - 24 = 366 -> 380 - 366 = 14).
+            await act(async () => {
+                textarea.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            expect(container.scrollTop).toBe(14);
+        });
+    });
 });
 
 describe('two forms of one question', () => {

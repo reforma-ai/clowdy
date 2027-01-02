@@ -7,6 +7,8 @@ import { hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { interceptExternalLinks } from '../platform/externalLinkClicks';
 import { useRootStore } from '../stores';
 import { connectBrowserBack } from './browserBack';
+import { openAddProject } from './projectDialogs';
+import { projectKeysMayRun } from './projectSwitch';
 import { shellCommands } from './shellCommands';
 import { spaceSwitch } from './spaceSwitch';
 
@@ -19,6 +21,19 @@ export function useShellServices(): void {
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => interceptExternalLinks(), []);
     useEffect(() => waitingRunsOf(root)?.watch(), [root, root.backends]);
+    useEffect(
+        () =>
+            window.desktop?.onAppCommand?.(command => {
+                if (
+                    command === 'addSpace' &&
+                    root.phase === 'ready' &&
+                    !root.isWebInitialLoading &&
+                    projectKeysMayRun(root.ui.settingsOpen)
+                )
+                    openAddProject(root);
+            }),
+        [root]
+    );
     useEffect(() => (root.isWebPage ? connectBrowserBack(root.history) : undefined), [root]);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);

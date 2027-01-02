@@ -65,7 +65,7 @@ interface Page {
     chat?: Chat;
     run?: Run;
     /** What the daemon answers to each command; a made chat carries the choice it was asked for. */
-    answer?: (input: CommandInput) => CommandResult;
+    answer?: (input: CommandInput) => CommandResult | Promise<CommandResult>;
     /** The project of the new-chat page (default `p`). */
     projectId?: string;
     /** Its space in the sidebar, when the device has another ID for it. */
@@ -1086,6 +1086,78 @@ describe('in a chat', () => {
         await update({ chat });
 
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
+    });
+
+    it('applies reasoning effort changes optimistically while chat.setModel is in flight and ignores stale out-of-order responses', async () => {
+        const chat = chatOn({ effort: 'medium' });
+        const resolvers: Array<(result: CommandResult) => void> = [];
+        const { update } = await mount({
+            chat,
+            run: runOf(),
+            answer: () =>
+                new Promise<CommandResult>(resolve => {
+                    resolvers.push(resolve);
+                }),
+        });
+
+        await openPicker();
+        expect(slider().getAttribute('aria-valuetext')).toBe('Medium');
+
+        // First jump to High, then immediately to Max before either daemon response returns.
+        await key(slider(), 'ArrowRight');
+        expect(slider().getAttribute('aria-valuetext')).toBe('High');
+        expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
+
+        await key(slider(), 'End');
+        expect(slider().getAttribute('aria-valuetext')).toBe('Max');
+        expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, Max');
+
+        // Earlier response and intermediate chat update must not flash the slider back to High.
+        await act(async () => {
+            resolvers.shift()?.(accepted());
+        });
+        await update({ chat: { ...chat, effort: 'high' } });
+        expect(slider().getAttribute('aria-valuetext')).toBe('Max');
+
+        // Final response and record settle cleanly.
+        await act(async () => {
+            resolvers.shift()?.(accepted());
+        });
+        await update({ chat: { ...chat, effort: 'max' } });
+        expect(slider().getAttribute('aria-valuetext')).toBe('Max');
+    });
+
+    it('keeps a pending pick when switching to another chat and back before the original record catches up', async () => {
+        const chatA = chatOn({ id: 'c-a', effort: 'medium' });
+        const chatB = chatOn({ id: 'c-b', effort: 'max' });
+        let resolveCommand!: (result: CommandResult) => void;
+        const { update } = await mount({
+            chat: chatA,
+            run: runOf(),
+            answer: () =>
+                new Promise<CommandResult>(resolve => {
+                    resolveCommand = resolve;
+                }),
+        });
+
+        await openPicker();
+        await key(slider(), 'End');
+        expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, Max');
+
+        // Switch to chatB (which already has effort 'max') while chatA's command settles.
+        await update({ chat: chatB, run: runOf({ id: 'r-b' }) });
+        await act(async () => {
+            resolveCommand(accepted());
+        });
+
+        // Returning to chatA before its store update arrives must still show the settled pending effort.
+        await update({ chat: chatA, run: runOf() });
+        expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, Max');
+
+        // Once chatA's record catches up and later changes externally, the pill follows the store.
+        await update({ chat: { ...chatA, effort: 'max' }, run: runOf() });
+        await update({ chat: { ...chatA, effort: 'low' }, run: runOf() });
+        expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, Low');
     });
 
     it('keeps the old model on the pill when the daemon refused the pick', async () => {
