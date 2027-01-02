@@ -63,6 +63,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 57 | On the path of a device only the owner of the device counts as the user, also for changing automations | The name of the chat's owner comes from the device and can be made up. An admin edits by chat on a device of their own, or in the interface anywhere |
 | 58 | Messages in automation chats carry the real person as their author | Seen by people and told to the agent |
 | 59 | A caller with a limited permission mode, sandbox or role cannot start or retry a run | A script runs with the rights of the daemon's user |
+| 60 | Runs that wait for a person count among the 3 at once. An automation that is off can be started by hand. Deleting one lets its running runs finish | Otherwise a schedule would pile up questions nobody answers |
+| 61 | A run in line takes the newest verified version when it starts | A correction would else not reach the runs behind it |
+| 62 | At most 1000 finished runs are kept for each automation, beside the 90 days | Every minute would leave about 130,000 |
+| 63 | A command in the background explains the silence of an agent only for as long as a script may take, then it is reminded | A dev server left running held a run for hours |
+| 64 | An answer while the device is offline comes with the later part about waiting (`CLO-1356`) | The question is readable, and answering needs the device |
 
 Nothing is open.
 
