@@ -428,7 +428,9 @@ const WorkspaceChip = observer(function WorkspaceChip({
                         restoreRef(element);
                     }}
                     icon={
-                        choice?.mode === 'new' || choice?.mode === 'existing' ? (
+                        choice?.mode === 'new' ? (
+                            <AddWorktree aria-hidden="true" />
+                        ) : choice?.mode === 'existing' ? (
                             <WorktreeFolder aria-hidden="true" />
                         ) : (
                             <GitFolder aria-hidden="true" />
