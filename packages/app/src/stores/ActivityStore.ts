@@ -715,8 +715,39 @@ export class ActivityStore {
             attention: false,
             entries: [] as ActivityEntry[],
         }));
+        const disconnectedSources: ActivitySource[] = [];
+        const connectedSources: ActivitySource[] = [];
+        for (const [id, source] of this.#sources) {
+            if (this.context.connected(id)) connectedSources.push(source);
+            else disconnectedSources.push(source);
+        }
+        let disconnectedChats: Set<string> | undefined;
+        let disconnectedRuns: Set<string> | undefined;
+        let disconnectedComposerDrafts: Set<string> | undefined;
+        let disconnectedNewChatDrafts: Set<string> | undefined;
+        if (disconnectedSources.length > 0) {
+            disconnectedChats = new Set<string>();
+            disconnectedRuns = new Set<string>();
+            disconnectedComposerDrafts = new Set<string>();
+            disconnectedNewChatDrafts = new Set<string>();
+            for (const source of disconnectedSources) {
+                for (const id of source.chats) disconnectedChats.add(id);
+                for (const id of source.runs) disconnectedRuns.add(id);
+                for (const key of source.composerDrafts) disconnectedComposerDrafts.add(key);
+                for (const id of source.newChatDrafts) disconnectedNewChatDrafts.add(id);
+            }
+            for (const source of connectedSources) {
+                for (const id of source.chats) disconnectedChats.delete(id);
+                for (const id of source.runs) disconnectedRuns.delete(id);
+                for (const key of source.composerDrafts) disconnectedComposerDrafts.delete(key);
+                for (const id of source.newChatDrafts) disconnectedNewChatDrafts.delete(id);
+            }
+        }
+        const liveRun = (id: string) => (disconnectedRuns?.has(id) ? undefined : this.runs.get(id));
         const byProject = new Map(spaces.map(space => [space.projectId, space]));
-        const chats = [...this.chats.values()].filter(chat => chat.archivedAt === undefined);
+        const chats = [...this.chats.values()].filter(
+            chat => chat.archivedAt === undefined && !disconnectedChats?.has(chat.id)
+        );
         const byRoot = new Map(
             chats.flatMap(chat => (chat.orchestratorRunId ? [[chat.orchestratorRunId, chat] as const] : []))
         );
@@ -724,7 +755,7 @@ export class ActivityStore {
         const markAncestors = (chat: ActivityChat, includeSelf: boolean) => {
             let id = includeSelf ? chat.id : chat.parentChatId;
             const visited = new Set<string>();
-            while (id && !visited.has(id)) {
+            while (id && !visited.has(id) && !disconnectedChats?.has(id)) {
                 visited.add(id);
                 busyBelow.add(id);
                 id = this.chats.get(id)?.parentChatId;
@@ -736,7 +767,7 @@ export class ActivityStore {
         };
 
         for (const chat of chats) {
-            const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
+            const run = chat.orchestratorRunId ? liveRun(chat.orchestratorRunId) : undefined;
             const space = byProject.get(this.#uiProjectId(chat.projectId));
             if (!run || !space) continue;
             if (!isTerminalRunStatus(run.status) || chat.workPending) markAncestors(chat, false);
@@ -762,7 +793,8 @@ export class ActivityStore {
             }
         }
         for (const run of this.runs.values()) {
-            if (run.parentRunId === undefined || run.archivedAt !== undefined) continue;
+            if (run.parentRunId === undefined || run.archivedAt !== undefined || disconnectedRuns?.has(run.id))
+                continue;
             const chat = byRoot.get(run.rootRunId);
             const space = chat && byProject.get(this.#uiProjectId(chat.projectId));
             if (!chat || !space) continue;
@@ -779,10 +811,10 @@ export class ActivityStore {
         }
         const remoteDraftChatIds = new Set<string>();
         for (const remote of this.remoteComposerDrafts.values()) {
-            remoteDraftChatIds.add(remote.chatId);
+            if (!disconnectedComposerDrafts?.has(remote.key)) remoteDraftChatIds.add(remote.chatId);
         }
         for (const chat of chats) {
-            const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
+            const run = chat.orchestratorRunId ? liveRun(chat.orchestratorRunId) : undefined;
             const space = byProject.get(this.#uiProjectId(chat.projectId));
             const completions = this.#chatCompletionsFor(chat.id);
             const comments = annotationDraftOf(chat.id);
@@ -835,7 +867,7 @@ export class ActivityStore {
             }
         }
         for (const chat of chats) {
-            const run = chat.orchestratorRunId && this.runs.get(chat.orchestratorRunId);
+            const run = chat.orchestratorRunId && liveRun(chat.orchestratorRunId);
             const space = byProject.get(this.#uiProjectId(chat.projectId));
             const reply = chat.intermediateReply;
             if (
@@ -878,19 +910,18 @@ export class ActivityStore {
                 });
         }
         for (const space of spaces) {
-            space.working = space.entries.some(
-                entry =>
-                    !entry.draftOnly &&
-                    (!entry.unread ||
-                        (entry.intermediateReply && !!this.runs.get(entry.id) && working(this.runs.get(entry.id)!))) &&
-                    !entry.attention
-            );
+            space.working = space.entries.some(entry => {
+                if (entry.draftOnly || entry.attention) return false;
+                if (!entry.unread) return true;
+                const run = entry.intermediateReply ? liveRun(entry.id) : undefined;
+                return Boolean(run && working(run));
+            });
             space.attention = space.entries.some(entry => entry.attention);
             const selected = new Map(space.entries.map(entry => [entry.id, entry]));
             const nodes = new Map<string, { entry: ActivityEntry; parent?: string }>();
             for (const chat of chats) {
                 if (this.#uiProjectId(chat.projectId) !== space.projectId) continue;
-                const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
+                const run = chat.orchestratorRunId ? liveRun(chat.orchestratorRunId) : undefined;
                 const id = run?.id ?? `chat:${chat.id}`;
                 nodes.set(`chat:${chat.id}`, {
                     entry: selected.get(id) ?? {
@@ -907,6 +938,7 @@ export class ActivityStore {
             for (const run of this.runs.values()) {
                 if (
                     !run.parentRunId ||
+                    disconnectedRuns?.has(run.id) ||
                     this.#uiProjectId(run.projectId) !== space.projectId ||
                     run.archivedAt !== undefined ||
                     isTerminalRunStatus(run.status)
@@ -1012,6 +1044,7 @@ export class ActivityStore {
                 });
             }
             for (const remote of this.remoteNewChatDrafts.values()) {
+                if (disconnectedNewChatDrafts?.has(remote.id)) continue;
                 if (this.#uiProjectId(remote.projectId) !== space.projectId) continue;
                 if (!remote.hasContent || seenNewDraftIds.has(remote.id) || newChatDrafts.isLocallyDeleted(remote.id))
                     continue;
@@ -1032,7 +1065,7 @@ export class ActivityStore {
     /** Whether a daemon currently has any non-archived running or working chat (optionally scoped to one Space). */
     hasWorkingChatsOnDevice(daemonId: string, projectId?: ProjectId): boolean {
         const source = this.#sources.get(daemonId);
-        if (!source) return false;
+        if (!source || !this.context.connected(daemonId)) return false;
         const matchesProject = (chatProjectId: ProjectId) =>
             projectId === undefined || chatProjectId === projectId || this.#uiProjectId(chatProjectId) === projectId;
         const byRoot = new Map<string, ActivityChat>();
