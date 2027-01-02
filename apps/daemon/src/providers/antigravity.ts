@@ -69,6 +69,11 @@ function buildAntigravityWindows(rows: RawAntigravityRow[]): AgentUsageWindow[] 
         const scoped = row.group !== primary;
         const scope = row.group.replace(/\s*models$/i, '').trim() || row.group;
         const resets = Number.isFinite(row.resetsAt) ? { resetsAt: row.resetsAt } : {};
+        const modelFamilies = /^Gemini$/i.test(scope)
+            ? ['gemini']
+            : /^Claude and GPT$/i.test(scope)
+              ? ['claude', 'gpt']
+              : undefined;
 
         if (row.windowKind === '5h') {
             ranked.push({
@@ -78,6 +83,7 @@ function buildAntigravityWindows(rows: RawAntigravityRow[]): AgentUsageWindow[] 
                     id: scoped ? `session:${slug(row.group)}` : 'session',
                     label: scoped ? `Session (${scope})` : 'Session',
                     kind: scoped ? 'scoped' : 'quota',
+                    ...(modelFamilies && { modelFamilies }),
                     usedPercent: row.usedPercent,
                     durationMinutes: SESSION_MINUTES,
                     ...resets,
@@ -91,6 +97,7 @@ function buildAntigravityWindows(rows: RawAntigravityRow[]): AgentUsageWindow[] 
                     id: scoped ? `weekly:${slug(row.group)}` : 'weekly',
                     label: scoped ? scope : 'Week',
                     kind: scoped ? 'scoped' : 'quota',
+                    ...(modelFamilies && { modelFamilies }),
                     usedPercent: row.usedPercent,
                     durationMinutes: WEEK_MINUTES,
                     ...resets,
@@ -104,6 +111,7 @@ function buildAntigravityWindows(rows: RawAntigravityRow[]): AgentUsageWindow[] 
                     id: `${slug(row.name)}${scoped ? `:${slug(row.group)}` : ''}`,
                     label: scoped ? `${row.name} (${scope})` : row.name,
                     kind: scoped ? 'scoped' : 'quota',
+                    ...(modelFamilies && { modelFamilies }),
                     usedPercent: row.usedPercent,
                     ...resets,
                 },

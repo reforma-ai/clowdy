@@ -10,6 +10,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Replace an unencrypted device SSH key in Settings → Security after confirming the file path. Copy the new public key from the card and revoke the old key on your Git servers (awaiting integration).
 
+- New chats can automatically pick the agent with the most available quota, using the last model you chose from each agent (awaiting integration).
+
 - Clowdy asks a waiting agent to check a command once it has been in the background for 15 minutes. The agent can stop stalled work or explain why the command should keep running.
 
 ## 2027-01-01

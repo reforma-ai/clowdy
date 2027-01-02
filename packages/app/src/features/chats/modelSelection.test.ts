@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    balancedEngine,
     choiceForModel,
     defaultEffort,
     defaultModel,
@@ -46,6 +47,40 @@ const store = (initial?: string) => {
         setItem: (key: string, value: string) => void values.set(key, value),
     };
 };
+
+describe('balancedEngine', () => {
+    it.each([
+        { case: 'no remembered model', expected: 'codex' },
+        { case: 'a remembered alias', rememberedModel: 'default', expected: 'codex' },
+        { case: 'an expired scoped window', resetsAt: 1, expected: 'claude' },
+    ])(
+        'uses current measured quota with $case while a model catalog loads',
+        ({ rememberedModel, resetsAt, expected }) => {
+            expect(
+                balancedEngine(
+                    [
+                        {
+                            id: 'claude',
+                            usage: {
+                                state: 'ok',
+                                windows: [
+                                    { id: 'session', label: 'Session', usedPercent: 4 },
+                                    { id: 'weekly:opus', label: 'Opus', usedPercent: 100, resetsAt },
+                                ],
+                            },
+                        },
+                        {
+                            id: 'codex',
+                            usage: { state: 'ok', windows: [{ id: 'weekly', label: 'Week', usedPercent: 30 }] },
+                        },
+                    ],
+                    { ...NOTHING, models: rememberedModel ? { claude: rememberedModel } : NOTHING.models },
+                    () => []
+                )
+            ).toBe(expected);
+        }
+    );
+});
 
 describe('levelLabel', () => {
     it('spells every level the agents use', () => {

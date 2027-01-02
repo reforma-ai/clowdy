@@ -1,8 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
+import { type AgentInfo, type AgentModel, hasModelQuota, providerQuotaWeight } from '@clowdy/protocol';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
-
-import type { AgentModel } from '@clowdy/protocol';
 
 /** What a chat runs on, as the picker holds it: the agent's id, a model of it and a reasoning level of that model, in the agent's own spelling. */
 export interface ModelChoice {
@@ -282,4 +281,33 @@ export function startingEngine(
     if (preferred && usable.includes(preferred)) return preferred;
 
     return remembered.engine && usable.includes(remembered.engine) ? remembered.engine : usable[0];
+}
+
+/** Prefer the best measured quota for each provider's starting model, then a provider without a reading. */
+export function balancedEngine(
+    providers: readonly Pick<AgentInfo, 'id' | 'usage'>[],
+    remembered: RememberedChoice,
+    modelsOf: (engine: string) => readonly AgentModel[]
+): string | undefined {
+    const now = Date.now();
+    let best: { engine: string; weight: number } | undefined;
+    const unmeasured: string[] = [];
+
+    for (const agent of providers) {
+        const { id } = agent;
+        const needsModel = hasModelQuota(agent, now);
+        const models = needsModel ? modelsOf(id) : [];
+        const model = models.length > 0 ? startingChoice(id, models, remembered).model : undefined;
+        const quotaModel = model && (modelRow(models, model)?.resolvedId ?? model);
+        const weight = providerQuotaWeight(agent, quotaModel, undefined, undefined, now);
+        if (weight === undefined || (needsModel && !model && weight > 0)) unmeasured.push(id);
+        else if (
+            weight > 0 &&
+            (!best || weight > best.weight || (weight === best.weight && id === remembered.engine))
+        ) {
+            best = { engine: id, weight };
+        }
+    }
+
+    return best?.engine ?? startingEngine(unmeasured, remembered);
 }

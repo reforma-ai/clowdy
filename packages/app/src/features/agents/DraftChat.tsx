@@ -192,8 +192,7 @@ export const DraftChat = observer(function DraftChat({
     const project = useProjectState();
     const ui = useProjectUi();
     const binding = useWorkspaceBinding();
-    // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
-    // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
+    // A hand-off supplies a provider in place of the default. The model picked in the draft comes first.
     const defaults = {
         ...startingChoice(newChatDefaults),
         ...(ui.draftEngine && { engine: ui.draftEngine }),
@@ -549,15 +548,14 @@ export const DraftChat = observer(function DraftChat({
                                             choice.fast
                                         );
                                 },
-                                initialModel:
-                                    savedDraft?.model && savedDraft.engine
-                                        ? {
-                                              engine: savedDraft.engine,
-                                              model: savedDraft.model,
-                                              effort: savedDraft.effort,
-                                              fast: savedDraft.fast,
-                                          }
-                                        : undefined,
+                                initialModel: savedDraft?.engine
+                                    ? {
+                                          engine: savedDraft.engine,
+                                          model: savedDraft.model,
+                                          effort: savedDraft.effort,
+                                          fast: savedDraft.fast,
+                                      }
+                                    : undefined,
                             }}
                             controls={
                                 <>
