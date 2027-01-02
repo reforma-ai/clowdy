@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { installDispatcher } from '../hotkeys/dispatcher';
 import { createRegistry } from '../hotkeys/registry';
-import { type PickerOption, PickerPopover } from './PickerPopover';
+import { PickerList, type PickerOption, PickerPopover } from './PickerPopover';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -206,6 +206,25 @@ describe('PickerPopover', () => {
 
         expect(note?.textContent).toBe('Commit or discard the changes first');
         expect(note?.previousElementSibling?.contains(search())).toBe(true);
+    });
+
+    it('picks once for one press of Enter in a list that stays open, and again for the next', async () => {
+        await act(async () =>
+            root.render(<PickerList options={OPTIONS} aria-label="Labels" onPick={id => picks.push(id)} />)
+        );
+        const input = document.querySelector('input')!;
+        const enter = async () => {
+            await press('Enter', input);
+            await act(async () => {
+                input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 10));
+            });
+        };
+        await press('ArrowDown', input);
+        await enter();
+        await enter();
+
+        expect(picks).toHaveLength(2);
     });
 
     it('marks the current options', async () => {

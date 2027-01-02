@@ -183,6 +183,9 @@ export function PickerList({
         if (!disabled.has(id)) onPick(id);
     };
 
+    // The list picks the row once more when the key goes up, and a picker that stays open would take it off again.
+    const isEnterDown = useRef(false);
+
     const pickOnEnter = useAutocompleteEnterAction({ onAction: key => pick(String(key)) });
 
     // The Enter that ends an IME composition (Japanese, Chinese, Korean) confirms the text typed. It is not a pick.
@@ -199,6 +202,13 @@ export function PickerList({
             pick(shortcut.id);
 
             return;
+        }
+
+        if (event.key === 'Enter') {
+            if (event.repeat) return event.preventDefault();
+
+            isEnterDown.current = true;
+            window.addEventListener('keyup', () => setTimeout(() => (isEnterDown.current = false)), { once: true });
         }
 
         pickOnEnter(event);
@@ -237,7 +247,9 @@ export function PickerList({
                 autoFocus={false}
                 items={groups}
                 dependencies={dependencies}
-                onAction={key => pick(String(key))}
+                onAction={key => {
+                    if (!isEnterDown.current) pick(String(key));
+                }}
                 renderEmptyState={() =>
                     loading && options.length === 0 ? null : <div className={styles.empty}>{empty}</div>
                 }
