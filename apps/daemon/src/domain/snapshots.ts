@@ -34,6 +34,7 @@ import type {
     ActivityChat,
     ActivityRun,
     ActivitySnapshot,
+    Project,
     ProjectSnapshot,
     RootSnapshot,
     Run,
@@ -46,15 +47,38 @@ import type { Store } from '../store';
 export function rootSnapshot(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): RootSnapshot {
     return store.read(() => ({
         cursor: store.headCursor(),
-        projects: listProjects(store.db).filter(project => canAccessProject(actor, project.id)),
+        projects: listProjects(store.db)
+            .filter(project => canAccessProject(actor, project.id))
+            .map(project => projectFor(actor, project)),
         activity: activitySnapshot(store, actor),
         ...(actor.owner && { home: homedir() }),
-        branchPrefix: readBranchPrefix(store.db),
-        worktreeStart: readWorktreeStart(store.db),
-        autopilotProfiles: readAutopilotProfiles(store.db),
-        delegation: readDelegation(store.db),
-        memory: readMemorySettings(store.db),
+        ...(!actor.chatsOnly && {
+            branchPrefix: readBranchPrefix(store.db),
+            worktreeStart: readWorktreeStart(store.db),
+            autopilotProfiles: readAutopilotProfiles(store.db),
+            delegation: readDelegation(store.db),
+            memory: readMemorySettings(store.db),
+        }),
     }));
+}
+
+/** A project as the actor may see it: somebody who sees only chats gets no settings of it, such as the setup command of its worktrees. */
+function projectFor(actor: ActorContext, project: Project): Project {
+    if (!actor.chatsOnly) return project;
+    const { id, name, taskPrefix, createdAt, position } = project;
+    return {
+        id,
+        name,
+        taskPrefix,
+        createdAt,
+        position,
+        settings: {},
+        folders: project.folders.map(({ id, path, settings }) => ({
+            id,
+            path,
+            ...(settings?.name && { settings: { name: settings.name } }),
+        })),
+    };
 }
 
 /** Only the chat and run fields needed for the cross-space activity view. */
@@ -177,7 +201,7 @@ export function projectSnapshot(
         const uiOrder = getProjectUiOrder(store.db, projectId, actor);
         return {
             cursor: store.headCursor(),
-            project: requireProject(store, projectId),
+            project: projectFor(actor, requireProject(store, projectId)),
             statuses: [],
             labels: [],
             chats,

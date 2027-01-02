@@ -1,4 +1,8 @@
 import {
+    AUTOMATION_ACCESS_REVISION,
+    AUTOMATION_READINESS_OPERATION,
+    allowsAutomationCommand,
+    allowsAutomationOperation,
     classifyBackendWorkspaceHttpRoute,
     classifyBackendWorkspaceRoute,
     daemonFailureEnvelope,
@@ -14,9 +18,11 @@ import {
 
 import { BackendError } from '../errors';
 import { acceptsGzip } from '../http/guards';
+import { AUTOMATIONS_COMMIT_PROFILE } from '../store/serviceUsers';
 import {
     authorizeTunnelWorkspace,
     TUNNEL_VALIDATION_CACHE_MS,
+    type TunnelCaller,
     type TunnelHost,
     type TunnelPeer,
     validateTunnelContext,
@@ -82,9 +88,11 @@ async function commitProfile(tx: BackendTransaction, userId: string): Promise<{ 
 
 interface PendingRequest {
     policy: BackendMachines;
-    token: string;
+    token: TunnelCaller;
     credentialId: string | null;
     userId: string;
+    /** Whose quota it takes: the person behind a connection of the Automations account, else the user. */
+    countedAs: string;
     ownerUserId: string;
     owner: boolean;
     clientIdentity: string;
@@ -130,7 +138,7 @@ export class TunnelRequestProxy {
     constructor(private readonly host: TunnelHost) {}
 
     async request(
-        token: string,
+        token: TunnelCaller,
         machineId: string,
         request: Request,
         rest: string,
@@ -139,12 +147,8 @@ export class TunnelRequestProxy {
         websocket: boolean,
         policy: BackendMachines
     ): Promise<Response> {
-        const { access, epochs, desktopClient, clientIdentity, credentialId } = await authorizeTunnelWorkspace(
-            this.host.store,
-            policy,
-            token,
-            machineId
-        );
+        const { access, epochs, desktopClient, clientIdentity, credentialId, countedAs, automations } =
+            await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
         const opaqueClientId = this.host.opaqueClientId(machineId, access.userId, clientIdentity);
         // Told at once: a client asking why its socket was refused (a plain request to the socket's route), and a desktop that holds back a message
         // it can send without this answer.
@@ -164,6 +168,15 @@ export class TunnelRequestProxy {
             : classifyBackendWorkspaceHttpRoute(request.method, target);
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This daemon request is not supported');
+        if (automations) {
+            // Without a Space there is nothing to work in: the device can only be asked whether it is ready.
+            const isReachable = automations.spaceId !== undefined || route.operation === AUTOMATION_READINESS_OPERATION;
+            if (websocket || !isReachable || !allowsAutomationOperation(automations.caller, route.operation))
+                throw new BackendError('forbidden', 'Automation chats do not give access to this');
+            // The worker of an older device would take the request for one of an ordinary member.
+            if ((peer.data.workspaceRevision ?? 0) < AUTOMATION_ACCESS_REVISION)
+                throw new BackendError('conflict', 'The device needs a newer version of Clowdy');
+        } else if (route.operation === AUTOMATION_READINESS_OPERATION) throw new BackendError('forbidden');
         if (
             !peer.data.operations?.includes(route.operation) ||
             ((route.operation === 'hosted-browser-target' || route.operation === REMOTE_BROWSER_CONTROL_OPERATION) &&
@@ -205,8 +218,8 @@ export class TunnelRequestProxy {
         let forUser = 0;
         for (const p of this.requests.values()) {
             if (p.peer === peer) onMachine++;
-            if (p.userId === access.userId) forUser++;
-            if (p.machineId === machineId && p.userId === access.userId) {
+            if (p.countedAs === countedAs) forUser++;
+            if (p.machineId === machineId && p.countedAs === countedAs) {
                 forActor++;
                 if (p.stream) actorStreams++;
             }
@@ -231,6 +244,7 @@ export class TunnelRequestProxy {
                 token,
                 credentialId,
                 userId: access.userId,
+                countedAs,
                 ownerUserId: access.ownerUserId,
                 owner: access.access === 'owner',
                 clientIdentity,
@@ -313,6 +327,8 @@ export class TunnelRequestProxy {
                             requestId?: string;
                             backend?: { backendId: string; spaceId: string };
                         };
+                        if (automations && !allowsAutomationCommand(automations.caller, parsedCommand))
+                            throw new BackendError('forbidden', 'Automation chats do not take this command');
                         // The worker of an older device would drop it without saying why.
                         if ((peer.data.workspaceRevision ?? 0) < workspaceCommandRevision(parsedCommand)) {
                             const p = this.finish(requestId);
@@ -363,6 +379,11 @@ export class TunnelRequestProxy {
                         peer,
                         policy
                     );
+                    if (automations)
+                        return {
+                            spaceIds: automations.spaceId === undefined ? [] : [automations.spaceId],
+                            profile: AUTOMATIONS_COMMIT_PROFILE,
+                        };
                     const spaces = await this.host.store.access.spacesOf(tx, access.userId);
                     const usableTeams = new Set(access.usableTeamIds === 'all' ? [] : access.usableTeamIds);
                     return {
@@ -417,8 +438,10 @@ export class TunnelRequestProxy {
                             userId: access.userId,
                             owner: access.access === 'owner',
                             spaceIds,
-                            ...(profile !== undefined && { profile }),
-                            ...((peer.data.executionGrantVersion ?? 0) >= 1 && { clientId: opaqueClientId }),
+                            ...(profile !== undefined && access.access !== 'owner' && { profile }),
+                            ...(automations
+                                ? { automations: automations.caller }
+                                : (peer.data.executionGrantVersion ?? 0) >= 1 && { clientId: opaqueClientId }),
                         },
                     })
                 )
@@ -517,7 +540,8 @@ export class TunnelRequestProxy {
     /** Returns the verified backend-private authority for an active request on `peer`, or `undefined`. */
     getLiveRequestAuthority(peer: TunnelPeer, requestId: string): LiveRequestAuthority | undefined {
         const p = this.requests.get(requestId);
-        if (!p || p.peer !== peer) return undefined;
+        // A chat of the Automations account never borrows the browser of a client.
+        if (!p || p.peer !== peer || typeof p.token !== 'string') return undefined;
         return {
             policy: p.policy,
             token: p.token,

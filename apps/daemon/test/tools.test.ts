@@ -500,6 +500,7 @@ describe('the tool vocabulary', () => {
             'chat_ci_follow',
             'chat_ci_unfollow',
             'worktree_move',
+            'automation_devices',
         ]);
 
         const asking = await setup(undefined, {}, 'default');
@@ -551,6 +552,7 @@ describe('the tool vocabulary', () => {
             'chat_ci_follow',
             'chat_ci_unfollow',
             'worktree_move',
+            'automation_devices',
             'ask_user',
         ]);
 
@@ -649,6 +651,7 @@ describe('the tool vocabulary', () => {
             'chat_ci_follow',
             'chat_ci_unfollow',
             'worktree_move',
+            'automation_devices',
         ];
 
         expect(shell()).toEqual([

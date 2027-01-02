@@ -4,6 +4,8 @@ import type { BackendServiceUserKind, BackendUser } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 
 export const AUTOMATIONS_SERVICE_USER_NAME = 'Automations';
+/** Who the account is in the commits made for it. It has no mailbox, so this is the address Clowdy signs its own attribution with. */
+export const AUTOMATIONS_COMMIT_PROFILE = { name: AUTOMATIONS_SERVICE_USER_NAME, email: 'noreply@clowdy.app' };
 
 /**
  * Ensures the Organization has its built-in Automations service account backed by real `users` and `memberships` rows.

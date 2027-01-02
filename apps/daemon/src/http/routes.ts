@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
@@ -96,7 +96,7 @@ import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
-import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
+import { chatImageOutputs, chatOutputFile, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
     isRepositoryInSpace,
     linkChatPullRequest,
@@ -1567,6 +1567,30 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/outputs\/([^/]+)\/file$/,
+            handle: async (request, _url, [id, chatId, outputId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const project = requireProject(store, id);
+                const { place, path } = chatOutputFile(store, project, chatId, outputId);
+                const { bytes } = await services.fs.read(project, place, path);
+                const name = basename(path);
+
+                return new Response(bytes, {
+                    headers: {
+                        'content-type': servedMediaType(Bun.file(name).type),
+                        'content-disposition': contentDisposition(name),
+                        'cache-control': 'no-store',
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                    },
+                });
             },
         },
         {

@@ -20,6 +20,8 @@ export interface ActorContext {
     readonly backendId?: string;
     readonly userId?: string;
     readonly visibleProjectIds?: ReadonlySet<string>;
+    /** Sees the chats it may open and nothing else of the device: no settings, and no events that are not of such a chat. */
+    readonly chatsOnly?: true;
     /** Present for machine owners connecting through an enrolled worker. */
     readonly workerScope?: {
         readonly backendId: string;

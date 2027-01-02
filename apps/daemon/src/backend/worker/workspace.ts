@@ -1,4 +1,5 @@
 import {
+    type AutomationCaller,
     type BackendSpaceEnsureResult,
     type BackendWorkspaceLiveOperation,
     type BackendWorkspaceRoute,
@@ -50,6 +51,8 @@ export interface TunnelActor {
     clientId?: string;
     /** Who the member is in commits, as the backend says; `null` when it knows no email of theirs. Absent for the owner and from an older backend. */
     profile?: MemberProfile | null;
+    /** The request is made as the Automations account (or as the owner, in a Personal organization), by a person with access to the Space or by Cloud. */
+    automations?: AutomationCaller;
 }
 
 export type WorkspaceLocalFetch = (
@@ -85,6 +88,7 @@ function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | 
         spaceIds?: unknown;
         clientId?: unknown;
         profile?: unknown;
+        automations?: unknown;
     };
     if (typeof candidate.userId !== 'string' || !candidate.userId || typeof candidate.owner !== 'boolean') {
         return null;
@@ -95,6 +99,9 @@ function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | 
     if (candidate.clientId !== undefined && (executionGrantVersion < 1 || !isOpaqueClientId(candidate.clientId))) {
         return null;
     }
+    const { automations } = candidate;
+    // A word this version does not know is refused, never read as an ordinary request.
+    if (automations !== undefined && automations !== 'member' && automations !== 'cloud') return null;
     const profile = candidate.owner || candidate.profile === undefined ? undefined : gitProfile(candidate.profile);
     return {
         userId: candidate.userId,
@@ -102,6 +109,7 @@ function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | 
         spaceIds: candidate.spaceIds,
         ...(candidate.clientId !== undefined && { clientId: candidate.clientId }),
         ...(profile !== undefined && { profile }),
+        ...(automations !== undefined && { automations }),
     };
 }
 

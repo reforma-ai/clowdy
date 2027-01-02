@@ -1,5 +1,11 @@
 import { BackendError } from '../errors';
-import { authorizeTunnelWorkspace, type TunnelHost, type TunnelPeer, validateTunnelContext } from './authorization';
+import {
+    authorizeTunnelWorkspace,
+    type TunnelCaller,
+    type TunnelHost,
+    type TunnelPeer,
+    validateTunnelContext,
+} from './authorization';
 import { foldersForPeer } from './previousAddresses';
 import { MAX_ENSURE_CONTROL } from './wire';
 
@@ -10,7 +16,7 @@ const ENSURE_TIMEOUT_MS = 130_000;
 
 interface PendingEnsure {
     policy: BackendMachines;
-    token: string;
+    token: TunnelCaller;
     userId: string;
     ownerUserId: string;
     machineId: string;
@@ -39,11 +45,12 @@ export class SpaceEnsureCoordinator {
     constructor(private readonly host: TunnelHost) {}
 
     async ensureSpace(
-        token: string,
+        token: TunnelCaller,
         machineId: string,
         input: SpaceEnsureInput,
         policy: BackendMachines
     ): Promise<BackendSpaceEnsureResult> {
+        if (typeof token !== 'string' && token.spaceId !== input.spaceId) throw new BackendError('forbidden');
         const { access, epochs } = await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
         await this.host.store.db.read(async tx => {
             if (!(await this.host.store.access.canUseSpace(tx, input.spaceId, access.userId)))

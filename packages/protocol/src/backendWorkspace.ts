@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
+import { AUTOMATION_READINESS_OPERATION, automationReadinessRequestSchema } from './automationDevices';
 import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
@@ -978,9 +979,24 @@ const OPERATION_SPECS = [
         required: ['id'],
     }),
     defineOp({
+        operation: 'chat-output-file',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/outputs/${ID_TEXT}/file`,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
         operation: 'chat-ci-list',
         method: 'GET',
         path: `${P}/chats/${ID_TEXT}/ci`,
+    }),
+
+    // --- Automations: asked by Cloud alone, and answered only to a request made as the Automations account ---
+    defineOp({
+        operation: AUTOMATION_READINESS_OPERATION,
+        method: 'POST',
+        path: '/v1/automations/readiness',
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: automationReadinessRequestSchema,
     }),
 
     // --- Remote Git operations of a place, open to a member: the daemon judges the place and what the device can do ---

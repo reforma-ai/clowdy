@@ -302,6 +302,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'automation_device_checks',
+        tbl_name: 'automation_device_checks',
+        sql: 'CREATE TABLE automation_device_checks (\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "spaceId" TEXT NOT NULL,\n        report TEXT NOT NULL,\n        "checkedAt" INTEGER NOT NULL,\n        PRIMARY KEY("teamId", "machineId", "spaceId")\n    )',
+    },
+    {
+        type: 'table',
         name: 'browser_sessions',
         tbl_name: 'browser_sessions',
         sql: 'CREATE TABLE browser_sessions (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, proof TEXT NOT NULL, csrf TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id), origin TEXT NOT NULL, expiresAt INTEGER NOT NULL)',
@@ -922,6 +928,36 @@ export const TABLES: {
             },
         ],
         sequenceColumn: 'seq',
+    },
+    {
+        name: 'automation_device_checks',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'report',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'checkedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
     },
     {
         name: 'browser_sessions',

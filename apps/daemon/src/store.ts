@@ -431,6 +431,7 @@ export class Store {
             for (const row of batch) {
                 nextCursor = row.cursor;
                 if (!canAccessProject(actor, row.project_id)) continue;
+                if (actor.chatsOnly && row.owner_scoped !== 1) continue;
                 if (row.owner_scoped === 1) {
                     const rowOwner =
                         row.owner_backend_id !== null && row.owner_user_id !== null
