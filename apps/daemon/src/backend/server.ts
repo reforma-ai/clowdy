@@ -1,3 +1,4 @@
+import { INTEGRATIONS } from '@clowdy/integrations';
 import {
     BACKEND_PROTOCOL_VERSION,
     MAX_ATTACHMENT_BYTES,
@@ -11,6 +12,8 @@ import { BackendAuthHttp } from './authHttp';
 import { BackendAutomationDevices } from './automationDevices';
 import { BackendAutomationStore } from './automations/automations';
 import { DeviceRuns } from './automations/deviceRuns';
+import { AutomationEventStarts } from './automations/eventStarts';
+import { AutomationReplies } from './automations/replies';
 import { type AutomationRunnerTimes, BackendAutomationRunner } from './automations/runner';
 import { BackendAutomationRuns } from './automations/runs';
 import { automationTaskWatcher } from './automations/taskStarts';
@@ -28,6 +31,7 @@ import {
     errorResponse,
     expectedBrowserWs,
     hasForwardedHeaders,
+    INTEGRATION_EVENTS_ROUTE,
     isCredentialRateLimitedRoute,
     isLargeBodyRoute,
     isLocalPeer,
@@ -46,6 +50,7 @@ import {
     handleWorkerGitHubMerge,
     handleWorkerGitHubMergeReadiness,
 } from './http/routes/githubExecution';
+import { integrationRoutes } from './http/routes/integrations';
 import { handleDaemonTunnelRequest, handlePairRequest, handleSpaceEnsure, machineRoutes } from './http/routes/machines';
 import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpaces';
 import { taskRoutes } from './http/routes/tasks';
@@ -54,6 +59,8 @@ import { usersAndAuthRoutes } from './http/routes/usersAndAuth';
 import { decodeSegment, MAX_IMPORT_JSON_BODY } from './http/validation';
 import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendIdempotency } from './idempotency';
+import { BackendIntegrations } from './integrations/connections';
+import { IntegrationEvents } from './integrations/events';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
 import { BackendMcpService } from './mcp';
@@ -70,6 +77,7 @@ import { BackendDaemonTunnel } from './workspace/tunnel';
 import type { Server } from 'bun';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendRequestLimits } from './http/accountLimits';
+import type { BackendIntegrationOptions } from './integrations/connections';
 import type { BackendMailer } from './mail';
 import type { BackendPublicAuthConfig } from './publicAuthConfig';
 import type { PushProviders } from './push/config';
@@ -100,6 +108,8 @@ export interface BackendServeOptions {
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
     /** The clock and the pace of automations, for tests. */
     automations?: { now?: () => number; times?: Partial<AutomationRunnerTimes> };
+    /** The services Cloud can connect, and how it reaches them. Those of `@clowdy/integrations` unless a test brings its own. */
+    integrations?: Omit<BackendIntegrationOptions, 'now'>;
     /** What takes pushes to phones, by platform (`push/config.ts`). A platform without one is off. */
     push?: PushProviders;
 }
@@ -122,6 +132,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth,
         push: pushProviders,
         automations,
+        integrations,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if (trustProxy && !LOOPBACK.has(hostname)) throw new Error('Trusted proxy mode requires a loopback listener');
@@ -147,6 +158,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const memory = new BackendMemory(store, machines);
     const mcp = new BackendMcpService(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
+    const connected = new BackendIntegrations(store, {
+        modules: integrations?.modules ?? INTEGRATIONS,
+        ...(integrations?.fetch && { fetch: integrations.fetch }),
+        ...(integrations?.callMs && { callMs: integrations.callMs }),
+        ...(automations?.now && { now: automations.now }),
+    });
+    const integrationEvents = new IntegrationEvents(store, connected, () => automationRunner.wake(), automations?.now);
     const accountLimits = new BackendAccountLimits(requestLimits);
     const push = new BackendPush(store, pushProviders);
     const hub = new WorkerHub(store, machines, tasks, accountLimits, push);
@@ -163,7 +181,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
     };
 
-    const automationStore = new BackendAutomationStore(store, automations?.now);
+    const automationStore = new BackendAutomationStore(store, automations?.now, connected.describe);
     const deviceRuns = new DeviceRuns(tunnel);
     const automationRuns = new BackendAutomationRuns(
         store,
@@ -185,6 +203,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             runs: automationRuns,
             waiting: automationWaiting,
             device: deviceRuns,
+            events: integrationEvents,
+            eventStarts: new AutomationEventStarts(store, connected, automations?.now),
             push,
         },
         automations?.times,
@@ -197,6 +217,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         automationRuns,
         automationWaiting,
         automationRunner,
+        automationReplies: new AutomationReplies(tasks, connected, automations?.now),
+        integrations: connected,
         automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
         auth,
         limiter: browserAuth.limiter,
@@ -228,6 +250,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ...machineRoutes(services),
         ...taskRoutes(services),
         ...automationRoutes(services),
+        ...integrationRoutes(services),
     ];
 
     const {
@@ -351,6 +374,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                               .map(part => part.trim())
                               .filter(Boolean)
                         : [];
+                    // A service has no credential of Cloud and does not speak its protocol: its signature is the proof.
+                    const sender = request.method === 'POST' ? INTEGRATION_EVENTS_ROUTE.exec(url.pathname) : null;
+                    if (sender) return await integrationEvents.receive(request, decodeSegment(sender[1]!), peer);
                     const protocolHeader = request.headers.get('x-clowdy-backend-protocol');
                     const expectedWs = isWsUpgrade ? expectedBrowserWs(url.pathname) : undefined;
                     if (

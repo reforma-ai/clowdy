@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { costText, failureText, offsetOf, runTriggerText, triggersText } from './text';
+import { costText, failureText, issueText, offsetOf, runTriggerText, triggersText } from './text';
 
-import type { AutomationRunListItem, AutomationScheduleEvery } from '@clowdy/protocol';
+import type { AutomationRunListItem, AutomationScheduleEvery, AutomationValidationIssue } from '@clowdy/protocol';
 
 describe('an interval in words', () => {
     it.each<[AutomationScheduleEvery, string]>([
@@ -45,6 +45,14 @@ describe('who started a run', () => {
         const trigger = { type, at: 0, by: { kind, userId: 'bob', name: 'Bob' } };
         expect(runTriggerText({ trigger } as AutomationRunListItem)).toBe(text);
     });
+
+    it.each([
+        ['Ana', 'Ana in Courier desk'],
+        [undefined, 'An event from Courier desk'],
+    ])('should name the service of an event, by %s', (by, text) => {
+        const trigger = { type: 'event', at: 0, event: { connection: 'Courier desk', title: 'Parcel 7', by } };
+        expect(runTriggerText({ trigger } as unknown as AutomationRunListItem)).toBe(text);
+    });
 });
 
 describe('why a run did not start', () => {
@@ -58,6 +66,13 @@ describe('why a run did not start', () => {
             'The automation was switched off before the run began',
             expect.stringContaining('Told in English'),
         ]);
+    });
+});
+
+describe('a problem of an automation', () => {
+    it('should warn that strangers reach the agent when anyone can start it', () => {
+        const issue = { code: 'anyone_can_start', path: 'triggers[0].who_can_start', message: 'In English' };
+        expect(issueText(issue as AutomationValidationIssue)).toContain('the code of strangers');
     });
 });
 

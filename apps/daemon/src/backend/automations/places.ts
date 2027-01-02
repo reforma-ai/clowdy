@@ -1,8 +1,8 @@
-import { assignableRoles, assigneeKey, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
+import { assignableRoles, assigneeKey, changesBetween, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
 
 import { deviceOpenness } from '../automationDevices/access';
 import { automationMachineIds } from '../automationDevices/readiness';
-import { queryOne } from '../database';
+import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { rolesOfOrganization } from '../organizationRoles';
@@ -10,6 +10,7 @@ import { listSpaceLabels, listSpaceStatuses } from '../tasks/context';
 import { readSpaceFolders } from '../tasks/folders';
 
 import type {
+    AutomationChange,
     AutomationDocument,
     AutomationNameResolution,
     AutomationPlace,
@@ -36,10 +37,13 @@ export interface SpacePlaces {
     labels: Named[];
     /** People of the Space and roles that can be assigned, by `assigneeKey`. */
     assignees: Named[];
+    /** The services the Organization has connected, which the triggers by their events name. */
+    connections: (Named & { service: string; account: string })[];
 }
 
-/** What things were called when a version was saved, by ID: shown for those that are gone. */
+/** What things were called when a version was saved, by ID: shown for those that are gone. The account of a connection is there by `accountKey`. */
 export type KnownNames = Record<string, string>;
+export const accountKey = (connectionId: string) => `account:${connectionId}`;
 
 export async function placesOf(tx: BackendTransaction, store: BackendStore, spaceId: string): Promise<SpacePlaces> {
     const space = await queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId]);
@@ -64,6 +68,11 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
             ...people.map(({ id, name }) => ({ id: assigneeKey({ kind: 'user', id }), name })),
             ...assignableRoles(roles).map(({ id, label }) => ({ id: assigneeKey({ kind: 'role', id }), name: label })),
         ],
+        connections: await queryAll<SpacePlaces['connections'][number]>(
+            tx,
+            'SELECT id, name, service, account FROM integration_connections WHERE "teamId"=$1 ORDER BY "nameKey"',
+            [space.teamId]
+        ),
     };
 }
 
@@ -118,10 +127,14 @@ export function resolversOf(places: SpacePlaces, names: KnownNames = {}): Automa
             const { found: _, ...resolution } = find('person or role', places.assignees, key ?? text);
             return resolution;
         },
+        connection: text => {
+            const { found: _, ...resolution } = find('connection', places.connections, text);
+            return resolution;
+        },
     };
 }
 
-type NameKind = 'device' | 'folder' | 'role' | 'status' | 'label' | 'assignee';
+type NameKind = 'device' | 'folder' | 'role' | 'status' | 'label' | 'assignee' | 'connection';
 
 /** A copy of the document with the names of everything it names replaced. */
 export function renamed(
@@ -132,6 +145,7 @@ export function renamed(
     if (copy.where?.device !== undefined) copy.where.device = rename('device', copy.where.device);
     if (copy.where?.folder !== undefined) copy.where.folder = rename('folder', copy.where.folder);
     for (const trigger of copy.triggers) {
+        if (trigger.type === 'event') trigger.connection = rename('connection', trigger.connection);
         if (trigger.type !== 'task') continue;
         const { when } = trigger;
         if (when.status) when.status = when.status.map(each => rename('status', each));
@@ -152,6 +166,7 @@ export function shown(document: AutomationDocument, places: SpacePlaces, names: 
         status: places.statuses,
         label: places.labels,
         assignee: places.assignees,
+        connection: places.connections,
     };
     return renamed(document, (kind, id) => {
         const today = all[kind].find(each => each.id === id);
@@ -168,6 +183,44 @@ export function shown(document: AutomationDocument, places: SpacePlaces, names: 
             ? id
             : today.name;
     });
+}
+
+interface Shown {
+    document: AutomationDocument;
+    names: KnownNames;
+}
+
+const connectionIds = ({ triggers }: AutomationDocument) =>
+    triggers.flatMap(trigger => (trigger.type === 'event' ? [trigger.connection] : []));
+
+/**
+ * What changed between two stored versions, in the words of `shown`. A connection that is in only one of them comes with its account, and with its ID when that is the same
+ * too: another one can have the name of one that is gone, and whoever confirms the change has to see that the events come from elsewhere.
+ */
+export function changesOf(from: Shown | undefined, to: Shown, places: SpacePlaces): AutomationChange[] {
+    const [before, after] = [from ? connectionIds(from.document) : [], connectionIds(to.document)];
+    const names = { ...to.names, ...from?.names };
+    const labels = new Map<string, string>();
+    for (const id of new Set([...before, ...after])) {
+        if (before.includes(id) && after.includes(id)) continue;
+        const connection = places.connections.find(each => each.id === id);
+        const name = connection?.name ?? names[id] ?? id;
+        const account = connection?.account ?? names[accountKey(id)];
+        labels.set(id, account && account !== name ? `${name} (${account})` : name);
+    }
+    const keys = [...labels.values()].map(label => label.toLowerCase());
+    const isShared = (label: string) => keys.filter(key => key === label.toLowerCase()).length > 1;
+    const inWords = ({ document, names: known }: Shown) => {
+        const words = shown(document, places, known);
+        for (const [index, trigger] of document.triggers.entries()) {
+            const label = trigger.type === 'event' ? labels.get(trigger.connection) : undefined;
+            const said = words.triggers[index]!;
+            if (label !== undefined && trigger.type === 'event' && said.type === 'event')
+                said.connection = isShared(label) ? `${label} ${trigger.connection}` : label;
+        }
+        return words;
+    };
+    return changesBetween(from && inWords(from), inWords(to));
 }
 
 /** The role of each agent step that has one, by the ID of the step. */

@@ -31,11 +31,11 @@ const ROWS = [
         'task_deps',
     ].map(table => `${table} WHERE "taskId" IN (${TASKS})`),
     `scoped_settings WHERE "subjectId" IN (${TASKS})`,
-    ...['automation_answers', 'automation_calls', 'automation_chats'].map(
+    ...['automation_answers', 'automation_calls', 'automation_chats', 'automation_run_links'].map(
         table => `${table} WHERE "runId" IN (SELECT id FROM automation_runs WHERE "spaceId"=$1)`
     ),
     'automation_runs WHERE "spaceId"=$1',
-    ...['automation_schedules', 'automation_task_triggers', 'automation_versions'].map(
+    ...['automation_schedules', 'automation_task_triggers', 'automation_event_triggers', 'automation_versions'].map(
         table => `${table} WHERE "automationId" IN (SELECT id FROM automations WHERE "spaceId"=$1)`
     ),
     'space_folder_addresses WHERE "folderId" IN (SELECT id FROM space_folders WHERE "spaceId"=$1)',

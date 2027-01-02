@@ -823,7 +823,7 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
                     ...second!,
                     automationId: second!.automation.id,
                     position: 1e6,
-                    taskId: tasks[1]!.id,
+                    subjectKey: tasks[1]!.id,
                 })
             );
             expect((await d.waiting()).map(({ run }) => run.id)).toEqual([first!.id]);

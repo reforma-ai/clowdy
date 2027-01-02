@@ -82,7 +82,7 @@ export const automationRunStartSchema = z.strictObject({
     /** What is "the same" for `chat: same` and `overlap: cancel`. */
     subject: id$,
     trigger: z.strictObject({
-        type: z.enum(['manual', 'schedule', 'task']),
+        type: z.enum(['manual', 'schedule', 'task', 'event']),
         firedAt: time$,
         actor: name$.optional(),
         /** The task the run is about, and the conditions that fired. People of the Space wrote these words, so an agent gets them as data. */
@@ -93,6 +93,18 @@ export const automationRunStartSchema = z.strictObject({
                 labels: z.array(name$).optional(),
                 priority: z.array(name$).optional(),
                 assignees: z.array(name$).optional(),
+            })
+            .optional(),
+        /** The event the run is about. Strangers can have written every word of it. */
+        event: z
+            .strictObject({
+                service: name$,
+                on: name$,
+                by: name$.optional(),
+                outsider: z.literal(true).optional(),
+                title: text$,
+                url: z.string().max(2048).optional(),
+                text: text$.optional(),
             })
             .optional(),
     }),

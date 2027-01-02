@@ -12,12 +12,14 @@ import {
     type AutomationValidationIssue,
     formatAutomationYaml,
     isTerminalAutomationRunState,
+    MAX_INTEGRATION_REPLY_TEXT,
     validateAutomationYaml,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendAutomationClient, backendLinkOf } from '../backend/client';
 import { cloudAutomationRun } from '../db/automationCloudRuns';
+import { automationRunOfChat } from '../db/automationRuns';
 import { CommandError, invalid, notFound } from '../errors';
 import { memoryExecutionOf } from './memory-tools';
 import { taskExecutionOf } from './task-execution';
@@ -73,7 +75,10 @@ const PROBLEMS = {
     device_missing: 'The device is gone or not open to automations',
     folder_missing: 'The folder is gone from the Space',
     role_missing: 'A role is gone',
-    trigger_broken: 'A task trigger does not work. Turn the automation off and on, and tell the user if it stays',
+    connection_missing:
+        'The service of an event trigger is not connected any more. An admin connects it, and the trigger has to name the new connection',
+    trigger_broken:
+        'A task or event trigger does not work. Turn the automation off and on, and tell the user if it stays',
     condition_missing: 'A condition of a task trigger names nothing that is still there',
 } satisfies Record<AutomationProblem, string>;
 
@@ -102,6 +107,8 @@ const describeRun = (run: AutomationRunListItem) => ({
     state: run.state,
     trigger: run.trigger.type,
     ...(run.task && { task: run.task.key, taskTitle: run.task.title }),
+    ...(run.trigger.event && { event: run.trigger.event.on, about: run.trigger.event.subject }),
+    ...(run.trigger.outsider && { outsider: true }),
     device: run.device.name,
     deviceOnline: run.device.online,
     steps: `${run.stepsDone}/${run.stepsTotal}`,
@@ -230,6 +237,20 @@ export const cloudRuns = {
     },
 };
 
+/** `clowdy automation reply`, only for the chats of a run and the threads below them. */
+export const automationReplyTool = (cloud: CloudAutomations, runId: string): ToolDefinition =>
+    defineTool(
+        'automation_reply',
+        'Posts a message where this automation run came from: the pull request, the thread in a messenger or the task. Works only inside the run, and only for what the run is about. It says so when the run came from nothing that can be replied to.',
+        z.strictObject({ text: z.string().min(1).max(MAX_INTEGRATION_REPLY_TEXT).describe('What to say') }),
+        ({ text }) => {
+            if (!cloud.startedHere(runId))
+                throw invalid('This run was started from a file on this device, so there is nowhere to reply');
+            return told(cloud.client().reply(runId, text));
+        },
+        { cli: { positional: ['text'], stdin: 'text' } }
+    );
+
 /** `clowdy automation list`, `get`, `new`, `save` and the rest: the automations Cloud keeps for the Space. `assertMayRun` refuses an agent that may not run scripts. */
 export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () => void): ToolDefinition[] {
     const cloud = cloudAutomationsOf(deps, run);
@@ -240,7 +261,10 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         return { ...describe(detail), ...(detail.endedRuns !== undefined && { endedRuns: detail.endedRuns }) };
     };
 
+    const runId = run.chatId && automationRunOfChat(deps.store.db, run.chatId);
+
     return [
+        ...(runId ? [automationReplyTool(cloud, runId)] : []),
         defineTool(
             'automation_list',
             'Lists the automations saved for this Space: whether each is on and verified, its device, next time and last run.',
@@ -276,7 +300,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_save',
-            'Saves a changed automation as a new version, from YAML or from an earlier version. Its schedules and task triggers stop until an admin confirms the change in the app. Only for the agent of an admin on their own device.',
+            'Saves a changed automation as a new version, from YAML or from an earlier version. Its schedules and other triggers stop until an admin confirms the change in the app. Only for the agent of an admin on their own device.',
             z.strictObject({
                 automation: automationRef,
                 base: version.describe('The version you read and changed. A newer one in Cloud is a conflict'),
@@ -330,7 +354,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_on',
-            'Turns a verified automation on, so its schedules and task triggers work. Only for the agent of an admin on their own device.',
+            'Turns a verified automation on, so its schedules and other triggers work. Only for the agent of an admin on their own device.',
             z.strictObject({ automation: automationRef }),
             ({ automation }) => {
                 assertMayRun();

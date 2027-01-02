@@ -1133,6 +1133,11 @@ export class BackendAutomationClient {
         return this.ask('DELETE', `automations/${encodeURIComponent(id)}`);
     }
 
+    /** Posts where the run of this chat came from. Cloud knows the place. */
+    reply(runId: string, text: string): Promise<{ to: string; url?: string }> {
+        return this.ask('POST', `automation-runs/${encodeURIComponent(runId)}/reply`, { text }, 30_000);
+    }
+
     start(id: string, task?: string): Promise<AutomationRunListItem> {
         return this.ask('POST', `automations/${encodeURIComponent(id)}/runs`, { ...(task && { task }) });
     }

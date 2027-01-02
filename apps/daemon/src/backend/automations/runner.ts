@@ -27,13 +27,24 @@ import { recallRun, runsToRecall } from './calls';
 import { type DeviceRuns, NoAnswer, NoPlace, type Progress, type Taken } from './deviceRuns';
 import { placesOf, roleIdsOf, shown } from './places';
 import { refusal } from './refusal';
-import { type BackendAutomationRuns, changeRun, failRun, type RunRow, runById, takeNewestVersion } from './runs';
+import {
+    type BackendAutomationRuns,
+    changeRun,
+    failRun,
+    isInChatOfOutsider,
+    type RunEvent,
+    type RunRow,
+    runById,
+    takeNewestVersion,
+} from './runs';
 import { Turns } from './turns';
 
 import type { BackendTransaction } from '../database';
+import type { IntegrationEvents } from '../integrations/events';
 import type { BackendPush } from '../push/service';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { AutomationEventStarts } from './eventStarts';
 import type { BackendAutomationWaiting } from './waiting';
 
 /** Times of the loop, shorter in tests. */
@@ -67,11 +78,25 @@ const LONGEST_PAUSE_MS = 60_000;
 /** Between two steps of the cleanup, for the writes of others. */
 const CLEAN_UP_PAUSE_MS = 20;
 
-/** What is "the same" on the device: the automation, and with a task that one too. The ID of a task can be longer than a subject may be. */
-const subjectOf = ({ automationId, taskId }: Pick<RunRow, 'automationId' | 'taskId'>) =>
-    taskId === null
+/** What is "the same" on the device: the automation, and what the run is about when that is something. Its ID can be longer than a subject may be. */
+const subjectOf = ({ automationId, subjectKey }: Pick<RunRow, 'automationId' | 'subjectKey'>) =>
+    subjectKey === null
         ? automationId
-        : `${automationId}:${createHash('sha256').update(taskId).digest('base64url').slice(0, 22)}`;
+        : `${automationId}:${createHash('sha256').update(subjectKey).digest('base64url').slice(0, 22)}`;
+
+/** What an agent reads of an event. The place of the subject stays here, where the reply is posted. */
+const eventForDevice = (
+    { shown: { service, on, by, text, subject } }: RunEvent,
+    { outsider }: Pick<RunRow, 'outsider'>
+) => ({
+    service,
+    on,
+    ...(by && { by }),
+    ...(outsider && { outsider: true as const }),
+    title: subject.title,
+    ...(subject.url && { url: subject.url }),
+    ...(text && { text }),
+});
 
 interface Services {
     store: BackendStore;
@@ -81,6 +106,8 @@ interface Services {
     runs: BackendAutomationRuns;
     waiting: BackendAutomationWaiting;
     device: DeviceRuns;
+    events: IntegrationEvents;
+    eventStarts: AutomationEventStarts;
     push: Pick<BackendPush, 'sendRun' | 'removeRun'>;
 }
 
@@ -123,6 +150,10 @@ export class BackendAutomationRunner {
     private readonly answering = new Set<string>();
     /** When an answer that was not taken goes out again, and how many times in a row it was not. */
     private readonly answerAgain = new Map<string, { at: number; failures: number }>();
+    /** Connections whose events are being worked on. */
+    private readonly eventing = new Set<string>();
+    /** How many times in a row a connection had events that were due and none that could be worked on. */
+    private readonly idleEvents = new Map<string, number>();
     private isPushing = false;
     private readonly work = new Set<Promise<unknown>>();
 
@@ -221,6 +252,8 @@ export class BackendAutomationRunner {
                     least = this.times.noAnswerMs;
                 });
         }
+        const events = await db.read(tx => this.services.eventStarts.due(tx));
+        for (const connectionId of events.connections) this.workOnEvents(connectionId);
         await this.endLostRuns();
         await this.recallPeople();
 
@@ -265,6 +298,7 @@ export class BackendAutomationRunner {
 
         const times = [
             ...(nextAt?.at == null ? [] : [nextAt.at]),
+            ...(events.nextAt === undefined ? [] : [events.nextAt]),
             ...tries
                 .filter(({ id }) => !this.busy.has(id))
                 .flatMap(run => {
@@ -281,6 +315,31 @@ export class BackendAutomationRunner {
             this.cleanedUpAt + CLEAN_UP_MS,
         ];
         return Math.max(least, Math.min(...times) - this.now());
+    }
+
+    /** Each connection has its own pace, so a service that is slow to answer holds up no other. */
+    private workOnEvents(connectionId: string): void {
+        if (this.eventing.has(connectionId)) return;
+        this.eventing.add(connectionId);
+        this.keepWorking(
+            this.services.eventStarts
+                .work(connectionId, () => this.stopped)
+                .then(async hasWorked => {
+                    if (hasWorked) return void this.idleEvents.delete(connectionId);
+                    // One look can come too late for what another has done. More of them in a row must not become a loop without a pause.
+                    const idle = (this.idleEvents.get(connectionId) ?? 0) + 1;
+                    this.idleEvents.set(connectionId, idle);
+                    if (idle > 1) await this.pause(this.growing(idle - 1));
+                })
+                .catch(async error => {
+                    await this.pause(this.times.noAnswerMs);
+                    throw error;
+                })
+                .finally(() => {
+                    this.eventing.delete(connectionId);
+                    this.wake();
+                })
+        );
     }
 
     /** Tries one start at a time for a run. One that failed in a way nobody expected is tried again after a pause, as any other. */
@@ -323,11 +382,15 @@ export class BackendAutomationRunner {
     }
 
     private async cleanUp(): Promise<void> {
-        const { store, runs } = this.services;
+        const { store, runs, events } = this.services;
         this.isCleaning = true;
         try {
             while (!this.stopped && (await store.db.read(tx => runs.hasOldRuns(tx)))) {
                 await store.db.write(tx => runs.removeOldRuns(tx));
+                await this.pause(CLEAN_UP_PAUSE_MS);
+            }
+            while (!this.stopped && (await store.db.read(tx => events.hasOld(tx)))) {
+                await store.db.write(tx => events.removeOld(tx));
                 await this.pause(CLEAN_UP_PAUSE_MS);
             }
             if (!this.stopped && (await store.db.read(tx => runs.hasTheRest(tx))))
@@ -496,13 +559,19 @@ export class BackendAutomationRunner {
             if (!current || validMs <= 0) return undefined;
             // Saved while the device was being asked: that version may need another device, so everything is asked again.
             if (current.version !== run.version) return 'changed' as const;
-            await changeRun(tx, current, { sentAt: current.sentAt ?? this.now() }, this.now());
+            const isOutsiders = Boolean(current.outsider) || (await isInChatOfOutsider(tx, current, document));
+            await changeRun(
+                tx,
+                current,
+                { sentAt: current.sentAt ?? this.now(), outsider: Number(isOutsiders) },
+                this.now()
+            );
             const places = await placesOf(tx, store, spaceId);
             // Says it again in the words the tunnel will ask for, so a start never leaves for an access that is not there.
             await automationActor(tx, store, machineId, spaceId);
             const task =
                 current.taskId === null ? undefined : await this.services.runs.taskOf(tx, current, current.taskId);
-            return { validMs, document: shown(document, places, names), task };
+            return { validMs, document: shown(document, places, names), task, outsider: Number(isOutsiders) };
         });
         if (sent === 'changed') return;
         if (!sent) return this.postpone(id, { text: 'The device needed too long to prepare the Space' });
@@ -520,6 +589,7 @@ export class BackendAutomationRunner {
                     firedAt: run.plannedAt,
                     ...(run.startedBy && { actor: (JSON.parse(run.startedBy) as AutomationAuthor).name }),
                     ...(sent.task && { task: { key: sent.task.key, title: sent.task.title } }),
+                    ...(run.event && { event: eventForDevice(JSON.parse(run.event) as RunEvent, sent) }),
                     ...(run.triggerWhen && { when: JSON.parse(run.triggerWhen) as AutomationTaskConditions }),
                 },
                 validMs: sent.validMs,

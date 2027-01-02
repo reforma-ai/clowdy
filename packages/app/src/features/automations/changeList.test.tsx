@@ -3,6 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import {
     type AutomationAgentStep,
     type AutomationDocument,
+    type AutomationEventTrigger,
     type AutomationLimits,
     type AutomationParallelBlock,
     type AutomationScriptStep,
@@ -102,6 +103,16 @@ const TRIGGERS: [AutomationTrigger, string][] = [
         'When a task fitsStatusTo do or DoingLabelsbugPriorityUrgentAssigneesAna',
     ],
     [{ type: 'schedule', once: '2031-02-03T04:05-07:00' }, 'Once, Feb 3, 2031, 04:05 (UTC-07:00)'],
+    [
+        {
+            type: 'event',
+            connection: 'Courier desk',
+            on: 'arrived',
+            when: { depot: ['North', { id: 'd2', name: 'South' }] },
+            who_can_start: 'anyone',
+        },
+        'From Courier desk: Arrived, Depot: North or South (d2)Who can startAnyone',
+    ],
 ];
 const DOCUMENT: Required<AutomationDocument> = {
     name: 'Everything',
@@ -220,5 +231,64 @@ describe('what an administrator confirms', () => {
                 row.querySelector('ins')?.textContent,
             ])
         ).toEqual([['labels', 'bug', 'Any']]);
+    });
+
+    it('should say who could start by an event and who can now, and what its conditions were', () => {
+        const at = (trigger: Partial<AutomationEventTrigger>): AutomationDocument => ({
+            ...DOCUMENT,
+            triggers: [{ type: 'event', connection: 'Courier desk', on: 'arrived', ...trigger }],
+        });
+        show(
+            at({ when: { depot: ['North'] }, who_can_start: { people: [{ id: 'p1', name: 'Ana' }] } }),
+            at({ who_can_start: 'anyone' })
+        );
+
+        const sides = [...container.querySelectorAll<HTMLElement>('[data-field]')].map(row => [
+            row.dataset.field,
+            row.querySelector('del')?.textContent,
+            row.querySelector('ins')?.textContent,
+        ]);
+        expect(sides).toEqual(
+            expect.arrayContaining([
+                ['when', 'Depot: North', 'Any'],
+                ['who_can_start', 'Ana (p1)', 'Anyone'],
+            ])
+        );
+    });
+
+    it('should say the team when who can start is left out', () => {
+        const at = (who_can_start?: 'anyone'): AutomationDocument => ({
+            ...DOCUMENT,
+            triggers: [
+                { type: 'event', connection: 'Courier desk', on: 'arrived', ...(who_can_start && { who_can_start }) },
+            ],
+        });
+        show(at(), at('anyone'));
+
+        expect(container.querySelector('[data-field="who_can_start"] del')?.textContent).toBe('The team');
+    });
+
+    it('should show that another person or place stands behind the same name', () => {
+        const at = (id: string): AutomationDocument => ({
+            ...DOCUMENT,
+            triggers: [
+                {
+                    type: 'event',
+                    connection: 'Courier desk',
+                    on: 'arrived',
+                    when: { depot: [{ id: `d${id}`, name: 'South' }] },
+                    who_can_start: { people: [{ id: `p${id}`, name: 'Ana' }] },
+                },
+            ],
+        });
+        show(at('1'), at('2'));
+
+        const words = ['when', 'who_can_start'].map(field =>
+            ['del', 'ins'].map(side => container.querySelector(`[data-field="${field}"] ${side}`)?.textContent)
+        );
+        expect(words).toEqual([
+            ['Depot: South (d1)', 'Depot: South (d2)'],
+            ['Ana (p1)', 'Ana (p2)'],
+        ]);
     });
 });

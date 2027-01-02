@@ -1,7 +1,15 @@
 import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } from 'yaml';
 
+import { integrationValueId } from './integrations';
+
 import type { AutomationUsage } from './automationStore';
 import type { TaskPriority } from './domain';
+import type {
+    AutomationWhoCanStart,
+    IntegrationCondition,
+    IntegrationDescription,
+    IntegrationValue,
+} from './integrations';
 
 /** Maximum number of agent and script steps in one automation document. */
 export const MAX_AUTOMATION_STEPS = 30;
@@ -137,8 +145,27 @@ export interface AutomationTaskTrigger {
     when: AutomationTaskConditions;
 }
 
+/** Values by the fields that the module of the connection describes for this event. */
+export type AutomationEventConditions = Record<string, IntegrationValue[]>;
+
+/** Starts when a connected service tells of an event, in Cloud only. What can stand in `on` and `when` is described by the module of the service. */
+export interface AutomationEventTrigger {
+    type: 'event';
+    /** A connection of the Organization, by name or ID. Cloud keeps the ID. */
+    connection: string;
+    on: string;
+    /** Any value of a field, and every field that has values. */
+    when?: AutomationEventConditions;
+    /** `team` when it is left out. */
+    who_can_start?: AutomationWhoCanStart;
+}
+
 /** Later parts extend this union and the trigger switch in `validateTrigger`. */
-export type AutomationTrigger = AutomationManualTrigger | AutomationScheduleTrigger | AutomationTaskTrigger;
+export type AutomationTrigger =
+    | AutomationManualTrigger
+    | AutomationScheduleTrigger
+    | AutomationTaskTrigger
+    | AutomationEventTrigger;
 
 export interface AutomationWhere {
     device?: string;
@@ -341,6 +368,7 @@ export interface AutomationResolvers {
     status?: (name: string) => AutomationNameResolution;
     label?: (name: string) => AutomationNameResolution;
     assignee?: (name: string) => AutomationNameResolution;
+    connection?: (name: string) => AutomationNameResolution;
 }
 
 export interface ResolvedAutomationRefs {
@@ -351,6 +379,8 @@ export interface ResolvedAutomationRefs {
 
 export interface ValidateAutomationOptions {
     resolvers?: AutomationResolvers;
+    /** The service of a connection, by its ID. Only Cloud knows it: without this an event trigger is checked for its form alone. */
+    integrationOf?: (connectionId: string) => IntegrationDescription | undefined;
     maxThreadDepth?: number;
     requireDevice?: boolean;
     requireFolder?: boolean;
@@ -712,7 +742,10 @@ const MANUAL_KEYS = new Set(['type']);
 const TASK_KEYS = new Set(['type', 'when']);
 /** The fields of a task condition, with the resolver that knows their values. */
 const TASK_CONDITIONS = { status: 'status', labels: 'label', priority: undefined, assignees: 'assignee' } as const;
+const EVENT_KEYS = new Set(['type', 'connection', 'on', 'when', 'who_can_start']);
+/** Values of one condition, and people who can start. */
 const MAX_TASK_CONDITION_VALUES = 50;
+const MAX_EVENT_VALUE_LENGTH = 300;
 const TASK_PRIORITIES: readonly string[] = ['urgent', 'high', 'medium', 'low'] satisfies TaskPriority[];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -879,7 +912,7 @@ export function validateAutomationDocument(
         addError('triggers', 'too_many', `triggers may have at most ${MAX_AUTOMATION_TRIGGERS} entries`);
     } else {
         for (let i = 0; i < input.triggers.length; i++) {
-            validateTrigger(input.triggers[i], `triggers[${i}]`, addError, addWarning, options.resolvers);
+            validateTrigger(input.triggers[i], `triggers[${i}]`, addError, addWarning, options);
         }
     }
 
@@ -1449,7 +1482,7 @@ function validateTrigger(
     path: string,
     addError: (path: string, code: string, message: string) => void,
     addWarning: (path: string, code: string, message: string) => void,
-    resolvers?: AutomationResolvers
+    options: Pick<ValidateAutomationOptions, 'resolvers' | 'integrationOf'>
 ): void {
     if (!isRecord(raw)) {
         addError(path, 'invalid_type', 'Trigger must be an object');
@@ -1474,7 +1507,11 @@ function validateTrigger(
             return;
         }
         case 'task': {
-            validateTaskTrigger(raw, path, addError, addWarning, resolvers);
+            validateTaskTrigger(raw, path, addError, addWarning, options.resolvers);
+            return;
+        }
+        case 'event': {
+            validateEventTrigger(raw, path, addError, addWarning, options);
             return;
         }
         default: {
@@ -1540,6 +1577,139 @@ function validateTaskTrigger(
             'no_conditions',
             'A task trigger needs at least one status, label, priority or assignee'
         );
+}
+
+const isText = (value: unknown): value is string =>
+    typeof value === 'string' && value.trim() !== '' && value.length <= MAX_EVENT_VALUE_LENGTH;
+
+/** Something found in a service. Anything else beside the two fields is refused, as everywhere in a document. */
+const isFound = (value: unknown): boolean =>
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.name) &&
+    Object.keys(value).every(key => key === 'id' || key === 'name');
+
+function validateEventTrigger(
+    raw: Record<string, unknown>,
+    path: string,
+    addError: (path: string, code: string, message: string) => void,
+    addWarning: (path: string, code: string, message: string) => void,
+    { resolvers, integrationOf }: Pick<ValidateAutomationOptions, 'resolvers' | 'integrationOf'>
+): void {
+    for (const key of Object.keys(raw))
+        if (!EVENT_KEYS.has(key))
+            addError(`${path}.${key}`, 'unknown_field', `Unknown field "${key}" on event trigger`);
+    let service: IntegrationDescription | undefined;
+    if (!isText(raw.connection)) addError(`${path}.connection`, 'required', 'connection must name a connected service');
+    else if (resolvers?.connection)
+        applyResolution(
+            `${path}.connection`,
+            'connection',
+            raw.connection,
+            resolvers.connection(raw.connection),
+            addError,
+            addWarning,
+            id => {
+                service = integrationOf?.(id);
+                if (integrationOf && !service)
+                    addError(
+                        `${path}.connection`,
+                        'unknown_service',
+                        'This Cloud does not know the service of the connection any more'
+                    );
+            }
+        );
+    const event = service?.triggers.find(({ id }) => id === raw.on);
+    if (!isText(raw.on)) addError(`${path}.on`, 'required', 'on must name an event of the service');
+    else if (service && !event)
+        addError(
+            `${path}.on`,
+            'unknown_event',
+            `${service.name} has no event "${raw.on}". It has: ${service.triggers.map(({ id }) => id).join(', ')}`
+        );
+    validateEventConditions(raw.when, `${path}.when`, addError, event?.conditions);
+    validateWhoCanStart(raw.who_can_start, `${path}.who_can_start`, addError, addWarning);
+}
+
+/** `known`: the fields of the event, when the service is known here. */
+function validateEventConditions(
+    when: unknown,
+    path: string,
+    addError: (path: string, code: string, message: string) => void,
+    known: readonly IntegrationCondition[] | undefined
+): void {
+    if (when !== undefined && !isRecord(when)) {
+        addError(path, 'invalid_type', 'when must be an object with lists of values');
+        return;
+    }
+    for (const [field, values] of Object.entries(when ?? {})) {
+        const at = `${path}.${field}`;
+        const condition = known?.find(({ id }) => id === field);
+        if (known && !condition) {
+            addError(at, 'unknown_field', `Unknown condition "${field}"`);
+            continue;
+        }
+        if (!Array.isArray(values)) {
+            addError(at, 'invalid_type', `${field} must be a list`);
+            continue;
+        }
+        if (values.length > MAX_TASK_CONDITION_VALUES)
+            addError(at, 'too_many', `${field} may have at most ${MAX_TASK_CONDITION_VALUES} values`);
+        const seen = new Set<string>();
+        for (const [index, value] of values.slice(0, MAX_TASK_CONDITION_VALUES).entries()) {
+            const valuePath = `${at}[${index}]`;
+            const kind = condition?.values;
+            if (!(kind !== 'find' && isText(value)) && !((kind ?? 'find') === 'find' && isFound(value))) {
+                addError(
+                    valuePath,
+                    'invalid_value',
+                    kind === 'find'
+                        ? `Each value of ${field} must have the id and the name found in the service`
+                        : `Each value of ${field} must be a non-empty string of at most ${MAX_EVENT_VALUE_LENGTH} characters`
+                );
+                continue;
+            }
+            const id = integrationValueId(value as IntegrationValue);
+            if (seen.has(id)) addError(valuePath, 'duplicate_value', `"${id}" is there twice`);
+            seen.add(id);
+        }
+    }
+    for (const { id, required } of known ?? []) {
+        const values = when?.[id];
+        if (required && !(Array.isArray(values) && values.length > 0))
+            addError(`${path}.${id}`, 'required', `This event needs at least one value of ${id}`);
+    }
+}
+
+function validateWhoCanStart(
+    who: unknown,
+    path: string,
+    addError: (path: string, code: string, message: string) => void,
+    addWarning: (path: string, code: string, message: string) => void
+): void {
+    if (who === undefined || who === 'team') return;
+    if (who === 'anyone') {
+        addWarning(
+            path,
+            'anyone_can_start',
+            'Anyone can start it: the text and the code of strangers reach an agent with full access to the device'
+        );
+        return;
+    }
+    if (!isRecord(who) || !Array.isArray(who.people) || Object.keys(who).length !== 1) {
+        addError(path, 'invalid_value', 'who_can_start must be team, anyone or a list of people');
+        return;
+    }
+    if (who.people.length === 0) addError(`${path}.people`, 'required', 'Name at least one person who can start it');
+    if (who.people.length > MAX_TASK_CONDITION_VALUES)
+        addError(`${path}.people`, 'too_many', `people may have at most ${MAX_TASK_CONDITION_VALUES} entries`);
+    for (const [index, person] of who.people.slice(0, MAX_TASK_CONDITION_VALUES).entries())
+        if (!isFound(person))
+            addError(
+                `${path}.people[${index}]`,
+                'invalid_value',
+                'Each person must have the id and the name found in the service'
+            );
 }
 
 function validateScheduleTrigger(

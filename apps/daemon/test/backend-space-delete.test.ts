@@ -227,6 +227,15 @@ async function fullSpace(f: Fixture, name: string) {
             space.id,
             '{}',
         ]);
+        await tx.execute('INSERT INTO automation_event_triggers VALUES ($1,2,$2,$3,$4,$5,$6,0)', [
+            `automation-${name}`,
+            space.id,
+            'connection',
+            'parcel',
+            '{}',
+            '"team"',
+        ]);
+        await tx.execute('INSERT INTO automation_run_links VALUES ($1,$2)', [`run-${name}`, 'courier.test/1']);
         await tx.execute('INSERT INTO automation_chats VALUES ($1,$2,$3)', [
             machine.machine.id,
             `chat-${name}`,
@@ -289,6 +298,8 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             expect(after.get('automation_versions')).toHaveLength(1);
             expect(after.get('automation_schedules')).toHaveLength(1);
             expect(after.get('automation_task_triggers')).toHaveLength(1);
+            expect(after.get('automation_event_triggers')).toHaveLength(1);
+            expect(after.get('automation_run_links')).toHaveLength(1);
             expect(after.get('automation_chats')).toHaveLength(1);
             expect(after.get('task_attachment_deletions')).toEqual([]);
             expect(readdirSync(files)).toEqual([kept.attachment.id]);

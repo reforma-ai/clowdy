@@ -2,9 +2,9 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [document and commands](format.md), mockups of the [graph](mockup-graph.html) (a concept, not for sizes) and the [lists](mockup.html).
 
-Status on 2027-01-02: the first version and waiting for a person are done and checked on `kachurun/automations-software-factories` at `8caa4d428`. The roles of an Organization, several assignees and the start from a task followed and are merged there at `bddfa0ac7`. All of it waits for the user to merge it into `next`. `CLO-1350` and the integrations need access from the user. The user approved the split and the start of the code on the same day (decision 52). The outcome and checks of each part are on its tasks. This file holds order, ownership and contracts.
+Status on 2027-01-02: the first version and waiting for a person are done and checked on `kachurun/automations-software-factories` at `8caa4d428`. The roles of an Organization, several assignees and the start from a task followed and are merged there at `bddfa0ac7`, then the ready automation Fix a bug and the common part of the integrations, with no service built in. All of it waits for the user to merge it into `next`. `CLO-1350` is in its second review. The three services (`CLO-1357` to `CLO-1359`) need access from the user. The user approved the split and the start of the code on the same day (decision 52). The outcome and checks of each part are on its tasks. This file holds order, ownership and contracts.
 
-How the first version was checked: the whole daemon suite (371 files) has no failure that the base `47b64b755` does not have, the other packages were run whole and their failures compared in the same way, the engine was killed at 208 points of one flow with a restart after each, and the flows ran live with Claude and Codex against a real Cloud with separate devices. The later parts were checked in the same way: the whole suites once more with everything together, two rounds of review for each part, and live with a real Cloud, two devices and Claude. Before Cloud on Postgres is upgraded (schema 52 to 56) take a `pg_dump`: the upgrade makes no copy there and cannot go back. Not checked: a pull request on GitHub, a push on a real phone, the macOS island, builds for macOS and Windows, a computer that really sleeps.
+How the first version was checked: the whole daemon suite (371 files) has no failure that the base `47b64b755` does not have, the other packages were run whole and their failures compared in the same way, the engine was killed at 208 points of one flow with a restart after each, and the flows ran live with Claude and Codex against a real Cloud with separate devices. The later parts were checked in the same way: the whole suites once more with everything together, two rounds of review for each part, and live with a real Cloud, two devices and Claude. Before Cloud on Postgres is upgraded (schema 52 to 57) take a `pg_dump`: the upgrade makes no copy there and cannot go back. Not checked: a pull request on GitHub, a push on a real phone, the macOS island, builds for macOS and Windows, a computer that really sleeps.
 
 ## The first version
 
@@ -40,7 +40,7 @@ Each can be done without the others, once the first version works:
 | Git and PRs through the Organization's own GitHub connection instead of the device's | `CLO-1350` |
 | Roles of the Organization, several assignees | `CLO-1141`, `CLO-1349` |
 | Start from a task | `CLO-285` |
-| Integrations: the common part, then GitHub, GitLab and Slack one by one | `CLO-1355`, `CLO-1357`, `CLO-1358`, `CLO-1359` |
+| Integrations: the common part (done on `kachurun/automations-integrations`, with a service that exists in the tests only), then GitHub, GitLab and Slack one by one | `CLO-1355`, `CLO-1357`, `CLO-1358`, `CLO-1359` |
 
 ## How the pieces fit
 

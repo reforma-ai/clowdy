@@ -269,7 +269,9 @@ postgres('PostgreSQL snapshot import', () => {
             'automation_answers',
             'automation_calls',
             'automation_chats',
+            'automation_run_links',
             'automation_task_triggers',
+            'automation_event_triggers',
             'automation_runs',
             'automation_schedules',
             'automation_versions',
@@ -337,10 +339,24 @@ postgres('PostgreSQL snapshot import', () => {
 
     test('upgrades PostgreSQL v55: a task can start automations, and the runs there are stay', async () => {
         await migratePostgres(sql);
-        const columns = ['triggerWhen', 'taskId', 'taskKey', 'taskTitle', 'depth', 'causedBy'];
+        const columns = [
+            'triggerWhen',
+            'taskId',
+            'taskKey',
+            'taskTitle',
+            'depth',
+            'causedBy',
+            'subjectKey',
+            'event',
+            'outsider',
+        ];
         await sql.unsafe(`
             DROP TABLE automation_chats;
             DROP TABLE automation_task_triggers;
+            DROP TABLE automation_run_links;
+            DROP TABLE automation_event_triggers;
+            DROP TABLE integration_events;
+            DROP TABLE integration_connections;
             ALTER TABLE automation_runs ${columns.map(name => `DROP COLUMN "${name}"`).join(', ')};
             UPDATE clowdy_postgres_schema SET version=55;
             INSERT INTO users (id, name) VALUES ('ada', 'Ada');
@@ -361,6 +377,42 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
         expect(Array.from(await sql`SELECT * FROM automation_task_triggers`)).toEqual([]);
         expect(Array.from(await sql`SELECT 1 FROM pg_indexes WHERE indexname='automation_runs_task'`)).toHaveLength(1);
+    });
+
+    test('upgrades PostgreSQL v56: services can be connected, and a run about a task is still about it', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe(`
+            DROP TABLE integration_events;
+            DROP TABLE integration_connections;
+            DROP TABLE automation_run_links;
+            DROP TABLE automation_event_triggers;
+            ALTER TABLE automation_runs DROP COLUMN "subjectKey", DROP COLUMN event, DROP COLUMN outsider;
+            UPDATE clowdy_postgres_schema SET version=56;
+            INSERT INTO users (id, name) VALUES ('ada', 'Ada');
+            INSERT INTO teams VALUES ('team', 'Team');
+            INSERT INTO spaces (id,"teamId",name) VALUES ('space','team','Project');
+            INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ('machine','key','Computer','ada','linux','x64',1);
+            INSERT INTO automations (id,"spaceId",name,"nameKey",enabled,version,"createdAt","updatedAt","updatedBy") VALUES ('automation','space','Fix','fix',1,1,1,1,'{}');
+            INSERT INTO automation_runs (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal","deviceSeq","createdAt",revision,"taskId","taskKey","taskTitle") VALUES
+                ('about','space','automation',1,'Fix',1,'machine','failed','task',1,1,1,1,1,'task','PRO-1','A bug'),
+                ('alone','space','automation',2,'Fix',1,'machine','succeeded','schedule',1,1,1,1,2,NULL,NULL,NULL);`);
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(
+            Array.from(await sql`SELECT id, "subjectKey", event, outsider FROM automation_runs ORDER BY id`)
+        ).toEqual([
+            { id: 'about', subjectKey: 'task', event: null, outsider: 0n },
+            { id: 'alone', subjectKey: null, event: null, outsider: 0n },
+        ]);
+        for (const table of ['integration_connections', 'integration_events', 'automation_event_triggers'])
+            expect(Array.from(await sql.unsafe(`SELECT * FROM ${table}`))).toEqual([]);
+        expect(Array.from(await sql`SELECT 1 FROM pg_indexes WHERE indexname='automation_runs_subject'`)).toHaveLength(
+            1
+        );
     });
 
     test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {

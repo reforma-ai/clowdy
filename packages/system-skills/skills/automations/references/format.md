@@ -30,6 +30,17 @@ Quote times. An interval counts from the moment the automation is turned on or c
 
 A task of the Space starts it when the task begins to fit: `{ type: task, when: { status: [To do], labels: [bug, crash], priority: [urgent, high], assignees: [Alice] } }`. Each field is a list. Any value of a field is enough, and every field that is there has to fit. At least one value is needed. Assignees are people and the roles that can be assigned to tasks, by name. Priority is `urgent`, `high`, `medium` or `low`. Tasks that fit already when the automation is turned on, confirmed or changed start nothing. With `chat: same` in `where` each task has its own chat and worktree, and a new start for a task replaces the run that works on it. A run never starts its own automation again for the task it works on. That holds for its chats also after the run has ended, when the user goes on working in one: another task starts the automation one step deeper, and a chat of the fifth run in a chain starts nothing. To start it again on the same task, the user changes the task on the board or presses Run again. A task that an agent without full permissions changes starts nothing by itself.
 
+An event of a service that the Organization has connected starts it with `type: event`:
+
+| Field | Value |
+| --- | --- |
+| `connection` | The name of the connection. Required |
+| `on` | The event, by the word the service has for it. Required |
+| `when` | Conditions as lists by field. Any value of a field is enough, and every field that is there has to fit. A value is a word, or `{ id, name }` for something found in the service, such as a channel |
+| `who_can_start` | `team`: who belongs to the team in the service. `{ people: [{ id, name }] }`: only these. `anyone`. Left out, `team` |
+
+An admin connects services in the app, and you cannot list or search them. Change such a trigger from the document that is there, and ask the user for a name or an ID you do not have. Cloud checks these words when you save. With `anyone` the text and the code of strangers reach an agent with full access to the device, so choose it only when the user said so, and tell them this. With `chat: same` each pull request or thread has its own chat and worktree, as a task does.
+
 ## where
 
 | Field | Value | Left out |

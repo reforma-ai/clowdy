@@ -15,6 +15,7 @@ import { listItems } from '../src/db/items';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { infoPath } from '../src/instance';
+import { automationReplyTool } from '../src/runs/automation-cloud-tools';
 import { automationStepToolDefinitions } from '../src/runs/automation-tools';
 import { imageTools } from '../src/runs/image-tools';
 import { memoryTools } from '../src/runs/memory-tools';
@@ -1889,6 +1890,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
             ...automationStepToolDefinitions(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
+            // There only for the chats of a run.
+            automationReplyTool({} as never, 'atr_1'),
             planUpdateTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
             // There only for an agent without an image tool of its own.
             ...imageTools(
@@ -1920,6 +1923,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'automation_new',
             'automation_off',
             'automation_on',
+            'automation_reply',
             'automation_retry',
             'automation_run',
             'automation_run_get',

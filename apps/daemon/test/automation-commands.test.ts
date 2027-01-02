@@ -219,4 +219,33 @@ describe('a task that an agent changes', () => {
             await tasksOf(c, thread)('task_update', { taskId: reference, priority });
         expect(await c.runs()).toHaveLength(1);
     });
+
+    test('in a run and in its threads replies to what the run is about, and elsewhere has no such command', async () => {
+        const c = await cloudAutomations();
+        const { id } = await c.create({ triggers: [{ type: 'task', when: { priority: ['urgent'] } }] });
+        await c.enable(id);
+        const { chatId: root } = await c.worktree(c.actors.owner, 'of-owner');
+        permit(c, root, 'full');
+        await tasksOf(c, root)('task_create', { title: 'A bug', priority: 'urgent' });
+        const run = (await c.runs())[0]!;
+        await c.until(run.id, 'succeeded');
+        const reply = async (text: string) => {
+            const caller = {
+                id: 'run_owner',
+                projectId: c.projectId,
+                chatId: root,
+                role: 'orchestrator',
+                engine: 'fake',
+            } as never;
+            const tool = toolsFor(toolDeps(c.h.daemon.services), caller, 'default').find(
+                each => each.name === 'automation_reply'
+            );
+            return tool && tool.execute({ text } as never, new AbortController().signal);
+        };
+        expect(await reply('Too early')).toBeUndefined();
+        c.h.store.db.query('UPDATE chats SET automation_run_id=? WHERE id=?').run(run.id, root);
+        expect(await reply('Fixed')).toEqual({ to: run.task!.key });
+        const { task } = await tasksOf(c, root)('task_get', { taskId: run.task!.key });
+        expect(task.comments.map(({ body }: { body: string }) => body)).toEqual(['Fixed']);
+    });
 });

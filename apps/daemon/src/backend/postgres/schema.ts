@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { POSTGRES_AUTOMATION_DEVICE_CHECKS_SCHEMA } from '../automationDevices/schema';
 import { POSTGRES_AUTOMATIONS_SCHEMA } from '../automations/schema';
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from '../clientTrustSchema';
+import { POSTGRES_INTEGRATIONS_SCHEMA } from '../integrations/schema';
 import { TABLES } from './sqliteSchema';
 
 import type { SQL } from 'bun';
@@ -1091,11 +1092,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_WEB_PUSH_SCHEMA);
     await sql.unsafe(POSTGRES_AUTOMATION_DEVICE_CHECKS_SCHEMA);
     await sql.unsafe(POSTGRES_AUTOMATIONS_SCHEMA);
+    await sql.unsafe(POSTGRES_INTEGRATIONS_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (56)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (57)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1407,13 +1409,25 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     ADD COLUMN IF NOT EXISTS "depth" BIGINT NOT NULL DEFAULT 1,
                     ADD COLUMN IF NOT EXISTS "causedBy" TEXT COLLATE "C";
                     ALTER TABLE "automation_calls" DROP COLUMN IF EXISTS "failures";`);
-                await tx.unsafe(POSTGRES_AUTOMATIONS_SCHEMA);
                 await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
                     ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56));
                     UPDATE "clowdy_postgres_schema" SET "version"=56;`);
                 current = '56';
             }
-            if (current !== '56') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '56') {
+                await tx.unsafe(`ALTER TABLE "automation_runs"
+                    ADD COLUMN IF NOT EXISTS "subjectKey" TEXT COLLATE "C",
+                    ADD COLUMN IF NOT EXISTS "event" TEXT COLLATE "C",
+                    ADD COLUMN IF NOT EXISTS "outsider" BIGINT NOT NULL DEFAULT 0;
+                    UPDATE "automation_runs" SET "subjectKey"="taskId" WHERE "taskId" IS NOT NULL;`);
+                await tx.unsafe(POSTGRES_AUTOMATIONS_SCHEMA);
+                await tx.unsafe(POSTGRES_INTEGRATIONS_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57));
+                    UPDATE "clowdy_postgres_schema" SET "version"=57;`);
+                current = '57';
+            }
+            if (current !== '57') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

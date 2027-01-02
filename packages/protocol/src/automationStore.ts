@@ -1,5 +1,6 @@
 import type {
     AutomationDocument,
+    AutomationEventConditions,
     AutomationRunId,
     AutomationRunState,
     AutomationStepState,
@@ -22,7 +23,7 @@ export const MAX_PARALLEL_AUTOMATION_RUNS = 3;
  * was late before the first try, because Cloud was away, still gets five minutes.
  */
 export const AUTOMATION_START_WINDOW_MS = 60 * 60_000;
-/** Runs of one automation started by tasks that can stand in line. The next one is kept as a failed run with `line_full`. */
+/** Runs of one automation started by tasks and events that can stand in line. The next one is kept as a failed run with `line_full`. */
 export const MAX_TASK_RUNS_IN_LINE = 500;
 /** Runs in a chain, each started by a change that the one before made. The next one is kept as a failed run with `chain_limit`. */
 export const MAX_AUTOMATION_CHAIN = 5;
@@ -68,7 +69,9 @@ export type AutomationProblem =
     | 'role_missing'
     /** One field of a task trigger names nothing that is still there, so that trigger starts nothing. The others and a start by hand work. */
     | 'condition_missing'
-    /** A task trigger could not be read, or its last start failed for a fault of Cloud. Tasks go on working. Switching the automation off and on repairs a trigger that cannot be read, and the next start that works ends the other. */
+    /** The connection of an event trigger is gone, or its service is no longer a part of this Cloud, so that trigger starts nothing. The others and a start by hand work. */
+    | 'connection_missing'
+    /** A task or event trigger could not be read, or its last start failed for a fault of Cloud. Tasks go on working. Switching the automation off and on repairs a trigger that cannot be read, and the next start that works ends the other. */
     | 'trigger_broken';
 
 /** What the names of a document stand for. They are found when a version is saved, and the IDs are kept, so a later rename changes nothing. */
@@ -171,17 +174,36 @@ export interface AutomationFieldChange {
 
 /** What started a run. */
 export interface AutomationRunTrigger {
-    type: 'manual' | 'schedule' | 'task';
+    type: 'manual' | 'schedule' | 'task' | 'event';
     /** The time it was planned for. It can be long before the run was made when Cloud or the device was away. */
     at: number;
-    /** Who pressed Run or Run again, or changed the task. Absent for a schedule and for a change by an agent of the Automations account. */
+    /** Who pressed Run or Run again, or changed the task. Absent for a schedule, for an event and for a change by an agent of the Automations account. */
     by?: AutomationAuthor;
     /** For `task`: the conditions that began to fit, in the names of that moment. */
     when?: AutomationTaskConditions;
+    /** The event of a service it is about. A run that repeats another has the one of that run. */
+    event?: AutomationRunEvent;
+    /** Whoever started it, or the run it comes from, is not known to be on the team. What it makes is treated in the same way. */
+    outsider?: true;
     /** The run whose agent made the change or the start, when Cloud knows which one. It may be gone by now. */
     causedBy?: AutomationRunId;
     /** The run this one repeats with the newest verified version. */
     againOf?: AutomationRunId;
+}
+
+/** An event as people see it. Strangers can have written all of these words, so they are plain text everywhere. */
+export interface AutomationRunEvent {
+    /** The `id` of the `IntegrationDescription`. */
+    service: string;
+    /** The name the connection had then. */
+    connection: string;
+    /** The `id` of its `IntegrationTrigger`. */
+    on: string;
+    when?: AutomationEventConditions;
+    /** The name of the person in the service. */
+    by?: string;
+    text?: string;
+    subject: { title: string; url?: string };
 }
 
 /** The task a run is about. */
@@ -221,6 +243,8 @@ export type AutomationRunFailure =
     | 'chain_limit'
     /** The device, the folder or a role was gone when the task began to fit. */
     | 'place_missing'
+    /** The service did not say whether whoever caused the event is on the team. Run again by a person starts it. */
+    | 'starter_unknown'
     /** An agent that may not start automations changed the task, or one on a device too old to say what its agents may do. Run again by a person starts it. */
     | 'limited_agent';
 
@@ -497,6 +521,12 @@ export type AutomationRefusalReason =
     | 'question_closed'
     /** 409. The automation starts only from tasks, so a start by hand has to name one. */
     | 'task_needed'
+    /** 409. The run did not come from an event or a task, so there is nowhere to reply. */
+    | 'no_subject'
+    /** 409. The connection the run came through is gone. */
+    | 'connection_missing'
+    /** 409. The service did not take it. */
+    | 'service_refused'
     /** 409. The task of the run to repeat was deleted. */
     | 'task_missing'
     /** 409. The Space has `MAX_SPACE_AUTOMATIONS`, or 50 runs by hand of the automation are in line. */

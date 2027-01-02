@@ -1,4 +1,4 @@
-/** Schema 56 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 57 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -119,6 +119,54 @@ export const SQLITE_SCHEMA = [
         name: 'automation_runs_finished',
         tbl_name: 'automation_runs',
         sql: 'CREATE INDEX automation_runs_finished ON automation_runs ("finishedAt")',
+    },
+    {
+        type: 'index',
+        name: 'integration_events_received',
+        tbl_name: 'integration_events',
+        sql: 'CREATE INDEX integration_events_received ON integration_events ("receivedAt")',
+    },
+    {
+        type: 'index',
+        name: 'integration_events_open',
+        tbl_name: 'integration_events',
+        sql: 'CREATE INDEX integration_events_open ON integration_events ("connectionId", "subjectId", position) WHERE "tryAt" IS NOT NULL',
+    },
+    {
+        type: 'index',
+        name: 'integration_events_body',
+        tbl_name: 'integration_events',
+        sql: 'CREATE UNIQUE INDEX integration_events_body ON integration_events ("connectionId", "bodyHash")',
+    },
+    {
+        type: 'index',
+        name: 'integration_events_delivery',
+        tbl_name: 'integration_events',
+        sql: 'CREATE UNIQUE INDEX integration_events_delivery ON integration_events ("connectionId", "deliveryId")',
+    },
+    {
+        type: 'index',
+        name: 'integration_connections_name',
+        tbl_name: 'integration_connections',
+        sql: 'CREATE UNIQUE INDEX integration_connections_name ON integration_connections ("teamId", "nameKey")',
+    },
+    {
+        type: 'index',
+        name: 'automation_run_links_url',
+        tbl_name: 'automation_run_links',
+        sql: 'CREATE INDEX automation_run_links_url ON automation_run_links (url)',
+    },
+    {
+        type: 'index',
+        name: 'automation_event_triggers_connection',
+        tbl_name: 'automation_event_triggers',
+        sql: 'CREATE INDEX automation_event_triggers_connection ON automation_event_triggers ("connectionId", event)',
+    },
+    {
+        type: 'index',
+        name: 'automation_runs_subject',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE INDEX automation_runs_subject ON automation_runs ("subjectKey", position) WHERE "subjectKey" IS NOT NULL',
     },
     {
         type: 'index',
@@ -412,7 +460,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL DEFAULT 1,\n        "causedBy" TEXT\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL DEFAULT 1,\n        "causedBy" TEXT,\n        "subjectKey" TEXT,\n        event TEXT,\n        outsider INTEGER NOT NULL DEFAULT 0\n    )',
     },
     {
         type: 'table',
@@ -455,6 +503,30 @@ export const SQLITE_SCHEMA = [
         name: 'automations',
         tbl_name: 'automations',
         sql: 'CREATE TABLE automations (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        name TEXT NOT NULL,\n        "nameKey" TEXT NOT NULL,\n        enabled INTEGER NOT NULL,\n        version INTEGER NOT NULL,\n        "verifiedVersion" INTEGER,\n        "createdAt" INTEGER NOT NULL,\n        "updatedAt" INTEGER NOT NULL,\n        "updatedBy" TEXT NOT NULL,\n        "deletedAt" INTEGER\n    )',
+    },
+    {
+        type: 'table',
+        name: 'integration_events',
+        tbl_name: 'integration_events',
+        sql: 'CREATE TABLE integration_events (\n        "connectionId" TEXT NOT NULL REFERENCES integration_connections(id),\n        position INTEGER NOT NULL,\n        "deliveryId" TEXT NOT NULL,\n        "bodyHash" TEXT NOT NULL,\n        "subjectId" TEXT NOT NULL,\n        event TEXT,\n        "receivedAt" INTEGER NOT NULL,\n        "tryAt" INTEGER,\n        PRIMARY KEY("connectionId", position)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'integration_connections',
+        tbl_name: 'integration_connections',
+        sql: 'CREATE TABLE integration_connections (\n        id TEXT PRIMARY KEY,\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        service TEXT NOT NULL,\n        name TEXT NOT NULL,\n        "nameKey" TEXT NOT NULL,\n        account TEXT NOT NULL,\n        address TEXT NOT NULL,\n        "values" TEXT NOT NULL,\n        "createdAt" INTEGER NOT NULL,\n        "lastEventAt" INTEGER\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_run_links',
+        tbl_name: 'automation_run_links',
+        sql: 'CREATE TABLE automation_run_links (\n        "runId" TEXT NOT NULL REFERENCES automation_runs(id),\n        url TEXT NOT NULL,\n        PRIMARY KEY("runId", url)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_event_triggers',
+        tbl_name: 'automation_event_triggers',
+        sql: 'CREATE TABLE automation_event_triggers (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "connectionId" TEXT NOT NULL,\n        event TEXT NOT NULL,\n        conditions TEXT NOT NULL,\n        who TEXT NOT NULL,\n        broken INTEGER NOT NULL DEFAULT 0,\n        PRIMARY KEY("automationId", position)\n    )',
     },
     {
         type: 'table',
@@ -1439,6 +1511,21 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
+            {
+                name: 'subjectKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'event',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'outsider',
+                type: 'INTEGER',
+                pk: 0,
+            },
         ],
     },
     {
@@ -1666,6 +1753,166 @@ export const TABLES: {
             },
             {
                 name: 'deletedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'integration_events',
+        columns: [
+            {
+                name: 'connectionId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'deliveryId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'bodyHash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'subjectId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'event',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'receivedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'tryAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'integration_connections',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'service',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nameKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'account',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'address',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'values',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'lastEventAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_run_links',
+        columns: [
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'url',
+                type: 'TEXT',
+                pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'automation_event_triggers',
+        columns: [
+            {
+                name: 'automationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'connectionId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'event',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'conditions',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'who',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'broken',
                 type: 'INTEGER',
                 pk: 0,
             },

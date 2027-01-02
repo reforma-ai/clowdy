@@ -7,7 +7,7 @@ import type { AutomationRunFailure, AutomationRunReport } from '@clowdy/protocol
 import type { BackendTransaction } from '../database';
 import type { RunRow } from './runs';
 
-type OriginRun = Pick<RunRow, 'id' | 'automationId' | 'taskId' | 'depth'>;
+export type OriginRun = Pick<RunRow, 'id' | 'automationId' | 'taskId' | 'depth' | 'outsider'>;
 
 /** The agent behind a request. The device wrote these words into the headers, except its own ID. */
 export interface AskingAgent {
@@ -17,7 +17,7 @@ export interface AskingAgent {
     automationRunId?: string;
 }
 
-const FIELDS = 'r.id, r."automationId", r."taskId", r.depth';
+export const ORIGIN_FIELDS = 'r.id, r."automationId", r."taskId", r.depth, r.outsider';
 
 /**
  * The runs a change can come from, none for an ordinary chat. The device names the run of the chat, which counts when Cloud sent that run to this device. Otherwise a chat
@@ -33,7 +33,7 @@ export async function originOf(
             ? null
             : await queryOne<OriginRun>(
                   tx,
-                  `SELECT ${FIELDS} FROM automation_runs r WHERE r.id=$1 AND r."machineId"=$2 AND r."sentAt" IS NOT NULL`,
+                  `SELECT ${ORIGIN_FIELDS} FROM automation_runs r WHERE r.id=$1 AND r."machineId"=$2 AND r."sentAt" IS NOT NULL`,
                   [automationRunId, machineId]
               );
     if (named) return [named];
@@ -42,24 +42,31 @@ export async function originOf(
             ? null
             : await queryOne<OriginRun>(
                   tx,
-                  `SELECT ${FIELDS} FROM automation_chats c JOIN automation_runs r ON r.id=c."runId" WHERE c."machineId"=$1 AND c."chatId"=$2`,
+                  `SELECT ${ORIGIN_FIELDS} FROM automation_chats c JOIN automation_runs r ON r.id=c."runId" WHERE c."machineId"=$1 AND c."chatId"=$2`,
                   [machineId, chatId]
               );
     if (known) return [known];
     if ((await findServiceUserKind(tx, ownerUserId)) === null) return [];
     return queryAll<OriginRun>(
         tx,
-        `SELECT ${FIELDS} FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+        `SELECT ${ORIGIN_FIELDS} FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
          JOIN organization_service_users o ON o."teamId"=s."teamId"
          WHERE r."machineId"=$1 AND r."finishedAt" IS NULL AND r."sentAt" IS NOT NULL AND o."userId"=$2`,
         [machineId, ownerUserId]
     );
 }
 
-/** How deep a run is that these runs cause, and the one that caused it when that is known. */
-export const chainOf = (origin: readonly OriginRun[]): Pick<RunRow, 'depth' | 'causedBy'> => ({
+export interface Chain {
+    depth: number;
+    causedBy: string | null;
+    outsider: boolean;
+}
+
+/** How deep a run is that these runs cause, the one that caused it when that is known, and whether it has the trust of an outsider through them. */
+export const chainOf = (origin: readonly OriginRun[]): Chain => ({
     depth: 1 + Math.max(0, ...origin.map(({ depth }) => depth)),
     causedBy: origin.length === 1 ? origin[0]!.id : null,
+    outsider: origin.some(({ outsider }) => Boolean(outsider)),
 });
 
 /** Says no to a run at this depth when the chain is too long. */
@@ -94,4 +101,27 @@ export async function keepChats(
                     <= (SELECT "createdAt" FROM automation_runs WHERE id=excluded."runId")`,
                 [run.machineId, chatId, run.id]
             );
+}
+
+/** The same page whatever its case and its last slash. */
+export function pageKey(text: string): string | undefined {
+    if (text.length > 2048 || !URL.canParse(text)) return undefined;
+    const { host, pathname } = new URL(text);
+    return `${host}${pathname}`.replace(/\/+$/, '').toLowerCase();
+}
+
+/** Writes down the pull requests that a run says it has, so an event about one leads back to the run. */
+export async function keepLinks(
+    tx: BackendTransaction,
+    run: Pick<RunRow, 'id' | 'report'>,
+    report: AutomationRunReport
+): Promise<void> {
+    const linksOf = ({ pullRequests }: AutomationRunReport) => pullRequests.map(({ url }) => pageKey(url));
+    const before = new Set(run.report === null ? [] : linksOf(JSON.parse(run.report) as AutomationRunReport));
+    for (const url of new Set(linksOf(report)))
+        if (url !== undefined && !before.has(url))
+            await tx.execute('INSERT INTO automation_run_links ("runId", url) VALUES ($1,$2) ON CONFLICT DO NOTHING', [
+                run.id,
+                url,
+            ]);
 }

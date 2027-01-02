@@ -298,10 +298,12 @@ export function automationRuns({ store, config, automations, runs: agents }: Ser
         actingFor(actor.owner, () => handle(operation, body, membership, actor, signal), actorChatOwner(actor));
 }
 
-/** The words of people about the task are data for the agent, and never a part of what it is told to do. */
-const triggerDataOf = ({ task, when, ...trigger }: AutomationRunStart['trigger']): AutomationTriggerData => ({
+/** The words of people about the task or the event are data for the agent, and never a part of what it is told to do. */
+const triggerDataOf = ({ task, when, event, ...trigger }: AutomationRunStart['trigger']): AutomationTriggerData => ({
     ...trigger,
-    ...((task || when) && { data: { ...(task && { task }), ...(when && { conditions: when }) } }),
+    ...((task || when || event) && {
+        data: { ...(task && { task }), ...(when && { conditions: when }), ...(event && { event }) },
+    }),
 });
 
 /** The device's own words may name its folders, so only the kind of a refusal goes to Cloud. */

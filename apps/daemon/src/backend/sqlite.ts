@@ -17,6 +17,7 @@ import { AUTOMATION_DEVICE_CHECKS_SCHEMA } from './automationDevices/schema';
 import { AUTOMATIONS_SCHEMA } from './automations/schema';
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from './clientTrustSchema';
 import { IDEMPOTENCY_SCHEMA } from './idempotencySchema';
+import { INTEGRATIONS_SCHEMA } from './integrations/schema';
 import {
     INVITATION_SCHEMA,
     INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA,
@@ -49,7 +50,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 56;
+export const SCHEMA_VERSION = 57;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -1061,6 +1062,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 56) {
+        const backup = join(directory, `backend.v56-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 56) return;
+            addEventRuns(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 56, to: 57, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=57');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -1089,6 +1107,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     db.exec(WEB_PUSH_SCHEMA);
     db.exec(AUTOMATION_DEVICE_CHECKS_SCHEMA);
     db.exec(AUTOMATIONS_SCHEMA);
+    db.exec(INTEGRATIONS_SCHEMA);
     if (!existing) {
         db.exec(PUSH_STATUS_SCHEMA);
         db.exec(MACHINE_WORKSPACE_SCHEMA);
@@ -1136,7 +1155,20 @@ function addTaskRuns(db: Database): void {
     const calls = db.query('PRAGMA table_info(automation_calls)').all() as { name: string }[];
     // How many failures a row stands for is counted when the list is read.
     if (calls.some(({ name }) => name === 'failures')) db.exec('ALTER TABLE automation_calls DROP COLUMN failures');
+}
+
+/** An event of a connected service can start a run, and what a run is about is a task or something in such a service. */
+function addEventRuns(db: Database): void {
+    const columns = db.query('PRAGMA table_info(automation_runs)').all() as { name: string }[];
+    if (!columns.some(({ name }) => name === 'subjectKey'))
+        db.exec(`
+            ALTER TABLE automation_runs ADD COLUMN "subjectKey" TEXT;
+            ALTER TABLE automation_runs ADD COLUMN event TEXT;
+            ALTER TABLE automation_runs ADD COLUMN outsider INTEGER NOT NULL DEFAULT 0;
+            UPDATE automation_runs SET "subjectKey"="taskId";
+        `);
     db.exec(AUTOMATIONS_SCHEMA);
+    db.exec(INTEGRATIONS_SCHEMA);
 }
 
 /** The one person a task had becomes the first of its list. `tasks.assigneeUserId` stays as it was (`TASK_SCHEMA`). */

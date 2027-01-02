@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-    changesBetween,
     flattenAutomationSteps,
+    integrationValueId,
     MAX_AUTOMATION_YAML_BYTES,
     MAX_SPACE_AUTOMATIONS,
     validateAutomationDocument,
@@ -12,6 +12,8 @@ import { BackendError } from '../errors';
 import { canonicalJson } from '../idempotency';
 import { ensureSpace } from '../tasks/context';
 import {
+    accountKey,
+    changesOf,
     hasDeadCondition,
     type KnownNames,
     missingPlace,
@@ -32,6 +34,7 @@ import type {
     AutomationChange,
     AutomationDetail,
     AutomationDocument,
+    AutomationEventConditions,
     AutomationListItem,
     AutomationPlace,
     AutomationProblem,
@@ -40,6 +43,8 @@ import type {
     AutomationValidationIssue,
     AutomationVersionDetail,
     AutomationVersionInfo,
+    AutomationWhoCanStart,
+    IntegrationDescription,
 } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
@@ -75,7 +80,7 @@ export interface StoredVersion {
     names: KnownNames;
 }
 
-/** When its schedules start it next, and whether one of its task triggers could not do its work. */
+/** When its schedules start it next, and whether one of its task or event triggers could not do its work. */
 interface Clock {
     nextAt: number | null;
     broken: number | null;
@@ -89,6 +94,17 @@ interface Checked {
 }
 
 const LISTED_VERSIONS = 20;
+/** One of the triggers of the automation `id` could not do its work. */
+const brokenOf = (id: string) =>
+    `(SELECT MAX(broken) FROM (${['automation_task_triggers', 'automation_event_triggers']
+        .map(table => `SELECT broken FROM ${table} WHERE "automationId"=${id}`)
+        .join(' UNION ALL ')}) AS triggers)`;
+/** What keeps a part of the triggers from working, and not the schedules. */
+const PARTIAL: readonly (AutomationProblem | undefined)[] = [
+    'condition_missing',
+    'connection_missing',
+    'trigger_broken',
+];
 
 /** Grows the number a client compares, and answers it. */
 export async function grow(tx: BackendTransaction, spaceId: string, what: 'automations' | 'runs'): Promise<number> {
@@ -177,11 +193,20 @@ export const isVerified = (row: Pick<AutomationRow, 'version' | 'verifiedVersion
 
 const isSchedule = (trigger: { type: string }): trigger is AutomationScheduleTrigger => trigger.type === 'schedule';
 
+/** The service with this ID, when Cloud is built with it. */
+export type DescribeService = (service: string) => IntegrationDescription | undefined;
+
+const serviceOf = (places: SpacePlaces, describe: DescribeService, connectionId: string) => {
+    const connection = places.connections.find(({ id }) => id === connectionId);
+    return connection && describe(connection.service);
+};
+
 /** Checks a document with the one validator, against what the Space has today. */
-function check(input: unknown, places: SpacePlaces, names?: KnownNames): Checked {
+function check(input: unknown, places: SpacePlaces, describe: DescribeService, names?: KnownNames): Checked {
     const { ok, document, errors, warnings, resolved } = validateAutomationDocument(input, {
         resolvers: resolversOf(places, names),
         requireDevice: true,
+        integrationOf: id => serviceOf(places, describe, id),
     });
     if (!ok || !document || !resolved) return { problems: errors, warnings };
     if (Buffer.byteLength(JSON.stringify(document)) > MAX_AUTOMATION_YAML_BYTES)
@@ -191,6 +216,8 @@ function check(input: unknown, places: SpacePlaces, names?: KnownNames): Checked
     const stored = renamed(document, (kind, text) => {
         const found = resolvers[kind]!(text) as { id: string; label: string };
         known[found.id] = found.label;
+        const account = kind === 'connection' && places.connections.find(({ id }) => id === found.id)?.account;
+        if (account) known[accountKey(found.id)] = account;
         return found.id;
     });
     stored.name = stored.name.trim();
@@ -198,8 +225,8 @@ function check(input: unknown, places: SpacePlaces, names?: KnownNames): Checked
 }
 
 /** The same with a refusal for a document that has problems. */
-function checked(input: unknown, places: SpacePlaces, names?: KnownNames): StoredVersion {
-    const { stored, problems, warnings } = check(input, places, names);
+function checked(input: unknown, places: SpacePlaces, describe: DescribeService, names?: KnownNames): StoredVersion {
+    const { stored, problems, warnings } = check(input, places, describe, names);
     if (!stored) throw refusal('document_invalid', 'The automation has problems', { problems, warnings });
     return stored;
 }
@@ -208,7 +235,8 @@ function checked(input: unknown, places: SpacePlaces, names?: KnownNames): Store
 export class BackendAutomationStore {
     constructor(
         private readonly store: BackendStore,
-        private readonly now: () => number = Date.now
+        private readonly now: () => number = Date.now,
+        private readonly describe: DescribeService = () => undefined
     ) {}
 
     async list(tx: BackendTransaction, spaceId: string): Promise<{ automations: AutomationListItem[] }> {
@@ -216,7 +244,7 @@ export class BackendAutomationStore {
             tx,
             `SELECT a.*, v.document, v.names,
                 (SELECT MIN(s."nextAt") FROM automation_schedules s WHERE s."automationId"=a.id) AS "nextAt",
-                (SELECT MAX(t.broken) FROM automation_task_triggers t WHERE t."automationId"=a.id) AS broken
+                ${brokenOf('a.id')} AS broken
              FROM automations a JOIN automation_versions v ON v."automationId"=a.id AND v.version=a.version
              WHERE a."spaceId"=$1 AND a."deletedAt" IS NULL ORDER BY a."nameKey"`,
             [spaceId]
@@ -251,7 +279,7 @@ export class BackendAutomationStore {
             triggers: shown(document, places, names).triggers,
             ...(place && { place }),
             ...(problem && { problem }),
-            nextRunAt: problem && problem !== 'condition_missing' && problem !== 'trigger_broken' ? null : nextAt,
+            nextRunAt: problem && !PARTIAL.includes(problem) ? null : nextAt,
             ...(lastRun && { lastRun }),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
@@ -268,6 +296,10 @@ export class BackendAutomationStore {
         if (!isVerified(row)) return 'not_verified';
         const missing = missingPlace(document, places);
         if (missing) return missing;
+        const isGone = document.triggers.some(
+            trigger => trigger.type === 'event' && !serviceOf(places, this.describe, trigger.connection)
+        );
+        if (isGone) return 'connection_missing';
         if (isBroken) return 'trigger_broken';
         return hasDeadCondition(document, places) ? 'condition_missing' : undefined;
     }
@@ -280,7 +312,7 @@ export class BackendAutomationStore {
         const clock = (await queryOne<Clock>(
             tx,
             `SELECT (SELECT MIN("nextAt") FROM automation_schedules WHERE "automationId"=$1) AS "nextAt",
-                (SELECT MAX(broken) FROM automation_task_triggers WHERE "automationId"=$1) AS broken`,
+                ${brokenOf('$1')} AS broken`,
             [id]
         ))!;
         const versions = await queryAll<VersionRow>(
@@ -290,14 +322,12 @@ export class BackendAutomationStore {
         );
         const document = shown(current.document, places, current.names);
         const verified = row.verifiedVersion === null ? undefined : await versionToShow(tx, row, row.verifiedVersion);
-        const { problems, warnings } = check(current.document, places, current.names);
+        const { problems, warnings } = check(current.document, places, this.describe, current.names);
         return {
             ...this.item(row, stored, places, clock, (await lastRunsOf(tx, [id])).get(id)),
             document,
             versions: versions.map(infoOf),
-            changes: isVerified(row)
-                ? []
-                : changesBetween(verified && shown(verified.document, places, verified.names), document),
+            changes: isVerified(row) ? [] : changesOf(verified, current, places),
             problems,
             warnings,
         };
@@ -343,10 +373,7 @@ export class BackendAutomationStore {
         const before = await versionToShow(tx, automation, from);
         const after = await versionToShow(tx, automation, to);
         return {
-            changes: changesBetween(
-                shown(before.document, places, before.names),
-                shown(after.document, places, after.names)
-            ),
+            changes: changesOf(before, after, places),
         };
     }
 
@@ -364,7 +391,7 @@ export class BackendAutomationStore {
     }> {
         const row = id === undefined ? undefined : await automationOf(tx, spaceId, id);
         const places = await this.placesToName(tx, spaceId);
-        const { stored, warnings, ...rest } = check(input, places);
+        const { stored, warnings, ...rest } = check(input, places, this.describe);
         const problems = [...rest.problems];
         if (!stored) return { ok: false, problems, warnings, changes: [] };
         if (await this.isTaken(tx, spaceId, stored.document.name, id))
@@ -380,10 +407,7 @@ export class BackendAutomationStore {
             problems,
             warnings,
             ...(place && { place }),
-            changes: changesBetween(
-                current && shown(current.document, places, current.names),
-                shown(stored.document, places, stored.names)
-            ),
+            changes: changesOf(current, stored, places),
         };
     }
 
@@ -394,7 +418,7 @@ export class BackendAutomationStore {
         input: unknown
     ): Promise<AutomationDetail> {
         await this.store.assertSpaceExists(tx, spaceId);
-        const stored = checked(input, await this.placesToName(tx, spaceId));
+        const stored = checked(input, await this.placesToName(tx, spaceId), this.describe);
         const { n } = (await queryOne<{ n: number }>(
             tx,
             'SELECT COUNT(*) AS n FROM automations WHERE "spaceId"=$1 AND "deletedAt" IS NULL',
@@ -430,7 +454,9 @@ export class BackendAutomationStore {
         const source = earlier === undefined ? undefined : await versionOf(tx, id, earlier);
         const places = await this.placesToName(tx, spaceId);
         const stored =
-            'document' in save ? checked(save.document, places) : checked(source!.document, places, source!.names);
+            'document' in save
+                ? checked(save.document, places, this.describe)
+                : checked(source!.document, places, this.describe, source!.names);
         await this.assertNameFree(tx, spaceId, stored.document.name, id);
 
         const current = await versionToShow(tx, row, row.version);
@@ -564,8 +590,8 @@ export class BackendAutomationStore {
     }
 
     /**
-     * Makes the next times and the task triggers those of the confirmed version, or none. A schedule that did not change keeps its time. A task trigger only looks at what
-     * changes from now on, so nothing starts here.
+     * Makes the next times and the other triggers those of the confirmed version, or none. A schedule that did not change keeps its time. A task or event trigger only looks at
+     * what happens from now on, so nothing starts here.
      */
     private async syncTriggers(tx: BackendTransaction, id: string): Promise<void> {
         const row = (await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [id]))!;
@@ -574,7 +600,7 @@ export class BackendAutomationStore {
             'SELECT schedule, "nextAt" FROM automation_schedules WHERE "automationId"=$1 ORDER BY position',
             [id]
         );
-        for (const table of ['automation_schedules', 'automation_task_triggers'])
+        for (const table of ['automation_schedules', 'automation_task_triggers', 'automation_event_triggers'])
             await tx.execute(`DELETE FROM ${table} WHERE "automationId"=$1`, [id]);
         if (!row.enabled || row.deletedAt !== null || !isVerified(row)) return;
         const { document } = await versionOf(tx, id, row.version);
@@ -583,6 +609,20 @@ export class BackendAutomationStore {
                 await tx.execute(
                     'INSERT INTO automation_task_triggers ("automationId", position, "spaceId", conditions) VALUES ($1,$2,$3,$4)',
                     [id, position, row.spaceId, JSON.stringify(trigger.when)]
+                );
+            if (trigger.type === 'event')
+                await tx.execute(
+                    `INSERT INTO automation_event_triggers ("automationId", position, "spaceId", "connectionId", event, conditions, who)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+                    [
+                        id,
+                        position,
+                        row.spaceId,
+                        trigger.connection,
+                        trigger.on,
+                        JSON.stringify(idsOf(trigger.when ?? {})),
+                        JSON.stringify(whoOf(trigger.who_can_start)),
+                    ]
                 );
             if (!isSchedule(trigger)) continue;
             const schedule = canonicalJson(trigger);
@@ -609,6 +649,12 @@ export class BackendAutomationStore {
             throw refusal('name_taken', 'Another automation of the Space has this name');
     }
 }
+
+/** What is compared: a name from the service can change, and what it stands for does not. */
+const idsOf = (when: AutomationEventConditions): Record<string, string[]> =>
+    Object.fromEntries(Object.entries(when).map(([field, values]) => [field, values.map(integrationValueId)]));
+const whoOf = (who: AutomationWhoCanStart = 'team') =>
+    typeof who === 'string' ? who : { people: who.people.map(({ id }) => id) };
 
 const keyOf = (name: string) => name.trim().normalize('NFKC').toLowerCase();
 

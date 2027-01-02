@@ -283,6 +283,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                             query: url.searchParams,
                             execution,
                             idempotencyKey,
+                            origin: publicAuth?.config.publicOrigin ?? recoveryOrigin,
                         });
                     if (!written) return answer();
                     return store.textQuota.around(tx, written, answer, result => {

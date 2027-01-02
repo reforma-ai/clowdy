@@ -101,7 +101,7 @@ const ADDING_ROUTE =
 const SETTLING_ROUTE = /^(?:tasks\/archive|tasks\/[^/]+\/archive|claims\/[^/]+)$/;
 /** Settings that replace themselves, and what only reads. Retention also makes room. A run is no text of the Organization. */
 const FREE_ROUTE =
-    /^(?:github.*|task-retention(?:\/preview)?|automations\/check|automations\/[^/]+\/(?:verify|enabled|runs)|automation-runs\/.+)$/;
+    /^(?:github.*|task-retention(?:\/preview)?|automations\/check|automations\/[^/]+\/(?:verify|enabled|runs)|automation-runs\/[^/]+\/(?:cancel|answer|again|retry))$/;
 
 export function textWrite(method: string, path: string, body: Record<string, unknown>): TextWrite | undefined {
     if (method === 'GET' || method === 'HEAD') return undefined;

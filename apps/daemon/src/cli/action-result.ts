@@ -63,6 +63,8 @@ export function actionResultText(tool: string, result: unknown): string | undefi
         case 'automation_retry':
         case 'automation_again':
             return JSON.stringify(fields(value, ['runId', 'state', 'waitsFor', 'cancelRequested', 'deviceOnline']));
+        case 'automation_reply':
+            return JSON.stringify(fields(value, ['to', 'url']));
         case 'automation_done':
             return JSON.stringify(fields(value, ['runId', 'stepId', 'result']));
         case 'automation_stop':
