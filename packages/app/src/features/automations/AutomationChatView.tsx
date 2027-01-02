@@ -9,13 +9,15 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { normalizeQuestions } from '../../stream/questionModel';
 import { StreamView } from '../../stream/StreamView';
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Automations.module.css';
+import { answerForCloud, answerRun, askedOf, firstAnswer } from './answers';
 import { AutomationChat } from './automationChat';
 import { useAutomations } from './context';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, AutomationRunDetail, QuestionEntryAnswerInput, QuestionNoteInput } from '@clowdy/protocol';
 import type { CommandInput, Transport } from '../../daemon/transport';
 
 /** The chat of a step with its question cards, and a box to write to the agent. Everyone with access to the Space reads and writes here. */
@@ -25,6 +27,7 @@ export const AutomationChatView = observer(function AutomationChatView({
     chatId,
     isWorking,
     isActive,
+    run: owner,
 }: {
     machineId: string;
     projectId: string | undefined;
@@ -33,6 +36,7 @@ export const AutomationChatView = observer(function AutomationChatView({
     isWorking: boolean;
     /** The step has not ended. */
     isActive: boolean;
+    run: AutomationRunDetail;
 }) {
     const { store } = useAutomations();
     const [chat, setChat] = useState<AutomationChat>();
@@ -80,6 +84,25 @@ export const AutomationChatView = observer(function AutomationChatView({
     const run = (input: CommandInput) => tried(chat.command(input));
     const runId = chat.stream?.runId ?? '';
 
+    const open = chat.items.findLast(
+        ({ body }) => body.kind === 'question' && body.answer === undefined && body.state === undefined
+    )?.body;
+    const isAnswered = open?.kind === 'question' && firstAnswer(owner, open.questionId) !== undefined;
+    /** The question of the run is answered through Cloud. Another lane's, which Cloud does not ask yet, and an answer with files go to the device. */
+    const answer = (
+        questionId: string,
+        given: Record<string, QuestionEntryAnswerInput>,
+        note: QuestionNoteInput | undefined,
+        onDevice: () => Promise<boolean>
+    ) => {
+        const asked = askedOf(owner);
+        const words =
+            open?.kind === 'question' && open.questionId === questionId && asked?.questionId === questionId
+                ? answerForCloud(open, asked, given, note)
+                : undefined;
+        return words ? answerRun(store, owner, words) : onDevice();
+    };
+
     return (
         <div className={styles.chat}>
             <PlaceTransportProvider value={images}>
@@ -97,19 +120,48 @@ export const AutomationChatView = observer(function AutomationChatView({
                                   load: () => chat.stream!.loadOlder(),
                               }
                     }
-                    onAnswer={(questionId, answer, attachmentIds, note) =>
-                        run(
-                            note
-                                ? { type: 'run.answerWithNote', runId, questionId, answer, attachmentIds, note }
-                                : { type: 'run.answer', runId, questionId, answer, attachmentIds }
-                        )
+                    onAnswer={
+                        isAnswered
+                            ? undefined
+                            : (questionId, words, attachmentIds, note) => {
+                                  const [only] = open?.kind === 'question' ? normalizeQuestions(open) : [];
+                                  return answer(
+                                      questionId,
+                                      only ? { [only.id]: { answer: words, attachmentIds } } : {},
+                                      note,
+                                      () =>
+                                          run(
+                                              note
+                                                  ? {
+                                                        type: 'run.answerWithNote',
+                                                        runId,
+                                                        questionId,
+                                                        answer: words,
+                                                        attachmentIds,
+                                                        note,
+                                                    }
+                                                  : {
+                                                        type: 'run.answer',
+                                                        runId,
+                                                        questionId,
+                                                        answer: words,
+                                                        attachmentIds,
+                                                    }
+                                          )
+                                  );
+                              }
                     }
-                    onAnswerQuestions={(questionId, answers, note) =>
-                        run(
-                            note
-                                ? { type: 'run.answerWithNote', runId, questionId, answers, note }
-                                : { type: 'run.answer', runId, questionId, answers }
-                        )
+                    onAnswerQuestions={
+                        isAnswered
+                            ? undefined
+                            : (questionId, answers, note) =>
+                                  answer(questionId, answers, note, () =>
+                                      run(
+                                          note
+                                              ? { type: 'run.answerWithNote', runId, questionId, answers, note }
+                                              : { type: 'run.answer', runId, questionId, answers }
+                                      )
+                                  )
                     }
                     onDecide={async (approvalId, decision) => {
                         await run({ type: 'run.decide', runId, approvalId, decision });

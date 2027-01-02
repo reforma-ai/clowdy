@@ -1,5 +1,6 @@
 import { reaction } from 'mobx';
 
+import { waitingRunsOf } from '../automations/runNotifications';
 import { keyOf } from '../backends/sharedSpaceDirectory';
 import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 import { islandGroups } from './islandGroups';
@@ -44,7 +45,8 @@ export function nativeActivitySnapshot(
         counts: {
             working: ready ? activity.total : 0,
             unread: ready ? activity.unreadTotal : 0,
-            attention: ready ? activity.attentionTotal : 0,
+            // Runs wait in Cloud, whatever the devices do. Their rows are in the popover, which draws the list itself.
+            attention: (ready ? activity.attentionTotal : 0) + (waitingRunsOf(root)?.count ?? 0),
             drafts: activity.draftTotal,
         },
         groups: root.activityProjects.flatMap(project => {

@@ -14,6 +14,7 @@ import type {
 } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 import type { Backends } from '../backends/backendsStore';
+import type { UnusedAnswer } from './answers';
 
 /** `device.online` of a run changes without a revision, so active runs and the run on the screen are read again this often. */
 const ONLINE_POLL_MS = 30_000;
@@ -152,6 +153,10 @@ export class AutomationsStore {
     isAway = false;
     readonly details = observable.map<string, Entry<AutomationDetail>>({}, { deep: false });
     readonly runDetails = observable.map<string, Entry<AutomationRunDetail>>({}, { deep: false });
+    /** By run. */
+    readonly unusedAnswers = observable.map<string, UnusedAnswer>({}, { deep: false });
+    /** What was typed in an answer that was sent, by question. The device can still have taken another one. */
+    readonly sentAnswers = new Map<string, string>();
     readonly #runLists = new Map<string, RunsList>();
     /** What a person changed and did not save, by automation, or by the ready automation of a new one. It outlives its page until they say what to do with it. */
     readonly drafts = new Map<string, AutomationDraft>();
@@ -186,6 +191,7 @@ export class AutomationsStore {
             spaceId: false,
             readTeamId: false,
             drafts: false,
+            sentAnswers: false,
             unsaved: false,
             holds: false,
             draftOf: false,

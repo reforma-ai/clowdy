@@ -2,6 +2,7 @@ import { formatDateTime, getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import {
     AUTOMATION_DAYS,
+    type AutomationAnswerCopy,
     type AutomationChange,
     type AutomationDay,
     type AutomationListItem,
@@ -184,8 +185,16 @@ export const STEP_STATES: Record<AutomationStepState, StateView> = {
 };
 
 /** A cancelled run goes on until its device has stopped it, and says so whatever it was doing. */
-export const shownState = (run: Pick<AutomationRunListItem, 'state' | 'cancelRequestedAt'>): AutomationRunState =>
-    run.cancelRequestedAt !== undefined && !isTerminalAutomationRunState(run.state) ? 'stopping' : run.state;
+export function shownState({
+    state,
+    cancelRequestedAt,
+    wait,
+    device,
+}: Pick<AutomationRunListItem, 'state' | 'cancelRequestedAt' | 'wait' | 'device'>): AutomationRunState {
+    if (cancelRequestedAt !== undefined && !isTerminalAutomationRunState(state)) return 'stopping';
+    // An answer is with a device that is there in a moment.
+    return wait?.for === 'answer' && state === 'waiting_device' && device.online ? 'running' : state;
+}
 
 const FAILURES: Record<AutomationRunFailure, (input: { device: string }) => string> = {
     device_offline: m.automation_failure_device_offline,
@@ -235,7 +244,8 @@ export function runLine(run: AutomationRunListItem): string {
                   time: until,
               });
     }
-    if (state === 'waiting_user')
+    if (wait?.for === 'answer') return answeredText(wait.answer);
+    if (wait?.for === 'person' || state === 'waiting_user')
         return wait?.for === 'person' && (wait.question || wait.text)
             ? m.automation_run_asks({ question: wait.question?.title ?? firstLine(wait.text) ?? '' })
             : m.automation_run_stopped_without_result();
@@ -252,6 +262,10 @@ export function runLine(run: AutomationRunListItem): string {
         });
     return RUN_STATES[state].label();
 }
+
+/** Who answered a question. One that was given on the device itself may have no name. */
+export const answeredText = ({ by }: AutomationAnswerCopy): string =>
+    by ? m.automation_answered_by({ name: by.name }) : m.automation_answered_on_device();
 
 /** The device is away: what is shown is what it told last. */
 export const offlineText = ({ device, reportedAt }: AutomationRunListItem): string =>

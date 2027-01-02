@@ -15,6 +15,11 @@
     app-region: no-drag;
 }
 
+/* A question needs more room than the title of a chat. */
+.popover:has(.run) {
+    width: 24rem;
+}
+
 .panel {
     padding: var(--spacing-sm);
 }
@@ -82,4 +87,14 @@
 .row:focus-within [data-show='item-hover'] {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* What a run asks is the reason to open it, so it has two lines. */
+.run [slot='description'] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }

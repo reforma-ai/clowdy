@@ -494,7 +494,7 @@ describe('the button under the chats', () => {
 
         expect({ onlyHere, inCloud: label() }).toEqual({
             onlyHere: null,
-            inCloud: m.automations_button_waiting({ count: 1 }),
+            inCloud: m.automations_button_waiting({ count: 2 }),
         });
         root.dispose();
     });

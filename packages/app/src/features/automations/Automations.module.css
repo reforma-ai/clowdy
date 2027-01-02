@@ -496,9 +496,15 @@
     gap: var(--spacing-sm);
 }
 
-.options {
-    margin: 0;
-    padding-inline-start: var(--spacing-xl);
+.noteActions {
+    display: flex;
+    gap: var(--spacing-xs);
+}
+
+.unused {
+    max-height: 7.5rem;
+    margin-top: var(--spacing-xs);
+    overflow: auto;
 }
 
 .chat {

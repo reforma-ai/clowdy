@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import { automationRunOfPush } from '@clowdy/protocol';
 import { reaction, when } from 'mobx';
 
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
@@ -6,6 +7,7 @@ import { TEST_NOTIFICATION_ID } from './bridge/bridge';
 import { LOCAL_DAEMON_ID } from './bridge/daemons';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { enrolledTransport } from './daemon/registry';
+import { openNotification } from './features/automations/openNotification';
 import { backends, desktopBackends } from './features/backends';
 import { showOutboxFailures } from './features/backends/outboxNotices';
 import { followWorkPlace, keepRemoteAccessOff } from './features/backends/workPlace';
@@ -196,7 +198,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     });
     const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
         if (projectId === TEST_NOTIFICATION_ID && chatId === TEST_NOTIFICATION_ID) return;
-        root.activity.open(projectId, chatId);
+        openNotification(root, { projectId, chatId });
     });
 
     const stopNativeActivity = watchNativeActivity(root);
@@ -286,6 +288,10 @@ export function createWebRoot({
     let stopPendingNotification: (() => void) | undefined;
     const stopNotificationClicks = onNotificationClick?.(({ projectId, chatId }) => {
         stopPendingNotification?.();
+        if (automationRunOfPush({ projectId, chatId })) {
+            stopPendingNotification = openNotification(root, { projectId, chatId });
+            return;
+        }
         // A native tap can launch the app before account spaces and connected devices are ready.
         stopPendingNotification = when(
             () =>
