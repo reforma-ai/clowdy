@@ -11,14 +11,18 @@ import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 
+import type { ReactNode } from 'react';
+
 export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     id,
     searchId,
+    icon,
     title,
     description,
 }: {
     id: 'subagents' | 'nativeWorkflows' | 'promptSuggestions';
     searchId?: string;
+    icon?: ReactNode;
     title: string;
     description: string;
 }) {
@@ -40,6 +44,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     return (
         <SettingsLayout.Row
             searchId={searchId}
+            icon={icon}
             title={title}
             description={
                 mixed
