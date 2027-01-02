@@ -97,7 +97,7 @@ describe('the card of an automation in a chat', () => {
 
     it('should say what a new one is, and offer nothing to put back', async () => {
         await open('full', NEW);
-        await shows('Read new issues, Sort them');
+        await shows('Read new issues');
 
         expect({
             when: text().includes('Every 2 days'),

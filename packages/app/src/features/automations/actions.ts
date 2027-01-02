@@ -52,7 +52,7 @@ export async function runAutomation(
     store: AutomationsStore,
     { id }: AutomationListItem
 ): Promise<AutomationRunListItem | undefined> {
-    return attempt(m.automation_run_failed(), () => store.api.run(id, crypto.randomUUID()));
+    return attempt(m.automation_run_failed(), () => store.once(`run:${id}`, key => store.api.run(id, key)));
 }
 
 export async function confirmAutomation(store: AutomationsStore, { id, version }: AutomationDetail): Promise<void> {
@@ -68,7 +68,7 @@ export async function putBackAutomation(
 ): Promise<AutomationDetail | undefined> {
     if (verifiedVersion === null) return undefined;
     const saved = await attempt(m.automation_put_back_failed(), () =>
-        store.api.save(id, { fromVersion: verifiedVersion }, version, crypto.randomUUID())
+        store.once(`back:${id}:${version}`, key => store.api.save(id, { fromVersion: verifiedVersion }, version, key))
     );
     if (saved) store.putAutomation(saved);
     else void store.readAutomation(id);
@@ -105,7 +105,9 @@ export async function actOnRun(
         again: m.automation_run_failed,
     }[action]();
     const next = await attempt(title, () =>
-        action === 'cancel' ? store.api.cancel(run.id) : store.api[action](run.id, crypto.randomUUID())
+        action === 'cancel'
+            ? store.api.cancel(run.id)
+            : store.once(`${action}:${run.id}`, key => store.api[action](run.id, key))
     );
     if (next) store.putRun(next);
     else store.refreshRuns();

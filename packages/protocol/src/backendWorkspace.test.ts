@@ -366,6 +366,7 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/docs?workspaceId=wsp_1', 'project-docs'],
         ['GET', '/v1/projects/prj_1/files?query=read&limit=40', 'project-files'],
         ['GET', '/v1/chats/cht_1/items?after=12', 'chat-items'],
+        ['GET', '/v1/chats/cht_1/items?latest=1', 'chat-items'],
         ['GET', '/v1/runs/run_1/items?history=page&before=40', 'run-items'],
         ['GET', '/v1/runs/run_1/items?history=changes&cursor=3:17:x', 'run-items'],
         ['GET', '/v1/runs/run_1/items/itm_1/images/img_1', 'run-item-image'],

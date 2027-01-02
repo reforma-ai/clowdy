@@ -24,7 +24,7 @@ import { GraphCard, GraphView } from '../../shared/graph/GraphView';
 import { titleWhenCut } from '../../shared/titleWhenCut';
 import styles from './Automations.module.css';
 import { canAddBeside, type MoveDirection, moveStep } from './flowEdit';
-import { EDIT_LAYOUT, type FlowNode, flowNodes, READ_LAYOUT, TRIGGERS_NODE } from './flowGraph';
+import { EDIT_LAYOUT, type FlowNode, flowNodes, READ_LAYOUT, TRIGGERS_NODE } from './flowNodes';
 import { stepTitle, titleOfId, triggersText } from './text';
 
 import type { TextColor } from '@clowdy/components/Text';
@@ -38,8 +38,8 @@ export interface FlowEdits {
     onAddBeside: (path: string, kind: StepKind) => void;
     onMove: (path: string, direction: MoveDirection) => void;
     onRemove: (path: string) => void;
-    /** The document has as many steps as it may. */
-    isFull: boolean;
+    /** How many more steps the document may have. */
+    room: number;
 }
 
 /** What a card says under its name, in place of whose chat it is. */
@@ -184,14 +184,16 @@ function AddMenu({
                     className={styles.addButton}
                     aria-label={m.automation_add_here()}
                     tooltip={m.automation_add_here()}
-                    isDisabled={edits.isFull}
-                    disabledReason={edits.isFull ? m.automation_issue_too_many_steps() : undefined}
+                    isDisabled={edits.room < 1}
+                    disabledReason={edits.room < 1 ? m.automation_issue_too_many_steps() : undefined}
                 >
                     <Plus />
                 </Button>
                 <Popover placement="bottom">
                     <Menu
                         aria-label={m.automation_add_here()}
+                        // Two lanes begin with an agent in each.
+                        disabledKeys={edits.room < 2 ? ['lanes'] : []}
                         onAction={key => {
                             if (key === 'lane') edits.onAddLane(block!);
                             else edits.onAdd(place, key as StepKind | 'lanes');
@@ -237,7 +239,7 @@ function StepMenu({
     edits: FlowEdits;
 }) {
     const moves = MOVES.filter(({ id }) => moveStep(document, path, id) !== undefined);
-    const canAdd = !edits.isFull && canAddBeside(document, path);
+    const canAdd = edits.room > 0 && canAddBeside(document, path);
     const isOnly = document.flow.length === 1 && !('parallel' in document.flow[0]!);
     return (
         <MenuTrigger>

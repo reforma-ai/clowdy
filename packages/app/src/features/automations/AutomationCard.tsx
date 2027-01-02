@@ -2,23 +2,16 @@ import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { CircleCheck, CircleWarning, Workflow } from '@clowdy/icons/14';
-import { flattenAutomationSteps } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
-import { titleWhenCut } from '../../shared/titleWhenCut';
 import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
-import { Clamp } from '../../stream/Clamp';
 import { StreamPlate } from '../../stream/StreamCard';
 import styles from './AutomationCard.module.css';
 import { type AutomationsStore, automationsOf } from './AutomationsStore';
 import { ChangeList, VerifyButtons, WhoConfirms } from './NotVerified';
-import { stepTitle, triggersText } from './text';
 
 import type { AutomationDetail } from '@clowdy/protocol';
-
-/** The lines of a long list of changes that show until the person opens the rest. */
-const CHANGE_LINES = 14;
 
 /** An automation that an agent saved in this chat, as Cloud has it now: what waits for a confirmation, or who gave it. */
 export const AutomationCard = observer(function AutomationCard({ id, name }: { id: string; name: string }) {
@@ -64,6 +57,7 @@ const Card = observer(function Card({
     const automation = isGone ? undefined : value;
     const name = automation?.name ?? savedName;
     const isWaiting = automation !== undefined && automation.version !== automation.verifiedVersion;
+    const isNew = automation?.verifiedVersion === null;
     const Icon = isWaiting ? CircleWarning : automation ? CircleCheck : Workflow;
 
     return (
@@ -75,7 +69,7 @@ const Card = observer(function Card({
                     data-tone={isWaiting ? 'waiting' : automation && 'confirmed'}
                 />
                 <div className={styles.words}>
-                    <Text variant="sm" weight="medium" truncate onPointerEnter={titleWhenCut(name)}>
+                    <Text variant="sm" weight="medium" wrap="anywhere">
                         {name}
                     </Text>
                     <Text variant="sm" color="secondary" wrap="anywhere">
@@ -100,15 +94,16 @@ const Card = observer(function Card({
             </div>
             {isWaiting && (
                 <>
-                    {automation.verifiedVersion === null ? (
-                        <NewAutomationFacts automation={automation} />
-                    ) : (
-                        <div className={styles.changes}>
-                            <Clamp lines={CHANGE_LINES} moreLabel={m.automation_all_changes()} align="start">
-                                <ChangeList changes={automation.changes} />
-                            </Clamp>
-                        </div>
-                    )}
+                    <div className={styles.changes}>
+                        <ChangeList
+                            // The name of a new one is the title of the card.
+                            changes={
+                                isNew ? automation.changes.filter(({ part }) => part !== 'name') : automation.changes
+                            }
+                            document={automation.document}
+                            isNew={isNew}
+                        />
+                    </div>
                     <div className={styles.foot}>
                         <Text variant="sm" color="secondary" className={styles.note}>
                             {m.automation_card_waits()}
@@ -127,35 +122,4 @@ function confirmedText({ versions, updatedBy }: AutomationDetail): string {
     return newest?.fromVersion === undefined
         ? m.automation_confirmed_by({ name: by })
         : m.automation_put_back_by({ name: by });
-}
-
-/** A new automation has nothing to compare with, so the card says what it is. */
-function NewAutomationFacts({ automation: { document, place } }: { automation: AutomationDetail }) {
-    const facts = [
-        [m.automation_starts(), triggersText(document.triggers)],
-        [m.automation_field_device(), place?.machineName ?? document.where?.device],
-        [
-            m.automation_card_steps(),
-            flattenAutomationSteps(document.flow)
-                .map(({ step }) => stepTitle(step))
-                .join(', '),
-        ],
-    ] as const;
-    return (
-        <dl className={styles.facts}>
-            {facts.map(
-                ([label, text]) =>
-                    text && (
-                        <div key={label} className={styles.fact}>
-                            <Text as="dt" variant="sm" color="secondary">
-                                {label}
-                            </Text>
-                            <Text as="dd" variant="sm" wrap="anywhere">
-                                {text}
-                            </Text>
-                        </div>
-                    )
-            )}
-        </dl>
-    );
 }

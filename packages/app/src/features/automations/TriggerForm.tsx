@@ -17,7 +17,7 @@ import { observer } from 'mobx-react-lite';
 
 import styles from './Automations.module.css';
 import { ChoiceField, Field, NumberField } from './fields';
-import { dayName, issueText, ownTimezone, triggerText } from './text';
+import { dayName, issueText, offsetName, offsetOf, ownTimezone, triggerText } from './text';
 
 import type { AutomationDraft } from './draft';
 
@@ -159,6 +159,7 @@ const ScheduleFields = observer(function ScheduleFields({
 }) {
     const mode = modeOf(trigger);
     const timezone = 'timezone' in trigger ? trigger.timezone : undefined;
+    const offset = 'once' in trigger ? offsetOf(trigger.once) : undefined;
     return (
         <div className={styles.fields}>
             <ChoiceField
@@ -225,7 +226,13 @@ const ScheduleFields = observer(function ScheduleFields({
                     type="datetime-local"
                     value={trigger.once.slice(0, 16)}
                     isReadOnly={isReadOnly}
-                    onChange={once => onChange({ ...trigger, once, timezone: timezone ?? ownTimezone() })}
+                    onChange={once =>
+                        onChange(
+                            offset === undefined
+                                ? { ...trigger, once, timezone: timezone ?? ownTimezone() }
+                                : { ...trigger, once: `${once}:00${offset}` }
+                        )
+                    }
                 />
             )}
             {!('every' in trigger) && (
@@ -233,11 +240,20 @@ const ScheduleFields = observer(function ScheduleFields({
                     draft={draft}
                     path={`${path}.timezone`}
                     label={m.automation_schedule_timezone()}
-                    choices={Intl.supportedValuesOf('timeZone').map(id => ({ id, label: id.replace(/_/g, ' ') }))}
-                    value={timezone ?? ownTimezone()}
+                    choices={[
+                        ...(offset === undefined ? [] : [{ id: offset, label: offsetName(offset) }]),
+                        ...Intl.supportedValuesOf('timeZone').map(id => ({ id, label: id.replace(/_/g, ' ') })),
+                    ]}
+                    value={offset ?? timezone ?? ownTimezone()}
                     showSearch
                     isDisabled={isReadOnly}
-                    onChange={next => onChange({ ...trigger, timezone: next })}
+                    onChange={next =>
+                        onChange({
+                            ...trigger,
+                            ...('once' in trigger && { once: trigger.once.slice(0, 16) }),
+                            timezone: next,
+                        })
+                    }
                 />
             )}
         </div>

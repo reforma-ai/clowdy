@@ -786,7 +786,7 @@ const OPERATION_SPECS = [
         operation: 'chat-items',
         method: 'GET',
         path: `/v1/chats/${ID_TEXT}/items`,
-        query: { after: cursor },
+        query: { after: cursor, latest: value => value === '1' },
     }),
     defineOp({
         operation: 'run-items',

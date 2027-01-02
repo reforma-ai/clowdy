@@ -71,7 +71,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const run = value && withEndedSteps(value);
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
-    const now = useNow(5_000);
+    useNow(5_000);
     const back = () => go({ page: 'runs' });
 
     if (!run)
@@ -108,7 +108,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
         if (action === 'again' && next) go({ page: 'run', runId: next.id });
     };
     const isStopping = run.cancelRequestedAt !== undefined;
-    const canClose = isStopping && now - run.cancelRequestedAt! > AUTOMATION_CLOSE_AFTER_MS;
+    const canClose = isStopping && store.now() - run.cancelRequestedAt! > AUTOMATION_CLOSE_AFTER_MS;
     const askClose = () =>
         openConfirmModal({
             title: m.automation_close_title(),

@@ -170,12 +170,16 @@
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
-    max-height: 50%;
     margin: 0 var(--spacing-lg) var(--spacing-md);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-warning-muted-light);
-    overflow: hidden auto;
+    overflow: hidden;
+}
+
+/* Room for the graph stays under it. What is cut fades, so nobody takes the part for the whole. */
+.barList {
+    max-height: 40dvh;
 }
 
 .barHead {
@@ -240,6 +244,26 @@
     min-width: 0;
     padding-inline-start: var(--spacing-md);
     border-inline-start: 1px solid var(--color-secondary-muted-border);
+}
+
+/* The name of a field over its value, as in the forms. */
+.changeRow {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.changeRow[data-short] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-xxs) var(--spacing-md);
+}
+
+.changeRow[data-short] .values {
+    padding-inline-start: 0;
+    border-inline-start: 0;
 }
 
 .values ins {

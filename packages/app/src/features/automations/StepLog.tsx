@@ -40,6 +40,10 @@ export const StepLog = observer(function StepLog({
         let isOpen = true;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const read = async () => {
+            if (timer && document.visibilityState === 'hidden') {
+                timer = setTimeout(read, LIVE_MS);
+                return;
+            }
             try {
                 const next = await store.api.stepLog(machineId, runId, stepId, TAIL);
                 if (!isOpen) return;

@@ -8,7 +8,8 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { CircleWarning, List, Message, More, Trash } from '@clowdy/icons/14';
-import { flattenAutomationSteps, MAX_AUTOMATION_STEPS } from '@clowdy/protocol';
+import { writeClipboardText } from '@clowdy/lib/clipboard';
+import { flattenAutomationSteps, formatAutomationYaml, MAX_AUTOMATION_STEPS } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -31,6 +32,9 @@ import { useSpaceChoices } from './useSpaceChoices';
 
 import type { AutomationChange } from '@clowdy/protocol';
 import type { FlowEdits } from './FlowGraph';
+
+/** A menu or a question gives the focus back after its closing, to a card that is gone by then. */
+const FOCUS_DELAY_MS = 250;
 
 /** One automation of the Space. */
 export const AutomationPage = observer(function AutomationPage({ id }: { id: string }) {
@@ -78,7 +82,8 @@ export const NewAutomationPage = observer(function NewAutomationPage({ template 
             draft={draft}
             onSaved={id => {
                 store.dropDraft(draft);
-                go({ page: 'automation', automationId: id });
+                // The person may have left while it was being saved.
+                if (draft.isOnScreen) go({ page: 'automation', automationId: id });
             }}
         />
     );
@@ -104,6 +109,8 @@ const Editor = observer(function Editor({
     const step = selection?.on === 'step' ? steps.find(({ id }) => id === selection.stepId) : undefined;
     const isVerified = base ? base.version === base.verifiedVersion : true;
     const hasUnsaved = draft.isChanged && !isReadOnly;
+    // The role was taken away, or the automation is gone, with work of the person still in the fields.
+    const isStranded = draft.isTouched && (isReadOnly || isGone);
     useLeaveGuard(draft);
 
     const save = async () => {
@@ -125,7 +132,7 @@ const Editor = observer(function Editor({
         if (run) go({ page: 'run', runId: run.id });
     };
     const edits: FlowEdits = {
-        isFull: steps.length >= MAX_AUTOMATION_STEPS,
+        room: MAX_AUTOMATION_STEPS - steps.length,
         onAdd: (place, kind) =>
             draft.add(kind === 'lanes' ? addLanes(document, place) : addStep(document, place, kind)),
         onAddLane: block => draft.add(addLane(document, block, 'agent')),
@@ -136,12 +143,22 @@ const Editor = observer(function Editor({
         },
         onRemove: path => {
             const removed = steps.find(item => item.path === path);
-            const remove = () => draft.removeStepAt(path, removeStep(draft.document, path));
+            const before = steps[steps.findIndex(item => item.path === path) - 1];
+            const remove = () => {
+                draft.removeStepAt(path, removeStep(draft.document, path));
+                focusNode(before?.id ?? TRIGGERS_NODE);
+            };
             const dependents = removed ? draft.dependents(removed.id) : 0;
+            const isTold = steps.some(
+                ({ step: each }) =>
+                    'script' in each && typeof each.if_fails === 'object' && each.if_fails.tell === removed?.id
+            );
             if (!removed || dependents === 0) return remove();
             openConfirmModal({
                 title: m.automation_remove_title({ name: stepTitle(removed.step) }),
-                message: m.automation_remove_message({ count: dependents }),
+                message: isTold
+                    ? `${m.automation_remove_message({ count: dependents })}. ${m.automation_remove_tells()}.`
+                    : m.automation_remove_message({ count: dependents }),
                 confirmLabel: m.automation_remove_step(),
                 destructive: true,
                 onConfirm: remove,
@@ -182,7 +199,7 @@ const Editor = observer(function Editor({
                     >
                         {m.automation_settings()}
                     </Button>
-                    {hasUnsaved ? (
+                    {isStranded ? null : hasUnsaved ? (
                         <>
                             {base && (
                                 <Button
@@ -259,12 +276,24 @@ const Editor = observer(function Editor({
                 </div>
             </SectionHead>
             {isAway && <PageNote title={m.automation_cloud_away()} />}
-            {isGone && (
-                <PageNote color="warning" title={m.automation_gone()}>
-                    {m.automation_gone_description()}
-                </PageNote>
+            {isStranded ? (
+                <StrandedEdits
+                    draft={draft}
+                    isGone={isGone}
+                    onDiscard={() => {
+                        if (base && !isGone) return draft.reset();
+                        store.dropDraft(draft);
+                        go({ page: 'list' });
+                    }}
+                />
+            ) : (
+                isGone && (
+                    <PageNote color="warning" title={m.automation_gone()}>
+                        {m.automation_gone_description()}
+                    </PageNote>
+                )
             )}
-            {draft.newer ? (
+            {isStranded ? null : draft.newer ? (
                 <NewerVersion draft={draft} />
             ) : draft.failure ? (
                 <PageNote color="danger" role="alert" title={m.automation_save_failed()}>
@@ -351,6 +380,54 @@ const Editor = observer(function Editor({
     );
 });
 
+/** The card takes the focus once the menu or the question that asked for it is away. */
+function focusNode(id: string): void {
+    setTimeout(() => {
+        const node = document.querySelector<HTMLElement>(`[data-automations-page] [data-node="${CSS.escape(id)}"]`);
+        if (!document.activeElement || document.activeElement === document.body) node?.focus({ preventScroll: true });
+    }, FOCUS_DELAY_MS);
+}
+
+/** Edits nobody here can save any more: why, and a way to keep them. */
+function StrandedEdits({
+    draft,
+    isGone,
+    onDiscard,
+}: {
+    draft: AutomationDraft;
+    isGone: boolean;
+    onDiscard: () => void;
+}) {
+    const copy = () =>
+        writeClipboardText(formatAutomationYaml(draft.document)).then(
+            () => toast.success({ title: m.automation_edits_copied() }),
+            () => toast.error({ title: m.automation_copy_failed() })
+        );
+    return (
+        <section className={styles.bar} role="alert" aria-label={m.automation_stranded_title()}>
+            <div className={styles.barHead}>
+                <CircleWarning aria-hidden className={styles.barIcon} />
+                <div className={styles.words}>
+                    <Text variant="sm" weight="medium">
+                        {m.automation_stranded_title()}
+                    </Text>
+                    <Text variant="sm" color="secondary">
+                        {isGone ? m.automation_stranded_gone() : m.automation_stranded_role()}
+                    </Text>
+                </div>
+                <div className={styles.barActions}>
+                    <Button size="sm" variant="bordered" onPress={onDiscard}>
+                        {m.automation_discard()}
+                    </Button>
+                    <Button size="sm" variant="filled" color="secondary" onPress={() => void copy()}>
+                        {m.automation_copy_edits()}
+                    </Button>
+                </div>
+            </div>
+        </section>
+    );
+}
+
 /** Opens the part of the document a problem is in. */
 function openProblem(draft: AutomationDraft, path: string): void {
     const step = flattenAutomationSteps(draft.document.flow).findLast(
@@ -403,7 +480,11 @@ const NewerVersion = observer(function NewerVersion({ draft }: { draft: Automati
                     </Button>
                 </div>
             </div>
-            {changes && changes.length > 0 && <ChangeList changes={changes} />}
+            {changes && changes.length > 0 && (
+                <Scrollable className={styles.barList} edgeFade>
+                    <ChangeList changes={changes} document={newer.document} />
+                </Scrollable>
+            )}
         </section>
     );
 });
@@ -423,9 +504,11 @@ function useLeaveGuard(draft: AutomationDraft): void {
         return () => {
             draft.isOnScreen = false;
             // React takes a page away and puts it back at once in development, and so does a page that moves in the window.
-            setTimeout(() => {
+            setTimeout(async () => {
+                // A save that is on its way may leave nothing to ask about.
+                await draft.settled();
                 if (draft.isOnScreen || !store.holds(draft)) return;
-                if (!draft.isTouched || !store.isAdmin) return store.dropDraft(draft);
+                if (!draft.isTouched) return store.dropDraft(draft);
                 void confirmDiscardChanges().then(isDiscarded => {
                     if (isDiscarded) store.dropDraft(draft);
                     else latest.current();

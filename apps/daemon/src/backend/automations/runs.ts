@@ -343,6 +343,7 @@ export class BackendAutomationRuns {
             notVerified: await count(
                 `SELECT COUNT(*) AS n FROM automations WHERE "spaceId"=$1 AND "deletedAt" IS NULL AND ("verifiedVersion" IS NULL OR "verifiedVersion"<>version)`
             ),
+            now: this.now(),
         };
     }
 

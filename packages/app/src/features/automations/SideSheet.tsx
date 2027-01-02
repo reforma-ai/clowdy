@@ -36,6 +36,14 @@ export function SideSheet({
     children: ReactNode;
 }) {
     const isPhone = useCompactScreen();
+    const sheet = useRef<HTMLElement>(null);
+    /** The keyboard goes back to the card the part belongs to, or the button that closed it takes the focus away with it. */
+    const close = () => {
+        sheet.current?.parentElement
+            ?.querySelector<HTMLElement>('[data-node][data-selected]')
+            ?.focus({ preventScroll: true });
+        onClose();
+    };
     const body = (
         <>
             <div className={styles.sheetHead}>
@@ -56,7 +64,7 @@ export function SideSheet({
                     iconOnly
                     className={isRest ? styles.narrowClose : undefined}
                     aria-label={m.common_close()}
-                    onPress={onClose}
+                    onPress={close}
                 >
                     <Close />
                 </Button>
@@ -87,18 +95,15 @@ export function SideSheet({
             </Dialog>
         );
     if (!isOpen && !isPinned) return null;
-    /** Escape goes back to the card the part belongs to. */
     const leave = (event: KeyboardEvent<HTMLElement>) => {
         if (event.key !== 'Escape' || event.defaultPrevented || isRest) return;
         event.preventDefault();
-        event.currentTarget.parentElement
-            ?.querySelector<HTMLElement>('[data-node][data-selected]')
-            ?.focus({ preventScroll: true });
-        onClose();
+        close();
     };
 
     return (
         <aside
+            ref={sheet}
             className={styles.sheet}
             tabIndex={-1}
             aria-label={label}

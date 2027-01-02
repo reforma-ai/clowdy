@@ -211,7 +211,9 @@ const ScriptFields = observer(function ScriptFields({
                 draft={draft}
                 path={`${path}.if_fails.tell`}
                 label={m.automation_field_if_fails()}
+                hint={step.if_fails === undefined ? m.automation_if_fails_nearest_hint() : undefined}
                 choices={[
+                    { id: 'nearest', label: m.automation_if_fails_nearest() },
                     { id: 'stop', label: m.automation_if_fails_stop() },
                     ...before.map(agent => ({
                         id: `tell:${agent.agent}`,
@@ -221,9 +223,13 @@ const ScriptFields = observer(function ScriptFields({
                         ? [{ id: `tell:${told}`, label: m.automation_if_fails_tell({ name: told }) }]
                         : []),
                 ]}
-                value={told ? `tell:${told}` : 'stop'}
+                value={told ? `tell:${told}` : step.if_fails === 'stop' ? 'stop' : 'nearest'}
                 isDisabled={isReadOnly}
-                onChange={next => change({ if_fails: next === 'stop' ? undefined : { tell: next.slice(5) } })}
+                onChange={next =>
+                    change({
+                        if_fails: next === 'nearest' ? undefined : next === 'stop' ? 'stop' : { tell: next.slice(5) },
+                    })
+                }
             />
             <NumberField
                 draft={draft}

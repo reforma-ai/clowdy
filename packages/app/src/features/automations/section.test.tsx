@@ -2,6 +2,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { ToastRegion } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -311,6 +312,155 @@ describe('leaving with unsaved changes', () => {
         await settle(20);
 
         expect({ dialogs: Modal.opened.length, drafts: store.drafts.size }).toEqual({ dialogs: 0, drafts: 0 });
+    });
+});
+
+describe('edits that nobody here can save any more', () => {
+    const loseRole = () =>
+        act(async () =>
+            runInAction(() => {
+                const directory = store.backends.directories.get('team')!;
+                store.backends.directories.set('team', {
+                    ...directory,
+                    teams: directory.teams.map(team => ({ ...team, role: 'member' as const })),
+                });
+            })
+        );
+
+    it('should stay with the reason, a way to copy them and a question on leaving', async () => {
+        const writeText = vi.fn(async (_text: string) => undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        await type(field(m.automation_field_description()), 'Mine');
+
+        await loseRole();
+        const shown = {
+            reason: container.textContent!.includes(m.automation_stranded_role()),
+            run: button(m.automation_run()),
+        };
+        await press(button(m.automation_copy_edits()));
+        await act(async () => leave());
+        await settle(20);
+        const dialogs = Modal.opened.length;
+        await press(button(m.common_go_back()));
+        await settle(50);
+        await press(button(m.automation_discard()));
+
+        expect({ shown, dialogs, left: container.textContent!.includes(m.automation_stranded_title()) }).toEqual({
+            shown: { reason: true, run: undefined },
+            dialogs: 1,
+            left: false,
+        });
+        expect(writeText.mock.calls[0]![0]).toContain('description: Mine');
+    });
+});
+
+describe('a new automation that is being saved', () => {
+    it('should neither ask nor bring the person back when they have left', async () => {
+        await open('full', { page: 'new', template: 'upkeep' });
+        const draft = [...store.drafts.values()][0]!;
+        const { create } = store.api;
+        let go!: () => void;
+        const isLate = new Promise<void>(resolve => (go = resolve));
+        store.api.create = async (...input) => {
+            await isLate;
+            return create(...input);
+        };
+        await act(async () =>
+            draft.change({ ...draft.document, name: 'Late', where: { ...draft.document.where, device: 'Studio Mac' } })
+        );
+
+        await press(button(m.automation_create()));
+        await act(async () => leave());
+        await settle(20);
+        const dialogs = Modal.opened.length;
+        await act(async () => go());
+        await settle(50);
+
+        expect({ dialogs, after: Modal.opened.length, place, drafts: store.drafts.size }).toEqual({
+            dialogs: 0,
+            after: 0,
+            place: 'elsewhere',
+            drafts: 0,
+        });
+        expect((await store.api.list()).some(({ name }) => name === 'Late')).toBe(true);
+    });
+});
+
+describe('the focus and the room in the graph', () => {
+    it('should go to the card when its part is closed, and to the card before a removed one', async () => {
+        await open('full', { page: 'automation', automationId: FEATURE });
+        const cards = [...container.querySelectorAll<HTMLElement>('[data-node]:not([data-node="@triggers"])')];
+        const [first, last] = [cards[0]!.dataset.node!, cards.at(-1)!.dataset.node!];
+        await press(node(last));
+        await press(
+            container
+                .querySelector<HTMLElement>('[data-side-sheet]')!
+                .querySelector(`[aria-label="${m.common_close()}"]`)!
+        );
+        const closed = (document.activeElement as HTMLElement).dataset.node;
+
+        await press(
+            node(first).parentElement!.querySelector(
+                `[aria-label^="${m.automation_step_actions({ name: '' }).trim()}"]`
+            )!
+        );
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(
+                item => item.textContent === m.automation_remove_step()
+            )!
+        );
+        await settle(50);
+        if (Modal.opened.length > 0) await press(buttons(m.automation_remove_step()).at(-1)!);
+        await settle(400);
+
+        expect({
+            closed,
+            first: container.querySelector(`[data-node="${first}"]`),
+            focus: (document.activeElement as HTMLElement).dataset.node,
+        }).toEqual({
+            closed: last,
+            first: null,
+            focus: '@triggers',
+        });
+    });
+
+    it('should offer no two lanes where there is room for one step', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        const draft = [...store.drafts.values()][0]!;
+        const flow = Array.from({ length: 29 }, (_, index) => ({ agent: `a${index}`, do: 'Work' }));
+        await act(async () => draft.change({ ...draft.document, flow }));
+
+        await press(button(m.automation_add_here()));
+
+        const items = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')];
+        const isDisabled = (name: string) =>
+            items.find(item => item.textContent === name)?.getAttribute('aria-disabled') === 'true';
+        expect([isDisabled(m.automation_agent()), isDisabled(m.automation_add_lanes())]).toEqual([false, true]);
+    });
+});
+
+describe('a script that fails', () => {
+    it('should have a default of its own beside stopping the run', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        const draft = [...store.drafts.values()][0]!;
+        await act(async () => {
+            draft.change({ ...draft.document, flow: [{ script: 'check', run: 'bun test' }] });
+            draft.select({ on: 'step', stepId: 'check' });
+        });
+        const byDefault = container.textContent!.includes(m.automation_if_fails_nearest());
+
+        await press(buttons(m.automation_field_if_fails())[0] ?? button(m.automation_if_fails_nearest()));
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+                item => item.textContent === m.automation_if_fails_stop()
+            )!
+        );
+
+        expect([byDefault, draft.document.flow]).toEqual([
+            true,
+            [{ script: 'check', run: 'bun test', if_fails: 'stop' }],
+        ]);
     });
 });
 

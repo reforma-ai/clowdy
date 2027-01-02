@@ -129,7 +129,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
  * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
- * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
+ * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream; `latest=1` gives only its newest item)
  * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with a delete or an archive of the chat, and what
  *                                            would be lost with it; waits a moment for the forge at most; `removable` is false for a chat with no worktree; `not_found` for no such chat)
  * GET  /v1/projects/:id/workflow-runs?chatId=&limit=&cursor= -> WorkflowRunsPage (the project's workflow runs, newest first; `chatId` keeps those the chat started; `limit` 1 to 100,

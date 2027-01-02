@@ -15,12 +15,41 @@ import type {
 import type { RootStore } from '../../stores';
 import type { Backends } from '../backends/backendsStore';
 
-/** `device.online` of a run changes without a revision, so the active runs are read again this often while there are any. */
+/** `device.online` of a run changes without a revision, so active runs and the run on the screen are read again this often. */
 const ONLINE_POLL_MS = 30_000;
 const PAGE = 50;
 const MAX_PAGE = 100;
 
 export type LoadState = 'loading' | 'ready' | 'failed';
+
+/**
+ * Lets no old answer stand over a newer one. An answer counts from the moment it was asked for: what was asked before the last one shown, or before an action answered,
+ * is dropped.
+ */
+class AnswersInOrder {
+    #asked = 0;
+    #shown = 0;
+    #acted = 0;
+
+    /** An action answered with the newest state. */
+    act(): void {
+        this.#acted = this.#shown = ++this.#asked;
+    }
+
+    async read<T>(ask: () => Promise<T>, show: (answer: T) => void): Promise<void> {
+        for (;;) {
+            const turn = ++this.#asked;
+            const answer = await ask();
+            if (turn > this.#shown) {
+                this.#shown = turn;
+                show(answer);
+                return;
+            }
+            // A later read is on the screen. After an action nothing newer was read yet, and what somebody else did may be missing.
+            if (this.#shown !== this.#acted) return;
+        }
+    }
+}
 
 /** One list of runs with its pages: those that are active, or a part of the history. */
 export class RunsList {
@@ -128,10 +157,19 @@ export class AutomationsStore {
     readonly drafts = new Map<string, AutomationDraft>();
     readonly #interests = new Set<Interest>();
     /** The lists and the objects on the screen, by how many parts of it show them. */
-    readonly #open = new Map<string, { count: number; read: () => Promise<void>; of: 'automations' | 'runs' }>();
+    readonly #open = new Map<
+        string,
+        { count: number; read: () => Promise<void>; of: 'automations' | 'runs'; hasFailed: () => boolean }
+    >();
     #timer: ReturnType<typeof setTimeout> | undefined;
     #onlineAt = 0;
     #isAsking = false;
+    readonly #listAnswers = new AnswersInOrder();
+    readonly #answers = new Map<string, AnswersInOrder>();
+    /** How far the clock of Cloud is ahead of the one here. */
+    #clockAhead = 0;
+    /** The keys of starts that got no answer, so that the same start tried again is not a second one. */
+    readonly #openKeys = new Map<string, string>();
 
     constructor(
         readonly backends: Backends,
@@ -173,6 +211,25 @@ export class AutomationsStore {
         return this.backends.connections.find(connection => connection.id === this.connectionId)?.user?.id;
     }
 
+    /** The time in Cloud, as its last answer had it. */
+    now(): number {
+        return Date.now() + this.#clockAhead;
+    }
+
+    /** Does something once however often it is tried: the key stays until Cloud answers, also with a refusal. */
+    async once<T>(what: string, work: (key: string) => Promise<T>): Promise<T> {
+        const key = this.#openKeys.get(what) ?? crypto.randomUUID();
+        this.#openKeys.set(what, key);
+        try {
+            const done = await work(key);
+            this.#openKeys.delete(what);
+            return done;
+        } catch (error) {
+            if (failureOf(error).kind !== 'away') this.#openKeys.delete(what);
+            throw error;
+        }
+    }
+
     get waitingRuns(): number {
         return this.revision?.waitingRuns ?? 0;
     }
@@ -206,8 +263,15 @@ export class AutomationsStore {
     }
 
     /** Reads what a page shows now, and again when its revision moves. */
-    #follow(key: string, of: 'automations' | 'runs', read: () => Promise<void>): () => void {
-        const entry = this.#open.get(key) ?? { count: 0, read, of };
+    #follow(
+        key: string,
+        of: 'automations' | 'runs',
+        read: () => Promise<void>,
+        failure: () => AutomationsFailure | undefined
+    ): () => void {
+        // What is gone stays gone until the numbers say otherwise.
+        const hasFailed = () => (failure()?.kind ?? 'no_access') !== 'no_access';
+        const entry = this.#open.get(key) ?? { count: 0, read, of, hasFailed };
         entry.count++;
         this.#open.set(key, entry);
         void read();
@@ -218,25 +282,41 @@ export class AutomationsStore {
     }
 
     followRuns(list: RunsList): () => void {
-        return this.#follow(`runs:${list.query.filter}:${list.query.automation ?? ''}`, 'runs', () => list.read());
+        return this.#follow(
+            `runs:${list.query.filter}:${list.query.automation ?? ''}`,
+            'runs',
+            () => list.read(),
+            () => list.failure
+        );
     }
 
     followAutomation(id: string): () => void {
-        return this.#follow(`automation:${id}`, 'automations', () => this.readAutomation(id));
+        return this.#follow(
+            `automation:${id}`,
+            'automations',
+            () => this.readAutomation(id),
+            () => this.details.get(id)?.failure
+        );
     }
 
     followRun(id: string): () => void {
-        return this.#follow(`run:${id}`, 'runs', () => this.readRun(id));
+        return this.#follow(
+            `run:${id}`,
+            'runs',
+            () => this.readRun(id),
+            () => this.runDetails.get(id)?.failure
+        );
     }
 
     async readList(): Promise<void> {
         try {
-            const automations = await this.api.list();
-            runInAction(() => {
-                this.automations = automations;
-                this.listState = 'ready';
-                this.listFailure = undefined;
-            });
+            await this.#listAnswers.read(this.api.list, automations =>
+                runInAction(() => {
+                    this.automations = automations;
+                    this.listState = 'ready';
+                    this.listFailure = undefined;
+                })
+            );
         } catch (error) {
             runInAction(() => {
                 this.listFailure = failureOf(error);
@@ -247,7 +327,10 @@ export class AutomationsStore {
 
     async readAutomation(id: string): Promise<void> {
         try {
-            this.putAutomation(await this.api.read(id));
+            await this.#answersOf(id).read(
+                () => this.api.read(id),
+                detail => runInAction(() => this.#showAutomation(detail))
+            );
         } catch (error) {
             runInAction(() => this.details.set(id, { value: this.details.get(id)?.value, failure: failureOf(error) }));
         }
@@ -256,7 +339,10 @@ export class AutomationsStore {
     async readRun(id: string): Promise<void> {
         try {
             const run = await this.api.readRun(id);
-            runInAction(() => this.runDetails.set(id, { value: run }));
+            runInAction(() => {
+                const known = this.runDetails.get(id)?.value;
+                this.runDetails.set(id, { value: known && known.revision > run.revision ? known : run });
+            });
         } catch (error) {
             runInAction(() =>
                 this.runDetails.set(id, { value: this.runDetails.get(id)?.value, failure: failureOf(error) })
@@ -264,7 +350,23 @@ export class AutomationsStore {
         }
     }
 
+    #answersOf(id: string): AnswersInOrder {
+        const known = this.#answers.get(id) ?? new AnswersInOrder();
+        this.#answers.set(id, known);
+        return known;
+    }
+
+    /** What an action answered with. Everything asked for before it is older. */
     putAutomation(detail: AutomationDetail): void {
+        const known = this.details.get(detail.id)?.value;
+        // Somebody saved again while the answer was on its way.
+        if (known && known.version > detail.version) return;
+        this.#answersOf(detail.id).act();
+        this.#listAnswers.act();
+        this.#showAutomation(detail);
+    }
+
+    #showAutomation(detail: AutomationDetail): void {
         const known = this.details.get(detail.id)?.value;
         if (known && known.version > detail.version) return;
         this.details.set(detail.id, { value: detail });
@@ -276,6 +378,7 @@ export class AutomationsStore {
 
     /** A deleted automation leaves the list at once. Its runs stay. */
     forget(id: string): void {
+        this.#listAnswers.act();
         this.automations = this.automations.filter(item => item.id !== id);
         this.details.delete(id);
         const draft = this.drafts.get(id);
@@ -304,19 +407,25 @@ export class AutomationsStore {
             const last = this.revision;
             runInAction(() => {
                 this.revision = next;
+                this.#clockAhead = next.now - Date.now();
                 this.isAway = false;
             });
             if (!last) return;
             const now = Date.now();
-            const hasActive = [...this.#runLists.values()].some(list =>
-                list.runs.some(run => !isTerminalAutomationRunState(run.state))
-            );
-            const readsRuns = next.runs !== last.runs || (hasActive && now - this.#onlineAt >= ONLINE_POLL_MS);
+            // The chats and logs of a run that is over open again when its device is back.
+            const needsOnline =
+                [...this.#open.keys()].some(key => key.startsWith('run:')) ||
+                [...this.#runLists.values()].some(list =>
+                    list.runs.some(run => !isTerminalAutomationRunState(run.state))
+                );
+            const readsRuns = next.runs !== last.runs || (needsOnline && now - this.#onlineAt >= ONLINE_POLL_MS);
             if (readsRuns) this.#onlineAt = now;
             const isSection = [...this.#interests].some(({ level }) => level === 'section');
-            if (isSection && (next.automations !== last.automations || next.runs !== last.runs)) void this.readList();
-            for (const { of, read } of this.#open.values())
-                if (of === 'runs' ? readsRuns : next.automations !== last.automations) void read();
+            const isListOld = next.automations !== last.automations || next.runs !== last.runs;
+            if (isSection && (isListOld || this.listFailure?.kind === 'away')) void this.readList();
+            // The numbers have moved on already when a read fails, so it is tried until it works.
+            for (const { of, read, hasFailed } of this.#open.values())
+                if ((of === 'runs' ? readsRuns : next.automations !== last.automations) || hasFailed()) void read();
         } catch (error) {
             runInAction(() => (this.isAway = failureOf(error).kind === 'away'));
         } finally {
@@ -351,7 +460,7 @@ export class AutomationsStore {
 
     /** The edit on the screen that would be lost by leaving it. */
     get unsaved(): AutomationDraft | undefined {
-        return this.isAdmin ? [...this.drafts.values()].find(draft => draft.isOnScreen && draft.isTouched) : undefined;
+        return [...this.drafts.values()].find(draft => draft.isOnScreen && draft.isTouched);
     }
 
     holds(draft: AutomationDraft): boolean {

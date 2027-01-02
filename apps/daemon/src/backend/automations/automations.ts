@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+    changesBetween,
     flattenAutomationSteps,
     MAX_AUTOMATION_YAML_BYTES,
     MAX_SPACE_AUTOMATIONS,
@@ -9,7 +10,6 @@ import {
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { canonicalJson } from '../idempotency';
-import { changesBetween } from './changes';
 import {
     type KnownNames,
     missingPlace,

@@ -1,17 +1,20 @@
 import { Button } from '@clowdy/components/Button';
 import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight, CircleWarning } from '@clowdy/icons/14';
+import { flattenAutomationSteps } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
+import { Clamp } from '../../stream/Clamp';
 import styles from './Automations.module.css';
 import { confirmAutomation, putBackAutomation } from './actions';
 import { useAutomations } from './context';
-import { changeFields, changeTitle, changeValue, changeWord } from './text';
+import { type ChangeRow, changeRows, changeTitle, changeWord, stepTitle } from './text';
 
-import type { AutomationChange, AutomationDetail, AutomationListItem } from '@clowdy/protocol';
+import type { AutomationChange, AutomationDetail, AutomationDocument, AutomationListItem } from '@clowdy/protocol';
 import type { AutomationsStore } from './AutomationsStore';
 
 /** The latest version waits for an administrator: what changed since the one that was confirmed, and what to do with it. */
@@ -26,8 +29,10 @@ export const NotVerified = observer(function NotVerified({
     onSelect: (stepId: string) => void;
 }) {
     const { store } = useAutomations();
-    const [isOpen, setOpen] = useState(false);
-    const { changes, verifiedVersion } = automation;
+    // What is confirmed is in sight from the start.
+    const [isOpen, setOpen] = useState(true);
+    const { changes, verifiedVersion, document } = automation;
+    const isNew = verifiedVersion === null;
 
     return (
         <section className={styles.bar} aria-label={m.automation_not_verified()}>
@@ -42,7 +47,7 @@ export const NotVerified = observer(function NotVerified({
                     </Text>
                 </div>
                 <div className={styles.barActions}>
-                    {changes.length > 0 && verifiedVersion !== null && (
+                    {changes.length > 0 && (
                         <Button
                             size="sm"
                             variant="filling"
@@ -50,7 +55,9 @@ export const NotVerified = observer(function NotVerified({
                             aria-expanded={isOpen}
                             onPress={() => setOpen(open => !open)}
                         >
-                            {m.automation_changes_count({ count: changes.length })}
+                            {isNew
+                                ? m.automation_what_it_does()
+                                : m.automation_changes_count({ count: changes.length })}
                             {isOpen ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
                         </Button>
                     )}
@@ -59,7 +66,15 @@ export const NotVerified = observer(function NotVerified({
             </div>
             <Collapsible open={isOpen} onOpenChange={setOpen}>
                 <CollapsibleMotionContent>
-                    <ChangeList changes={changes} onSelect={onSelect} />
+                    <Scrollable className={styles.barList} edgeFade>
+                        <ChangeList
+                            // The name of a new one is the title of the page.
+                            changes={isNew ? changes.filter(({ part }) => part !== 'name') : changes}
+                            document={document}
+                            isNew={isNew}
+                            onSelect={onSelect}
+                        />
+                    </Scrollable>
                 </CollapsibleMotionContent>
             </Collapsible>
         </section>
@@ -136,22 +151,34 @@ export const VerifyButtons = observer(function VerifyButtons({
     );
 });
 
-/** Each difference: what it is about, what was done to it, and the values before and after. */
+/** The lines of a long text that show until the person opens the rest. */
+const TEXT_LINES = 6;
+
+/**
+ * Each difference: what it is about, what was done to it, and every value before and after. This is what an administrator confirms, so nothing is left out: only the long
+ * texts are folded, and they say how much is hidden.
+ */
 export function ChangeList({
     changes,
+    document,
+    isNew = false,
     onSelect,
 }: {
     changes: readonly AutomationChange[];
+    /** Where the steps have their names. */
+    document: AutomationDocument;
+    /** There is nothing to compare with, so "Added" says nothing. */
+    isNew?: boolean;
     onSelect?: (stepId: string) => void;
 }) {
+    const names = new Map(flattenAutomationSteps(document.flow).map(({ id, step }) => [id, stepTitle(step)]));
     return (
         <ul className={styles.changes}>
             {changes.map(change => {
                 const { kind, stepId, path } = change;
-                const fields = changeFields(change);
                 const title = changeTitle(change);
                 return (
-                    <li key={`${path}:${kind}:${stepId ?? ''}`} className={styles.change}>
+                    <li key={`${path}:${kind}:${stepId ?? ''}`} className={styles.change} data-change={path}>
                         <span className={styles.changeHead}>
                             {stepId && kind !== 'removed' && onSelect ? (
                                 <Button
@@ -168,27 +195,38 @@ export function ChangeList({
                                     {title}
                                 </Text>
                             )}
-                            <Text variant="sm" color="secondary">
-                                {fields ? `${changeWord(change)}: ${fields}` : changeWord(change)}
-                            </Text>
+                            {!isNew && (
+                                <Text variant="sm" color="secondary">
+                                    {changeWord(change)}
+                                </Text>
+                            )}
                         </span>
-                        {(kind === 'changed' || isPlainText(change)) &&
-                            change.fields?.map(({ field, from, to }) => (
-                                <span key={field} className={styles.values}>
-                                    {kind === 'changed' && (
+                        {changeRows(change, names).map(row => (
+                            <div
+                                key={row.field}
+                                className={styles.changeRow}
+                                data-field={row.field}
+                                data-short={isShort(row) || undefined}
+                            >
+                                {row.label && (
+                                    <Text variant="sm" color="secondary">
+                                        {row.label}
+                                    </Text>
+                                )}
+                                <div className={styles.values}>
+                                    {row.from !== undefined && (
                                         <del>
-                                            <Text variant="sm" color="secondary" wrap="anywhere">
-                                                {changeValue(from)}
-                                            </Text>
+                                            <ChangeText row={row} text={row.from} color="secondary" />
                                         </del>
                                     )}
-                                    <ins>
-                                        <Text variant="sm" wrap="anywhere">
-                                            {changeValue(to)}
-                                        </Text>
-                                    </ins>
-                                </span>
-                            ))}
+                                    {row.to !== undefined && (
+                                        <ins>
+                                            <ChangeText row={row} text={row.to} />
+                                        </ins>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
                     </li>
                 );
             })}
@@ -196,9 +234,30 @@ export function ChangeList({
     );
 }
 
-/** A text that is new, such as a description. What else was added is on the graph and in the settings. */
-const isPlainText = ({ kind, fields }: AutomationChange) =>
-    kind === 'added' && fields?.length === 1 && typeof fields[0]!.to === 'string';
+/** One value of a few words stands beside its name. */
+const isShort = ({ label, field, from, to, canFold }: ChangeRow) =>
+    label !== undefined && from === undefined && field !== 'run' && !canFold && !to?.includes('\n');
+
+function ChangeText({ row, text, color }: { row: ChangeRow; text: string; color?: 'secondary' }) {
+    const words = (
+        <Text
+            variant="sm"
+            color={color}
+            wrap="anywhere"
+            whitespace="pre-wrap"
+            className={row.field === 'run' ? styles.command : undefined}
+        >
+            {text}
+        </Text>
+    );
+    return row.canFold ? (
+        <Clamp lines={TEXT_LINES} moreLabel={count => m.automation_show_lines({ count })} align="start">
+            {words}
+        </Clamp>
+    ) : (
+        words
+    );
+}
 
 /** The people who can confirm, for somebody who cannot. */
 function useAdminNames(store: AutomationsStore): string[] {

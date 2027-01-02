@@ -159,6 +159,20 @@ describe('with a phone', () => {
         expect(sent).toHaveLength(1);
     });
 
+    test('says nothing about a chat of an automation or a thread anywhere under one', async () => {
+        chat('cht_step', { automationRunId: 'atr_1' });
+        chat('cht_thread', { parentChatId: 'cht_step' });
+        chat('cht_deep', { parentChatId: 'cht_thread' });
+
+        for (const id of ['cht_step', 'cht_thread', 'cht_deep']) run(id, { status: 'failed' });
+        await wait();
+        question('cht_step', 1);
+        finish('cht_thread');
+        await wait();
+
+        expect(sent).toEqual([]);
+    });
+
     test('tells about a reply, a failure and a question', async () => {
         run('cht_1', { status: 'waiting_background' });
         notice('cht_1', 'intermediate_reply', 'reply_1');

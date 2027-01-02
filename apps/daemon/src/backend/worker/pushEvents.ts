@@ -267,6 +267,7 @@ export class WorkerPushEvents {
         const chat = getChat(this.store.db, chatId);
         // The chat of a member who uses this machine is not its owner's news.
         if (!chat || chat.archivedAt !== undefined || getChatOwner(this.store.db, chatId)) return undefined;
+        if (this.isOfAutomation(chat)) return undefined;
         const run = chat.orchestratorRunId ? getRun(this.store.db, chat.orchestratorRunId) : undefined;
         if (!run) return undefined;
         const status = shownRunStatus(run);
@@ -295,6 +296,15 @@ export class WorkerPushEvents {
             ...(spaceName && { spaceName }),
             ...(eventId && { eventId }),
         };
+    }
+
+    /** A chat of an automation run, or a thread anywhere under one. The app does not list them, so a phone has nothing to open. */
+    private isOfAutomation(chat: Chat): boolean {
+        for (let each: Chat | undefined = chat; each; ) {
+            if (each.automationRunId !== undefined) return true;
+            each = each.parentChatId === undefined ? undefined : getChat(this.store.db, each.parentChatId);
+        }
+        return false;
     }
 
     private isUnreadFailure(chat: Chat, run: Run): boolean {

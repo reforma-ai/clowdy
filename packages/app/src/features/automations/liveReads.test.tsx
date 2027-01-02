@@ -83,7 +83,9 @@ describe('the list of changes', () => {
                 fields: [{ field: 'description', to: 'Keeps the packages fresh' }],
             },
         ] as unknown as ComponentProps<typeof ChangeList>['changes'];
-        act(() => reactRoot.render(<ChangeList changes={changes} />));
+        act(() =>
+            reactRoot.render(<ChangeList changes={changes} document={{ name: 'Upkeep', triggers: [], flow: [] }} />)
+        );
 
         expect(text()).toContain('Keeps the packages fresh');
     });

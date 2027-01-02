@@ -5251,7 +5251,7 @@
     "automation_checkout_new_hint": "У каждого запуска своя копия и ветка",
     "automation_cloud_away": "Cloud не отвечает",
     "automation_cloud_away_description": "Проверь подключение и попробуй снова",
-    "automation_command_hint": "Выполняется в папке запуска. Ошибка останавливает запуск.",
+    "automation_command_hint": "Выполняется в папке запуска",
     "automation_confirm": "Подтвердить",
     "automation_confirm_failed": "Не удалось подтвердить версию",
     "automation_confirm_first": "Сначала администратор должен подтвердить последнюю версию",
@@ -5624,5 +5624,31 @@
     "automation_who_reads": "Чаты и логи видны всем, у кого есть доступ к Space",
     "automation_failure_starter_lost_access": "У того, кто запустил, больше нет доступа к Space",
     "automation_note_may_still_run": "Возможно, ещё работает на {device}",
-    "automation_note_report_unreadable": "Не удалось прочитать последние данные с {device}, здесь может быть устаревшее"
+    "automation_note_report_unreadable": "Не удалось прочитать последние данные с {device}, здесь может быть устаревшее",
+    "automation_if_fails_nearest": "Сообщить ближайшему агенту перед ним",
+    "automation_if_fails_nearest_hint": "Если агента перед ним нет, запуск остановится",
+    "automation_remove_tells": "При ошибке скрипта, который сообщает ему, узнает ближайший агент перед скриптом, а если его нет, запуск остановится",
+    "automation_change_moved_too": "Изменено и перемещено",
+    "automation_what_it_does": "Что она делает",
+    "automation_field_files": "Файлы",
+    "automation_side_by_side": "Одновременно",
+    "automation_stranded_title": "Эти правки уже нельзя сохранить",
+    "automation_stranded_role": "Менять это может только администратор организации. Скопируй правки, чтобы передать их, или отмени.",
+    "automation_stranded_gone": "Автоматизация удалена, или у тебя больше нет доступа к Space. Скопируй правки, чтобы сохранить, или отмени.",
+    "automation_copy_edits": "Скопировать как YAML",
+    "automation_edits_copied": "Скопировано",
+    "automation_copy_failed": "Не удалось скопировать",
+    "automation_offset_zone": "UTC{offset}",
+    "automation_show_lines": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Показать ещё {count} строку",
+                "category=few": "Показать ещё {count} строки",
+                "category=many": "Показать ещё {count} строк",
+                "category=*": "Показать ещё {count} строки"
+            }
+        }
+    ]
 }

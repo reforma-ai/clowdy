@@ -11,7 +11,7 @@ export interface ClampProps {
     /** How many lines show until the person opens the rest. */
     lines: number;
     /** The toggle's words while the text is clamped (`Show full message`); open, it says `Show less`. */
-    moreLabel: string;
+    moreLabel: string | ((hiddenLines: number) => string);
     /** Where the toggle sits: under the end of a bubble, under the start of a text, or centred across the foot of a card, pressed anywhere along its width. */
     align?: 'start' | 'end' | 'full';
 }
@@ -21,6 +21,7 @@ export function Clamp({ children, lines, moreLabel, align = 'end' }: ClampProps)
     const content = useRef<HTMLDivElement>(null);
     const [expanded, setExpanded] = useState(false);
     const [clipped, setClipped] = useState(false);
+    const [hiddenLines, setHiddenLines] = useState(0);
 
     useLayoutEffect(() => {
         const inner = content.current;
@@ -28,14 +29,17 @@ export function Clamp({ children, lines, moreLabel, align = 'end' }: ClampProps)
 
         if (!inner || !clamp || expanded) return;
 
-        const measure = () => setClipped(clamp.scrollHeight > clamp.clientHeight + 1);
+        const measure = () => {
+            setClipped(clamp.scrollHeight > clamp.clientHeight + 1);
+            setHiddenLines(Math.round((clamp.scrollHeight - clamp.clientHeight) / (clamp.clientHeight / lines)) || 1);
+        };
         const observer = new ResizeObserver(measure);
 
         measure();
         observer.observe(inner);
 
         return () => observer.disconnect();
-    }, [expanded]);
+    }, [expanded, lines]);
 
     return (
         <>
@@ -56,7 +60,11 @@ export function Clamp({ children, lines, moreLabel, align = 'end' }: ClampProps)
                     aria-expanded={expanded}
                     onPress={() => setExpanded(!expanded)}
                 >
-                    {expanded ? m.desktop_conversation_show_less() : moreLabel}
+                    {expanded
+                        ? m.desktop_conversation_show_less()
+                        : typeof moreLabel === 'string'
+                          ? moreLabel
+                          : moreLabel(hiddenLines)}
                     <ChevronDown className="chevron" aria-expanded={expanded} aria-hidden />
                 </Button>
             </Show>

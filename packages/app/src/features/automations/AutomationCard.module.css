@@ -31,25 +31,9 @@
     flex-shrink: 0;
 }
 
-/* On the line of the name, as the facts of a new one. */
+/* On the line of the name. */
 .changes {
     padding-inline-start: calc(var(--spacing-14) + var(--spacing-md));
-}
-
-.facts {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--spacing-xs) var(--spacing-lg);
-    margin: 0;
-    padding-inline-start: calc(var(--spacing-14) + var(--spacing-md));
-}
-
-.fact {
-    display: contents;
-}
-
-.facts dd {
-    margin: 0;
 }
 
 .foot {

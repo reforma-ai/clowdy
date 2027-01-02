@@ -94,6 +94,7 @@ import {
     upsertProjectUiOrder,
     upsertWorktreeNames,
 } from '../db/clientState';
+import { nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
 import { getToolImage, getToolImageSource } from '../db/toolImages';
@@ -1234,10 +1235,13 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/chats\/([^/]+)\/items$/,
             handle: (request, url, [id]) => {
                 const runId = requireChat(store, id, actorOf(request)).orchestratorRunId;
+                if (!runId) return json([]);
+                const after =
+                    url.searchParams.get('latest') === '1'
+                        ? Math.max(0, nextSeq(store.db, runId) - 2)
+                        : integerParam(url.searchParams.get('after'), 'after', 0);
 
-                return json(
-                    runId ? streamItems(store, runId, integerParam(url.searchParams.get('after'), 'after', 0)) : []
-                );
+                return json(streamItems(store, runId, after));
             },
         },
         {

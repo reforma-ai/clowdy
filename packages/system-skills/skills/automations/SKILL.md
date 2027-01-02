@@ -97,4 +97,6 @@ A run that waits for an answer waits for a person. Say what it asks and where. D
 - `clowdy automation delete <name>` works only for one that was never confirmed. Others are deleted by an admin in the app.
 - `clowdy automation devices` says which devices are ready, what is missing and who can fix it.
 
+`run`, `again`, `retry` and `on` start scripts with the rights of the user of the device, so they work only in a chat with full permissions. In a chat that asks or is limited they are refused. Do not try again or look for another way: tell the user to press Run or turn it on in the app, or to give this chat full permissions.
+
 These commands change an automation only in a chat of an admin, on a device that this admin owns. When one is refused for that reason, do not look for a way around: tell the user that an admin has to do it, from their own device or in the app.
