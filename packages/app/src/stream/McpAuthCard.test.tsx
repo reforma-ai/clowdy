@@ -187,12 +187,12 @@ describe('McpAuthCard', () => {
         expect(marks).toEqual([{ id: 'i-1', title: 'Signed in to reforma', reply: '' }]);
     });
 
-    it('renders a settled Signed in state with no buttons once authorized', async () => {
+    it('renders a compact tool-style line with no buttons once authorized', async () => {
         await draw({ state: 'authorized', authorizedAt: 1_700_000_000_000 }, { onSignIn: vi.fn(), canSignIn: true });
 
-        expect(container.textContent).toContain('Sign in to reforma');
-        expect(container.textContent).toContain('Signed in');
+        expect(container.textContent).toBe('Signed in to reforma');
+        expect(container.querySelector('[role="status"]')).not.toBeNull();
+        expect(container.querySelector('[role="group"]')).toBeNull();
         expect(buttons()).toHaveLength(0);
-        expect(container.firstElementChild?.hasAttribute('data-settled')).toBe(true);
     });
 });

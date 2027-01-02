@@ -19,15 +19,6 @@
     overflow-wrap: anywhere;
 }
 
-.outcome {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--spacing-sm);
-    margin-left: auto;
-    color: var(--color-success-text);
-}
-
 .actions {
     display: flex;
     flex-wrap: wrap;
@@ -40,4 +31,31 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.signedIn {
+    composes: row from './Activity.module.css';
+
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 100%;
+    min-width: 0;
+    padding-inline: var(--spacing-sm);
+    line-height: var(--spacing-20);
+}
+
+.signedInIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--spacing-20);
+    color: var(--color-secondary-muted-text);
+}
+
+.signedInText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

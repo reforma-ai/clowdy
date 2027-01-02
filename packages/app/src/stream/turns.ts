@@ -219,12 +219,27 @@ function dropPairedImageCommands(turn: StreamItem[]): StreamItem[] {
     return paired.size === 0 ? turn : turn.filter(item => !paired.has(item));
 }
 
-/** The turns of a stream, each starting at a message of the person's (the first may start earlier). A request that was allowed is left out. */
+/** The turns of a stream, each starting at a message of the person's (the first may start earlier). Allowed approvals and authorized MCP auth cards superseded by a continuation line are left out. */
 function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     const turns: StreamItem[][] = [];
 
-    for (const item of items) {
+    for (let index = 0; index < items.length; index++) {
+        const item = items[index]!;
         if (isAllowedApproval(item)) continue;
+        if (item.body.kind === 'mcp_auth' && item.body.state === 'authorized') {
+            const { serverName } = item.body;
+            if (
+                items.some(
+                    (later, laterIndex) =>
+                        laterIndex > index &&
+                        later.body.kind === 'user' &&
+                        later.body.from?.kind === 'mcpAuth' &&
+                        later.body.from.serverName === serverName
+                )
+            ) {
+                continue;
+            }
+        }
 
         if (turns.length === 0 || item.body.kind === 'session-handoff') turns.push([item]);
         else if (isThreadNotice(item)) {

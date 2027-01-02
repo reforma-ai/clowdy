@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Check, Mcp } from '@clowdy/icons/14';
+import { Mcp } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import styles from './McpAuthCard.module.css';
@@ -30,10 +30,24 @@ function cleanError(error: unknown, fallback: string): string {
     return line || fallback;
 }
 
+/** Minimal tool-style status line shown once an MCP server has been signed in. */
+export function McpSignedInLine({ serverName }: { serverName: string }) {
+    return (
+        <div className={styles.signedIn} data-unconnected="" role="status">
+            <span className={styles.signedInIcon} aria-hidden>
+                <Mcp />
+            </span>
+            <Text variant="sm" color="secondary" className={styles.signedInText}>
+                {m.desktop_conversation_mcp_signed_in_line({ name: serverName })}
+            </Text>
+        </div>
+    );
+}
+
 /**
  * A durable MCP OAuth sign-in card in the chat stream. Stays interactive after the turn finishes
  * and across restarts, launches the desktop browser OAuth flow for the chat's target daemon,
- * and settles to "Signed in" once OAuth completes.
+ * and collapses to a compact tool-style line once OAuth completes.
  */
 export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
     const [signingIn, setSigningIn] = useState(false);
@@ -50,12 +64,15 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
         };
     }, []);
 
-    const isPending = auth.state === 'pending';
+    if (auth.state === 'authorized') {
+        return <McpSignedInLine serverName={auth.serverName} />;
+    }
+
     const desktopOAuthAvailable = canSignIn ?? Boolean(window.desktop?.mcpOAuth);
     const heading = m.desktop_settings_mcp_sign_in_name({ name: auth.serverName });
 
     const start = () => {
-        if (!onSignIn || signingIn || !isPending) return;
+        if (!onSignIn || signingIn) return;
         setSigningIn(true);
         setError(undefined);
         const attempt = onSignIn(auth);
@@ -78,20 +95,13 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
         setSigningIn(false);
     };
 
-    const detailError =
-        error ?? (isPending && auth.detail && auth.detail !== 'Sign in required' ? auth.detail : undefined);
+    const detailError = error ?? (auth.detail && auth.detail !== 'Sign in required' ? auth.detail : undefined);
 
     return (
-        <StreamPlate role="group" size="lg" settled={!isPending} aria-label={heading}>
+        <StreamPlate role="group" size="lg" aria-label={heading}>
             <div className={styles.heading}>
                 <Mcp className={styles.headingIcon} aria-hidden />
                 <Text weight="medium">{heading}</Text>
-                {!isPending && (
-                    <div className={styles.outcome}>
-                        <Check aria-hidden />
-                        <Text>{m.desktop_settings_mcp_signed_in()}</Text>
-                    </div>
-                )}
             </div>
 
             {auth.url && (
@@ -100,7 +110,7 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
                 </Text>
             )}
 
-            {isPending && (!onSignIn || !desktopOAuthAvailable) && (
+            {(!onSignIn || !desktopOAuthAvailable) && (
                 <>
                     {detailError && (
                         <Text variant="sm" color="danger" className={styles.error}>
@@ -113,7 +123,7 @@ export function McpAuthCard({ auth, onSignIn, canSignIn }: McpAuthCardProps) {
                 </>
             )}
 
-            {isPending && onSignIn && desktopOAuthAvailable && (
+            {onSignIn && desktopOAuthAvailable && (
                 <div className={styles.actions}>
                     {signingIn ? (
                         <>

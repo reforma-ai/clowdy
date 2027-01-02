@@ -104,6 +104,16 @@ describe('foldFinishedWork', () => {
             'mcp_auth',
             'assistant',
         ]);
+        const continued = item(
+            { kind: 'user', text: 'Signed in to reforma.', from: { kind: 'mcpAuth', serverName: 'reforma' } },
+            3500
+        );
+        expect(shape(foldFinishedWork([user(0), tool(1000), authorizedCard, said(3000), continued], false))).toEqual([
+            'user',
+            'worked(1): Worked for 3s',
+            'assistant',
+            'user',
+        ]);
     });
 
     it("folds the work between the person's message and the answer of a finished turn", () => {

@@ -13,7 +13,7 @@ import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
 import { ErrorLine } from './ErrorLine';
-import { McpAuthCard, type McpAuthCardProps } from './McpAuthCard';
+import { McpAuthCard, type McpAuthCardProps, McpSignedInLine } from './McpAuthCard';
 import { NoteLine } from './NoteLine';
 import { QuestionCard } from './QuestionCard';
 import { ReasoningLine } from './ReasoningLine';
@@ -23,7 +23,7 @@ import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
 import { ToolCard, ToolImage, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
-import { autopilotLine, ciLine, mcpAuthLine, workflowLine } from './threadMessages';
+import { autopilotLine, ciLine, workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
@@ -111,8 +111,8 @@ export function StreamRow({
             // CI that ended: one plain line, since the card shows it and the rest is for the agent.
             if (body.from?.kind === 'ci') return <NoteLine text={ciLine(body.from)} at={item.at} />;
 
-            // MCP OAuth sign-in continuation: one plain line, since the settled card above shows the server.
-            if (body.from?.kind === 'mcpAuth') return <NoteLine text={mcpAuthLine(body.from)} at={item.at} />;
+            // MCP OAuth sign-in continuation: one compact tool-style row, never a second card or separator.
+            if (body.from?.kind === 'mcpAuth') return <McpSignedInLine serverName={body.from.serverName} />;
 
             if (editing?.itemId === item.id)
                 return (
