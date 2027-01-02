@@ -10,7 +10,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
-import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorKey, getChatOwner, getRunOwner, isWorkspaceVisible, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
@@ -25,7 +25,7 @@ import { getChat } from '../db/chats';
 import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunStatus, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
-import { getWorkspace } from '../db/workspaces';
+import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { gitLine } from '../domain/git';
 import { appendItem, forgetRewindPoints, markRewindPoint, updateItem } from '../domain/items';
 import { workingFolder } from '../domain/places';
@@ -886,6 +886,21 @@ export class RunDriver {
             : undefined;
         return {
             cwd,
+            isolationScope: () => {
+                const { db } = this.deps.store;
+                const owner = ownChat ? getChatOwner(db, ownChat.id) : getRunOwner(db, run.id);
+                const actor = owner
+                    ? memberActor(owner.backendId, owner.userId, new Set([project.id]))
+                    : LOCAL_OWNER_ACTOR;
+                const worktrees = listWorkspacesOfProject(db, project.id)
+                    .filter(worktree => worktree.ready && isWorkspaceVisible(db, worktree.id, actor))
+                    .map(worktree => worktree.path);
+                return {
+                    projectId: project.id,
+                    actorKey: actorKey(actor),
+                    paths: [...project.folders.map(folder => folder.path), ...worktrees].filter(isFolder),
+                };
+            },
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
             ...(roleContext && { roleContext }),
             ...(mcpServers?.length && { mcpServers }),

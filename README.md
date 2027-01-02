@@ -23,6 +23,7 @@
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
 - **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats.
+- **Isolate agents on Linux (preview):** Open a device's settings to limit agent sessions to their Space's folders, its worktrees and any paths you grant. Choose how those processes can connect to Clowdy, local models and the device network.
 - **Background command check-ins (awaiting integration):** Clowdy asks a waiting agent to check commands that have been running in the background for 15 minutes.
 - **Developer tools (preview, awaiting integration):** Check each device’s developer tools in Settings, Xcode, the Android SDK and Flutter included, install or ignore missing ones, and recover a failed worktree setup by installing its missing tool from the card.
 - **Set up tools once:** Share skills and MCP servers across supported agents. Give each Space the tools its projects need.

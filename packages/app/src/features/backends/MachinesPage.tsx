@@ -11,26 +11,24 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Business, Desktop, Devices, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Business, Desktop, Devices, More, Plug, Plus, Settings, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
-import { enrolledDaemonId } from '../../bridge/daemons';
+import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId, parseSshDaemonId } from '../../bridge/daemons';
 import { TransportError } from '../../daemon/transport';
 import { useNow } from '../../shared/useNow';
 import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
-import { DatabaseMaintenanceRow } from '../settings/DatabaseMaintenanceRow';
-import { DeviceSettingsSection } from '../settings/SettingsDaemonScope';
-import { SleepModeRow } from '../settings/SleepModeRow';
 import styles from './Backends.module.css';
 import {
     disableRemoteControl,
     enableRemoteControl,
     friendlyDeviceName,
+    renameMachine,
     setAccountMachinePreference,
     unpairMachine,
 } from './backendActions';
@@ -48,17 +46,27 @@ import {
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
 import { systemIcon } from './DeviceIcon';
 import { DeviceName } from './DeviceName';
+import { type DeviceSettingsRow, type DeviceSettingsTarget, openDeviceSettingsDialog } from './DeviceSettingsDialog';
 import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
-import { type PairedMachineRef, type PairedSshMachine, RemoteMachineSshRow } from './RemoteMachineSshRow';
-import { openRenameMachineDialog, openRenameThisDeviceDialog } from './RenameMachineDialog';
+import {
+    type PairedMachineRef,
+    type PairedSshMachine,
+    RemoteMachineSshRow,
+    sshDeviceSettings,
+} from './RemoteMachineSshRow';
+import {
+    openRenameMachineDialog,
+    openRenameThisDeviceDialog,
+    renameThisDevice as saveThisDeviceName,
+} from './RenameMachineDialog';
 import {
     cloudServerAutoUpdate,
     cloudServerUpdate,
     ServerAutoUpdateMenuSection,
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
-import { openShareMachineDialog } from './ShareMachineDialog';
+import { openShareMachineDialog, type ShareMachineAccessProps } from './ShareMachineDialog';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { connectedTransport, deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
@@ -316,7 +324,13 @@ const awayReason = (connection: BackendConnection): string =>
 /**
  * Settings > Cloud & Devices shows this computer and the machines it can reach.
  */
-export const MachinesPage = observer(function MachinesPage() {
+export const MachinesPage = observer(function MachinesPage({
+    settingsSearch,
+    onSettingsSearchOpened,
+}: {
+    settingsSearch?: DeviceSettingsRow;
+    onSettingsSearchOpened?: () => void;
+}) {
     const root = useOptionalRootStore();
     const [togglingRemote, setTogglingRemote] = useState(false);
     const [organizations, setOrganizations] = useState<Record<string, BackendBrowserOrganization[]>>({});
@@ -555,13 +569,18 @@ export const MachinesPage = observer(function MachinesPage() {
         return m.device_sharing_shared({ count: shares.length });
     };
 
+    const sharingOf = (
+        connection: BackendConnection,
+        target: BackendMachineView,
+        local = false
+    ): ShareMachineAccessProps => ({
+        connection,
+        machine: target,
+        organizations: organizations[connection.id],
+        ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
+    });
     const shareMachine = (connection: BackendConnection, target: BackendMachineView, local = false) =>
-        openShareMachineDialog({
-            connection,
-            machine: target,
-            organizations: organizations[connection.id] ?? [],
-            ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
-        });
+        openShareMachineDialog(sharingOf(connection, target, local));
 
     const isMachineWorking = (connection: BackendConnection, target: BackendMachineView): boolean => {
         if (!root) return false;
@@ -732,6 +751,75 @@ export const MachinesPage = observer(function MachinesPage() {
     const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) =>
         openRenameThisDeviceDialog(backends, target);
 
+    const canShareThisDevice = thisDeviceTarget && canShare(thisDeviceTarget.connection, thisDeviceTarget.machine);
+    const localSettings: DeviceSettingsTarget = {
+        daemonId: root?.daemons.primaryId ?? LOCAL_DAEMON_ID,
+        name: headline,
+        ...(thisDeviceTarget &&
+            canRenameThisDevice && {
+                rename: { save: next => saveThisDeviceName(backends, thisDeviceTarget, next) },
+                access: sharingOf(thisDeviceTarget.connection, thisDeviceTarget.machine, true),
+            }),
+    };
+
+    const cloudSettings = (connection: BackendConnection, item: BackendMachineView): DeviceSettingsTarget => ({
+        daemonId: enrolledDaemonId(connection.id, item.id),
+        name: item.name,
+        rename: {
+            save: async next => {
+                await renameMachine(backends, connection, item, next);
+            },
+        },
+        access: sharingOf(connection, item),
+    });
+
+    const openSearchedSetting = useEffectEvent((row: DeviceSettingsRow) => {
+        if (!root) return;
+        const { devices, chosenId } = deviceChoices(root, root.ui.settingsDaemonId);
+        const choice = chosenId ? devices.find(device => device.daemonId === chosenId) : devices[0];
+        if (!choice) return;
+
+        let target: DeviceSettingsTarget = choice;
+        const enrolled = parseEnrolledDaemonId(choice.daemonId);
+        const ssh = parseSshDaemonId(choice.daemonId);
+        if (choice.daemonId === localSettings.daemonId) {
+            target = localSettings;
+        } else if (enrolled) {
+            const match = ownedMachines.find(
+                ({ connection, machine }) =>
+                    connection.id === enrolled.connectionId && machine.id === enrolled.machineId
+            );
+            if (match) target = cloudSettings(match.connection, match.machine);
+        } else if (ssh && sshBridge) {
+            const environment = sshEnvironments.find(entry => entry.id === ssh.environmentId);
+            if (environment) {
+                const match = ownedMachines.find(
+                    ({ connection, machine }) =>
+                        connection.backendId && environment.remoteMachineIds?.[connection.backendId] === machine.id
+                );
+                target = sshDeviceSettings(
+                    sshBridge,
+                    environment,
+                    match && {
+                        ...match,
+                        isOwner: true,
+                        needsCode: Boolean(
+                            match.machine.controllerRequired && match.machine.workspace?.access !== 'owner'
+                        ),
+                    },
+                    match && sharingOf(match.connection, match.machine)
+                );
+            }
+        }
+        openDeviceSettingsDialog(root, target, row);
+    });
+
+    useEffect(() => {
+        if (!settingsSearch) return;
+        openSearchedSetting(settingsSearch);
+        onSettingsSearchOpened?.();
+    }, [settingsSearch, onSettingsSearchOpened]);
+
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             {root && backends.bridge?.setRemoteDevicesPaused && (
@@ -794,51 +882,54 @@ export const MachinesPage = observer(function MachinesPage() {
                                             onReviewRequest={openActiveSessions}
                                         />
                                     )}
-                                {thisDeviceTarget &&
-                                    canShare(thisDeviceTarget.connection, thisDeviceTarget.machine) && (
-                                        <MenuTrigger>
-                                            <Button
-                                                variant="filling"
-                                                color="secondary"
-                                                size="sm"
-                                                iconOnly
+                                {(root || thisDeviceTarget) && (
+                                    <MenuTrigger>
+                                        <Button
+                                            variant="filling"
+                                            color="secondary"
+                                            size="sm"
+                                            iconOnly
+                                            aria-label={`${headline} actions`}
+                                        >
+                                            <More size={14} aria-hidden />
+                                        </Button>
+                                        <Popover placement="bottom end">
+                                            <Menu
                                                 aria-label={`${headline} actions`}
+                                                size="md"
+                                                selectionAppearance="control"
+                                                onAction={key => {
+                                                    if (key === 'settings') {
+                                                        openDeviceSettingsDialog(root, localSettings);
+                                                    } else if (
+                                                        key === 'organizations' &&
+                                                        thisDeviceTarget &&
+                                                        canShareThisDevice
+                                                    ) {
+                                                        shareMachine(
+                                                            thisDeviceTarget.connection,
+                                                            thisDeviceTarget.machine,
+                                                            true
+                                                        );
+                                                    }
+                                                }}
                                             >
-                                                <More size={14} aria-hidden />
-                                            </Button>
-                                            <Popover placement="bottom end">
-                                                <Menu
-                                                    aria-label={`${headline} actions`}
-                                                    size="md"
-                                                    selectionAppearance="control"
-                                                    onAction={key => {
-                                                        if (key === 'organizations') {
-                                                            shareMachine(
-                                                                thisDeviceTarget.connection,
-                                                                thisDeviceTarget.machine,
-                                                                true
-                                                            );
-                                                        } else if (key === 'rename' && canRenameThisDevice) {
-                                                            renameThisDevice(thisDeviceTarget);
-                                                        }
-                                                    }}
-                                                >
+                                                <MenuItem
+                                                    id="settings"
+                                                    text={m.desktop_settings_device_section()}
+                                                    icon={<Settings />}
+                                                />
+                                                {canShareThisDevice && (
                                                     <MenuItem
                                                         id="organizations"
-                                                        text={m.device_sharing_organizations()}
+                                                        text={m.device_sharing_menu_entry()}
                                                         icon={<Business />}
                                                     />
-                                                    {canRenameThisDevice && (
-                                                        <MenuItem
-                                                            id="rename"
-                                                            text={m.common_rename()}
-                                                            icon={<EditPen />}
-                                                        />
-                                                    )}
-                                                </Menu>
-                                            </Popover>
-                                        </MenuTrigger>
-                                    )}
+                                                )}
+                                            </Menu>
+                                        </Popover>
+                                    </MenuTrigger>
+                                )}
                             </div>
                         </SettingsLayout.Block>
                         {backends.bridge && cloud && (
@@ -992,11 +1083,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 ? sharedWithLabel(entry.paired.connection.id, entry.paired.machine)
                                                 : undefined
                                         }
-                                        onShareOrganizations={
-                                            entry.paired && canShare(entry.paired.connection, entry.paired.machine)
-                                                ? () => shareMachine(entry.paired!.connection, entry.paired!.machine)
+                                        organizationAccess={
+                                            entry.paired?.isOwner
+                                                ? sharingOf(entry.paired.connection, entry.paired.machine)
                                                 : undefined
                                         }
+                                        showShareOrganizations={Boolean(
+                                            entry.paired && canShare(entry.paired.connection, entry.paired.machine)
+                                        )}
                                         trailingActions={
                                             entry.paired &&
                                             accountActions(entry.paired.connection, entry.paired.machine)
@@ -1111,8 +1205,11 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             if (key === 'use-on-account') return;
                                                             if (key === 'organizations') {
                                                                 shareMachine(connection, item);
-                                                            } else if (key === 'rename') {
-                                                                openRenameMachineDialog(backends, connection, item);
+                                                            } else if (key === 'settings') {
+                                                                openDeviceSettingsDialog(
+                                                                    root,
+                                                                    cloudSettings(connection, item)
+                                                                );
                                                             } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
@@ -1132,18 +1229,18 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             </>
                                                         )}
                                                         {accountMenuItem(connection, item)}
+                                                        <MenuItem
+                                                            id="settings"
+                                                            text={m.desktop_settings_device_section()}
+                                                            icon={<Settings />}
+                                                        />
                                                         {canShare(connection, item) && (
                                                             <MenuItem
                                                                 id="organizations"
-                                                                text={m.device_sharing_organizations()}
+                                                                text={m.device_sharing_menu_entry()}
                                                                 icon={<Business />}
                                                             />
                                                         )}
-                                                        <MenuItem
-                                                            id="rename"
-                                                            text={m.common_rename()}
-                                                            icon={<EditPen />}
-                                                        />
                                                         <MenuSeparator />
                                                         <MenuItem
                                                             id="remove"
@@ -1246,12 +1343,6 @@ export const MachinesPage = observer(function MachinesPage() {
                         );
                     }}
                 </RemoteDevicesSection>
-            )}
-            {root && deviceChoices(root).devices.length > 0 && (
-                <DeviceSettingsSection>
-                    <SleepModeRow />
-                    <DatabaseMaintenanceRow />
-                </DeviceSettingsSection>
             )}
         </SettingsLayout.Page>
     );

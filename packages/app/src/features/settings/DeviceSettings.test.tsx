@@ -10,8 +10,9 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
 import { accountPreferences } from '../../stores/accountPreferences';
-import { Backends } from '../backends/backendsStore';
+import { backends } from '../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
+import { buttonNamed, press as pressMenuItem } from '../remote/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 import { localDate } from './usage/usageView';
@@ -36,9 +37,18 @@ beforeEach(async () => {
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     mac = new FixtureTransport();
     server = Object.assign(new FixtureTransport(), { isLocal: false });
-    const backends = new Backends();
     routes = {
-        'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+        'GET /v1/machines': () =>
+            ok([
+                machine({
+                    id: 'm_server',
+                    name: 'Server',
+                    platform: 'linux',
+                    controllerRequired: true,
+                    workspace: { access: 'owner' },
+                }),
+            ]),
+        'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
         'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
         'GET /v1/teams': ok([]),
     };
@@ -65,6 +75,7 @@ afterEach(async () => {
     act(() => view.unmount());
     root.dispose();
     stop?.();
+    backends.start(undefined);
     container.remove();
     vi.restoreAllMocks();
 });
@@ -79,22 +90,38 @@ async function open(page: SettingsPage) {
         )
     );
 }
-const control = async <T extends HTMLElement>(tag: string, name: string) => {
+const control = async <T extends HTMLElement>(tag: string, name: string, scope: HTMLElement = container) => {
     await vi.waitFor(() => {
-        const found = named<HTMLButtonElement>(container, tag, name);
-        expect(found).not.toBeNull();
+        const found = named<HTMLButtonElement>(scope, tag, name);
+        expect(found, `Missing ${tag} "${name}" in ${scope.textContent}`).not.toBeNull();
         expect(found!.disabled).toBe(false);
     });
-    return named<T>(container, tag, name)!;
+    return named<T>(scope, tag, name)!;
 };
 const press = (target: HTMLElement) => act(async () => target.click());
-async function choose(name: string, option: string) {
-    await press(await control('button', name));
+async function choose(name: string, option: string, scope?: HTMLElement) {
+    await press(await control('button', name, scope));
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     await press(
         (options.find(item => item.textContent === option) ??
             options.find(item => item.textContent?.startsWith(option)))!
     );
+}
+
+async function openMachineSettings(name: string): Promise<HTMLElement> {
+    await open('machines');
+    await pressMenuItem(await control('button', `${name} actions`));
+    const settings = await vi.waitFor(() => {
+        const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+            item => item.textContent?.trim() === 'Device settings'
+        );
+        expect(item).toBeDefined();
+        return item!;
+    });
+    await pressMenuItem(settings);
+    const dialog = named<HTMLElement>(document.body, '[role="dialog"]', 'Device settings');
+    expect(dialog?.textContent).toContain(name);
+    return dialog!;
 }
 
 describe('Usage', () => {
@@ -382,14 +409,54 @@ it('lists the worktrees of the device chosen with the Space, when two devices ha
 });
 
 describe('the settings of a device', () => {
-    it('keeps the sleep mode and the database of the chosen device on its own page', async () => {
+    it('changes sleep and reads storage only on the device whose settings were opened', async () => {
+        root.ui.setSettingsDaemonId(root.daemons.primaryId);
         const read = vi.spyOn(server, 'getDatabaseInfo');
-        await open('machines');
-        await choose('Sleep mode', 'Always keep awake');
+        const localRead = vi.spyOn(mac, 'getDatabaseInfo');
+        const dialog = await openMachineSettings('Server');
+        await choose('Sleep mode', 'Always keep awake', dialog);
 
         await vi.waitFor(async () => expect(await server.getPowerSettings()).toEqual({ sleepMode: 'always' }));
         expect(await mac.getPowerSettings()).not.toEqual({ sleepMode: 'always' });
         expect(read).toHaveBeenCalled();
+        expect(localRead).not.toHaveBeenCalled();
+    });
+
+    it('saves agent isolation on the device whose settings were opened', async () => {
+        root.ui.setSettingsDaemonId(root.daemons.primaryId);
+        const isolated = new FixtureTransport({ agentIsolation: 'available' });
+        vi.spyOn(server, 'getHealth').mockImplementation(() => isolated.getHealth());
+        vi.spyOn(server, 'getAgentIsolationSettings').mockImplementation(() => isolated.getAgentIsolationSettings());
+        vi.spyOn(server, 'setAgentIsolationPolicy').mockImplementation(policy =>
+            isolated.setAgentIsolationPolicy(policy)
+        );
+        const localSave = vi.spyOn(mac, 'setAgentIsolationPolicy');
+        const dialog = await openMachineSettings('Server');
+
+        const tab = await vi.waitFor(() => {
+            const tab = [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+                tab => tab.textContent?.trim() === 'Security'
+            );
+            expect(tab).toBeDefined();
+            return tab!;
+        });
+        await pressMenuItem(tab);
+        const security = document.getElementById(tab.getAttribute('aria-controls')!)!;
+        const toggle = await vi.waitFor(() => {
+            const input = security.querySelector<HTMLInputElement>('input[type="checkbox"]');
+            expect(input, security.textContent ?? '').not.toBeNull();
+            return input!;
+        });
+        await press(toggle);
+        await pressMenuItem(buttonNamed(security, 'Save'));
+
+        expect((await isolated.getAgentIsolationSettings()).policy).toEqual({
+            enabled: true,
+            paths: [],
+            network: 'clowdy',
+            modelPorts: [],
+        });
+        expect(localSave).not.toHaveBeenCalled();
     });
 
     it('sets how the chosen device treats its chats, and not this computer', async () => {
@@ -525,11 +592,11 @@ describe('the settings of a device', () => {
     it('says that a device from before a setting has to be updated, and keeps its row off', async () => {
         const old = () => Promise.reject(new TransportError(UPDATE, 400, undefined, { reason: 'unsupported' }));
         Object.assign(server, { getPowerSettings: old, getDatabaseInfo: old, getGitAutoSync: old });
-        await open('machines');
-        await vi.waitFor(() => expect(container.textContent!.split(UPDATE)).toHaveLength(3));
-        expect(named<HTMLButtonElement>(container, 'button', 'Sleep mode')?.disabled).toBe(true);
+        const dialog = await openMachineSettings('Server');
+        await vi.waitFor(() => expect(dialog.textContent!.split(UPDATE)).toHaveLength(3));
+        expect(named<HTMLButtonElement>(dialog, 'button', 'Sleep mode')?.disabled).toBe(true);
         expect(
-            [...container.querySelectorAll('button')].find(item => item.textContent === 'Compact database')?.disabled
+            [...dialog.querySelectorAll('button')].find(item => item.textContent === 'Compact database')?.disabled
         ).toBe(true);
     });
 

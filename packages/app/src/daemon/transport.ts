@@ -3,6 +3,8 @@ import { type MessageDescriptor, messageDescriptorSchema } from '@clowdy/protoco
 import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/provider';
 import type {
     AgentInfo,
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     ArchiveRetention,
     ArchiveRetentionPreview,
@@ -815,6 +817,8 @@ export interface Transport {
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
+    getAgentIsolationSettings: (signal?: AbortSignal) => Promise<AgentIsolationSettings>;
+    setAgentIsolationPolicy: (policy: AgentIsolationPolicy) => Promise<AgentIsolationSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
     openHostedBrowserTarget?: (
         projectId: ProjectId,

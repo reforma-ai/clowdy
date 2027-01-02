@@ -266,9 +266,12 @@ export interface RunPromptSuggestion {
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
+ * GET  /v1/agent-isolation                -> AgentIsolationSettings (the device's policy and runtime availability)
+ * POST /v1/agent-isolation                -> AgentIsolationSettings (body: the replacement AgentIsolationPolicy)
  */
 export const ROUTES = {
     health: '/v1/health',
+    agentIsolation: '/v1/agent-isolation',
     power: '/v1/power',
     serverUpdate: '/v1/server-update',
     serverAutoUpdate: '/v1/server-auto-update',
@@ -637,6 +640,8 @@ export interface Health {
     cpuLoad?: number;
     /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) when the daemon runs on Linux. */
     distro?: string;
+    /** The daemon understands the agent isolation settings endpoint. Its authenticated response reports runtime availability. */
+    agentIsolation?: true;
 }
 
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */

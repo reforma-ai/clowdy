@@ -7,6 +7,8 @@ export interface TransportCapabilities {
     deviceTools?: boolean;
     /** A relay advertises key rotation. A direct device advertises it on the displayed key. */
     sshKeyRotation?: boolean;
+    /** A relay can read and write the device's agent isolation policy. */
+    agentIsolation?: boolean;
     deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;

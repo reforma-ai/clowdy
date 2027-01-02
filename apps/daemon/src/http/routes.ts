@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+    agentIsolationPolicySchema,
     archiveRetentionSchema,
     backendWorkspaceMaxBodyBytes,
     browserAnnotationSchema,
@@ -603,10 +604,32 @@ export function createRoutes(context: RouteContext): Route[] {
                     activeRuns: services.runs.activeCount(),
                     cpuLoad: hostCpuLoad(),
                     ...(distro && { distro }),
+                    ...(process.platform === 'linux' && { agentIsolation: true }),
                 } satisfies Health);
             },
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/agent-isolation$/,
+            handle: async request => {
+                requireOwner(request);
+                return json(await services.agentIsolation.settings());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/agent-isolation$/,
+            handle: async request => {
+                requireOwner(request);
+                const policy = await readJson(
+                    request,
+                    agentIsolationPolicySchema,
+                    backendWorkspaceMaxBodyBytes('agent-isolation-set')
+                );
+                return json(await services.agentIsolation.setPolicy(policy));
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/usage\/counts$/,

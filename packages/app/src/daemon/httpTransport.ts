@@ -40,6 +40,8 @@ import {
 } from './transport';
 
 import type {
+    AgentIsolationPolicy,
+    AgentIsolationSettings,
     AgentModels,
     ArchiveRetention,
     ArchiveRetentionPreview,
@@ -239,6 +241,9 @@ const withRevision = (channel: ChannelConfig, revision: number | undefined): Cha
                 : (revision ?? 0) >= workspaceCommandRevision({ type: 'settings.setRunConcurrency' }),
     },
 });
+
+const takesAgentIsolation = (operations: readonly string[] | undefined): boolean | undefined =>
+    operations?.includes('agent-isolation-get') && operations.includes('agent-isolation-set');
 
 /** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
 const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
@@ -559,6 +564,7 @@ export class HttpTransport implements Transport {
                 sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 pathFile: takesPathFile(this.#channel, workspaceOperations),
                 filePreview: takesFilePreview(this.#channel, workspaceOperations),
+                agentIsolation: takesAgentIsolation(workspaceOperations),
             },
         };
         if (workspaceOperations)
@@ -978,6 +984,7 @@ export class HttpTransport implements Transport {
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 sshKeyRotation: workspaceOperations?.includes('ssh-key-rotate'),
                 deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+                agentIsolation: takesAgentIsolation(workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -1973,6 +1980,14 @@ export class HttpTransport implements Transport {
     }
 
     getPowerSettings: Transport['getPowerSettings'] = this.#endpoint('getPowerSettings');
+
+    getAgentIsolationSettings(signal?: AbortSignal): Promise<AgentIsolationSettings> {
+        return this.#read(ROUTES.agentIsolation, signal);
+    }
+
+    setAgentIsolationPolicy(policy: AgentIsolationPolicy): Promise<AgentIsolationSettings> {
+        return this.#write(ROUTES.agentIsolation, policy);
+    }
 
     async getBrowserSettings(): Promise<BrowserSettings> {
         return browserSettings(await this.#get(ROUTES.browserSettings));

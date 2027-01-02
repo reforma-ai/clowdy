@@ -46,6 +46,7 @@ import type { FixtureSudoScript } from './fixtureSudo';
 
 export interface FixtureOptions {
     timeline: boolean;
+    agentIsolation?: 'available' | 'unavailable';
     worktree?: true;
     worktrees?: true;
     browser?: true;
@@ -151,6 +152,9 @@ export function fixtureOptions(search: string): FixtureOptions {
 
     return {
         timeline: params.get('fixtures') !== 'static',
+        ...(params.has('agentIsolation') && {
+            agentIsolation: params.get('agentIsolation') === 'unavailable' ? 'unavailable' : 'available',
+        }),
         ...(params.has('worktree') && { worktree: true as const }),
         ...(params.has('worktrees') && { worktrees: true as const }),
         ...(params.has('browser') && { browser: true as const }),
@@ -230,6 +234,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
 
     const transport = new FixtureTransport({
         timeline,
+        agentIsolation: options.agentIsolation,
         data,
         gitWrites: { commit, message, discard, init, publish, github, remote, ...(clean && { clean }) },
         branches,
