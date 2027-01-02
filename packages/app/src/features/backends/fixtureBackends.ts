@@ -1,4 +1,10 @@
-import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
+import {
+    builtinRoles,
+    MEMORY_LIMITS,
+    MEMORY_NAME_PATTERN,
+    MEMORY_NOTE_TYPES,
+    MEMORY_RESERVED_NAMES,
+} from '@clowdy/protocol';
 
 import { fixtureScreenshot } from '../../daemon/fixtureScreenshot';
 import { type FixtureAutomationsMode, fixtureAutomations } from './fixtureAutomations';
@@ -8,6 +14,7 @@ import type {
     AutomationDevice,
     BackendAccountSession,
     BackendActor,
+    BackendBrowserOrganization,
     BackendMachineView,
     BackendMcpServer,
     BackendMcpServerInput,
@@ -25,10 +32,11 @@ import type {
     BackendTeam,
     MemoryNote,
     MemoryNoteInput,
+    OrganizationRoles,
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../bridge/backends';
 
-/** A development page (`?fixtures`) has backends in memory: Clowdy Cloud signed out, and a team's with machines in each state. With `&signedOut` nobody is signed in anywhere. */
+/** A development page (`?fixtures`) has backends in memory: Clowdy Cloud signed out, and a team's with machines in each state. With `&signedOut` nobody is signed in anywhere. With `&organizations` Clowdy Cloud is signed in with a Personal organization and two of a team, and with `&organizations=member` the person is a member of the first. */
 
 const NOW = Date.now();
 const TEAM: BackendTeam = { id: 'team_design', name: 'Design team', role: 'admin' };
@@ -419,6 +427,61 @@ const MEMORY_SEEDS: Record<string, Record<string, Array<MemoryNoteInput & { auth
     },
 };
 
+/** The Organizations of an account and their AI roles, with the routes of the backend. The server of a team alone has none of its own. */
+function fixtureOrganizations(mode: string | null) {
+    const organizations: BackendBrowserOrganization[] = [
+        ...(mode === null
+            ? []
+            : [{ id: 'org_max', shortId: 'personal', name: 'Personal', role: 'admin' as const, personal: true }]),
+        { ...TEAM, shortId: 'design', personal: false, ...(mode === 'member' && { role: 'member' as const }) },
+        ...(mode === null
+            ? []
+            : [{ id: 'team_studio', shortId: 'studio', name: 'Studio', role: 'admin' as const, personal: false }]),
+    ];
+    const lists = new Map<string, Pick<OrganizationRoles, 'roles' | 'revision'>>([
+        [
+            'team_studio',
+            {
+                revision: 2,
+                roles: [
+                    ...builtinRoles().map(role =>
+                        role.id === 'review'
+                            ? { ...role, instructions: 'Name the file and the line of every defect.' }
+                            : role
+                    ),
+                    {
+                        id: 'role-docs',
+                        label: 'Documentation',
+                        description: 'Write and update project documentation',
+                        models: [{ kind: 'model', engine: 'claude', model: 'opus', effort: 'high' }],
+                    },
+                ],
+            },
+        ],
+    ]);
+    const rolesOf = ({ id, role, personal }: BackendBrowserOrganization): OrganizationRoles => ({
+        teamId: id,
+        ...(lists.get(id) ?? { roles: builtinRoles(), revision: 0 }),
+        ...(personal && { personal }),
+        canEdit: role === 'admin',
+    });
+    const answer = ({ method, path, body }: Pick<BackendRequest, 'method' | 'path' | 'body'>) => {
+        const match = /^\/v1\/organizations\/([^/]+)\/roles$/.exec(path);
+        const organization = match && organizations.find(({ id }) => id === decodeURIComponent(match[1]!));
+        if (!organization) return undefined;
+        if (method === 'PUT') {
+            const { roles, revision } = body as Pick<OrganizationRoles, 'roles' | 'revision'>;
+            if (organization.role !== 'admin') return { ok: false as const, status: 403, error: 'forbidden' };
+            const current = rolesOf(organization);
+            if (revision !== current.revision)
+                return { ok: false as const, status: 409, error: 'stale', details: { reason: 'stale', current } };
+            lists.set(organization.id, { roles, revision: revision + 1 });
+        }
+        return { ok: true as const, status: 200, body: structuredClone(rolesOf(organization)) };
+    };
+    return { organizations, rolesOf, answer };
+}
+
 /**
  * The agent memory of one fixture backend: personal notes of its user and notes per Space, with the routes of the backend. Answers
  * `undefined` for a path that is not a memory route.
@@ -778,7 +841,13 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const automations = fixtureAutomations({ spaceId: SPACES[0]!.id, machines: MACHINES, mode: automationsMode });
     const team: BackendTeam = automationsMode === 'member' ? { ...TEAM, role: 'member' } : TEAM;
     let syncsUsage = true;
+    const organizationsMode = params.get('organizations');
+    const { organizations, rolesOf, answer: answerRoles } = fixtureOrganizations(organizationsMode);
     let connections = isSignedOut ? CONNECTIONS.filter(connection => connection.id === 'cloud') : CONNECTIONS;
+    if (organizationsMode !== null)
+        connections = connections
+            .filter(connection => connection.id === 'cloud')
+            .map(connection => ({ ...connection, backendId: 'backend_cloud', user: ME, status: 'connected' as const }));
     const saved = new Map<string, string>();
     const listeners = new Set<(connections: BackendConnection[]) => void>();
     const emit = () => listeners.forEach(listener => listener(connections));
@@ -787,6 +856,9 @@ export function fixtureBackends(search = ''): BackendsBridge {
 
         const automated = connectionId === 'team' ? await automations({ method, path, body }) : undefined;
         if (automated) return automated as BackendResponse<T>;
+
+        const roles = answerRoles({ method, path, body });
+        if (roles) return roles as BackendResponse<T>;
 
         let mcp = mcps.get(connectionId);
         if (!mcp) {
@@ -816,6 +888,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
                 space: doc(connectionId, 'space'),
                 team: doc(connectionId, 'team'),
                 canEditPolicy,
+                roles: rolesOf(organizations.find(({ id }) => id === TEAM.id)!),
             };
             for (const scope of ['user', 'space', 'team'] as const) {
                 Object.assign(resolved.values, resolved[scope].values);
@@ -856,7 +929,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
         if (method === 'GET' && path === '/v1/directory')
             return answer({
                 account: ME,
-                organizations: [{ ...TEAM, shortId: 'design', personal: false }],
+                organizations,
                 spaces: SPACES,
             });
         if (method === 'GET' && path.startsWith('/v1/invitations?')) return answer([]);
@@ -916,6 +989,8 @@ export function fixtureBackends(search = ''): BackendsBridge {
         if (method === 'GET' && path === '/v1/credentials') return answer(DESKTOP_APPS);
         if (method === 'GET' && path === '/v1/sessions') return answer(BROWSERS);
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
+        if (method === 'GET' && path === '/v1/organizations' && organizationsMode !== null)
+            return answer(organizations);
         if (method === 'GET' && path === '/v1/teams') return answer([team]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
         if (method === 'PUT' && path === '/v1/space-order') return answer(SPACES);

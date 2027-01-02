@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
@@ -17,6 +18,7 @@ import { displayError } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import { devicePreferences } from '../../stores/devicePreferences';
+import { useOrganizationRoles } from './organization/useOrganizationRoles';
 import { RoleList } from './roles/RoleList';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
@@ -79,6 +81,10 @@ export const DelegationPage = observer(function DelegationPage() {
     const transport = useTargetTransport();
     const [settings, setSettings] = useState<DelegationSettings>();
     const roles = useMemo(() => (settings ? delegationProfiles(settings) : undefined), [settings]);
+    // The account says whether its server keeps roles for the Organizations. An older one leaves them all to the devices.
+    const account = root.webAuth?.session;
+    const organizationId = account && root.lastAccountRead(account.backendId, account.userId)?.organizations.at(0)?.id;
+    const hasOrganizationRoles = useOrganizationRoles(organizationId).status === 'ready';
     const [limits, setLimits] = useState<Limits>();
     const [workflowLimit, setWorkflowLimit] = useState<number>();
     const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
@@ -234,7 +240,13 @@ export const DelegationPage = observer(function DelegationPage() {
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_agents_and_limits_for_delegation()}>
             <SettingsLayout.Section
                 title={m.desktop_settings_copy_thread_roles()}
-                description={devicePreferences.isShared ? m.desktop_settings_window_section_description() : undefined}
+                description={
+                    hasOrganizationRoles
+                        ? m.org_roles_device_note()
+                        : devicePreferences.isShared
+                          ? m.desktop_settings_window_section_description()
+                          : undefined
+                }
                 searchId="delegation.roles"
             >
                 <RoleList
@@ -248,6 +260,13 @@ export const DelegationPage = observer(function DelegationPage() {
                         settings?.removedBuiltinRoles?.length
                             ? () => save(previous => ({ ...previous, removedBuiltinRoles: [] }))
                             : undefined
+                    }
+                    actions={
+                        hasOrganizationRoles && (
+                            <Button size="sm" onPress={() => root.ui.openOrganizationSettings()}>
+                                {m.org_roles_open_organizations()}
+                            </Button>
+                        )
                     }
                 />
             </SettingsLayout.Section>

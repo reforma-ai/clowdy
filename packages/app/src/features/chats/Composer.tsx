@@ -40,6 +40,7 @@ import { daemonAutopilotProfiles } from '../../stores/daemonScope';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { folderById } from '../agents/agentTree';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
+import { openRoleSettings } from '../settings/openRoleSettings';
 import { ProviderSignInDialog } from '../settings/providers/ProviderSignInDialog';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
@@ -2209,7 +2210,7 @@ export function Composer({
                                     (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
-                                onConfigureRole={() => openDeviceSettings(root, 'delegation', transport)}
+                                onConfigureRole={() => openRoleSettings(root, transport, activeProjectId)}
                                 onProfilesChange={next =>
                                     activeProjectId
                                         ? root.saveSpaceAutopilotProfiles(activeProjectId, next)

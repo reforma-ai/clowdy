@@ -1,4 +1,4 @@
-import { type DelegationSettings, delegationProfiles } from '@clowdy/protocol';
+import { type DelegationRoleProfile, delegationProfiles } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
 
 import type { BackendFolder, BackendOrganizationMachineView, BackendResolvedSettings } from '@clowdy/protocol';
@@ -14,7 +14,7 @@ export interface SpaceChoices {
 export function useSpaceChoices({ backends, connectionId, spaceId, teamId }: AutomationsStore): SpaceChoices {
     const [machines, setMachines] = useState<readonly BackendOrganizationMachineView[]>();
     const [folders, setFolders] = useState<readonly BackendFolder[]>();
-    const [delegation, setDelegation] = useState<DelegationSettings>({});
+    const [roles, setRoles] = useState<readonly DelegationRoleProfile[]>(() => delegationProfiles({}));
 
     useEffect(() => {
         let isOpen = true;
@@ -31,13 +31,14 @@ export function useSpaceChoices({ backends, connectionId, spaceId, teamId }: Aut
                 setMachines
             );
         read<BackendFolder[]>(`${space}/folders`, setFolders);
-        read<BackendResolvedSettings>(`${space}/settings/resolved`, ({ values }) =>
-            setDelegation(values.delegation ?? {})
+        read<BackendResolvedSettings>(`${space}/settings/resolved`, ({ values, roles }) =>
+            // A server that is older than the roles of an Organization names none.
+            setRoles(roles?.roles ?? delegationProfiles(values.delegation ?? {}))
         );
         return () => {
             isOpen = false;
         };
     }, [backends, connectionId, spaceId, teamId]);
 
-    return { machines, folders, roles: delegationProfiles(delegation) };
+    return { machines, folders, roles };
 }
