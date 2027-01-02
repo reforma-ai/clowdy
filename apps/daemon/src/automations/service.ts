@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import {
     DEFAULT_AUTOMATION_RUN_MINUTES,
     flattenAutomationSteps,
@@ -26,6 +28,7 @@ import {
     type AutomationPendingStop,
     type AutomationRunQuery,
     appendAutomationRunEvent,
+    automationRunsEndedBefore,
     countAutomationRuns,
     getStoredAutomationRun,
     insertAutomationRun,
@@ -46,17 +49,20 @@ import { getRun } from '../db/runs';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { requireProject } from '../domain/projects';
 import { queueOf } from '../domain/queue';
-import { createStandaloneWorktree, samePlace } from '../domain/workspaces';
+import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
 import { executeAgentStep, flowStepChatIds, isChatWorking, willRetryCrashedThread } from './agent-steps';
+import { automationRunReport, chatIdsOfSteps } from './report';
 import {
     executeScriptStep,
     killInterruptedScript,
     readScriptLog,
+    removeScriptLogs,
     SCRIPT_RESTART_INTERRUPTED_REASON,
     type ScriptProcessLiveness,
 } from './scripts';
+import { countStepUsage } from './usage';
 
 import type {
     AutomationDocument,
@@ -65,6 +71,7 @@ import type {
     AutomationProgressEventType,
     AutomationRun,
     AutomationRunId,
+    AutomationRunReport,
     AutomationRunState,
     AutomationRunsPage,
     AutomationStepLog,
@@ -256,6 +263,9 @@ const DEFAULT_REMINDER_SETTLE_MS = 50;
 const DEFAULT_STOP_GRACE_MS = 2000;
 const DEFAULT_STOPPING_POLL_MS = 500;
 const DEFAULT_FORCE_CANCEL_AFTER_MS = 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** How long the logs of scripts stay on the device after their run ended. The chats of agents have their own rules. */
+const LOG_RETENTION_DAYS = 30;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 100;
 
@@ -318,6 +328,8 @@ export class AutomationService implements AutomationRunController {
     private readonly unsubscribeStore: () => void;
     private readonly previousNoticeFlushed: (parentChatId: string) => void;
     private readonly previousSuppressFailure: (chatId: string) => boolean;
+    private logTimer?: ReturnType<typeof setInterval>;
+    private readonly previousUsage: RunService['onUsage'];
     private stopped = false;
 
     constructor(
@@ -361,8 +373,16 @@ export class AutomationService implements AutomationRunController {
                 new StopRequestedError(reason, failed, chatId, stepId),
         };
 
+        this.previousUsage = deps.runs.onUsage;
+        deps.runs.onUsage = (run, usage) => {
+            this.previousUsage(run, usage);
+            countStepUsage(deps.store, run.chatId, usage);
+        };
+
         this.unsubscribeStore = deps.store.subscribe(events => {
             if (this.active.size === 0) return;
+            for (const { data } of events)
+                if (data.type === 'chat.pullRequests.changed') this.pullRequestsChanged(data.chatId);
             const relevant = events.some(
                 event =>
                     event.data.type === 'run.upserted' ||
@@ -1034,6 +1054,9 @@ export class AutomationService implements AutomationRunController {
      * reuses their chat/worktree before their termination is confirmed.
      */
     recover(): number {
+        this.removeOldLogs();
+        this.logTimer = setInterval(() => this.removeOldLogs(), DAY_MS);
+        this.logTimer.unref?.();
         const activeRuns = listActiveAutomationRuns(this.deps.store.db);
         const hasStopIntention = (stored: StoredAutomationRun): boolean =>
             stored.run.cancelRequestedAt !== undefined ||
@@ -1086,7 +1109,9 @@ export class AutomationService implements AutomationRunController {
     /** Stops live timers and running scripts cleanly on daemon shutdown without failing runs so restart recovers them. */
     async shutdown(): Promise<void> {
         this.stopped = true;
+        clearInterval(this.logTimer);
         this.unsubscribeStore();
+        this.deps.runs.onUsage = this.previousUsage;
         this.deps.notices.onFlushed = this.previousNoticeFlushed;
         this.deps.notices.shouldSuppressFailureNotice = this.previousSuppressFailure;
 
@@ -1352,7 +1377,12 @@ export class AutomationService implements AutomationRunController {
         let workspaceId = reusedWorkspaceId ?? stored.run.workspaceId;
         let worktreePath = reusedWorktreePath ?? stored.run.worktreePath;
 
-        if (!reusedRootChatId && document.where?.checkout !== 'existing' && !workspaceId) {
+        if (
+            !reusedRootChatId &&
+            document.where?.checkout !== 'existing' &&
+            !workspaceId &&
+            !(await this.worksInFolder(stored.run))
+        ) {
             const project = requireProject(this.deps.store, projectId);
             const branchPrefix =
                 cachedSpaceBranchPrefix(this.deps.config.dataDir, project.id) ?? readBranchPrefix(this.deps.store.db);
@@ -1394,6 +1424,18 @@ export class AutomationService implements AutomationRunController {
             const event = appendAutomationRunEvent(this.deps.store.db, runId, 'run.updated', current.run, at);
             this.publishEvent(current, event);
         });
+    }
+
+    /**
+     * A repository without a commit has nothing to make a worktree from, and its first commit may be the very work. The same goes for a folder without a repository, unless
+     * the document asks for a worktree by name. A `.git` that git cannot read is an error and not such a folder.
+     */
+    private async worksInFolder(run: AutomationRun): Promise<boolean> {
+        const folder = requireProject(this.deps.store, run.projectId).folders.find(({ id }) => id === run.folderId);
+        if (!folder) return false;
+        const repository = await readRepository(folder);
+        const isPlain = !repository.root && !existsSync(join(folder.path, '.git'));
+        return hasNoCommit(repository) || (isPlain && run.snapshot.where?.checkout === undefined);
     }
 
     private async runSequence(
@@ -2310,6 +2352,33 @@ export class AutomationService implements AutomationRunController {
 
     private wakeAll(): void {
         for (const live of this.active.values()) this.wake(live);
+    }
+
+    /** A link to a pull request is part of what is told about a run, so a new one is news of the run. */
+    private pullRequestsChanged(chatId: string): void {
+        const { store } = this.deps;
+        for (const runId of this.active.keys()) {
+            const stored = getStoredAutomationRun(store.db, runId);
+            if (!stored || isTerminalAutomationRunState(stored.run.state)) continue;
+            if (!chatIdsOfSteps(store.db, stored.run.steps).has(chatId)) continue;
+            store.tx(() =>
+                this.publishEvent(
+                    stored,
+                    appendAutomationRunEvent(store.db, runId, 'run.updated', stored.run, this.now())
+                )
+            );
+        }
+    }
+
+    private removeOldLogs(): void {
+        const ended = automationRunsEndedBefore(this.deps.store.db, this.now() - LOG_RETENTION_DAYS * DAY_MS);
+        removeScriptLogs(this.deps.config.dataDir, new Set(ended));
+    }
+
+    /** The short copy of a run for Cloud. */
+    report(runId: AutomationRunId): AutomationRunReport | undefined {
+        const stored = getStoredAutomationRun(this.deps.store.db, runId);
+        return stored && automationRunReport(this.deps.store.db, stored, this.now());
     }
 
     private publishEvent(stored: StoredAutomationRun, event: AutomationProgressEvent): void {

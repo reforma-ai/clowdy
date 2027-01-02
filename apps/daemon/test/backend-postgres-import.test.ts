@@ -262,6 +262,27 @@ postgres('PostgreSQL snapshot import', () => {
         await expect(sql`INSERT INTO automation_device_checks VALUES ('team','gone','','{}',1)`).rejects.toThrow();
     });
 
+    test('upgrades PostgreSQL v53 with a place for automations and their runs', async () => {
+        const tables = [
+            'automation_stops',
+            'automation_runs',
+            'automation_schedules',
+            'automation_versions',
+            'automations',
+            'automation_spaces',
+        ];
+        await migratePostgres(sql);
+        await sql.unsafe(tables.map(table => `DROP TABLE ${table}`).join(';'));
+        await sql`UPDATE clowdy_postgres_schema SET version=53`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        for (const table of tables) expect(Array.from(await sql.unsafe(`SELECT * FROM ${table}`))).toEqual([]);
+    });
+
     test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {
         await migratePostgres(sql);
         await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');

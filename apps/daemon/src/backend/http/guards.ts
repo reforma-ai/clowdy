@@ -255,6 +255,7 @@ export function errorResponse(error: unknown): Response {
     if (error instanceof BackendError) {
         return Response.json(
             {
+                ...error.fields,
                 error: error.code,
                 ...(error.detail && { message: error.detail }),
                 ...(error.messageDescriptor && { messageDescriptor: error.messageDescriptor }),

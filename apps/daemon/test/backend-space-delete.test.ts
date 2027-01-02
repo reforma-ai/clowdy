@@ -193,6 +193,36 @@ async function fullSpace(f: Fixture, name: string) {
             space.id,
             '{}',
         ]);
+        await tx.execute(
+            `INSERT INTO automations (id,"spaceId",name,"nameKey",enabled,version,"createdAt","updatedAt","updatedBy")
+             VALUES ($1,$2,'Nightly','nightly',1,1,1,1,'{}')`,
+            [`automation-${name}`, space.id]
+        );
+        await tx.execute(
+            `INSERT INTO automation_versions ("automationId",version,document,names,"savedAt","savedBy")
+             VALUES ($1,1,'{}','{}',1,'{}')`,
+            [`automation-${name}`]
+        );
+        await tx.execute('INSERT INTO automation_schedules VALUES ($1,0,$2,99999999999999)', [
+            `automation-${name}`,
+            '{}',
+        ]);
+        await tx.execute(
+            `INSERT INTO automation_runs
+             (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal",
+              "sentAt","takenAt","deviceSeq","createdAt",revision,"finishedAt")
+             VALUES ($1,$2,$3,1,'Nightly',1,$4,$5,'schedule',1,1,1,1,1,1,1,$6)`,
+            [
+                `run-${name}`,
+                space.id,
+                `automation-${name}`,
+                machine.machine.id,
+                // One that works would be ended at once, since this device is not open to automations.
+                name === 'Gone' ? 'running' : 'succeeded',
+                name === 'Gone' ? null : Date.now(),
+            ]
+        );
+        await tx.execute('INSERT INTO automation_spaces VALUES ($1,1,1)', [space.id]);
         await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
             machine.machine.id,
             space.id,
@@ -242,6 +272,12 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             expect(of(after, gone.ids).filter(row => !row.startsWith('audit_events '))).toEqual([]);
             expect(after.get('audit_events')!.at(-1)).toContain('space.deleted');
             expect(of(after, kept.ids)).toEqual(of(before, kept.ids));
+            // Nothing says anymore whose the run was, and its device is still told to stop it.
+            expect(after.get('automation_stops')).toHaveLength(1);
+            expect(after.get('automation_stops')![0]).toContain('run-Gone');
+            expect(after.get('automations')).toHaveLength(1);
+            expect(after.get('automation_versions')).toHaveLength(1);
+            expect(after.get('automation_schedules')).toHaveLength(1);
             expect(after.get('task_attachment_deletions')).toEqual([]);
             expect(readdirSync(files)).toEqual([kept.attachment.id]);
             if (dialect === 'sqlite')

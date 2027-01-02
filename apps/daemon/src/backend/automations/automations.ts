@@ -1,0 +1,552 @@
+import { randomUUID } from 'node:crypto';
+import {
+    flattenAutomationSteps,
+    MAX_AUTOMATION_YAML_BYTES,
+    MAX_SPACE_AUTOMATIONS,
+    validateAutomationDocument,
+} from '@clowdy/protocol';
+
+import { queryAll, queryOne } from '../database';
+import { BackendError } from '../errors';
+import { canonicalJson } from '../idempotency';
+import { changesBetween } from './changes';
+import {
+    type KnownNames,
+    missingPlace,
+    placeOf,
+    placesOf,
+    renamed,
+    resolversOf,
+    type SpacePlaces,
+    shown,
+} from './places';
+import { refusal } from './refusal';
+import { endWaitingRuns, lastRunsOf } from './runs';
+import { firstTime } from './schedule';
+
+import type {
+    AutomationAuthor,
+    AutomationChange,
+    AutomationDetail,
+    AutomationDocument,
+    AutomationListItem,
+    AutomationPlace,
+    AutomationProblem,
+    AutomationSave,
+    AutomationScheduleTrigger,
+    AutomationValidationIssue,
+    AutomationVersionDetail,
+    AutomationVersionInfo,
+} from '@clowdy/protocol';
+import type { BackendTransaction } from '../database';
+import type { BackendStore } from '../store';
+import type { AutomationAsker } from './caller';
+
+export interface AutomationRow {
+    id: string;
+    spaceId: string;
+    name: string;
+    enabled: number;
+    version: number;
+    verifiedVersion: number | null;
+    createdAt: number;
+    updatedAt: number;
+    updatedBy: string;
+    deletedAt: number | null;
+}
+
+interface VersionRow {
+    version: number;
+    document: string;
+    names: string;
+    savedAt: number;
+    savedBy: string;
+    verifiedAt: number | null;
+    verifiedBy: string | null;
+    fromVersion: number | null;
+}
+
+/** A version as it is stored: the document names devices, folders and roles by ID. */
+export interface StoredVersion {
+    document: AutomationDocument;
+    names: KnownNames;
+}
+
+interface Checked {
+    problems: AutomationValidationIssue[];
+    warnings: AutomationValidationIssue[];
+    /** Present when there are no problems. */
+    stored?: StoredVersion;
+}
+
+const LISTED_VERSIONS = 20;
+
+/** Grows the number a client compares, and answers it. */
+export async function grow(tx: BackendTransaction, spaceId: string, what: 'automations' | 'runs'): Promise<number> {
+    const row = await queryOne<{ n: number }>(
+        tx,
+        `INSERT INTO automation_spaces ("spaceId", automations, runs) VALUES ($1,$2,$3)
+         ON CONFLICT ("spaceId") DO UPDATE SET ${what}=automation_spaces.${what}+1 RETURNING ${what} AS n`,
+        [spaceId, what === 'automations' ? 1 : 0, what === 'runs' ? 1 : 0]
+    );
+    return row!.n;
+}
+
+export async function automationOf(
+    tx: BackendTransaction,
+    spaceId: string,
+    id: string,
+    { deleted = false } = {}
+): Promise<AutomationRow> {
+    const row = await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1 AND "spaceId"=$2', [
+        id,
+        spaceId,
+    ]);
+    if (!row || (row.deletedAt !== null && !deleted)) throw new BackendError('not_found', 'Automation not found');
+    return row;
+}
+
+async function versionRow(tx: BackendTransaction, automationId: string, version: number): Promise<VersionRow> {
+    const row = await queryOne<VersionRow>(
+        tx,
+        'SELECT * FROM automation_versions WHERE "automationId"=$1 AND version=$2',
+        [automationId, version]
+    );
+    if (!row) throw new BackendError('not_found', 'Version not found');
+    return row;
+}
+
+const storedOf = ({ document, names }: Pick<VersionRow, 'document' | 'names'>): StoredVersion => ({
+    document: JSON.parse(document) as AutomationDocument,
+    names: JSON.parse(names) as KnownNames,
+});
+
+export async function versionOf(tx: BackendTransaction, automationId: string, version: number): Promise<StoredVersion> {
+    return storedOf(await versionRow(tx, automationId, version));
+}
+
+const infoOf = (row: VersionRow): AutomationVersionInfo => ({
+    version: row.version,
+    savedAt: row.savedAt,
+    savedBy: JSON.parse(row.savedBy) as AutomationAuthor,
+    ...(row.verifiedAt !== null && { verifiedAt: row.verifiedAt }),
+    ...(row.verifiedBy !== null && { verifiedBy: JSON.parse(row.verifiedBy) as { userId: string; name: string } }),
+    ...(row.fromVersion !== null && { fromVersion: row.fromVersion }),
+});
+
+const INFO =
+    'version, \'\' AS document, \'\' AS names, "savedAt", "savedBy", "verifiedAt", "verifiedBy", "fromVersion"';
+
+export const isVerified = (row: Pick<AutomationRow, 'version' | 'verifiedVersion'>) =>
+    row.verifiedVersion === row.version;
+
+const isSchedule = (trigger: { type: string }): trigger is AutomationScheduleTrigger => trigger.type === 'schedule';
+
+/** Checks a document with the one validator, against what the Space has today. */
+function check(input: unknown, places: SpacePlaces, names?: KnownNames): Checked {
+    const { ok, document, errors, warnings, resolved } = validateAutomationDocument(input, {
+        resolvers: resolversOf(places, names),
+        requireDevice: true,
+    });
+    if (!ok || !document || !resolved) return { problems: errors, warnings };
+    if (Buffer.byteLength(JSON.stringify(document)) > MAX_AUTOMATION_YAML_BYTES)
+        return { problems: [{ path: '', code: 'too_large', message: 'The automation is too large' }], warnings };
+    const resolvers = resolversOf(places);
+    const known: KnownNames = {};
+    const stored = renamed(document, (kind, text) => {
+        const found = resolvers[kind]!(text) as { id: string; label: string };
+        known[found.id] = found.label;
+        return found.id;
+    });
+    stored.name = stored.name.trim();
+    return { problems: [], warnings, stored: { document: stored, names: known } };
+}
+
+/** The same with a refusal for a document that has problems. */
+function checked(input: unknown, places: SpacePlaces, names?: KnownNames): StoredVersion {
+    const { stored, problems, warnings } = check(input, places, names);
+    if (!stored) throw refusal('document_invalid', 'The automation has problems', { problems, warnings });
+    return stored;
+}
+
+/** Automations and their versions. Who may call what is decided before, by `askerOf` in the same transaction. */
+export class BackendAutomationStore {
+    constructor(
+        private readonly store: BackendStore,
+        private readonly now: () => number = Date.now
+    ) {}
+
+    async list(tx: BackendTransaction, spaceId: string): Promise<{ automations: AutomationListItem[] }> {
+        const rows = await queryAll<AutomationRow & Pick<VersionRow, 'document' | 'names'> & { nextAt: number | null }>(
+            tx,
+            `SELECT a.*, v.document, v.names,
+                (SELECT MIN(s."nextAt") FROM automation_schedules s WHERE s."automationId"=a.id) AS "nextAt"
+             FROM automations a JOIN automation_versions v ON v."automationId"=a.id AND v.version=a.version
+             WHERE a."spaceId"=$1 AND a."deletedAt" IS NULL ORDER BY a."nameKey"`,
+            [spaceId]
+        );
+        if (rows.length === 0) return { automations: [] };
+        const places = await placesOf(tx, this.store, spaceId);
+        const last = await lastRunsOf(
+            tx,
+            rows.map(({ id }) => id)
+        );
+        return { automations: rows.map(row => this.item(row, storedOf(row), places, row.nextAt, last.get(row.id))) };
+    }
+
+    private item(
+        row: AutomationRow,
+        { document, names }: StoredVersion,
+        places: SpacePlaces,
+        nextAt: number | null,
+        lastRun: AutomationListItem['lastRun']
+    ): AutomationListItem {
+        const problem = this.problem(row, document, places);
+        const place = placeOf(document, places, names);
+        return {
+            id: row.id,
+            spaceId: row.spaceId,
+            name: row.name,
+            ...(document.description && { description: document.description }),
+            enabled: Boolean(row.enabled),
+            version: row.version,
+            verifiedVersion: row.verifiedVersion,
+            triggers: document.triggers,
+            ...(place && { place }),
+            ...(problem && { problem }),
+            nextRunAt: problem ? null : nextAt,
+            ...(lastRun && { lastRun }),
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            updatedBy: JSON.parse(row.updatedBy) as AutomationAuthor,
+        };
+    }
+
+    private problem(
+        row: Pick<AutomationRow, 'version' | 'verifiedVersion'>,
+        document: AutomationDocument,
+        places: SpacePlaces
+    ): AutomationProblem | undefined {
+        return isVerified(row) ? missingPlace(document, places) : 'not_verified';
+    }
+
+    async detail(tx: BackendTransaction, spaceId: string, id: string): Promise<AutomationDetail> {
+        const row = await automationOf(tx, spaceId, id);
+        const places = await placesOf(tx, this.store, spaceId);
+        const current = await versionOf(tx, id, row.version);
+        const next = await queryOne<{ nextAt: number | null }>(
+            tx,
+            'SELECT MIN("nextAt") AS "nextAt" FROM automation_schedules WHERE "automationId"=$1',
+            [id]
+        );
+        const versions = await queryAll<VersionRow>(
+            tx,
+            `SELECT ${INFO} FROM automation_versions WHERE "automationId"=$1 ORDER BY version DESC LIMIT ${LISTED_VERSIONS}`,
+            [id]
+        );
+        const document = shown(current.document, places, current.names);
+        const verified = row.verifiedVersion === null ? undefined : await versionOf(tx, id, row.verifiedVersion);
+        const { problems, warnings } = check(current.document, places, current.names);
+        return {
+            ...this.item(row, current, places, next?.nextAt ?? null, (await lastRunsOf(tx, [id])).get(id)),
+            document,
+            versions: versions.map(infoOf),
+            changes: isVerified(row)
+                ? []
+                : changesBetween(verified && shown(verified.document, places, verified.names), document),
+            problems,
+            warnings,
+        };
+    }
+
+    async versions(
+        tx: BackendTransaction,
+        spaceId: string,
+        id: string,
+        { before, limit }: { before?: number; limit: number }
+    ): Promise<{ versions: AutomationVersionInfo[]; nextBefore: number | null }> {
+        await automationOf(tx, spaceId, id, { deleted: true });
+        const rows = await queryAll<VersionRow>(
+            tx,
+            `SELECT ${INFO} FROM automation_versions WHERE "automationId"=$1 AND version<$2 ORDER BY version DESC LIMIT ${limit + 1}`,
+            [id, before ?? Number.MAX_SAFE_INTEGER]
+        );
+        const page = rows.slice(0, limit);
+        return { versions: page.map(infoOf), nextBefore: rows.length > limit ? page.at(-1)!.version : null };
+    }
+
+    async version(
+        tx: BackendTransaction,
+        spaceId: string,
+        id: string,
+        version: number
+    ): Promise<AutomationVersionDetail> {
+        await automationOf(tx, spaceId, id, { deleted: true });
+        const row = await versionRow(tx, id, version);
+        const { document, names } = storedOf(row);
+        return { ...infoOf(row), document: shown(document, await placesOf(tx, this.store, spaceId), names) };
+    }
+
+    async changes(
+        tx: BackendTransaction,
+        spaceId: string,
+        id: string,
+        from: number,
+        to: number
+    ): Promise<{ changes: AutomationChange[] }> {
+        await automationOf(tx, spaceId, id, { deleted: true });
+        const places = await placesOf(tx, this.store, spaceId);
+        const [before, after] = [await versionOf(tx, id, from), await versionOf(tx, id, to)];
+        return {
+            changes: changesBetween(
+                shown(before.document, places, before.names),
+                shown(after.document, places, after.names)
+            ),
+        };
+    }
+
+    async check(
+        tx: BackendTransaction,
+        spaceId: string,
+        input: unknown,
+        id?: string
+    ): Promise<{
+        ok: boolean;
+        problems: AutomationValidationIssue[];
+        warnings: AutomationValidationIssue[];
+        place?: AutomationPlace;
+        changes: AutomationChange[];
+    }> {
+        const row = id === undefined ? undefined : await automationOf(tx, spaceId, id);
+        const places = await placesOf(tx, this.store, spaceId);
+        const { stored, warnings, ...rest } = check(input, places);
+        const problems = [...rest.problems];
+        if (!stored) return { ok: false, problems, warnings, changes: [] };
+        if (await this.isTaken(tx, spaceId, stored.document.name, id))
+            problems.push({
+                path: 'name',
+                code: 'name_taken',
+                message: 'Another automation of the Space has this name',
+            });
+        const current = row && (await versionOf(tx, row.id, row.version));
+        const place = placeOf(stored.document, places, stored.names);
+        return {
+            ok: problems.length === 0,
+            problems,
+            warnings,
+            ...(place && { place }),
+            changes: changesBetween(
+                current && shown(current.document, places, current.names),
+                shown(stored.document, places, stored.names)
+            ),
+        };
+    }
+
+    async create(
+        tx: BackendTransaction,
+        asker: AutomationAsker,
+        spaceId: string,
+        input: unknown
+    ): Promise<AutomationDetail> {
+        await this.store.assertSpaceExists(tx, spaceId);
+        const stored = checked(input, await placesOf(tx, this.store, spaceId));
+        const { n } = (await queryOne<{ n: number }>(
+            tx,
+            'SELECT COUNT(*) AS n FROM automations WHERE "spaceId"=$1 AND "deletedAt" IS NULL',
+            [spaceId]
+        ))!;
+        if (n >= MAX_SPACE_AUTOMATIONS)
+            throw refusal('too_many', `A Space can have ${MAX_SPACE_AUTOMATIONS} automations`);
+        await this.assertNameFree(tx, spaceId, stored.document.name);
+        const id = `atm_${randomUUID()}`;
+        const at = this.now();
+        await tx.execute(
+            `INSERT INTO automations (id, "spaceId", name, "nameKey", enabled, version, "verifiedVersion", "createdAt", "updatedAt", "updatedBy")
+             VALUES ($1,$2,$3,$4,0,1,NULL,$5,$5,$6)`,
+            [id, spaceId, stored.document.name, keyOf(stored.document.name), at, JSON.stringify(asker.author)]
+        );
+        await this.keep(tx, asker, id, 1, stored);
+        if (asker.inPerson) await this.confirm(tx, asker, id, 1);
+        await grow(tx, spaceId, 'automations');
+        return this.detail(tx, spaceId, id);
+    }
+
+    async save(
+        tx: BackendTransaction,
+        asker: AutomationAsker,
+        spaceId: string,
+        id: string,
+        { baseVersion, ...save }: AutomationSave & { baseVersion: number }
+    ): Promise<AutomationDetail> {
+        const row = await automationOf(tx, spaceId, id);
+        if (row.version !== baseVersion)
+            throw refusal('newer_version', 'Somebody saved a newer version', { currentVersion: row.version });
+        const earlier = 'fromVersion' in save ? save.fromVersion : undefined;
+        const source = earlier === undefined ? undefined : await versionOf(tx, id, earlier);
+        const places = await placesOf(tx, this.store, spaceId);
+        const stored =
+            'document' in save ? checked(save.document, places) : checked(source!.document, places, source!.names);
+        await this.assertNameFree(tx, spaceId, stored.document.name, id);
+
+        const current = await versionOf(tx, id, row.version);
+        const isSame = canonicalJson(stored.document) === canonicalJson(current.document);
+        // What an admin saves as it is, they have seen: it counts as confirmed like any other save of theirs.
+        if (isSame && (isVerified(row) || !asker.inPerson)) return this.detail(tx, spaceId, id);
+        const version = isSame ? row.version : row.version + 1;
+        if (!isSame) {
+            await this.keep(tx, asker, id, version, stored, earlier);
+            await tx.execute(
+                'UPDATE automations SET name=$2, "nameKey"=$3, version=$4, "updatedAt"=$5, "updatedBy"=$6 WHERE id=$1',
+                [
+                    id,
+                    stored.document.name,
+                    keyOf(stored.document.name),
+                    version,
+                    this.now(),
+                    JSON.stringify(asker.author),
+                ]
+            );
+        }
+        if (asker.inPerson) await this.confirm(tx, asker, id, version);
+        await this.syncSchedules(tx, id);
+        await grow(tx, spaceId, 'automations');
+        return this.detail(tx, spaceId, id);
+    }
+
+    async verify(
+        tx: BackendTransaction,
+        asker: AutomationAsker,
+        spaceId: string,
+        id: string,
+        version: number
+    ): Promise<AutomationDetail> {
+        if (!asker.inPerson) throw new BackendError('forbidden');
+        const row = await automationOf(tx, spaceId, id);
+        if (row.version !== version)
+            throw refusal('newer_version', 'Somebody saved a newer version', { currentVersion: row.version });
+        if (!isVerified(row)) {
+            await this.confirm(tx, asker, id, version);
+            await this.syncSchedules(tx, id);
+            await grow(tx, spaceId, 'automations');
+        }
+        return this.detail(tx, spaceId, id);
+    }
+
+    async enable(tx: BackendTransaction, spaceId: string, id: string, enabled: boolean): Promise<AutomationDetail> {
+        const row = await automationOf(tx, spaceId, id);
+        if (enabled) await this.assertReady(tx, row);
+        if (Boolean(row.enabled) !== enabled) {
+            await tx.execute('UPDATE automations SET enabled=$2 WHERE id=$1', [id, enabled ? 1 : 0]);
+            await this.syncSchedules(tx, id);
+            await grow(tx, spaceId, 'automations');
+        }
+        return this.detail(tx, spaceId, id);
+    }
+
+    /** Refuses an automation that nothing may start: not confirmed, or without its device, folder or a role. Answers the version to run. */
+    async assertReady(tx: BackendTransaction, row: AutomationRow): Promise<StoredVersion> {
+        if (!isVerified(row)) throw refusal('not_verified', 'An admin has to confirm this automation first');
+        const version = await versionOf(tx, row.id, row.version);
+        const missing = missingPlace(version.document, await placesOf(tx, this.store, row.spaceId));
+        if (missing)
+            throw refusal(
+                'place_missing',
+                {
+                    device_missing: 'The device is gone or not open to automations',
+                    folder_missing: 'The folder is gone from the Space',
+                    role_missing: 'A role is gone',
+                }[missing]
+            );
+        return version;
+    }
+
+    async remove(
+        tx: BackendTransaction,
+        asker: AutomationAsker,
+        spaceId: string,
+        id: string
+    ): Promise<{ automationId: string }> {
+        const row = await automationOf(tx, spaceId, id);
+        if (!asker.inPerson && row.verifiedVersion !== null)
+            throw new BackendError('forbidden', 'Only an admin can delete an automation that was confirmed');
+        const at = this.now();
+        await tx.execute('UPDATE automations SET "deletedAt"=$2, enabled=0 WHERE id=$1', [id, at]);
+        await this.syncSchedules(tx, id);
+        await endWaitingRuns(tx, id, 'The automation was deleted', at);
+        await grow(tx, spaceId, 'automations');
+        return { automationId: id };
+    }
+
+    private async keep(
+        tx: BackendTransaction,
+        asker: AutomationAsker,
+        id: string,
+        version: number,
+        { document, names }: StoredVersion,
+        fromVersion?: number
+    ): Promise<void> {
+        await tx.execute(
+            `INSERT INTO automation_versions ("automationId", version, document, names, "savedAt", "savedBy", "fromVersion")
+             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+            [
+                id,
+                version,
+                JSON.stringify(document),
+                JSON.stringify(names),
+                this.now(),
+                JSON.stringify(asker.author),
+                fromVersion ?? null,
+            ]
+        );
+    }
+
+    private async confirm(tx: BackendTransaction, asker: AutomationAsker, id: string, version: number): Promise<void> {
+        const { userId, name } = asker.author;
+        await tx.execute(
+            'UPDATE automation_versions SET "verifiedAt"=$3, "verifiedBy"=$4 WHERE "automationId"=$1 AND version=$2',
+            [id, version, this.now(), JSON.stringify({ userId, name })]
+        );
+        await tx.execute('UPDATE automations SET "verifiedVersion"=$2 WHERE id=$1', [id, version]);
+    }
+
+    /** Makes the next times those of the confirmed version, or none. A schedule that did not change keeps its time. */
+    private async syncSchedules(tx: BackendTransaction, id: string): Promise<void> {
+        const row = (await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [id]))!;
+        const old = await queryAll<{ schedule: string; nextAt: number }>(
+            tx,
+            'SELECT schedule, "nextAt" FROM automation_schedules WHERE "automationId"=$1 ORDER BY position',
+            [id]
+        );
+        await tx.execute('DELETE FROM automation_schedules WHERE "automationId"=$1', [id]);
+        if (!row.enabled || row.deletedAt !== null || !isVerified(row)) return;
+        const { document } = await versionOf(tx, id, row.version);
+        for (const [position, trigger] of document.triggers.entries()) {
+            if (!isSchedule(trigger)) continue;
+            const schedule = canonicalJson(trigger);
+            const nextAt = old.find(each => each.schedule === schedule)?.nextAt ?? firstTime(trigger, this.now());
+            if (nextAt === null) continue;
+            await tx.execute(
+                'INSERT INTO automation_schedules ("automationId", position, schedule, "nextAt") VALUES ($1,$2,$3,$4)',
+                [id, position, schedule, nextAt]
+            );
+        }
+    }
+
+    private async isTaken(tx: BackendTransaction, spaceId: string, name: string, own?: string): Promise<boolean> {
+        const other = await queryOne<{ id: string }>(
+            tx,
+            'SELECT id FROM automations WHERE "spaceId"=$1 AND "nameKey"=$2 AND "deletedAt" IS NULL',
+            [spaceId, keyOf(name)]
+        );
+        return other !== null && other.id !== own;
+    }
+
+    private async assertNameFree(tx: BackendTransaction, spaceId: string, name: string, own?: string): Promise<void> {
+        if (await this.isTaken(tx, spaceId, name, own))
+            throw refusal('name_taken', 'Another automation of the Space has this name');
+    }
+}
+
+const keyOf = (name: string) => name.trim().normalize('NFKC').toLowerCase();
+
+export const stepsOf = (document: AutomationDocument) => flattenAutomationSteps(document.flow);

@@ -113,8 +113,10 @@ async function organizationActor(
  * With a `teamId` instead of a Space it reaches no Space at all: Cloud can only ask the device whether it is ready.
  */
 export type AutomationConnection =
-    | { readonly spaceId: string; readonly token?: string }
-    | { readonly teamId: string; readonly spaceId?: undefined; readonly token?: undefined };
+    | { readonly spaceId: string; readonly token?: string; readonly stop?: undefined }
+    | { readonly teamId: string; readonly spaceId?: undefined; readonly token?: undefined; readonly stop?: undefined }
+    /** Cloud takes back runs it sent to this device. It needs no access of the Organization, which may be what was lost, and can do nothing else. */
+    | { readonly stop: true; readonly spaceId?: undefined; readonly token?: undefined };
 
 export interface AutomationAuthorization {
     actor: AutomationActor;
@@ -139,6 +141,7 @@ export async function authorizeAutomationConnection(
     connection: AutomationConnection,
     machineId: string
 ): Promise<AutomationAuthorization> {
+    if (connection.stop) return stopAuthorization(tx, machineId);
     let person: { userId: string; trust: number; identity: string } | undefined;
     if (connection.token !== undefined) {
         const principal = await store.authenticate(tx, connection.token);
@@ -178,7 +181,21 @@ export async function authorizeAutomationConnection(
     return {
         actor,
         caller: person ? 'member' : 'cloud',
-        countedAs: person?.userId ?? actor.userId,
+        // What Cloud asks by itself takes nothing from anybody's own requests.
+        countedAs: person?.userId ?? `cloud:${machineId}`,
         epochs,
+    };
+}
+
+/** A device that is enrolled can always be told to stop a run. It looks for the run among those Cloud sent it, and for nothing else. */
+async function stopAuthorization(tx: BackendTransaction, machineId: string): Promise<AutomationAuthorization> {
+    const machine = await findActiveMachine(tx, machineId);
+    if (!machine) throw new BackendError('not_found', 'Machine not found');
+    const { ownerUserId } = machine;
+    return {
+        actor: { userId: ownerUserId, teamId: '', machineId, ownerUserId, kind: 'member' },
+        caller: 'cloud',
+        countedAs: `cloud:${machineId}`,
+        epochs: JSON.stringify(['stop', machineId, ownerUserId]),
     };
 }

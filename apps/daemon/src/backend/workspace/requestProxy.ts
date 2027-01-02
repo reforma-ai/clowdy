@@ -1,12 +1,14 @@
 import {
     AUTOMATION_ACCESS_REVISION,
     AUTOMATION_READINESS_OPERATION,
+    AUTOMATION_RUNS_STOP_OPERATION,
     allowsAutomationCommand,
     allowsAutomationOperation,
     classifyBackendWorkspaceHttpRoute,
     classifyBackendWorkspaceRoute,
     daemonFailureEnvelope,
     getBackendWorkspaceOperation,
+    isAutomationCloudOperation,
     isBackendWorkspaceLiveOperation,
     MEMBER_PROFILE_REVISION,
     REMOTE_BROWSER_CONTROL_OPERATION,
@@ -181,14 +183,17 @@ export class TunnelRequestProxy {
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This daemon request is not supported');
         if (automations) {
-            // Without a Space there is nothing to work in: the device can only be asked whether it is ready.
-            const isReachable = automations.spaceId !== undefined || route.operation === AUTOMATION_READINESS_OPERATION;
+            // Without a Space there is nothing to work in: the device can only be asked whether it is ready. A stop is an entry of its own and nothing else is.
+            const isStop = route.operation === AUTOMATION_RUNS_STOP_OPERATION;
+            const isReachable =
+                automations.stop === isStop &&
+                (isStop || automations.spaceId !== undefined || route.operation === AUTOMATION_READINESS_OPERATION);
             if (!isReachable || !allowsAutomationOperation(automations.caller, route.operation))
                 throw new BackendError('forbidden', 'Automation chats do not give access to this');
             // The worker of an older device would take the request for one of an ordinary member.
             if ((peer.data.workspaceRevision ?? 0) < AUTOMATION_ACCESS_REVISION)
                 throw new BackendError('conflict', 'The device needs a newer version of Clowdy');
-        } else if (route.operation === AUTOMATION_READINESS_OPERATION) throw new BackendError('forbidden');
+        } else if (isAutomationCloudOperation(route.operation)) throw new BackendError('forbidden');
         if (
             !peer.data.operations?.includes(route.operation) ||
             ((route.operation === 'hosted-browser-target' || route.operation === REMOTE_BROWSER_CONTROL_OPERATION) &&

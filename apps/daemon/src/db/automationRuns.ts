@@ -17,6 +17,7 @@ import type {
     AutomationStepRun,
     AutomationStepState,
     AutomationTriggerData,
+    AutomationUsage,
     Chat,
 } from '@clowdy/protocol';
 import type { RunProcess } from './runs';
@@ -154,6 +155,7 @@ interface StepRow {
     error: string | null;
     log_path: string | null;
     output_tail: string | null;
+    usage: string | null;
     started_at: number | null;
     finished_at: number | null;
 }
@@ -185,6 +187,7 @@ const toStep = (row: StepRow): AutomationStepRun =>
         error: row.error,
         logPath: row.log_path,
         outputTail: row.output_tail,
+        usage: parseJson<AutomationUsage>(row.usage),
         startedAt: row.started_at,
         finishedAt: row.finished_at,
     }) as AutomationStepRun;
@@ -423,6 +426,37 @@ export function updateAutomationStep(db: Database, runId: AutomationRunId, step:
                 step.stepId
             ).changes > 0
     );
+}
+
+/** Only this writes the usage of a step: the engine keeps a copy of the other fields while it works, and would put an old number back. */
+export function setAutomationStepUsage(
+    db: Database,
+    runId: AutomationRunId,
+    stepId: string,
+    usage: AutomationUsage
+): void {
+    db.query('UPDATE automation_steps SET usage = ? WHERE run_id = ? AND step_id = ?').run(
+        toJson(usage),
+        runId,
+        stepId
+    );
+}
+
+/** When the run last began to wait for a person. */
+export function automationRunWaitingSince(db: Database, runId: AutomationRunId): number | undefined {
+    const row = db
+        .query(
+            `SELECT at FROM automation_run_events WHERE run_id = ? AND type = 'run.waiting' ORDER BY seq DESC LIMIT 1`
+        )
+        .get(runId) as { at: number } | null;
+    return row?.at;
+}
+
+/** Ended runs that still have logs to remove: the ones that ended before a time. */
+export function automationRunsEndedBefore(db: Database, before: number): AutomationRunId[] {
+    return (
+        db.query('SELECT id FROM automation_runs WHERE finished_at < ?').all(before) as { id: AutomationRunId }[]
+    ).map(({ id }) => id);
 }
 
 export function appendAutomationRunEvent(

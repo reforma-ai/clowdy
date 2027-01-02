@@ -32,6 +32,42 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'automations_name',
+        tbl_name: 'automations',
+        sql: 'CREATE UNIQUE INDEX automations_name ON automations ("spaceId", "nameKey") WHERE "deletedAt" IS NULL',
+    },
+    {
+        type: 'index',
+        name: 'automation_schedules_next',
+        tbl_name: 'automation_schedules',
+        sql: 'CREATE INDEX automation_schedules_next ON automation_schedules ("nextAt")',
+    },
+    {
+        type: 'index',
+        name: 'automation_runs_space',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE UNIQUE INDEX automation_runs_space ON automation_runs ("spaceId", position)',
+    },
+    {
+        type: 'index',
+        name: 'automation_runs_automation',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE INDEX automation_runs_automation ON automation_runs ("automationId", position)',
+    },
+    {
+        type: 'index',
+        name: 'automation_runs_open',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE INDEX automation_runs_open ON automation_runs ("machineId") WHERE "finishedAt" IS NULL',
+    },
+    {
+        type: 'index',
+        name: 'automation_runs_finished',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE INDEX automation_runs_finished ON automation_runs ("finishedAt")',
+    },
+    {
+        type: 'index',
         name: 'account_identities_user',
         tbl_name: 'account_identities',
         sql: 'CREATE INDEX account_identities_user ON account_identities(userId)',
@@ -305,6 +341,42 @@ export const SQLITE_SCHEMA = [
         name: 'automation_device_checks',
         tbl_name: 'automation_device_checks',
         sql: 'CREATE TABLE automation_device_checks (\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "spaceId" TEXT NOT NULL,\n        report TEXT NOT NULL,\n        "checkedAt" INTEGER NOT NULL,\n        PRIMARY KEY("teamId", "machineId", "spaceId")\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_runs',
+        tbl_name: 'automation_runs',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        error TEXT,\n        failure TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_schedules',
+        tbl_name: 'automation_schedules',
+        sql: 'CREATE TABLE automation_schedules (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        schedule TEXT NOT NULL,\n        "nextAt" INTEGER NOT NULL,\n        PRIMARY KEY("automationId", position)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_spaces',
+        tbl_name: 'automation_spaces',
+        sql: 'CREATE TABLE automation_spaces (\n        "spaceId" TEXT PRIMARY KEY REFERENCES spaces(id),\n        automations INTEGER NOT NULL,\n        runs INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_stops',
+        tbl_name: 'automation_stops',
+        sql: 'CREATE TABLE automation_stops (\n        "runId" TEXT PRIMARY KEY,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        reason TEXT NOT NULL,\n        "requestedAt" INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automation_versions',
+        tbl_name: 'automation_versions',
+        sql: 'CREATE TABLE automation_versions (\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        version INTEGER NOT NULL,\n        document TEXT NOT NULL,\n        names TEXT NOT NULL,\n        "savedAt" INTEGER NOT NULL,\n        "savedBy" TEXT NOT NULL,\n        "verifiedAt" INTEGER,\n        "verifiedBy" TEXT,\n        "fromVersion" INTEGER,\n        PRIMARY KEY("automationId", version)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'automations',
+        tbl_name: 'automations',
+        sql: 'CREATE TABLE automations (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        name TEXT NOT NULL,\n        "nameKey" TEXT NOT NULL,\n        enabled INTEGER NOT NULL,\n        version INTEGER NOT NULL,\n        "verifiedVersion" INTEGER,\n        "createdAt" INTEGER NOT NULL,\n        "updatedAt" INTEGER NOT NULL,\n        "updatedBy" TEXT NOT NULL,\n        "deletedAt" INTEGER\n    )',
     },
     {
         type: 'table',
@@ -954,6 +1026,356 @@ export const TABLES: {
             },
             {
                 name: 'checkedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_runs',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'automationId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'version',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'folderId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'triggerType',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'plannedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'startedBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'againOf',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'stepsTotal',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'waitSince',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'waitReason',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'waitText',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'startUntil',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'nextTryAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'sentAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'takenAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'deviceSeq',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'report',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'reportedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'error',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'failure',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'retryKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'cancelRequestedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'cancelledBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'startedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'finishedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_schedules',
+        columns: [
+            {
+                name: 'automationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'schedule',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nextAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_spaces',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'automations',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'runs',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_stops',
+        columns: [
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'reason',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'requestedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automation_versions',
+        columns: [
+            {
+                name: 'automationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'version',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'document',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'names',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'savedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'savedBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'verifiedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'verifiedBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'fromVersion',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'automations',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nameKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'enabled',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'version',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'verifiedVersion',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'deletedAt',
                 type: 'INTEGER',
                 pk: 0,
             },

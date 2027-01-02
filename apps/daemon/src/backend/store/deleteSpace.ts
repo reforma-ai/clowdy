@@ -1,3 +1,4 @@
+import { stopRunsOfSpace } from '../automations/stops';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { recordAuditEvent } from './audit';
@@ -29,6 +30,10 @@ const ROWS = [
         'task_deps',
     ].map(table => `${table} WHERE "taskId" IN (${TASKS})`),
     `scoped_settings WHERE "subjectId" IN (${TASKS})`,
+    'automation_runs WHERE "spaceId"=$1',
+    ...['automation_schedules', 'automation_versions'].map(
+        table => `${table} WHERE "automationId" IN (SELECT id FROM automations WHERE "spaceId"=$1)`
+    ),
     'space_folder_addresses WHERE "folderId" IN (SELECT id FROM space_folders WHERE "spaceId"=$1)',
     ...[
         'tasks',
@@ -44,6 +49,8 @@ const ROWS = [
         'membership_spaces',
         'organization_mcp_servers',
         'automation_device_checks',
+        'automations',
+        'automation_spaces',
     ].map(table => `${table} WHERE "spaceId"=$1`),
     `scoped_settings WHERE "subjectId"=$1 OR (scope='space-transfer' AND value=$1)`,
     `memory_notes WHERE scope='space' AND "subjectId"=$1`,
@@ -95,6 +102,7 @@ export async function deleteSpaceRecord(
             );
         }
     }
+    await stopRunsOfSpace(tx, spaceId, Date.now());
     for (const rows of ROWS) await tx.execute(`DELETE FROM ${rows}`, [spaceId]);
 
     await recordAuditEvent(tx, actor, 'space.deleted', space.teamId, null, { spaceId, name: space.name });
