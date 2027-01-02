@@ -556,10 +556,10 @@
 .logText {
     @ruleset typography-text-code-xs;
 
-    width: max-content;
-    min-width: 100%;
     margin: 0;
     padding: var(--spacing-md) var(--spacing-lg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     outline: none;
 }
 
