@@ -8,6 +8,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { AuthError, auth, readEntry, type Session, takeDesktopPort } from './auth';
+import { ConnectService } from './ConnectService';
+import { readConnectEntry } from './connectEntry';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
 import { administrationTarget } from './navigation';
@@ -30,6 +32,7 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+const connectEntry = readConnectEntry(window.location, window.history, window.sessionStorage);
 const invitationAfterSocialSignIn = 'clowdy-invitation-after-sign-in';
 if (entry.desktop && entry.desktop.port === undefined) {
     const restored = takeDesktopPort(entry.desktop.id, entry.desktop.state);
@@ -758,6 +761,8 @@ export function AppContent() {
             </AuthCard>
         );
     }
+    if (connectEntry && route.startsWith('/connect/') && !desktop)
+        return <ConnectService entry={connectEntry} csrf={session.csrf} />;
     if (desktop) {
         const switchAccount = () => {
             void run(async () => {

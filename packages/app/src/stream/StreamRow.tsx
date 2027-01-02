@@ -23,7 +23,7 @@ import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
 import { ToolCard, ToolImage, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
-import { automationLine, autopilotLine, ciLine, workflowLine } from './threadMessages';
+import { automationLine, autopilotLine, ciLine, eventLine, workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
@@ -114,6 +114,10 @@ export function StreamRow({
 
             // CI that ended: one plain line, since the card shows it and the rest is for the agent.
             if (body.from?.kind === 'ci') return <NoteLine text={ciLine(body.from)} at={item.at} />;
+
+            // What somebody wrote in a connected service: who and where, opening to their words.
+            if (body.from?.kind === 'event')
+                return <NoteLine text={eventLine(body.from)} at={item.at} details={body.text} />;
 
             // MCP OAuth sign-in continuation: one compact tool-style row, never a second card or separator.
             if (body.from?.kind === 'mcpAuth') return <McpSignedInLine serverName={body.from.serverName} />;

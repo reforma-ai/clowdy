@@ -231,7 +231,7 @@ export function workerGitResolver(
                     repository: scope.repository,
                     operation: 'fetch',
                     token,
-                    mapping: { cwd },
+                    mapping: { cwd, ...(scope.ref && { ref: scope.ref }) },
                     credentialDirectory,
                     signal,
                 });

@@ -25,6 +25,7 @@ import type { MessageAuthor } from './domain';
 export const AUTOMATION_RUN_START_OPERATION = 'automation-run-start';
 export const AUTOMATION_RUN_RETRY_OPERATION = 'automation-run-retry';
 export const AUTOMATION_RUN_ANSWER_OPERATION = 'automation-run-answer';
+export const AUTOMATION_RUN_MESSAGE_OPERATION = 'automation-run-message';
 export const AUTOMATION_RUNS_PROGRESS_OPERATION = 'automation-runs-progress';
 /** The only one that works after the access of the Organization to the device is gone. */
 export const AUTOMATION_RUNS_STOP_OPERATION = 'automation-runs-stop';
@@ -38,6 +39,7 @@ export const MAX_AUTOMATION_ANSWER_BYTES = {
     taken: 3 * 1024 * 1024,
     progress: MAX_AUTOMATION_PROGRESS_BYTES + 3 * 1024 * 1024,
     stopped: 128 * 1024,
+    messaged: 16 * 1024,
     readiness: 256 * 1024,
     command: 1024 * 1024,
 } as const;
@@ -74,6 +76,29 @@ export const messageAuthorSchema = z.object({
 /** `organization`: the GitHub connection of the Organization. `device`: the Git of the device, with its own sign-in. */
 export const AUTOMATION_GIT_ACCESS = ['organization', 'device'] as const;
 export type AutomationGitAccess = (typeof AUTOMATION_GIT_ACCESS)[number];
+/** A name of a branch that Git can have, and never one that a command could take for an option. */
+const branch$ = z
+    .string()
+    .max(255)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Git has none of these in a name
+    .regex(/^(?![-/.])(?!.*(?:\.\.|@\{|\/\/|\/\.|[/.]$))[^\x00-\x20\x7f~^:?*[\\]+$/);
+
+/** The code a run is about, such as the newest commit of a pull request. */
+export const automationCheckoutSchema = z.strictObject({
+    /** Where `origin` has it. */
+    ref: z.string().regex(/^refs\/[a-z0-9][a-z0-9/-]{0,200}$/),
+    commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    base: branch$,
+    /** The branch on `origin` that a push of the run goes to. */
+    branch: branch$.optional(),
+    /** It comes from a fork, so it is read and never checked out. */
+    isForeign: z.literal(true).optional(),
+});
+export type AutomationCheckout = z.infer<typeof automationCheckoutSchema>;
+
+/** Where the repository of a device keeps that code. */
+export const localAutomationRef = (ref: string) => ref.replace(/^refs\//, 'refs/clowdy/');
+
 const git$ = z.enum(AUTOMATION_GIT_ACCESS);
 
 export const automationRunStartSchema = z.strictObject({
@@ -85,6 +110,8 @@ export const automationRunStartSchema = z.strictObject({
     document: z.unknown(),
     /** Whose access the Git of the folder uses. Absent for a folder without a repository. */
     git: git$.optional(),
+    /** Absent when the run is about no code, and then it starts from the default branch. */
+    checkout: automationCheckoutSchema.optional(),
     roleIds: z.record(stepId$, id$),
     /** What is "the same" for `chat: same` and `overlap: cancel`. */
     subject: id$,
@@ -135,6 +162,27 @@ export const automationRunAnswerSchema = z.strictObject({
     by: messageAuthorSchema,
 });
 export type AutomationRunAnswer = z.infer<typeof automationRunAnswerSchema>;
+
+/**
+ * Something that a service tells a run after its start: words that somebody wrote about its subject, or that the checks of its pull request failed. It waits in Cloud until the
+ * device has said what became of it, and the same `messageId` is taken once.
+ */
+export const automationRunMessageSchema = z.strictObject({
+    messageId: id$,
+    runId: runId$,
+    kind: z.enum(['tag', 'checks']),
+    /** Only a run that still works takes it. Otherwise also the chat of one that has ended goes on with it. */
+    isForOpenRun: z.literal(true).optional(),
+    by: name$.optional(),
+    /** Who wrote it is not known to be on the team. */
+    outsider: z.literal(true).optional(),
+    title: text$,
+    url: z.string().max(2048),
+    text: text$.optional(),
+    /** The commit whose checks failed. */
+    commit: z.string().max(100).optional(),
+});
+export type AutomationRunMessage = z.infer<typeof automationRunMessageSchema>;
 
 const usage$ = z.object({
     inputTokens: count$,
@@ -250,6 +298,13 @@ export const automationRunAnsweredSchema = z.union([
     }),
 ]);
 export type AutomationRunAnswered = z.infer<typeof automationRunAnsweredSchema>;
+
+/** `later`: the run has no chat yet. `gone`: it has none any more, or has ended. `limit`: too many came in a row without a word of a person in the chat. */
+export const automationRunMessagedSchema = z.union([
+    z.object({ taken: z.literal(true) }),
+    z.object({ taken: z.literal(false), reason: z.enum(['later', 'gone', 'limit']) }),
+]);
+export type AutomationRunMessaged = z.infer<typeof automationRunMessagedSchema>;
 
 export const automationRunsProgressSchema = z.strictObject({
     /** `after`: the last number Cloud has of each. */

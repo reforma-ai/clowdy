@@ -26,6 +26,7 @@ import {
     automationLine,
     autopilotLine,
     ciLine,
+    eventLine,
     mcpAuthLine,
     workflowLine,
     worstOutcome,
@@ -220,6 +221,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
     if (item.from?.kind === 'automation') return automationLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
+    if (item.from?.kind === 'event') return eventLine(item.from);
     if (item.from?.kind === 'mcpAuth') return mcpAuthLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
 
@@ -601,7 +603,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
     }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
-    if (from.kind === 'automation') return <Robot2 />;
+    if (from.kind === 'automation' || from.kind === 'event') return <Robot2 />;
     if (from.kind === 'ci') {
         const isPlainMerge = from.merged && from.state === 'missing';
 

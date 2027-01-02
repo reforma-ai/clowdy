@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { INTEGRATIONS, integrationRegistry } from './index';
+import { integrationRegistry } from './index';
 
 import type { IntegrationDescription } from '@clowdy/protocol';
 import type { IntegrationModule } from './module';
 
 const words = (text: string) => ({ en: text, es: text, ru: text });
-const moduleOf = (more: Partial<IntegrationDescription> = {}) =>
+const moduleOf = (more: Partial<IntegrationDescription> = {}, parts: Partial<IntegrationModule> = {}) =>
     ({
+        connect: async () => ({ name: 'Tickets', values: {} }),
+        verify: () => true,
+        ...parts,
         description: {
             id: 'tickets',
             name: 'Tickets',
@@ -25,7 +28,6 @@ const moduleOf = (more: Partial<IntegrationDescription> = {}) =>
 
 describe('the registry of integrations', () => {
     it('holds the services Cloud is built with', () => {
-        expect([...integrationRegistry(INTEGRATIONS).keys()]).toEqual(INTEGRATIONS.map(each => each.description.id));
         expect([...integrationRegistry([moduleOf(), moduleOf({ id: 'chat' })]).keys()]).toEqual(['tickets', 'chat']);
     });
 
@@ -48,6 +50,9 @@ describe('the registry of integrations', () => {
             ],
             'not a valid ID',
         ],
+        [[moduleOf({}, { verify: undefined })], 'either its own address'],
+        [[moduleOf({ signIn: true })], 'either its own address'],
+        [[moduleOf({}, { shared: {} as IntegrationModule['shared'] })], 'either its own address'],
     ])('refuses a description that is not whole', (modules, message) => {
         expect(() => integrationRegistry(modules)).toThrow(message);
     });

@@ -1341,6 +1341,35 @@ describe('CiRuns', () => {
     });
 
     describe('the checks of a linked pull request', () => {
+        test('are followed while they can be read and the chat is not left alone, and not because of an old reading', async () => {
+            const chat = chatWith();
+            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL, branch: 'fix' });
+            expect(ci.isFollowing(chat, PR_URL)).toBe(false);
+            pullRequest = checks('passed');
+            await pass(0);
+            expect(ci.isFollowing(chat, PR_URL)).toBe(true);
+            expect(ci.isFollowing(chat, `${PR_URL}3`)).toBe(false);
+
+            // Nobody is signed in any more.
+            pullRequest = new Error('401');
+            await pass(6 * 60_000);
+            expect(ci.isFollowing(chat, PR_URL)).toBe(false);
+            pullRequest = checks('passed');
+            await pass(6 * 60_000);
+            expect(ci.isFollowing(chat, PR_URL)).toBe(true);
+
+            // After a restart only the reading of before is there.
+            ci.stop();
+            expect(ci.isFollowing(chat, PR_URL)).toBe(false);
+            ci = serviceOf();
+            expect(listCiRuns(h.store.db, chat.id)[0]?.snapshot).toBeDefined();
+            expect(ci.isFollowing(chat, PR_URL)).toBe(false);
+            await pass(0);
+            expect(ci.isFollowing(chat, PR_URL)).toBe(true);
+            await pass(25 * 60 * 60_000);
+            expect(ci.isFollowing(chat, PR_URL)).toBe(false);
+        });
+
         const link = (chat: Chat) => linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL });
 
         test('are shown for every chat, and stay quiet when ciWake is off in Manual', async () => {

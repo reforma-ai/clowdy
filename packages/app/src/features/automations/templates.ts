@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 
 import { valueOf } from './taskChoices';
 
-import type { AutomationDocument, BackendFolder, DelegationRoleProfile } from '@clowdy/protocol';
+import type { AutomationDocument, BackendFolder, DelegationRoleProfile, IntegrationConnection } from '@clowdy/protocol';
 import type { TaskChoices } from './taskChoices';
 
 /** What a ready automation is made from in this Space. */
@@ -10,6 +10,7 @@ export interface TemplatePlaces {
     choices: Pick<TaskChoices, 'statuses' | 'options'>;
     folders: readonly Pick<BackendFolder, 'name'>[];
     roles: readonly Pick<DelegationRoleProfile, 'id' | 'label'>[];
+    connections: readonly Pick<IntegrationConnection, 'service' | 'name'>[];
 }
 
 /** What only a person knows, and a ready automation cannot be saved without. A device is always asked for. */
@@ -18,7 +19,7 @@ export interface TemplateAsks {
     /** Each start from a task names a label, or every task of the Space would be work for it. */
     label: boolean;
     /** The script that waits for the test command of the project. */
-    testStep: string;
+    testStep?: string;
 }
 
 /** A ready automation a person can start from. More of them go in this list. */
@@ -26,6 +27,8 @@ export type AutomationTemplate = {
     id: string;
     name: () => string;
     description: () => string;
+    /** It is offered where this service is connected. */
+    service?: string;
 } & (
     | { document: () => AutomationDocument }
     | { asks: TemplateAsks; documentFor: (places: TemplatePlaces) => AutomationDocument }
@@ -105,6 +108,34 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
         }),
     },
     {
+        id: 'review',
+        name: m.automation_template_review,
+        description: m.automation_template_review_description,
+        service: 'github',
+        asks: { folder: true, label: false },
+        documentFor: ({ folders, roles, connections }) => {
+            const connection = connections.find(({ service }) => service === 'github')?.name ?? '';
+            return {
+                name: m.automation_template_review(),
+                triggers: [
+                    { type: 'event', connection, on: 'opened' },
+                    { type: 'event', connection, on: 'tagged' },
+                ],
+                where: { ...(folders.length === 1 && { folder: folders[0]!.name }), chat: 'same' },
+                // Its own work is the review. What it pushes, somebody asked for.
+                work: { ask: true, tests: true, review: { code: false, visual: false }, result: 'nothing' },
+                flow: [
+                    {
+                        agent: 'review',
+                        name: m.automation_template_review_step(),
+                        ...roleOf(roles, isReview),
+                        do: m.automation_template_review_instruction(),
+                    },
+                ],
+            };
+        },
+    },
+    {
         id: 'upkeep',
         name: m.automation_template_upkeep,
         description: m.automation_template_upkeep_description,
@@ -134,6 +165,12 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
         }),
     },
 ];
+
+/** Those that can work with what the Organization has connected. */
+export const templatesFor = (connections: readonly Pick<IntegrationConnection, 'service'>[]) =>
+    AUTOMATION_TEMPLATES.filter(
+        ({ service }) => service === undefined || connections.some(each => each.service === service)
+    );
 
 export const templateOf = (id: string): AutomationTemplate =>
     AUTOMATION_TEMPLATES.find(template => template.id === id) ?? AUTOMATION_TEMPLATES.at(-1)!;

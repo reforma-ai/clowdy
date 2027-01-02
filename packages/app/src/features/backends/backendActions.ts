@@ -21,6 +21,8 @@ import type {
     BackendResourceAccessInput,
     BackendSpace,
     BackendTeam,
+    IntegrationCheck,
+    IntegrationsList,
 } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
@@ -597,6 +599,43 @@ export async function redeemControllerPairing(
 const organizationMcpPath = (teamId: string) => `/v1/organizations/${encodeURIComponent(teamId)}/mcp`;
 
 /** Lists organization-wide and optionally matching Space MCP servers visible to this account. */
+const servicesPath = (teamId: string) => `/v1/organizations/${encodeURIComponent(teamId)}/integrations`;
+
+/** The services an Organization has connected, and those it can connect. None with an older Cloud. */
+export async function readConnectedServices(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string
+): Promise<IntegrationsList> {
+    assertCurrentConnection(store, connection);
+    try {
+        return await store.request<IntegrationsList>(connection.id, 'GET', servicesPath(teamId));
+    } catch (error) {
+        if (error instanceof BackendRequestError && error.status === 404) return { services: [], connections: [] };
+        throw error;
+    }
+}
+
+export async function checkConnectedService(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    id: string
+): Promise<IntegrationCheck> {
+    assertCurrentConnection(store, connection);
+    return store.request(connection.id, 'POST', `${servicesPath(teamId)}/${encodeURIComponent(id)}/check`, {});
+}
+
+export async function disconnectService(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    id: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'DELETE', `${servicesPath(teamId)}/${encodeURIComponent(id)}`);
+}
+
 export async function listOrganizationMcpServers(
     store: Backends,
     connection: BackendConnection,

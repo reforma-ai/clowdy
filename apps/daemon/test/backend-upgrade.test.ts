@@ -404,6 +404,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 56, to: 57, backup: expect.stringMatching(/^backend\.v56-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 57, to: 58, backup: expect.stringMatching(/^backend\.v57-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -892,6 +897,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":54,"to":55') },
         { detail: expect.stringContaining('"from":55,"to":56') },
         { detail: expect.stringContaining('"from":56,"to":57') },
+        { detail: expect.stringContaining('"from":57,"to":58') },
     ]);
 
     const actual = withSqlite(
@@ -1024,8 +1030,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(57);
-    expect(versionOf(path)).toBe(57);
+    expect(SCHEMA_VERSION).toBe(58);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1185,7 +1191,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(57);
+    expect(versionOf(dbPath)).toBe(58);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1263,7 +1269,7 @@ test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces withou
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1338,7 +1344,7 @@ test('v48 phones retain plain pushes until they register status drawing', async 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(
         withSqlite(store, db =>
             db
@@ -1384,7 +1390,7 @@ test('v49 without push delivery tables upgrades cleanly to the current schema', 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(store.upgradeBackup!)).toBe(49);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(
@@ -1418,7 +1424,7 @@ test('v50 upgrades Web Push tables and ties subscriptions to browser sessions', 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(store.upgradeBackup!)).toBe(50);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     await store.db.write(async tx => {
@@ -1531,7 +1537,7 @@ test('v51 upgrades resource access modes and backfills organization Automations 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(store.upgradeBackup!)).toBe(51);
     const ownerShare = await store.db.read(tx =>
         store.resourceAccess.getAccess(tx, setup.alice.credential.principal, setup.org.id, 'machine', setup.machine.id)
@@ -1735,7 +1741,7 @@ test('v55 lets a task start automations, keeps the runs there are and ends with 
             PRIMARY KEY("runId", "userId")
         );
         INSERT INTO automation_calls ("runId","userId",since,failed,failures) VALUES ('run','user',1,1,3);
-        ${['triggerWhen', 'taskId', 'taskKey', 'taskTitle', 'depth', 'causedBy', 'subjectKey', 'event', 'outsider'].map(name => `ALTER TABLE automation_runs DROP COLUMN "${name}";`).join('')}
+        ${['triggerWhen', 'taskId', 'taskKey', 'taskTitle', 'depth', 'causedBy', 'subjectKey', 'event', 'outsider', 'checkout'].map(name => `ALTER TABLE automation_runs DROP COLUMN "${name}";`).join('')}
         INSERT INTO automation_runs (id,"spaceId","automationId",position,name,version,"machineId",state,"triggerType","plannedAt","stepsTotal","deviceSeq","createdAt",revision)
             VALUES ('run','space','automation',1,'Nightly',1,'machine','succeeded','schedule',1,1,1,1,1);
         PRAGMA user_version=55;
@@ -1770,6 +1776,7 @@ test('v56 gains connected services, and the runs there are keep their task as wh
         ALTER TABLE automation_runs DROP COLUMN "subjectKey";
         ALTER TABLE automation_runs DROP COLUMN event;
         ALTER TABLE automation_runs DROP COLUMN outsider;
+        ALTER TABLE automation_runs DROP COLUMN checkout;
         INSERT INTO teams VALUES ('team','Team');
         INSERT INTO users (id,name) VALUES ('ada','Ada');
         INSERT INTO spaces (id,teamId,name) VALUES ('space','team','Project');
@@ -1784,7 +1791,7 @@ test('v56 gains connected services, and the runs there are keep their task as wh
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(57);
+    expect(versionOf(path)).toBe(58);
     expect(versionOf(store.upgradeBackup!)).toBe(56);
     expect(
         withSqlite(store, db =>
@@ -1807,4 +1814,41 @@ test('v56 gains connected services, and the runs there are keep their task as wh
     for (const { name, sql } of made)
         if (/^(automation_|integration_)/.test(name)) expect(plain(sql)).toBe(expected.get(name)!);
     expect(made.map(({ name }) => name).sort()).toEqual([...expected.keys()].sort());
+});
+
+test('v57 gains the account of a shared address and the commit of a run, and keeps its connections', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-upgrade-v57-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    await (await BackendStore.openSqlite(directory)).close();
+    const path = join(directory, 'backend.sqlite');
+    const old = new Database(path);
+    old.exec(`
+        DROP INDEX integration_connections_account;
+        ALTER TABLE integration_connections DROP COLUMN "accountKey";
+        ALTER TABLE automation_runs DROP COLUMN checkout;
+        INSERT INTO teams VALUES ('team','Team');
+        INSERT INTO integration_connections VALUES ('int_1','team','courier','North','north','North','https://cloud.test/1','sealed',1,2);
+        PRAGMA user_version=57;
+    `);
+    old.close();
+
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(versionOf(path)).toBe(58);
+    expect(versionOf(store.upgradeBackup!)).toBe(57);
+    expect(
+        withSqlite(store, db => db.query('SELECT id, "lastEventAt", "accountKey" FROM integration_connections').all())
+    ).toEqual([{ id: 'int_1', lastEventAt: 2, accountKey: null }]);
+    const plain = (sql: string) => sql.replace(/\s+/g, ' ').replace(/ ?([(),]) ?/g, '$1');
+    const made = withSqlite(
+        store,
+        db =>
+            db.query("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as {
+                name: string;
+                sql: string;
+            }[]
+    );
+    expect(new Map(made.map(({ name, sql }) => [name, plain(sql)]))).toEqual(
+        new Map(SQLITE_SCHEMA.map(({ name, sql }) => [name, plain(sql)]))
+    );
 });

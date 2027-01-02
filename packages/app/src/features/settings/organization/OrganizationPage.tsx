@@ -26,6 +26,7 @@ import { OrganizationDevices } from './OrganizationDevices';
 import { OrganizationMcpServers } from './OrganizationMcpServers';
 import { OrganizationPeople } from './OrganizationPeople';
 import { OrganizationRoles } from './OrganizationRoles';
+import { OrganizationServices } from './OrganizationServices';
 
 import type { BackendBrowserOrganization, BackendSpace } from '@clowdy/protocol';
 import type { WebAuthBridge } from '../../../bridge/webAuth';
@@ -146,6 +147,13 @@ export const OrganizationPage = observer(function OrganizationPage({
                                     organizationName={organization.name}
                                     isAdmin={isAdmin}
                                     spaces={spaces}
+                                />
+                            )}
+                            {!organization.personal && (
+                                <OrganizationServices
+                                    key={`services:${organization.id}`}
+                                    teamId={organization.id}
+                                    isAdmin={isAdmin}
                                 />
                             )}
                         </>

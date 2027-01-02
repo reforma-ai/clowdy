@@ -129,7 +129,8 @@ export class OrganizationGit {
         machineId: string,
         spaceId: string,
         folders: readonly GitFolder[],
-        current: string | undefined
+        current: string | undefined,
+        ref?: string
     ): Promise<{ folders: string[]; git?: AutomationGitAccess; refused?: unknown }> {
         const grants = await this.services.store.db.read(tx => this.grants(tx, machineId, spaceId));
         const covered = folders.filter(folder => grantOfFolder(grants, folder)?.operations.includes('clone'));
@@ -143,11 +144,15 @@ export class OrganizationGit {
                 // It works only in a clone that is there, so it also says whether one is.
                 const isFresh =
                     fetches &&
-                    (await this.run(machineId, spaceId, folder, 'fetch').then(
+                    (await this.run(machineId, spaceId, folder, 'fetch', ref).then(
                         () => true,
                         () => false
                     ));
-                if (!isFresh) await this.run(machineId, spaceId, folder, 'clone');
+                if (!isFresh) {
+                    await this.run(machineId, spaceId, folder, 'clone');
+                    // A clone has the branches only. Without the rest the device tries itself, and says what is missing.
+                    if (fetches && ref) await this.run(machineId, spaceId, folder, 'fetch', ref).catch(() => undefined);
+                }
                 if (this.cloned.size >= MAX_KEPT) this.cloned.clear();
                 this.cloned.add(key);
             } catch (error) {
@@ -174,7 +179,8 @@ export class OrganizationGit {
         machineId: string,
         spaceId: string,
         folder: GitFolder,
-        operation: 'clone' | 'fetch'
+        operation: 'clone' | 'fetch',
+        ref?: string
     ): Promise<void> {
         const { store, github, githubIssuer, hub } = this.services;
         if (!githubIssuer) throw new GitHubRefused('not_configured');
@@ -210,7 +216,7 @@ export class OrganizationGit {
                     actorUserId: userId,
                     repository,
                     operation,
-                    ...(operation === 'fetch' && { initial: true as const }),
+                    ...(operation === 'fetch' && { initial: true as const, ...(ref && { ref }) }),
                 },
                 token
             );

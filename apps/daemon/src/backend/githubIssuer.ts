@@ -5,6 +5,7 @@ import { BackendError } from './errors';
 import { isOperationPermissions } from './githubPermissions';
 import { GitHubRefused } from './githubRefusal';
 
+import type { GitHubInstallation, GitHubTokenPermissions } from '@clowdy/integrations';
 import type { BackendTransaction } from './database';
 import type { GitHubCheck, GitHubChecked, GitHubFound, TeamGitHubIssuer } from './github';
 import type { BackendStore } from './store';
@@ -126,6 +127,50 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         if ('problem' in found) return { problem: found.problem! };
         const { installation, installationId, repositoryId } = found;
         return { installationId, repositoryId, permissions: installation.permissions ?? {} };
+    }
+    get id(): number {
+        return Number(this.appId);
+    }
+    /** An installation as GitHub has it now, or nothing when it is gone. */
+    async installation(id: number): Promise<GitHubInstallation | undefined> {
+        try {
+            const found = await this.call('GET', `/app/installations/${id}`, this.jwt());
+            return {
+                account: String(found.account?.login ?? ''),
+                isSuspended: Boolean(found.suspended_at),
+                permissions: found.permissions ?? {},
+            };
+        } catch (error) {
+            if (error instanceof GitHubRefused && error.reason === 'not_installed') return undefined;
+            throw error;
+        }
+    }
+    /**
+     * Does one thing for a connected service with a token of its installation. Who may ask is decided by the connection, and not by a grant, so this gives no access to Git: the
+     * permissions are those of the module and no others.
+     */
+    async withConnectionToken<T>(
+        {
+            installationId,
+            repositoryId,
+            permissions,
+        }: { installationId: number; repositoryId?: number; permissions: GitHubTokenPermissions },
+        use: (token: string) => Promise<T>
+    ): Promise<T> {
+        const issued = await this.call('POST', `/app/installations/${installationId}/access_tokens`, this.jwt(), {
+            ...(repositoryId !== undefined && { repository_ids: [repositoryId] }),
+            permissions,
+        });
+        const token: unknown = issued?.token;
+        if (typeof token !== 'string' || !token) throw new GitHubRefused('unavailable');
+        try {
+            return await use(token);
+        } finally {
+            // What was done stays done. The token ends by itself within the hour.
+            await this.call('DELETE', '/installation/token', token).catch(() =>
+                console.error('A GitHub token of a connection could not be revoked')
+            );
+        }
     }
     /** What keeps the installation from working in the repository, and what it may do there. */
     async check({ repository, repositoryId, installationId }: GitHubCheck): Promise<GitHubChecked> {

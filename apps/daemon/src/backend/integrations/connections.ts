@@ -14,6 +14,7 @@ import { BackendError } from '../errors';
 import { BackendSecretBox } from '../secretBox';
 import { recordAuditEvent } from '../store/audit';
 
+import type { IntegrationAccount } from '@clowdy/integrations';
 import type {
     BackendPrincipal,
     IntegrationCheck,
@@ -36,6 +37,8 @@ export interface ConnectionRow {
     values: string;
     createdAt: number;
     lastEventAt: number | null;
+    /** The account whose events come to the shared address of its service. */
+    accountKey: string | null;
 }
 
 /** A connection that can be worked with: its module is a part of this Cloud, and its secrets could be read. */
@@ -51,6 +54,16 @@ export interface BackendIntegrationOptions {
     now?: () => number;
     /** How long a service may take. */
     callMs?: number;
+    /** Who has the accounts of a service, where something else of Cloud works with them too. */
+    owners?: Record<string, IntegrationAccountOwners>;
+}
+
+/** The one place that says whose an account is, for a service that Cloud also uses without a connection. */
+export interface IntegrationAccountOwners {
+    ownerOf(tx: BackendTransaction, key: string): Promise<string | undefined>;
+    take(tx: BackendTransaction, key: string, teamId: string): Promise<void>;
+    /** Ends everything the Organization could do with it. */
+    release(tx: BackendTransaction, key: string): Promise<void>;
 }
 
 /** Work that reaches a service, for after the transaction of the request. */
@@ -93,23 +106,40 @@ export class BackendIntegrations {
     private readonly fetch: typeof fetch;
     private readonly now: () => number;
     private readonly callMs: number;
+    private readonly owners: Record<string, IntegrationAccountOwners>;
 
     constructor(
         private readonly store: BackendStore,
-        { modules = [], fetch: reach = fetch, now = Date.now, callMs = CALL_MS }: BackendIntegrationOptions = {}
+        {
+            modules = [],
+            fetch: reach = fetch,
+            now = Date.now,
+            callMs = CALL_MS,
+            owners = {},
+        }: BackendIntegrationOptions = {}
     ) {
         this.modules = integrationRegistry(modules);
         this.secrets = new BackendSecretBox(store.directory);
         this.fetch = reach;
         this.now = now;
         this.callMs = callMs;
+        this.owners = owners;
     }
 
     readonly describe = (service: string): IntegrationDescription | undefined => this.modules.get(service)?.description;
 
+    /** Whether a repository, by its key, belongs to an account of the service. */
+    readonly hasRepository = (service: string, repository: string, account: string): boolean =>
+        this.modules.get(service)?.hasRepository?.(`https://${repository}`, account) === true;
+
     /* -------------------------------- Requests ------------------------------ */
 
-    async list(tx: BackendTransaction, actor: BackendPrincipal, teamId: string): Promise<IntegrationsList> {
+    async list(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        origin: string
+    ): Promise<IntegrationsList> {
         if (actor.kind !== 'client') throw new BackendError('forbidden');
         await this.store.assertTeam(tx, actor, teamId);
         const rows = await queryAll<ConnectionRow>(
@@ -118,9 +148,16 @@ export class BackendIntegrations {
             [teamId]
         );
         const isAdmin = await this.isAdmin(tx, actor, teamId);
+        const services = [...this.modules.values()].map(({ description }) => description);
+        const browsed = services.filter(({ signIn }) => isAdmin && signIn);
         return {
-            services: [...this.modules.values()].map(({ description }) => description),
+            services,
             connections: rows.map(row => (isAdmin ? forAdmin(row) : forMember(row))),
+            ...(browsed.length > 0 && {
+                connectAt: Object.fromEntries(
+                    browsed.map(({ id }) => [id, `${origin}/connect/${id}?organization=${encodeURIComponent(teamId)}`])
+                ),
+            }),
         };
     }
 
@@ -132,11 +169,11 @@ export class BackendIntegrations {
         origin: string,
         again: AskAgain
     ): Promise<AfterCommit<IntegrationConnection>> {
-        await this.requireAdmin(tx, actor, teamId);
-        if (await queryOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [teamId]))
-            throw invalid('A personal organization cannot connect services');
+        await this.organizationToConnect(tx, actor, teamId);
         const module = this.modules.get(service);
         if (!module) throw invalid('This Cloud does not have this service');
+        const { connect } = module;
+        if (!connect) throw invalid('This service is connected in the browser');
         const given = fieldsOf(module.description, fields);
         const wanted = name === undefined ? undefined : plain(name, MAX_NAME);
         if (wanted === '') throw invalid('The name is empty');
@@ -148,11 +185,9 @@ export class BackendIntegrations {
         );
 
         return async () => {
-            const account = await this.call(context => module.connect({ fields: given, address }, context)).catch(
-                error => {
-                    throw refusal('service_refused', this.wordsOf(error, secret));
-                }
-            );
+            const account = await this.call(context => connect({ fields: given, address }, context)).catch(error => {
+                throw refusal('service_refused', this.wordsOf(error, secret));
+            });
             // The service has something set up from here on, so whatever fails takes it back.
             try {
                 const row: ConnectionRow = {
@@ -165,32 +200,13 @@ export class BackendIntegrations {
                     values: this.secrets.sealJson(account.values, { teamId, serverId: id, field: 'connection' }),
                     createdAt: this.now(),
                     lastEventAt: null,
+                    accountKey: null,
                 };
                 await this.store.db.write(async later => {
                     const asker = await again(later);
                     await this.requireAdmin(later, asker, teamId);
                     await this.assertRoom(later, teamId, row.name);
-                    await later.execute(
-                        `INSERT INTO integration_connections (id, "teamId", service, name, "nameKey", account, address, "values", "createdAt")
-                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-                        [
-                            id,
-                            teamId,
-                            service,
-                            row.name,
-                            keyOf(row.name),
-                            row.account,
-                            address,
-                            row.values,
-                            row.createdAt,
-                        ]
-                    );
-                    await this.changed(later, teamId);
-                    await recordAuditEvent(later, asker, 'integration.connected', teamId, null, {
-                        connectionId: id,
-                        service,
-                        name: row.name,
-                    });
+                    await this.insert(later, asker, row);
                 });
                 return forAdmin(row);
             } catch (error) {
@@ -198,6 +214,75 @@ export class BackendIntegrations {
                 throw error;
             }
         };
+    }
+
+    /** The Organization, when this person may connect a service to it. */
+    async organizationToConnect(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string
+    ): Promise<{ name: string }> {
+        await this.requireAdmin(tx, actor, teamId);
+        if (await queryOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [teamId]))
+            throw invalid('A personal organization cannot connect services');
+        return (await queryOne<{ name: string }>(tx, 'SELECT name FROM teams WHERE id=$1', [teamId]))!;
+    }
+
+    /** Which Organization has an account whose events come to the shared address, and whether it is connected there. */
+    async ownerOf(
+        tx: BackendTransaction,
+        service: string,
+        key: string
+    ): Promise<{ teamId?: string; isConnected: boolean }> {
+        const row = await connectionOfAccount(tx, service, key);
+        const teamId = row?.teamId ?? (await this.owners[service]?.ownerOf(tx, key));
+        return { ...(teamId !== undefined && { teamId }), isConnected: row !== null };
+    }
+
+    /** Connects an account that the person has just proved to be theirs. Nothing when another connection has it already. */
+    async connectAccount(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        service: string,
+        { key, name, values }: IntegrationAccount & { key: string }
+    ): Promise<IntegrationConnection | undefined> {
+        await this.organizationToConnect(tx, actor, teamId);
+        const owner = await this.ownerOf(tx, service, key);
+        if (owner.isConnected || (owner.teamId !== undefined && owner.teamId !== teamId)) return undefined;
+        const account = plain(name, MAX_NAME);
+        const title = this.describe(service)!.name;
+        const names = [account, `${title} ${account}`.slice(0, MAX_NAME), `${title} ${key}`];
+        const taken = await this.namesOf(tx, teamId);
+        const free = names.find(each => each !== '' && !taken.includes(keyOf(each))) ?? names[0]!;
+        await this.assertRoom(tx, teamId, free);
+        const id = `int_${randomUUID()}`;
+        const row: ConnectionRow = {
+            id,
+            teamId,
+            service,
+            name: free,
+            account,
+            address: '',
+            values: this.secrets.sealJson(values, { teamId, serverId: id, field: 'connection' }),
+            createdAt: this.now(),
+            lastEventAt: null,
+            accountKey: key,
+        };
+        await this.owners[service]?.take(tx, key, teamId);
+        await this.insert(tx, actor, row);
+        return forAdmin(row);
+    }
+
+    private async insert(tx: BackendTransaction, actor: BackendPrincipal, row: ConnectionRow): Promise<void> {
+        const { id, teamId, service, name, account, address, values, createdAt, accountKey } = row;
+        await tx.execute(
+            `INSERT INTO integration_connections (id, "teamId", service, name, "nameKey", account, address, "values", "createdAt", "accountKey")
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+            [id, teamId, service, name, keyOf(name), account, address, values, createdAt, accountKey]
+        );
+        await changed(tx, teamId);
+        await recordAuditEvent(tx, actor, 'integration.connected', teamId, null, { connectionId: id, service, name });
     }
 
     async check(
@@ -214,13 +299,28 @@ export class BackendIntegrations {
             const secret = Object.values(connection.values);
             try {
                 const answer = await this.call(context => connection.module.check(connectedOf(connection), context));
-                return answer.ok
-                    ? { ok: true }
-                    : { ok: false, message: this.wordsOf(new IntegrationError(answer.message), secret) };
+                const account = plain(answer.account ?? '', MAX_NAME);
+                if (account !== '' && account !== row.account) await this.rename(row, account);
+                if (answer.ok) return { ok: true };
+                const words = answer.words && Object.values(answer.words).join('\n');
+                return {
+                    ok: false,
+                    message: this.wordsOf(new IntegrationError(answer.message), secret),
+                    ...(words &&
+                        !secret.some(value => value !== '' && words.includes(value)) && { words: answer.words }),
+                };
             } catch (error) {
                 return { ok: false, message: this.wordsOf(error, secret) };
             }
         };
+    }
+
+    /** The account is called something else now. Automations follow repositories by it, and people keep their own name of the connection. */
+    private async rename({ id, teamId }: ConnectionRow, account: string): Promise<void> {
+        await this.store.db.write(async tx => {
+            await tx.execute('UPDATE integration_connections SET account=$2 WHERE id=$1', [id, account]);
+            await changed(tx, teamId);
+        });
     }
 
     async find(
@@ -266,14 +366,8 @@ export class BackendIntegrations {
         await this.requireAdmin(tx, actor, teamId);
         const row = await this.require(tx, teamId, id);
         const connection = this.open(row);
-        await tx.execute('DELETE FROM integration_events WHERE "connectionId"=$1', [id]);
-        await tx.execute('DELETE FROM integration_connections WHERE id=$1', [id]);
-        await this.changed(tx, teamId);
-        await recordAuditEvent(tx, actor, 'integration.disconnected', teamId, null, {
-            connectionId: id,
-            service: row.service,
-            name: row.name,
-        });
+        if (row.accountKey !== null) await this.owners[row.service]?.release(tx, row.accountKey);
+        await endConnection(tx, actor, row);
         return async () => ({
             id,
             told: typeof connection !== 'string' && (await this.tell(connection.module, connectedOf(connection))),
@@ -363,31 +457,54 @@ export class BackendIntegrations {
         return row;
     }
 
-    private async assertRoom(tx: BackendTransaction, teamId: string, name: string | undefined): Promise<void> {
-        const names = await queryAll<{ nameKey: string }>(
+    private async namesOf(tx: BackendTransaction, teamId: string): Promise<string[]> {
+        const rows = await queryAll<{ nameKey: string }>(
             tx,
             'SELECT "nameKey" FROM integration_connections WHERE "teamId"=$1',
             [teamId]
         );
-        if (names.length >= MAX_INTEGRATION_CONNECTIONS)
-            throw refusal('too_many', `An Organization can connect ${MAX_INTEGRATION_CONNECTIONS} services`);
-        if (name !== undefined && names.some(({ nameKey }) => nameKey === keyOf(name)))
-            throw refusal('name_taken', `Another connection is called "${name}", so give this one its own name`);
+        return rows.map(({ nameKey }) => nameKey);
     }
 
-    /** Automations can name a connection, so what they say of themselves changes with it. */
-    private async changed(tx: BackendTransaction, teamId: string): Promise<void> {
-        for (const { id } of await queryAll<{ id: string }>(
-            tx,
-            'SELECT DISTINCT s.id FROM spaces s JOIN automations a ON a."spaceId"=s.id WHERE s."teamId"=$1 ORDER BY s.id',
-            [teamId]
-        ))
-            await grow(tx, id, 'automations');
+    private async assertRoom(tx: BackendTransaction, teamId: string, name: string | undefined): Promise<void> {
+        const names = await this.namesOf(tx, teamId);
+        if (names.length >= MAX_INTEGRATION_CONNECTIONS)
+            throw refusal('too_many', `An Organization can connect ${MAX_INTEGRATION_CONNECTIONS} services`);
+        if (name !== undefined && names.includes(keyOf(name)))
+            throw refusal('name_taken', `Another connection is called "${name}", so give this one its own name`);
     }
+}
+
+/** Automations can name a connection, so what they say of themselves changes with it. */
+async function changed(tx: BackendTransaction, teamId: string): Promise<void> {
+    for (const { id } of await queryAll<{ id: string }>(
+        tx,
+        'SELECT DISTINCT s.id FROM spaces s JOIN automations a ON a."spaceId"=s.id WHERE s."teamId"=$1 ORDER BY s.id',
+        [teamId]
+    ))
+        await grow(tx, id, 'automations');
+}
+
+/** Its events stop with it. */
+export async function endConnection(
+    tx: BackendTransaction,
+    actor: BackendPrincipal,
+    { id, teamId, service, name }: ConnectionRow
+): Promise<void> {
+    await tx.execute('DELETE FROM integration_events WHERE "connectionId"=$1', [id]);
+    await tx.execute('DELETE FROM integration_connections WHERE id=$1', [id]);
+    await changed(tx, teamId);
+    await recordAuditEvent(tx, actor, 'integration.disconnected', teamId, null, { connectionId: id, service, name });
 }
 
 export const connectionById = (tx: BackendTransaction, id: string) =>
     queryOne<ConnectionRow>(tx, 'SELECT * FROM integration_connections WHERE id=$1', [id]);
+
+export const connectionOfAccount = (tx: BackendTransaction, service: string, key: string) =>
+    queryOne<ConnectionRow>(tx, 'SELECT * FROM integration_connections WHERE service=$1 AND "accountKey"=$2', [
+        service,
+        key,
+    ]);
 
 export const connectedOf = ({ row, values }: OpenConnection) => ({ id: row.id, values });
 
@@ -401,7 +518,7 @@ const forMember = ({ id, service, name, createdAt }: ConnectionRow): Integration
 const forAdmin = (row: ConnectionRow): IntegrationConnection => ({
     ...forMember(row),
     account: row.account,
-    address: row.address,
+    ...(row.address && { address: row.address }),
     ...(row.lastEventAt !== null && { lastEventAt: row.lastEventAt }),
 });
 

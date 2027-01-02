@@ -1,4 +1,11 @@
-import { assignableRoles, assigneeKey, changesBetween, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
+import {
+    assignableRoles,
+    assigneeKey,
+    changesBetween,
+    flattenAutomationSteps,
+    isAgentStep,
+    repositoryIdentityOf,
+} from '@clowdy/protocol';
 
 import { deviceOpenness } from '../automationDevices/access';
 import { automationMachineIds } from '../automationDevices/readiness';
@@ -30,7 +37,8 @@ export interface SpacePlaces {
     teamId: string;
     /** The devices of the Organization. `open`: its automations may use it, here. */
     devices: (Named & { open: boolean })[];
-    folders: Named[];
+    /** `repository`: which one it is a checkout of (`repositoryKey`). The first folder is the one of an automation that names none. */
+    folders: (Named & { repository?: string })[];
     roles: Named[];
     /** What the conditions of a task trigger name. */
     statuses: Named[];
@@ -44,6 +52,15 @@ export interface SpacePlaces {
 /** What things were called when a version was saved, by ID: shown for those that are gone. The account of a connection is there by `accountKey`. */
 export type KnownNames = Record<string, string>;
 export const accountKey = (connectionId: string) => `account:${connectionId}`;
+
+/** The same for every address of a repository. The sites do not tell upper and lower case apart. */
+export const repositoryKey = (address: string): string | undefined => repositoryIdentityOf(address)?.toLowerCase();
+
+/** The repository a stored document works in. */
+export const repositoryOf = (
+    { where: { folder } = {} }: AutomationDocument,
+    { folders }: Pick<SpacePlaces, 'folders'>
+): string | undefined => (folder === undefined ? folders[0] : folders.find(({ id }) => id === folder))?.repository;
 
 export async function placesOf(tx: BackendTransaction, store: BackendStore, spaceId: string): Promise<SpacePlaces> {
     const space = await queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId]);
@@ -60,7 +77,10 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
     return {
         teamId: space.teamId,
         devices,
-        folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name }) => ({ id, name })),
+        folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => {
+            const repository = git && repositoryKey(git.url);
+            return { id, name, ...(repository && { repository }) };
+        }),
         roles: roles.map(({ id, label }) => ({ id, name: label })),
         statuses: await listSpaceStatuses(tx, spaceId),
         labels: await listSpaceLabels(tx, spaceId),

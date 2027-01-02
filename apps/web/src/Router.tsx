@@ -24,6 +24,7 @@ export function Router() {
                         {['login', 'signup', 'forgot-password', 'reset-password', 'desktop-authorize'].map(path => (
                             <Route key={path} path={path} element={<></>} />
                         ))}
+                        <Route path="connect/:service" element={<></>} />
                         <Route path="*" element={<Navigate to="/" replace />} />
                     </Route>
                 </Routes>

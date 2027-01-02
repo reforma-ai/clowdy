@@ -6,6 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { GITHUB_ACCESS_LEVELS, type GitHubAccessLevel, gitHubAccessLevelOf } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { LinkButton } from '../../shared/LinkButton';
 import { BackendRequestError } from '../backends/backendsStore';
 import styles from './EditFolderDialog.module.css';
 
@@ -18,6 +19,8 @@ interface Known {
     grant?: BackendGitHubGrant;
     /** What the grant allows now. Nothing when it is for another repository that had this name. */
     level: Level | null;
+    /** Where GitHub is connected, when it is not yet. */
+    connectPage?: string;
 }
 
 const LEVELS: Record<Level, { label: () => string; hint: () => string }> = {
@@ -75,7 +78,16 @@ export function useFolderGitHubAccess(
             const grant = grants.find(({ repository }) => repository === found.repository);
             const isAnother = grant && 'repositoryId' in found && found.repositoryId !== grant.repositoryId;
             const level = gitHubAccessLevelOf(grant?.operations ?? []);
-            setKnown({ found, grant, level: isAnother && level !== 'off' ? null : level });
+            const isUnbound = 'reason' in found && found.reason === 'not_bound';
+            // An older Cloud cannot say, and then the text names who connects it.
+            const connectPage = isUnbound ? await setup.gitHubConnectPage().catch(() => undefined) : undefined;
+            if (read !== reads.current) return;
+            setKnown({
+                found,
+                grant,
+                level: isAnother && level !== 'off' ? null : level,
+                ...(connectPage && { connectPage }),
+            });
         } catch {
             if (read === reads.current) setFailed(true);
         }
@@ -87,6 +99,14 @@ export function useFolderGitHubAccess(
             reads.current++;
         };
     }, [load]);
+    // The person comes back from the browser, where it was connected meanwhile.
+    const isWaiting = known?.connectPage !== undefined;
+    useEffect(() => {
+        if (!isWaiting) return;
+        const onFocus = () => void load();
+        window.addEventListener('focus', onFocus);
+        return () => window.removeEventListener('focus', onFocus);
+    }, [isWaiting, load]);
 
     const chosen = picked ?? known?.level ?? null;
     return {
@@ -138,13 +158,15 @@ export function FolderGitHubAccessField({
         ? undefined
         : isOutdated
           ? m.desktop_folder_github_changed()
-          : 'reason' in found
-            ? REASONS[found.reason]()
-            : known.level === null
-              ? m.desktop_folder_github_another()
-              : levels.some(level => !isPossible(level, found))
-                ? m.desktop_folder_github_missing_permission()
-                : undefined;
+          : known.connectPage
+            ? m.desktop_folder_github_not_connected()
+            : 'reason' in found
+              ? REASONS[found.reason]()
+              : known.level === null
+                ? m.desktop_folder_github_another()
+                : levels.some(level => !isPossible(level, found))
+                  ? m.desktop_folder_github_missing_permission()
+                  : undefined;
     // What is on can always be turned off, also when GitHub is not reached.
     const isFixed = !found || ('reason' in found && known.level === 'off');
     return (
@@ -177,6 +199,11 @@ export function FolderGitHubAccessField({
                 <Text role="status" variant="sm" color="warning" wrap="anywhere" className={styles.accessProblem}>
                     {problem}
                 </Text>
+            )}
+            {known?.connectPage && (
+                <div>
+                    <LinkButton href={known.connectPage}>{m.org_services_connect({ service: 'GitHub' })}</LinkButton>
+                </div>
             )}
             {!(found && 'reason' in found) && (
                 <FormField.Description>{m.desktop_folder_github_devices()}</FormField.Description>

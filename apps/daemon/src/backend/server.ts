@@ -1,4 +1,4 @@
-import { INTEGRATIONS } from '@clowdy/integrations';
+import { gitHubIntegration } from '@clowdy/integrations';
 import {
     BACKEND_PROTOCOL_VERSION,
     MAX_ATTACHMENT_BYTES,
@@ -64,6 +64,7 @@ import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendIdempotency } from './idempotency';
 import { BackendIntegrations } from './integrations/connections';
 import { IntegrationEvents } from './integrations/events';
+import { IntegrationSignIns } from './integrations/signIns';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
 import { BackendMcpService } from './mcp';
@@ -77,6 +78,7 @@ import { BackendTaskRetention } from './taskRetention';
 import { BackendTasks } from './tasks';
 import { BackendDaemonTunnel } from './workspace/tunnel';
 
+import type { GitHubApp } from '@clowdy/integrations';
 import type { Server } from 'bun';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendRequestLimits } from './http/accountLimits';
@@ -93,6 +95,8 @@ export { isLocalPeer, isLoopbackAddress };
 export interface BackendServeOptions {
     port?: number;
     githubIssuer?: TeamGitHubIssuer;
+    /** The App as a service that Organizations connect. Without it only the Git of automations works with it. */
+    githubApp?: GitHubApp;
     /** Optional HTTP client for backend GitHub API calls; tests inject a stubbed GitHub API here. */
     githubFetch?: typeof fetch;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
@@ -130,6 +134,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         trustProxy = false,
         requestLimits,
         githubIssuer,
+        githubApp,
         githubFetch,
         web,
         publicAuth,
@@ -145,11 +150,31 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const auth = new BackendAuth(store);
     const publicAccounts = publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer);
     const social = publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social);
-    const browserAuth = new BackendAuthHttp(auth, undefined, publicAccounts, social, async machineIds => {
-        for (const id of machineIds) hub.disconnect(id);
-        await tunnel.sweep();
-    });
     const github = new BackendGitHub(store);
+    const connected = new BackendIntegrations(store, {
+        modules: integrations?.modules ?? (githubApp ? [gitHubIntegration(githubApp)] : []),
+        owners: {
+            github: {
+                ownerOf: (tx, key) => github.installationOwner(tx, Number(key)),
+                take: (tx, key, teamId) => github.takeInstallation(tx, Number(key), teamId),
+                release: (tx, key) => github.releaseInstallation(tx, Number(key)),
+            },
+        },
+        ...(integrations?.fetch && { fetch: integrations.fetch }),
+        ...(integrations?.callMs && { callMs: integrations.callMs }),
+        ...(automations?.now && { now: automations.now }),
+    });
+    const browserAuth = new BackendAuthHttp(
+        auth,
+        undefined,
+        publicAccounts,
+        social,
+        async machineIds => {
+            for (const id of machineIds) hub.disconnect(id);
+            await tunnel.sweep();
+        },
+        new IntegrationSignIns(connected, automations?.now)
+    );
     const idempotency = new BackendIdempotency();
     const invitations = new BackendInvitations(store);
     const profiles = new BackendProfiles(store);
@@ -161,12 +186,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const memory = new BackendMemory(store, machines);
     const mcp = new BackendMcpService(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
-    const connected = new BackendIntegrations(store, {
-        modules: integrations?.modules ?? INTEGRATIONS,
-        ...(integrations?.fetch && { fetch: integrations.fetch }),
-        ...(integrations?.callMs && { callMs: integrations.callMs }),
-        ...(automations?.now && { now: automations.now }),
-    });
     const integrationEvents = new IntegrationEvents(store, connected, () => automationRunner.wake(), automations?.now);
     const accountLimits = new BackendAccountLimits(requestLimits);
     const push = new BackendPush(store, pushProviders);
@@ -184,7 +203,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
     };
 
-    const automationStore = new BackendAutomationStore(store, automations?.now, connected.describe);
+    const automationStore = new BackendAutomationStore(store, automations?.now, connected);
     const deviceRuns = new DeviceRuns(tunnel);
     const automationRuns = new BackendAutomationRuns(
         store,
@@ -208,7 +227,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             waiting: automationWaiting,
             device: deviceRuns,
             events: integrationEvents,
-            eventStarts: new AutomationEventStarts(store, connected, automations?.now),
+            eventStarts: new AutomationEventStarts(store, connected, deviceRuns, automations?.now),
             organizationGit,
             push,
         },

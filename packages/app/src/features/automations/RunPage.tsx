@@ -23,6 +23,7 @@ import styles from './Automations.module.css';
 import { actOnRun } from './actions';
 import { askedOf } from './answers';
 import { useAutomations } from './context';
+import { hasEvents, useServices } from './eventServices';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { FailedState, HeadTitle, PageNote, RunStateChip, SectionHead, StateIcon } from './parts';
 import { waitingRunsOf } from './runNotifications';
@@ -89,6 +90,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const run = value && withEndedSteps(value);
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
+    const services = useServices(store, hasEvents(value?.document.triggers ?? []));
     useTypedAnswers(value);
     useNow(5_000);
     const back = () => go({ page: 'runs' });
@@ -213,6 +215,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                         <FlowGraph
                             document={run.document}
                             viewKey={run.id}
+                            services={services}
                             selected={selected}
                             onSelect={setChosen}
                             viewOf={node =>
@@ -238,7 +241,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                         <StepOfRun key={step.stepId} run={run} step={step} />
                     ) : selected === TRIGGERS_NODE ? (
                         <div className={styles.stepFacts}>
-                            <Text variant="sm">{triggersText(run.document.triggers)}</Text>
+                            <Text variant="sm">{triggersText(run.document.triggers, undefined, services)}</Text>
                             <Text variant="sm" color="secondary">
                                 {runTriggerText(run)}
                             </Text>
@@ -324,12 +327,14 @@ function RunFacts({
         runTriggerText(run),
         formatMessageTime(run.createdAt, now),
         run.device.name,
+        ...(run.checkout ? [commitText(run.checkout)] : []),
         ...(run.git
             ? [run.git === 'organization' ? m.automation_run_git_organization() : m.automation_run_git_device()]
             : []),
         ...(run.workMs > 0 ? [m.automation_run_took({ time: formatDuration(run.workMs) })] : []),
         ...usageFacts(run.usage),
     ];
+    const subject = run.trigger.event?.subject;
     return (
         <div className={styles.facts}>
             <Text
@@ -366,8 +371,22 @@ function RunFacts({
             <Text variant="sm" color="secondary">
                 {m.automation_who_reads()}
             </Text>
-            {(task || run.pullRequests.length > 0) && (
+            {(task || subject?.url || run.pullRequests.length > 0) && (
                 <div className={styles.links}>
+                    {subject?.url && (
+                        <Button
+                            size="sm"
+                            variant="filled"
+                            color="secondary"
+                            truncate
+                            href={subject.url}
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {subject.title}
+                            <ArrowUpRight aria-hidden />
+                        </Button>
+                    )}
                     {task &&
                         (task.deleted || !openTask ? (
                             <Text variant="sm" color="secondary" wrap="anywhere">
@@ -410,6 +429,9 @@ function RunFacts({
         </div>
     );
 }
+
+const commitText = ({ commit, isForeign }: NonNullable<AutomationRunDetail['checkout']>): string =>
+    (isForeign ? m.automation_run_commit_fork : m.automation_run_commit)({ commit: commit.slice(0, 7) });
 
 /** The chosen step: what Cloud has of it, and its chat or its log from the device. */
 const StepOfRun = observer(function StepOfRun({

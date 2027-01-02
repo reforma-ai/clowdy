@@ -88,6 +88,8 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 82 | A run that was cancelled or that Cloud gave up does not reply. One that came to its own end does | Its chat goes on when a person writes there |
 | 83 | The GitHub module is written before there is access to a real GitHub, against a fake one and the documented events (the user, 2027-01-02) | The live try waits for the permissions and events of the App and a test repository |
 | 84 | One GitHub App serves the whole Cloud: the one that carries the commits and pull requests of automations already (the user, 2027-01-02) | Events come to one shared address that finds the connection by the installation. An administrator connects an installation in the app, with proof that it is theirs |
+| 85 | The GitHub App gets two more permissions: read **Issues** and read **Members** of the organization (the user, 2027-01-02) | Comments of a pull request come as `issue_comment`, and the proof asks whether the person is an owner. Every account that has the App has to accept them once. The real App turned out to have Issues already, so only Members is new |
+| 86 | A tag by the team may push to the branch of a pull request that a person opened, in the same repository and never by force (the user, 2027-01-02) | "Fix this" in a comment then ends in the pull request itself. Nothing is pushed to a fork |
 
 Nothing is open.
 

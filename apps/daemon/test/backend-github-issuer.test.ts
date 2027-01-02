@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BackendGitHub } from '../src/backend/github';
-import { configuredGitHubIssuer } from '../src/backend/githubExecution';
+import { configuredGitHubApp, configuredGitHubIssuer } from '../src/backend/githubExecution';
 import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
@@ -160,6 +160,73 @@ test('trusted issuer configuration is optional, paired and requires a private ke
     if (process.platform !== 'win32') expect(() => configuredGitHubIssuer(f.store, env)).toThrow();
     chmodSync(path, 0o600);
     expect(configuredGitHubIssuer(f.store, env)).toBeInstanceOf(GitHubInstallationIssuer);
+});
+
+test('the App is a service only with all of its settings, and its secrets are private files', async () => {
+    const f = await fixture();
+    const dir = mkdtempSync(join(tmpdir(), 'github-app-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const file = (name: string, text: string, mode = 0o600) => {
+        writeFileSync(join(dir, name), text);
+        chmodSync(join(dir, name), mode);
+        return join(dir, name);
+    };
+    const issuer = new GitHubInstallationIssuer(f.store, '7', pem);
+    const env = {
+        CLOWDY_BACKEND_GITHUB_APP_SLUG: 'clowdy-test',
+        CLOWDY_BACKEND_GITHUB_APP_CLIENT_ID: 'Iv1.client',
+        CLOWDY_BACKEND_GITHUB_APP_CLIENT_SECRET_FILE: file('client', 'client-secret\n'),
+        CLOWDY_BACKEND_GITHUB_APP_WEBHOOK_SECRET_FILE: file('webhook', 'webhook-secret\n'),
+    };
+    expect(configuredGitHubApp(issuer, {})).toBeUndefined();
+    expect(configuredGitHubApp(issuer, env)).toMatchObject({
+        id: 7,
+        slug: 'clowdy-test',
+        clientSecret: 'client-secret',
+        webhookSecret: 'webhook-secret',
+    });
+    expect(() => configuredGitHubApp(undefined, env)).toThrow('together');
+    for (const name of Object.keys(env)) expect(() => configuredGitHubApp(issuer, { ...env, [name]: '' })).toThrow();
+    expect(() => configuredGitHubApp(issuer, { ...env, CLOWDY_BACKEND_GITHUB_APP_SLUG: 'Clowdy App' })).toThrow();
+    const webhook = (path: string) => ({ ...env, CLOWDY_BACKEND_GITHUB_APP_WEBHOOK_SECRET_FILE: path });
+    expect(() => configuredGitHubApp(issuer, webhook(file('empty', '\n')))).toThrow('empty');
+    if (process.platform !== 'win32')
+        expect(() => configuredGitHubApp(issuer, webhook(file('open', 'secret', 0o644)))).toThrow('private');
+});
+
+test('a token for a connection has only what was asked for, and is given back whatever happens', async () => {
+    const f = await fixture();
+    const calls: [string, unknown][] = [];
+    const request = (async (url, options) => {
+        const path = new URL(String(url)).pathname;
+        calls.push([`${options!.method} ${path}`, options!.body && JSON.parse(options!.body as string)]);
+        if (path === '/app/installations/12') return Response.json({ message: 'Not Found' }, { status: 404 });
+        if (path === '/app/installations/11')
+            return Response.json({
+                id: 11,
+                app_id: 7,
+                suspended_at: null,
+                account: { login: 'acme' },
+                permissions: {},
+            });
+        if (path.endsWith('/access_tokens')) return Response.json({ token: 'fixture-secret' });
+        return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    const issuer = new GitHubInstallationIssuer(f.store, '7', pem, request);
+    expect(await issuer.installation(11)).toEqual({ account: 'acme', isSuspended: false, permissions: {} });
+    expect(await issuer.installation(12)).toBeUndefined();
+    calls.length = 0;
+    const access = { installationId: 11, repositoryId: 22, permissions: { pull_requests: 'write' as const } };
+    await expect(
+        issuer.withConnectionToken(access, async token => {
+            expect(token).toBe('fixture-secret');
+            throw new Error('GitHub said no');
+        })
+    ).rejects.toThrow('GitHub said no');
+    expect(calls).toEqual([
+        ['POST /app/installations/11/access_tokens', { repository_ids: [22], permissions: { pull_requests: 'write' } }],
+        ['DELETE /installation/token', undefined],
+    ]);
 });
 
 test('issuer permits read-only merge readiness permission bundle and rejects unsafe combinations', async () => {

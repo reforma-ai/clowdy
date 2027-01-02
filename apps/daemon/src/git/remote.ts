@@ -14,6 +14,7 @@ import { missingIdentity } from './commitIdentity';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
 import { protectIgnoredFiles } from './mergeFiles';
+import { pushBranchOf, rememberPushed } from './pushBranch';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf, parseStatus } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
@@ -55,6 +56,10 @@ const HEADS = 'refs/heads/';
 
 /** Whether what a branch tracks is the branch of its own name: the only upstream the app pulls from and pushes to. */
 const ownName = (branch: string, tracking: { merge: string }): boolean => tracking.merge === `${HEADS}${branch}`;
+
+/** The branch of `origin` that a branch goes to: its own name, but for the worktree of a pull request (`standOnCheckout`). */
+const destinationOf = async (path: string, branch: string): Promise<string> =>
+    (await pushBranchOf(path, branch)) ?? branch;
 
 /** Keeps a fetch to `origin`: git also fetches a submodule from its own remote when the commit of it that the superproject points at has moved, which is another remote and another failure. */
 const NO_SUBMODULES = ['--no-recurse-submodules'];
@@ -333,7 +338,7 @@ export class GitRemote {
 
             if (!tracking) throw invalid(`${branch} has no upstream to pull from, publish it first`);
 
-            if (!ownName(branch, tracking))
+            if (!ownName(await destinationOf(place.path, branch), tracking))
                 throw invalid(
                     `${branch} tracks ${ORIGIN}/${tracking.merge.slice(HEADS.length)}, not a branch of its own, publish it first`
                 );
@@ -977,10 +982,14 @@ export class GitRemote {
         // would be sent to `main` itself, which git's own `push.default=simple` refuses and a refspec to the upstream's ref would not. Such a branch, and one that tracks nothing or whose
         // upstream is gone from origin, is published under its own name instead, with `-u`, so its upstream is the new branch. The source is spelled as a full ref (never `HEAD`, which is
         // whatever is checked out when git runs, not the branch that was judged), so a tag of the branch's name is not meant, and git names the ref as the branch in what it says of a refusal.
+        // The worktree of a pull request is marked as such, and goes to the branch of that.
+        const destination = await destinationOf(place.path, branch);
+        const isMarked = destination !== branch;
         const published =
-            tracking !== undefined &&
-            ownName(branch, tracking) &&
-            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', '@{upstream}'])) !== undefined;
+            isMarked ||
+            (tracking !== undefined &&
+                ownName(destination, tracking) &&
+                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', '@{upstream}'])) !== undefined);
 
         if (
             expectedHead &&
@@ -999,11 +1008,12 @@ export class GitRemote {
                 '--no-recurse-submodules',
                 ...(published || pinned ? [] : ['-u']),
                 ORIGIN,
-                `${pinned || own}:${own}`,
+                `${pinned || own}:${HEADS}${destination}`,
             ],
             expectedRepository
         );
         if (pinned && !published) await this.#setSyncUpstream(place, branch, own);
+        if (isMarked) await rememberPushed(place.path, own);
 
         const upstream = await this.#upstream(place);
 

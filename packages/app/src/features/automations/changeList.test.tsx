@@ -111,7 +111,7 @@ const TRIGGERS: [AutomationTrigger, string][] = [
             when: { depot: ['North', { id: 'd2', name: 'South' }] },
             who_can_start: 'anyone',
         },
-        'From Courier desk: Arrived, Depot: North or South (d2)Who can startAnyone',
+        'Arrived in Courier desk, depot North or South (d2)Who can startAnyone',
     ],
 ];
 const DOCUMENT: Required<AutomationDocument> = {
@@ -250,7 +250,7 @@ describe('what an administrator confirms', () => {
         ]);
         expect(sides).toEqual(
             expect.arrayContaining([
-                ['when', 'Depot: North', 'Any'],
+                ['when', 'depot North', 'Any'],
                 ['who_can_start', 'Ana (p1)', 'Anyone'],
             ])
         );
@@ -287,7 +287,7 @@ describe('what an administrator confirms', () => {
             ['del', 'ins'].map(side => container.querySelector(`[data-field="${field}"] ${side}`)?.textContent)
         );
         expect(words).toEqual([
-            ['Depot: South (d1)', 'Depot: South (d2)'],
+            ['depot South (d1)', 'depot South (d2)'],
             ['Ana (p1)', 'Ana (p2)'],
         ]);
     });

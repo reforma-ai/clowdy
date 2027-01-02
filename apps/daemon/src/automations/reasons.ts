@@ -1,3 +1,5 @@
+import { CHECKOUT_REASONS } from './checkout';
+
 import type { AutomationStepRun } from '@clowdy/protocol';
 import type { StoredAutomationRun } from '../db/automationRuns';
 
@@ -39,7 +41,12 @@ const GENERAL: Record<'prepare' | AutomationStepRun['kind'], string> = {
 };
 
 function shared(text: string, during: keyof typeof GENERAL, stated?: string): string {
-    if (text === stated || OWN.some(pattern => pattern.test(text))) return text;
+    if (
+        text === stated ||
+        (Object.values(CHECKOUT_REASONS) as string[]).includes(text) ||
+        OWN.some(pattern => pattern.test(text))
+    )
+        return text;
     // What an agent says of its own failure can be about anything, so nothing is read into it.
     const known = during === 'agent' ? undefined : KNOWN.find(([pattern]) => pattern.test(text));
     return known?.[1] ?? GENERAL[during];

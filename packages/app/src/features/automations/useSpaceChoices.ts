@@ -17,10 +17,15 @@ const rolesIn = ({ values, roles }: BackendResolvedSettings): readonly Delegatio
 
 /** What a ready automation is made from. Fails when Cloud does not say all of it. */
 export async function readTemplatePlaces(store: AutomationsStore): Promise<TemplatePlaces> {
-    const [folders, settings] = await Promise.all([store.api.folders(), store.api.settings(), store.readTaskChoices()]);
+    const [folders, settings] = await Promise.all([
+        store.api.folders(),
+        store.api.settings(),
+        store.readTaskChoices(),
+        store.readServices(),
+    ]);
     const { value: choices, failure } = store.taskChoices;
     if (!choices) throw Object.assign(new Error(failure?.message), { status: failure?.kind === 'no_access' ? 403 : 0 });
-    return { choices, folders, roles: rolesIn(settings) };
+    return { choices, folders, roles: rolesIn(settings), connections: store.services?.connections ?? [] };
 }
 
 /** What a document can name: the devices of the Organization, the folders of the Space and the roles of its threads. */

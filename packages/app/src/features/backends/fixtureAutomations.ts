@@ -213,6 +213,21 @@ const FROM_TASKS: AutomationDocument = {
     where: { ...where, chat: 'same' },
     flow: [{ agent: 'work', name: 'Do the task', do: 'Do the task and open a pull request.' }],
 };
+/** Both starts of a connected service. */
+const FROM_GITHUB: AutomationDocument = {
+    name: 'Review pull requests',
+    triggers: [
+        { type: 'event', connection: 'acme', on: 'opened', when: { base: ['main'] } },
+        {
+            type: 'event',
+            connection: 'acme',
+            on: 'tagged',
+            who_can_start: { people: [{ id: '583231', name: 'octocat' }] },
+        },
+    ],
+    where: { ...where, chat: 'same' },
+    flow: [{ agent: 'review', name: 'Review', do: 'Read the changes and comment on what is wrong.' }],
+};
 const LANDING: AutomationRunTask = { id: 'task_1', key: 'WEB-1', title: 'Redesign the landing page' };
 
 const nextOf = (triggers: AutomationTrigger[], now: number): number | undefined => {
@@ -425,6 +440,44 @@ export function fixtureAutomations({
         const big = seed('auto_big', [BIG], 1, { enabled: false });
 
         const fromTasks = seed('auto_from_tasks', [FROM_TASKS], 1);
+        const fromGitHub = seed('auto_from_github', [FROM_GITHUB], 1);
+        const reviewed = makeRun(fromGitHub, ['succeeded'], {
+            id: 'run_of_fork',
+            startedAgo: 3 * HOUR,
+            state: 'succeeded',
+            finishedAt: now - 3 * HOUR + 4 * MINUTE,
+            result: 'Two findings, both in the comment.',
+            trigger: {
+                type: 'event',
+                at: now - 3 * HOUR,
+                event: {
+                    service: 'github',
+                    connection: 'acme',
+                    on: 'tagged',
+                    by: 'octocat',
+                    text: '@clowdy please review',
+                    subject: { title: 'Fix the login on Mondays', url: 'https://github.com/acme/website/pull/12' },
+                },
+            },
+            checkout: { commit: '3fa9c1e5d0b7428a96c1f2e4b8d7a0c35e6f9b12', isForeign: true },
+        });
+        reviewed.items = {
+            chat_run_of_fork_review: conversation('chat_run_of_fork_review', now - 3 * HOUR, [
+                { kind: 'user', text: 'Read the changes and comment on what is wrong.' },
+                { kind: 'assistant', text: 'Two findings, both in the comment.', done: true },
+                {
+                    kind: 'user',
+                    text: '@clowdy the second one is on purpose, look at the first again',
+                    from: {
+                        kind: 'event',
+                        by: 'octocat',
+                        title: 'Fix the login on Mondays',
+                        url: 'https://github.com/acme/website/pull/12',
+                    },
+                },
+                { kind: 'assistant', text: 'Then one is left. I answered there.', done: true },
+            ]),
+        };
         const waiting = makeRun(task, ['succeeded', 'waiting_user'], {
             task: LANDING,
             id: 'run_waiting',

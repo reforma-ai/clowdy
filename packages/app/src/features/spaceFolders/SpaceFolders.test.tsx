@@ -1016,6 +1016,29 @@ it('says who connects GitHub when the Organization has no installation', async (
     expect(trigger()!.disabled).toBe(true);
 });
 
+it('leads to the page that connects GitHub where Cloud has one, and looks again when the person is back', async () => {
+    let found: BackendFolderGitHub = { repository: 'acme/app', reason: 'not_bound' };
+    const page = 'https://cloud.test/connect/github?organization=team';
+    const { trigger } = await openAccess({
+        answers: {
+            'GET /v1/spaces/s1/folders/f_app/github': () => ok(found),
+            'GET /v1/organizations/team/integrations': ok({
+                services: [],
+                connections: [],
+                connectAt: { github: page },
+            }),
+        },
+    });
+    const link = () => document.querySelector<HTMLAnchorElement>(`a[href="${page}"]`);
+    await vi.waitFor(() => expect(link()).not.toBeNull());
+    expect(document.body.textContent).toContain(m.desktop_folder_github_not_connected());
+    expect(document.body.textContent).not.toContain(m.desktop_folder_github_not_bound());
+    found = { ...IDS, operations: PUSH };
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await vi.waitFor(() => expect(link()).toBeNull());
+    expect(trigger()!.disabled).toBe(false);
+});
+
 it('shows what is allowed now when somebody else changed it meanwhile', async () => {
     const { submit, trigger, choose } = await openAccess({
         operations: ['clone', 'fetch'],

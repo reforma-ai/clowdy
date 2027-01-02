@@ -26,6 +26,8 @@ import {
     type AutomationWorkResult,
     type AutomationWorkReview,
     type IntegrationFound,
+    type IntegrationsList,
+    type IntegrationTrigger,
     isAgentStep,
     isTerminalAutomationRunState,
 } from '@clowdy/protocol';
@@ -33,6 +35,7 @@ import {
 import { formatDuration, formatMessageTime, formatTime } from '../../shared/time';
 import { formatTokens } from '../../shared/tokens';
 import { PRIORITY_NAMES } from '../tasks/taskPriority';
+import { describedBy } from './eventServices';
 
 import type { ChipTone } from '@clowdy/components/Chip';
 
@@ -163,31 +166,46 @@ function taskText(when: AutomationTaskConditions, nameOf?: NameOf): string {
 const exactly = ({ id, name }: IntegrationFound): string => `${inPlainSight(name)} (${inPlainSight(id)})`;
 
 /** The conditions of an event, in the words of the document. What a service calls them is known where its description is. `isExact`: with the IDs that decide. */
-const eventConditions = (when: AutomationEventConditions | undefined, isExact = false): string[] =>
+const eventConditions = (
+    when: AutomationEventConditions | undefined,
+    isExact = false,
+    described?: IntegrationTrigger
+): string[] =>
     Object.entries(when ?? {})
         .filter(([, values]) => values.length > 0)
         .map(([field, values]) => {
             const names = values.map(value =>
                 typeof value === 'string' ? inPlainSight(value) : isExact ? exactly(value) : inPlainSight(value.name)
             );
-            return `${titleOfId(field)}: ${new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(names)}`;
+            const label = described?.conditions.find(({ id }) => id === field)?.label[getLocale()] ?? titleOfId(field);
+            return `${label.charAt(0).toLocaleLowerCase(getLocale())}${label.slice(1)} ${new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(names)}`;
         });
 
-function eventText({ connection, on, when }: AutomationEventTrigger, isExact = false): string {
-    const what = { connection: inPlainSight(connection), event: titleOfId(inPlainSight(on)) };
-    const conditions = eventConditions(when, isExact).join(', ');
+function eventText(trigger: AutomationEventTrigger, isExact = false, services?: IntegrationsList): string {
+    const { connection, on, when } = trigger;
+    const described = describedBy(services, trigger);
+    const what = {
+        connection: inPlainSight(connection),
+        event: described?.label[getLocale()] ?? titleOfId(inPlainSight(on)),
+    };
+    const conditions = eventConditions(when, isExact, described).join(', ');
     return conditions ? m.automation_trigger_event_when({ ...what, conditions }) : m.automation_trigger_event(what);
 }
 
 /** `isZoneNamed`: with the zone also when it is the person's own. */
-export function triggerText(trigger: AutomationTrigger, isZoneNamed = false, nameOf?: NameOf): string {
+export function triggerText(
+    trigger: AutomationTrigger,
+    isZoneNamed = false,
+    nameOf?: NameOf,
+    services?: IntegrationsList
+): string {
     switch (trigger.type) {
         case 'schedule':
             return scheduleText(trigger, isZoneNamed);
         case 'task':
             return taskText(trigger.when, nameOf);
         case 'event':
-            return eventText(trigger);
+            return eventText(trigger, false, services);
         default:
             return m.automation_trigger_manual();
     }
@@ -201,13 +219,20 @@ const whoText = (who: AutomationWhoCanStart = 'team'): string =>
           : who.people.map(exactly).join(', ');
 
 /** What starts an automation, in one line: the first trigger that does it by itself, and how many more there are. Anyone can start it by hand, so that is said only when it is all. */
-export function triggersText(triggers: readonly AutomationTrigger[], nameOf?: NameOf): string {
+export function triggersText(
+    triggers: readonly AutomationTrigger[],
+    nameOf?: NameOf,
+    services?: IntegrationsList
+): string {
     const own = triggers.filter(trigger => trigger.type !== 'manual');
     const [first] = own;
     if (!first) return m.automation_trigger_manual();
     return own.length === 1
-        ? triggerText(first, false, nameOf)
-        : m.automation_trigger_and_more({ trigger: triggerText(first, false, nameOf), count: own.length - 1 });
+        ? triggerText(first, false, nameOf, services)
+        : m.automation_trigger_and_more({
+              trigger: triggerText(first, false, nameOf, services),
+              count: own.length - 1,
+          });
 }
 
 /* ---------------------------------- Steps ---------------------------------- */
@@ -312,6 +337,7 @@ const OWN_REASONS: ReadonlySet<AutomationRunFailure> = new Set([
 
 const NOTES: Record<AutomationRunNote, (input: { device: string }) => string> = {
     may_still_run: m.automation_note_may_still_run,
+    message_lost: m.automation_note_message_lost,
     report_unreadable: m.automation_note_report_unreadable,
 };
 
@@ -477,17 +503,19 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
                     ? m.automation_issue_device()
                     : field === 'folder'
                       ? m.automation_issue_folder()
-                      : field === 'labels'
-                        ? m.automation_issue_label()
-                        : field === 'days'
-                          ? m.automation_issue_days()
-                          : path === 'triggers'
-                            ? m.automation_issue_triggers()
-                            : path === 'flow'
-                              ? m.automation_issue_steps()
-                              : path === 'name'
-                                ? m.automation_issue_name()
-                                : m.automation_issue_required();
+                      : field === 'people'
+                        ? m.automation_issue_people()
+                        : field === 'labels'
+                          ? m.automation_issue_label()
+                          : field === 'days'
+                            ? m.automation_issue_days()
+                            : path === 'triggers'
+                              ? m.automation_issue_triggers()
+                              : path === 'flow'
+                                ? m.automation_issue_steps()
+                                : path === 'name'
+                                  ? m.automation_issue_name()
+                                  : m.automation_issue_required();
         case 'too_long':
             return m.automation_issue_too_long();
         case 'unknown_device':
@@ -512,6 +540,8 @@ export function issueText({ code, path, message }: AutomationValidationIssue): s
         case 'unknown_connection':
         case 'unknown_service':
             return m.automation_problem_connection_missing();
+        case 'foreign_repository':
+            return m.automation_issue_repository();
         case 'anyone_can_start':
             return m.automation_who_anyone_warning();
         case 'no_conditions':

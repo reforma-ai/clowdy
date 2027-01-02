@@ -13,6 +13,7 @@ import { BackendPublicAccounts } from './publicAccounts';
 import { backendAuthMode } from './publicAuthConfig';
 
 import type { BackendTransaction } from './database';
+import type { IntegrationSignIns } from './integrations/signIns';
 import type { BackendSocialAuth } from './social';
 
 /** Dedicated browser boundary; never forwards cookies or Origins into the native API. */
@@ -24,7 +25,9 @@ export class BackendAuthHttp {
         readonly accounts = new BackendPublicAccounts(auth, { registration: false }),
         /** Google and GitHub sign-in; off without configured providers. */
         readonly social?: BackendSocialAuth,
-        readonly afterMachineRevocation?: (machineIds: readonly string[]) => void | Promise<void>
+        readonly afterMachineRevocation?: (machineIds: readonly string[]) => void | Promise<void>,
+        /** The page that connects services by a sign-in there. */
+        readonly signIns?: IntegrationSignIns
     ) {}
 
     async respond(request: Request, trustedProxy = false, clientIp?: string): Promise<Response> {
@@ -176,10 +179,15 @@ export class BackendAuthHttp {
         const session = await this.sessionOf(cookies, proof, origin, request.headers.get('user-agent'));
         authenticated = true;
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
+        const caller = { actor, sessionId: session.id, origin, write };
+        if (request.method === 'GET' && path === '/auth/connect' && this.signIns)
+            return reply(await this.signIns.describe(caller, url.searchParams));
         if (request.method === 'POST') {
             this.limiter.consume(`user:${session.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
             if (!verifySessionCsrf(request.headers.get('x-clowdy-csrf') ?? '', session.csrf))
                 throw new BackendError('forbidden');
+            if (path.startsWith('/auth/connect/') && this.signIns)
+                return reply(await this.signIns.post(path, body, caller));
             return handleSessionAuthPost({
                 auth: this.auth,
                 afterMachineRevocation: this.afterMachineRevocation,

@@ -20,6 +20,7 @@ import { useAutomationReadiness } from '../automationDevices';
 import { checkLines, fixerText } from '../automationDevices/readinessText';
 import styles from './Automations.module.css';
 import { useAutomations } from './context';
+import { hasEvents } from './eventServices';
 import { ChoiceField, Field, NumberField, SwitchField } from './fields';
 import { patched } from './flowEdit';
 import { RESULT_LABELS, warningText } from './text';
@@ -133,9 +134,11 @@ export const SettingsForm = observer(function SettingsForm({
                     hint={
                         where.chat !== 'same'
                             ? undefined
-                            : document.triggers.some(({ type }) => type === 'task')
-                              ? m.automation_chat_same_task_hint()
-                              : m.automation_chat_same_hint()
+                            : hasEvents(document.triggers)
+                              ? m.automation_chat_same_subject_hint()
+                              : document.triggers.some(({ type }) => type === 'task')
+                                ? m.automation_chat_same_task_hint()
+                                : m.automation_chat_same_hint()
                     }
                     choices={[
                         { id: 'new', label: m.automation_chat_new() },

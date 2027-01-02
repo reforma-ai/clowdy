@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 
 import { digest } from './crypto';
-import { databaseNumber } from './database';
+import { databaseNumber, queryOne } from './database';
 import { BackendError } from './errors';
 import { OPERATION_PERMISSIONS, REQUIRED_GRANT } from './githubPermissions';
 import { type GitHubRefusalReason, GitHubRefused } from './githubRefusal';
+import { connectionOfAccount, endConnection } from './integrations/connections';
 import { BackendMachines } from './machines';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } from '@clowdy/protocol';
@@ -102,6 +103,32 @@ export class BackendGitHub {
         if (!Number.isSafeInteger(installationId) || installationId <= 0) throw new BackendError('invalid');
         if (teamId !== null && !(await tx.one('SELECT id FROM teams WHERE id=$1', [teamId])))
             throw new BackendError('not_found');
+        // A connection of another Organization would go on hearing of the account.
+        const connection = await connectionOfAccount(tx, 'github', String(installationId));
+        if (connection && connection.teamId !== teamId) await endConnection(tx, actor, connection);
+        await this.releaseInstallation(tx, installationId);
+        if (teamId !== null)
+            await tx.execute(`INSERT INTO github_installations VALUES ($1,$2)`, [installationId, teamId]);
+    }
+    /** The Organization that has the installation, whether the operator gave it or an administrator proved it to be theirs. */
+    async installationOwner(tx: BackendTransaction, installationId: number): Promise<string | undefined> {
+        const row = await queryOne<{ teamId: string }>(
+            tx,
+            'SELECT "teamId" FROM github_installations WHERE "installationId"=$1',
+            [installationId]
+        );
+        return row?.teamId;
+    }
+    /** For one that is proved to be theirs, and that no other Organization has. What the operator gave them before stays, with its grants. */
+    async takeInstallation(tx: BackendTransaction, installationId: number, teamId: string): Promise<void> {
+        await tx.execute('INSERT INTO github_installations VALUES ($1,$2) ON CONFLICT DO NOTHING', [
+            installationId,
+            teamId,
+        ]);
+        await this.assertInstallation(tx, installationId, teamId);
+    }
+    /** Nobody has the installation any more, and every grant made with it ends. */
+    async releaseInstallation(tx: BackendTransaction, installationId: number): Promise<void> {
         // Rebinding or revoking cannot resurrect old operation authorizations.
         await tx.execute(
             `DELETE FROM github_authorizations WHERE EXISTS (SELECT 1 FROM github_grants WHERE github_grants."spaceId"=${tx.dialect === 'postgres' ? "github_authorizations.value::jsonb->>'spaceId'" : "json_extract(github_authorizations.value,'$.spaceId')"} AND github_grants.repository=${tx.dialect === 'postgres' ? "github_authorizations.value::jsonb->>'repository'" : "json_extract(github_authorizations.value,'$.repository')"} AND ${tx.dialect === 'postgres' ? "(github_grants.value::jsonb->>'installationId')::bigint" : "json_extract(github_grants.value,'$.installationId')"}=$1)`,
@@ -112,8 +139,6 @@ export class BackendGitHub {
             [installationId]
         );
         await tx.execute(`DELETE FROM github_installations WHERE "installationId"=$1`, [installationId]);
-        if (teamId !== null)
-            await tx.execute(`INSERT INTO github_installations VALUES ($1,$2)`, [installationId, teamId]);
     }
     private async assertInstallation(tx: BackendTransaction, installationId: number, teamId: string): Promise<void> {
         if (

@@ -1701,4 +1701,23 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN session_cost TEXT;');
         },
     },
+    {
+        // What a connected service told the chats of a run, by Cloud's ID, so one that it sends again is taken once. `is_counted`: no person wrote in the chat since.
+        version: 94,
+        up(db) {
+            db.run(`
+                CREATE TABLE automation_messages (
+                    run_id TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+                    message_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    commit_sha TEXT,
+                    is_counted INTEGER NOT NULL DEFAULT 1,
+                    at INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, message_id)
+                );
+                CREATE INDEX automation_messages_chat ON automation_messages (chat_id);
+            `);
+        },
+    },
 ];

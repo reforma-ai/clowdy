@@ -1,4 +1,4 @@
-/** Schema 57 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 58 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -143,6 +143,12 @@ export const SQLITE_SCHEMA = [
         name: 'integration_events_delivery',
         tbl_name: 'integration_events',
         sql: 'CREATE UNIQUE INDEX integration_events_delivery ON integration_events ("connectionId", "deliveryId")',
+    },
+    {
+        type: 'index',
+        name: 'integration_connections_account',
+        tbl_name: 'integration_connections',
+        sql: 'CREATE UNIQUE INDEX integration_connections_account ON integration_connections (service, "accountKey") WHERE "accountKey" IS NOT NULL',
     },
     {
         type: 'index',
@@ -460,7 +466,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'automation_runs',
         tbl_name: 'automation_runs',
-        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL DEFAULT 1,\n        "causedBy" TEXT,\n        "subjectKey" TEXT,\n        event TEXT,\n        outsider INTEGER NOT NULL DEFAULT 0\n    )',
+        sql: 'CREATE TABLE automation_runs (\n        id TEXT PRIMARY KEY,\n        "spaceId" TEXT NOT NULL REFERENCES spaces(id),\n        "automationId" TEXT NOT NULL REFERENCES automations(id),\n        position INTEGER NOT NULL,\n        name TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        "machineId" TEXT NOT NULL REFERENCES machines(id),\n        "folderId" TEXT,\n        state TEXT NOT NULL,\n        "triggerType" TEXT NOT NULL,\n        "plannedAt" INTEGER NOT NULL,\n        "startedBy" TEXT,\n        "againOf" TEXT,\n        "stepsTotal" INTEGER NOT NULL,\n        "waitSince" INTEGER,\n        "waitReason" TEXT,\n        "waitText" TEXT,\n        "startUntil" INTEGER,\n        "nextTryAt" INTEGER,\n        "sentAt" INTEGER,\n        "takenAt" INTEGER,\n        "deviceSeq" INTEGER NOT NULL,\n        report TEXT,\n        "reportedAt" INTEGER,\n        "askedAt" INTEGER,\n        "questionId" TEXT,\n        "askedIds" TEXT,\n        "answerId" TEXT,\n        "callKey" TEXT,\n        error TEXT,\n        failure TEXT,\n        note TEXT,\n        "retryKey" TEXT,\n        "cancelRequestedAt" INTEGER,\n        "cancelledBy" TEXT,\n        "createdAt" INTEGER NOT NULL,\n        "startedAt" INTEGER,\n        "finishedAt" INTEGER,\n        revision INTEGER NOT NULL,\n        "triggerWhen" TEXT,\n        "taskId" TEXT,\n        "taskKey" TEXT,\n        "taskTitle" TEXT,\n        depth INTEGER NOT NULL DEFAULT 1,\n        "causedBy" TEXT,\n        "subjectKey" TEXT,\n        event TEXT,\n        outsider INTEGER NOT NULL DEFAULT 0,\n        checkout TEXT\n    )',
     },
     {
         type: 'table',
@@ -514,7 +520,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'integration_connections',
         tbl_name: 'integration_connections',
-        sql: 'CREATE TABLE integration_connections (\n        id TEXT PRIMARY KEY,\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        service TEXT NOT NULL,\n        name TEXT NOT NULL,\n        "nameKey" TEXT NOT NULL,\n        account TEXT NOT NULL,\n        address TEXT NOT NULL,\n        "values" TEXT NOT NULL,\n        "createdAt" INTEGER NOT NULL,\n        "lastEventAt" INTEGER\n    )',
+        sql: 'CREATE TABLE integration_connections (\n        id TEXT PRIMARY KEY,\n        "teamId" TEXT NOT NULL REFERENCES teams(id),\n        service TEXT NOT NULL,\n        name TEXT NOT NULL,\n        "nameKey" TEXT NOT NULL,\n        account TEXT NOT NULL,\n        address TEXT NOT NULL,\n        "values" TEXT NOT NULL,\n        "createdAt" INTEGER NOT NULL,\n        "lastEventAt" INTEGER,\n        "accountKey" TEXT\n    )',
     },
     {
         type: 'table',
@@ -1526,6 +1532,11 @@ export const TABLES: {
                 type: 'INTEGER',
                 pk: 0,
             },
+            {
+                name: 'checkout',
+                type: 'TEXT',
+                pk: 0,
+            },
         ],
     },
     {
@@ -1854,6 +1865,11 @@ export const TABLES: {
             {
                 name: 'lastEventAt',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'accountKey',
+                type: 'TEXT',
                 pk: 0,
             },
         ],

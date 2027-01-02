@@ -6,10 +6,12 @@ import {
     type AutomationAuthor,
     type AutomationDevice,
     type AutomationDocument,
+    type AutomationGitAccess,
     type AutomationReason,
     type AutomationRunListItem,
     type AutomationRunTaken,
     type AutomationTaskConditions,
+    automationCheckoutSchema,
     flattenAutomationSteps,
     isTerminalAutomationRunState,
     MAX_AUTOMATION_PROGRESS_WAIT_MS,
@@ -41,6 +43,7 @@ import {
 } from './runs';
 import { Turns } from './turns';
 
+import type { IntegrationCheckout } from '@clowdy/integrations';
 import type { OrganizationGit } from '../automationDevices/organizationGit';
 import type { BackendTransaction } from '../database';
 import type { IntegrationEvents } from '../integrations/events';
@@ -100,6 +103,19 @@ const eventForDevice = (
     ...(subject.url && { url: subject.url }),
     ...(text && { text }),
 });
+
+/** The default branch is changed by whoever may merge. Cloud sees to that at each push through its connection, and the Git of a device is not asked to. */
+const checkoutForDevice = (
+    { ref, commit, base, branch, isDefault, isForeign }: IntegrationCheckout,
+    git: AutomationGitAccess | undefined
+) =>
+    automationCheckoutSchema.safeParse({
+        ref,
+        commit,
+        base,
+        ...(branch && !(isDefault && git !== 'organization') && { branch }),
+        ...(isForeign && { isForeign }),
+    });
 
 interface Services {
     store: BackendStore;
@@ -549,6 +565,15 @@ export class BackendAutomationRunner {
         const missing = blockerOf(await this.readiness(machineId, spaceId, run.folderId), document);
         if (missing) return this.postpone(id, missing);
 
+        let found: IntegrationCheckout | undefined;
+        try {
+            if (run.event !== null)
+                found = await this.services.eventStarts.checkoutOf(JSON.parse(run.event) as RunEvent);
+        } catch (error) {
+            console.error('A service did not say what code a run is about', error instanceof Error ? error.name : '');
+            return this.postpone(id, { text: NO_CODE });
+        }
+
         let prepared: Awaited<ReturnType<typeof prepareSpace>>;
         try {
             prepared = await prepareSpace(
@@ -558,13 +583,17 @@ export class BackendAutomationRunner {
                 organizationGit,
                 machineId,
                 spaceId,
-                run.folderId ?? undefined
+                run.folderId ?? undefined,
+                found?.ref
             );
         } catch (error) {
             return this.postpone(id, {
                 text: error instanceof GitHubRefused ? error.message : 'The Space could not be prepared on the device',
             });
         }
+
+        const checkout = found && checkoutForDevice(found, prepared.git);
+        if (checkout && !checkout.success) return this.postpone(id, { text: NO_CODE });
 
         // Written down before it leaves: whatever happens from here on, Cloud knows that the device may have the run.
         const sent = await store.db.write(async tx => {
@@ -577,7 +606,11 @@ export class BackendAutomationRunner {
             await changeRun(
                 tx,
                 current,
-                { sentAt: current.sentAt ?? this.now(), outsider: Number(isOutsiders) },
+                {
+                    sentAt: current.sentAt ?? this.now(),
+                    outsider: Number(isOutsiders),
+                    checkout: checkout ? JSON.stringify(checkout.data) : null,
+                },
                 this.now()
             );
             const places = await placesOf(tx, store, spaceId);
@@ -596,6 +629,7 @@ export class BackendAutomationRunner {
                 projectId: prepared.projectId,
                 ...(prepared.folder && { folderId: prepared.folder }),
                 ...(prepared.git && { git: prepared.git }),
+                ...(checkout && { checkout: checkout.data }),
                 document: sent.document,
                 roleIds: roleIdsOf(document),
                 subject: subjectOf(run),
@@ -1075,6 +1109,7 @@ export class BackendAutomationRunner {
 
 const NO_ACCESS = 'Automations may no longer use the device, the folder or the Space';
 const NO_STARTER = 'The person who started the run has no access to the Space any more';
+const NO_CODE = 'The connected service did not say which commit this is about';
 const BUSY = 'The device is busy with other requests';
 
 const REFUSED: Record<Extract<AutomationRunTaken, { taken: false }>['reason'], string> = {

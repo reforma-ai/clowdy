@@ -73,6 +73,28 @@ flow:
       If something is still open after three rounds, open a draft pull request and ask a person.
 ```
 
+## Review a PR
+
+The same as the ready one in the app. It needs GitHub among the connected services of the Organization, and `connection` is its name there. Each pull request is reviewed once, and a tag in a comment goes on in the same chat. Only people who may push to the repository start it. Keep it so unless the user asks for more, since `who_can_start: anyone` lets the words and the code of strangers reach the agent.
+
+```yaml
+name: Review a PR
+triggers:
+  - { type: event, connection: acme, on: opened }
+  - { type: event, connection: acme, on: tagged }
+where: { device: Studio Mac, folder: website, chat: same }
+work: { ask: true, tests: true, review: false, result: nothing }
+flow:
+  - agent: review
+    name: Review
+    role: Review
+    do: |
+      Review the pull request this run is about. Read its changes against the base branch and the code around them. Look for mistakes, missed cases, missing tests and security problems.
+      Make sure of each finding in the code before you write it down, and leave out matters of taste.
+      Answer once with `clowdy automation reply`: serious things first, each with its file and line and why it matters. When there is nothing to fix, say so in a sentence.
+      When somebody tagged you, do what they ask and answer there in place of a new review. When a person of the team asks for a fix, make it, run the tests, commit and run `git push`. Change nothing that nobody asked for.
+```
+
 ## Check the site
 
 No change to the code, so there is no result to deliver. The script fails the run, and nobody is told through an agent.

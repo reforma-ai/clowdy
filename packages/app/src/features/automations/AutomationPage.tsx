@@ -22,6 +22,7 @@ import { removeAutomation, runAutomation } from './actions';
 import { failureOf } from './automationsApi';
 import { useAutomations } from './context';
 import { AutomationDraft } from './draft';
+import { hasEvents, useServices } from './eventServices';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { fieldId } from './fields';
 import { addBeside, addLane, addLanes, addStep, moveStep, removeStep } from './flowEdit';
@@ -154,6 +155,7 @@ const Editor = observer(function Editor({
     const isReadOnly = !store.isAdmin;
     const steps = flattenAutomationSteps(document.flow);
     const step = selection?.on === 'step' ? steps.find(({ id }) => id === selection.stepId) : undefined;
+    const services = useServices(store, hasEvents(document.triggers));
     const taskChoices = useTaskChoices(store, isPickingTask || document.triggers.some(({ type }) => type === 'task'));
     // Only tasks start it, so a start by hand is about one too.
     const needsTask = base?.triggers.every(({ type }) => type === 'task') ?? false;
@@ -416,6 +418,7 @@ const Editor = observer(function Editor({
                             }
                             edits={isReadOnly ? undefined : edits}
                             nameOf={nameOfChoice(taskChoices?.value)}
+                            services={services}
                             viewOf={node => {
                                 const problem = draft.problemsUnder(
                                     node.kind === 'triggers' ? 'triggers' : node.path
@@ -455,7 +458,12 @@ const Editor = observer(function Editor({
                             </Text>
                         )}
                         {selection?.on === 'triggers' ? (
-                            <TriggerForm draft={draft} isReadOnly={isReadOnly} warning={brokenTrigger} />
+                            <TriggerForm
+                                draft={draft}
+                                folders={choices.folders}
+                                isReadOnly={isReadOnly}
+                                warning={brokenTrigger}
+                            />
                         ) : step ? (
                             <StepForm
                                 draft={draft}
