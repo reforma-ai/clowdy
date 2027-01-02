@@ -36,6 +36,10 @@ export const AUTOMATIONS_POLL_MS = 3000;
 
 /** The longest answer to one question, and the longest comment with it. */
 export const MAX_AUTOMATION_ANSWER_TEXT = 20_000;
+/** Questions on one card that can be answered in Cloud. A longer card is answered in the chat. */
+export const MAX_AUTOMATION_QUESTIONS = 20;
+/** The newest answers of a run that its page shows. */
+export const MAX_AUTOMATION_ANSWERS_SHOWN = 20;
 /** How long something waits for a person before their phone hears of it, as for any chat. */
 export const AUTOMATION_PUSH_DELAY_MS = 30_000;
 

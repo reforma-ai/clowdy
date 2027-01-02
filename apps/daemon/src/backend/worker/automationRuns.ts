@@ -1,8 +1,11 @@
 import {
+    AUTOMATION_RUN_ANSWER_OPERATION,
     AUTOMATION_RUN_RETRY_OPERATION,
     AUTOMATION_RUN_START_OPERATION,
     AUTOMATION_RUNS_PROGRESS_OPERATION,
     AUTOMATION_RUNS_STOP_OPERATION,
+    type AutomationRunAnswer,
+    type AutomationRunAnswered,
     type AutomationRunReport,
     type AutomationRunRetry,
     type AutomationRunStart,
@@ -11,6 +14,7 @@ import {
     type AutomationRunsStop,
     type AutomationRunsStopped,
     type AutomationRunTaken,
+    automationRunAnswerSchema,
     automationRunRetrySchema,
     automationRunStartSchema,
     automationRunsProgressSchema,
@@ -21,12 +25,16 @@ import {
 } from '@clowdy/protocol';
 
 import { type ActorContext, actingFor, actorChatOwner, canAccessProject } from '../../actor';
+import { chatIdsOfSteps, questionKey } from '../../automations/report';
+import { automationAnswer } from '../../db/automationAnswers';
 import {
     type CloudAutomationRun,
     cloudAutomationRun,
     insertCloudAutomationRun,
     markCloudAutomationRunStopped,
 } from '../../db/automationCloudRuns';
+import { getChat } from '../../db/chats';
+import { findQuestion } from '../../db/items';
 import { CommandError, errorMessage } from '../../errors';
 
 import type { Services } from '../../commands';
@@ -54,7 +62,7 @@ const refused = (
  * The device's side of a run that Cloud starts. Every start is written down with the backend and the Space it came from, and everything asked later is answered only for
  * those, so Cloud never sees or stops a run of the device's own. Nothing waits here for Cloud: a start is done now or not at all.
  */
-export function automationRuns({ store, automations }: Services): AutomationRunsHandler {
+export function automationRuns({ store, automations, runs: agents }: Services): AutomationRunsHandler {
     /** The run when this backend started it for the Space of the connection. */
     const own = (runId: string, membership: WorkerMembership, actor: ActorContext): CloudAutomationRun | undefined => {
         const known = cloudAutomationRun(store.db, runId);
@@ -120,6 +128,68 @@ export function automationRuns({ store, automations }: Services): AutomationRuns
             return refusalOf(error);
         }
         return { taken: true, report: automations.report(runId)! };
+    };
+
+    /**
+     * Takes an answer once. Who answered is written down with the answer itself, so one that Cloud sends again after a lost reply or a restart is known, and of two
+     * answers from two places one counts. A question that cannot be answered this moment, as while the daemon starts, is to be asked about again.
+     */
+    const answer = (
+        { answerId, runId, questionId, answers, note, by }: AutomationRunAnswer,
+        membership: WorkerMembership,
+        actor: ActorContext
+    ): AutomationRunAnswered => {
+        const run = own(runId, membership, actor) && automations.getRun(runId);
+        const not = (
+            reason: Extract<AutomationRunAnswered, { taken: false }>['reason'],
+            later = false
+        ): AutomationRunAnswered => {
+            const report = run && automations.report(runId);
+            return { taken: false, later, reason, ...(report && { report }) };
+        };
+        if (!run) return not('not_found');
+        const known = automationAnswer(store.db, runId, questionId);
+        if (known)
+            return known.answerId === answerId ? { taken: true, report: automations.report(runId)! } : not('answered');
+        if (run.cancelRequestedAt !== undefined || run.state === 'stopping' || isTerminalAutomationRunState(run.state))
+            return not('closed');
+        for (const chatId of chatIdsOfSteps(store.db, run.steps)) {
+            const agentRunId = getChat(store.db, chatId)?.orchestratorRunId;
+            const body = agentRunId ? findQuestion(store.db, agentRunId, questionId)?.body : undefined;
+            if (!agentRunId || body?.kind !== 'question') continue;
+            if (body.answer !== undefined) return not('answered');
+            if (body.state === 'preparing') return not('busy', true);
+            if (body.state !== undefined) return not('closed');
+            const asked = body.questions?.length ? body.questions : undefined;
+            const words = (asked ?? [body]).map((_, index) => answers[questionKey(index)]?.trim());
+            if (words.some(each => !each)) return not('invalid');
+            try {
+                store.tx(() => {
+                    agents.answerQuestion(
+                        agentRunId,
+                        questionId,
+                        {
+                            ...(asked
+                                ? {
+                                      answers: Object.fromEntries(
+                                          asked.map(({ id }, index) => [id, { answer: words[index]! }])
+                                      ),
+                                  }
+                                : { answer: words[0]! }),
+                            ...(note?.trim() && { note: { text: note } }),
+                        },
+                        // In a Personal organization the chat is the person's own, and needs no name.
+                        actorChatOwner(actor) && by
+                    );
+                    automations.personAnswered(chatId, { questionId, answerId, by });
+                });
+            } catch (error) {
+                console.warn(`[clowdy] an answer to automation run ${runId} was not taken: ${errorMessage(error)}`);
+                return error instanceof CommandError && error.code === 'invalid' ? not('invalid') : not('busy', true);
+            }
+            return { taken: true, report: automations.report(runId)! };
+        }
+        return not('closed');
     };
 
     const progress = async (
@@ -200,6 +270,10 @@ export function automationRuns({ store, automations }: Services): AutomationRuns
             case AUTOMATION_RUN_RETRY_OPERATION: {
                 const input = automationRunRetrySchema.safeParse(body);
                 return input.success ? retry(input.data, membership, actor) : null;
+            }
+            case AUTOMATION_RUN_ANSWER_OPERATION: {
+                const input = automationRunAnswerSchema.safeParse(body);
+                return input.success ? answer(input.data, membership, actor) : null;
             }
             case AUTOMATION_RUNS_PROGRESS_OPERATION: {
                 const input = automationRunsProgressSchema.safeParse(body);
