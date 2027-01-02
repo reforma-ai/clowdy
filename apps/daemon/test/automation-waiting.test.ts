@@ -419,6 +419,24 @@ for (const dialect of DIALECTS) {
             expect((await list(c, 'bob')).items).toEqual([]);
         });
 
+        test('has a row of its own for a new run that starts while the one before waits', async () => {
+            const c = await automationStore(dialect);
+            const automation = await c.create();
+            const start = async () => {
+                const { id } = await c.startRun(automation.id);
+                await c.settle();
+                await c.take(id);
+                await c.report(id, { seq: 2, state: 'waiting_user', wait: { ...card()!, since: c.clock.now } });
+                c.clock.now += MINUTE;
+                return id;
+            };
+            const [first, second] = [await start(), await start()];
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([first, second]);
+            c.ok(await answer(c, 'bob', second));
+            expect((await list(c)).items.map(({ run }) => run.id)).toEqual([first]);
+            expect((await detail(c, first)).wait).toMatchObject({ for: 'person' });
+        });
+
         test('is for the one behind an agent, for nobody behind a schedule, and for no agent', async () => {
             const c = await automationStore(dialect);
             const automation = await c.create({ name: 'Nightly' });

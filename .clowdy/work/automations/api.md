@@ -47,15 +47,16 @@ They stay on the device and need it online. They go through `/v1/machines/:machi
 - The card in the chat works as before, and the two never both count. When both were given, the one the device had first stays, and the other is `not_taken` in `answers` of the run.
 - `answers` of a run says who answered what. Without `by` somebody answered on the device itself.
 - Several lanes can ask at once. The run then shows the first question, and the next one after the device has the answer.
-- `wait.for: 'person'` without a `question` has no card. Show the chat, Retry where it applies and Cancel. Writing in the chat needs the device.
+- `wait.for: 'person'` without a `question` has no card. Show the chat, Retry where it applies and Cancel. Writing in the chat needs the device. A card with more than 20 questions comes this way too, and is answered in the chat.
+- A question stays open when the device restarts, with the same `questionId`.
 - `wait` can also be there while `state` is `running`, when other lanes work.
 
-**Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. `device.online` of a run changes without a revision.
+**Waiting for you.** `GET /v1/automations/waiting` is the list of one person over all Spaces, for the computer and the phone. Every row has its run, so nothing else is needed to show and open it. While the app is visible ask `GET /v1/automations/waiting/revision` every 3 seconds, and read the list when `revision` differs. `count` is the number for the badge. A device that goes away or comes back changes this revision too.
 
 - Only whoever started a run is called, and a schedule calls nobody. Everybody with access to the Space sees `waitingRuns` on the Automations button.
 - A failed run leaves the list when it is retried, when a later run of the same automation succeeds or when the person takes it off with `POST /v1/automations/waiting/:run/dismiss`. That is for this person only. Only a row of the kind `failed` can be taken off.
 
-**Push.** Cloud sends it to the phones and installed web apps of the person who is called, 30 seconds after the run began to wait or failed and when that is still so. Its title is the name of the automation, its text is the one of every chat ("needs attention", "failed") and the Space stands beside it. It never has words of a question or an error. The choices for chat notifications apply.
+**Push.** Cloud sends it to the phones and installed web apps of the person who is called, 30 seconds after the run began to wait or failed and when that is still so. Its title is the name of the automation, its text is the one of every chat ("needs attention", "failed") and the Space stands beside it. It never has words of a question or an error. The choices for chat notifications apply. In a Personal organization the device already tells its owner about a question and a failed agent, with a push that opens the chat, so Cloud sends only the others there.
 
 - `automationRunOfPush(data)` tells a push about a run from one about a chat, and gives the Space and the run to open. Use it in the tap handler of the phone (`mobilePush.ts`) and of the web app (`sw.js`, which passes the two fields on). Ask it before anything treats `projectId` as a project.
 - When the question is answered or the run ends, Android takes the notification away by itself. iOS and the web cannot, so the app removes what it shows for `chatId === run.id` when it opens the run or when the run left the list.
