@@ -146,7 +146,7 @@ const ConditionField = observer(function ConditionField({
                     <PopoverTrigger>
                         <Button
                             ref={add}
-                            size="xs"
+                            size="sm"
                             variant="bordered"
                             iconOnly={shown.length > 0}
                             aria-label={m.automation_condition_add({ name: label })}

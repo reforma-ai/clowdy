@@ -368,6 +368,7 @@
     color: var(--color-warning-text);
 }
 
+.taskWord,
 .narrowOnly,
 .narrowHidden {
     display: none;
@@ -593,9 +594,9 @@
     width: 100%;
 }
 
-/* A problem stands as far from the next field as a hint does. */
+/* A problem stands as far from the next field as a hint does. It takes no room of its own. */
 .field[data-has-error] {
-    margin-bottom: var(--spacing-xs);
+    margin-bottom: var(--spacing-xl);
 }
 
 /* The words have all the room the switch leaves. */
@@ -665,6 +666,23 @@
     justify-content: space-between;
     gap: var(--spacing-md);
     min-height: var(--spacing-30);
+}
+
+/* The values of a condition and the way to add one, on as many lines as they need. */
+.conditions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-height: var(--spacing-30);
+}
+
+.conditionValues {
+    display: contents;
+}
+
+.conditionPicker {
+    width: 17rem;
 }
 
 .days {
@@ -784,7 +802,13 @@
         flex-basis: auto;
     }
 
-    .runMeta > :last-child {
+    .runMeta > :last-child,
+    .taskChip {
         display: none;
+    }
+
+    /* A row is pressed in its middle, so the task is a word of it and opens from the page of the run. */
+    .taskWord {
+        display: inline;
     }
 }

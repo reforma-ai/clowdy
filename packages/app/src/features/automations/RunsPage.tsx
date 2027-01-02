@@ -7,6 +7,7 @@ import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { MergeInto } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -166,6 +167,7 @@ const MoreRuns = observer(function MoreRuns({ list }: { list: RunsList }) {
 function RunRow({ run }: { run: AutomationRunListItem }) {
     const { openTask } = useAutomations();
     const { task } = run;
+    const taskName = task ? `${task.key} ${task.title}` : '';
     const now = useNow();
     const state = shownState(run);
     const line = runLine(run);
@@ -173,9 +175,7 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
     return (
         <GridListItem
             id={run.id}
-            textValue={[run.automation.name, task && `${task.key} ${task.title}`, RUN_STATES[state].label(), line]
-                .filter(Boolean)
-                .join(', ')}
+            textValue={[run.automation.name, taskName, RUN_STATES[state].label(), line].filter(Boolean).join(', ')}
             icon={<StateIcon state={state} />}
             className={styles.row}
         >
@@ -183,6 +183,7 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
                 <span className={styles.words}>
                     <Text variant="sm" weight="medium" truncate onPointerEnter={titleWhenCut(run.automation.name)}>
                         {run.automation.name}
+                        {task && <span className={styles.taskWord}>{`, ${task.key}`}</span>}
                     </Text>
                     <Text
                         variant="sm"
@@ -195,14 +196,16 @@ function RunRow({ run }: { run: AutomationRunListItem }) {
                 </span>
                 {task && (
                     <Chip
-                        className={styles.still}
+                        className={cn(styles.still, styles.taskChip)}
                         aria-label={
                             task.deleted
-                                ? m.automation_run_task_deleted({ task: `${task.key} ${task.title}` })
-                                : m.automation_run_open_task({ task: `${task.key} ${task.title}` })
+                                ? m.automation_run_task_deleted({ task: taskName })
+                                : openTask
+                                  ? m.automation_run_open_task({ task: taskName })
+                                  : taskName
                         }
                         tooltip={task.deleted ? m.automation_run_task_deleted({ task: task.title }) : task.title}
-                        onPress={task.deleted ? undefined : () => openTask(task.id)}
+                        onPress={task.deleted || !openTask ? undefined : () => openTask(task.id)}
                     >
                         {task.key}
                     </Chip>

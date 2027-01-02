@@ -54,12 +54,14 @@ export const AutomationsScreen = observer(function AutomationsScreen({
     onComeBack: (place: AutomationsPlace) => void;
     onOpenChat: (automationId: string, doc: ComposerDoc) => void;
     onDescribe: (doc: ComposerDoc) => void;
-    onOpenTask: (taskId: string) => void;
+    /** Absent when there is no place to show a task in. */
+    onOpenTask?: (taskId: string) => void;
     /** The chat that changes the automation on this page, to stand beside it. */
     chat?: ReactNode;
 }) {
     useEffect(() => store.watch('section'), [store]);
     const isChatOpen = chat !== undefined;
+    const canOpenTask = onOpenTask !== undefined;
     const openChat = useRef(onOpenChat);
     const describe = useRef(onDescribe);
     const openTask = useRef(onOpenTask);
@@ -84,9 +86,9 @@ export const AutomationsScreen = observer(function AutomationsScreen({
                 openChat.current(id, mentionOf(id, name)),
             isChatOpen,
             describeInChat: () => describe.current(plainTextToDoc(`${m.automation_describe_start()} `)),
-            openTask: (taskId: string) => openTask.current(taskId),
+            openTask: canOpenTask ? (taskId: string) => openTask.current?.(taskId) : undefined,
         }),
-        [store, place, onGo, onComeBack, isChatOpen]
+        [store, place, onGo, onComeBack, isChatOpen, canOpenTask]
     );
 
     // The row or the button that opened a page is gone with the page before, and the keyboard goes on from the start of this one.

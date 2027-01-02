@@ -1037,7 +1037,7 @@ export function Screen() {
                         onComeBack={comeBackToAutomations}
                         onOpenChat={openAutomationChat}
                         onDescribe={doc => ui.openNewDraftWithDoc(doc)}
-                        onOpenTask={id => ui.openTask(id)}
+                        onOpenTask={root.hasActivePlace ? id => ui.openTask(id) : undefined}
                         chat={isChatBeside ? chatContent : undefined}
                     />
                 ) : (

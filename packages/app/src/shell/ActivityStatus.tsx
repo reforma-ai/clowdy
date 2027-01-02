@@ -201,7 +201,8 @@ export const ActivityMenuBody = observer(function ActivityMenuBody({
                 id={`run:${run.id}`}
                 className={cn(styles.row, styles.run)}
                 stacked
-                text={run.automation.name}
+                // Rows about different tasks would look the same.
+                text={run.task ? `${run.automation.name}, ${run.task.key}` : run.automation.name}
                 description={
                     <>
                         <span className={styles.narrowTime}>{time}</span>

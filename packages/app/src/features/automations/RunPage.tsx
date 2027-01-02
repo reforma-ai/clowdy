@@ -237,7 +237,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                             <Text variant="sm" color="secondary">
                                 {runTriggerText(run)}
                             </Text>
-                            {run.trigger.when && (
+                            {run.trigger.when && run.document.triggers.length > 1 && (
                                 <Text variant="sm" color="secondary" wrap="anywhere">
                                     {m.automation_started_fits({ conditions: conditionsText(run.trigger.when) })}
                                 </Text>
@@ -310,6 +310,7 @@ function RunFacts({
     const now = useNow();
     const { openTask } = useAutomations();
     const { task } = run;
+    const taskName = task ? `${task.key} ${task.title}` : '';
     const isOver = isTerminalAutomationRunState(run.state);
     const text = run.state === 'failed' ? failureText(run) : isOver ? run.result : undefined;
     const line = runLine(run);
@@ -360,9 +361,9 @@ function RunFacts({
             {(task || run.pullRequests.length > 0) && (
                 <div className={styles.links}>
                     {task &&
-                        (task.deleted ? (
+                        (task.deleted || !openTask ? (
                             <Text variant="sm" color="secondary" wrap="anywhere">
-                                {m.automation_run_task_deleted({ task: `${task.key} ${task.title}` })}
+                                {task.deleted ? m.automation_run_task_deleted({ task: taskName }) : taskName}
                             </Text>
                         ) : (
                             <Button
@@ -370,10 +371,10 @@ function RunFacts({
                                 variant="filled"
                                 color="secondary"
                                 truncate
-                                aria-label={m.automation_run_open_task({ task: `${task.key} ${task.title}` })}
+                                aria-label={m.automation_run_open_task({ task: taskName })}
                                 onPress={() => openTask(task.id)}
                             >
-                                {`${task.key} ${task.title}`}
+                                {taskName}
                             </Button>
                         ))}
                     {run.pullRequests.map(({ url, text, number, repo }) =>

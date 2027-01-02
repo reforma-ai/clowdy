@@ -34,6 +34,8 @@ import type { CommandInput } from '../../daemon/transport';
 // `Modal` cannot load under the desktop's Vitest (decorators), and neither dialog is opened here.
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('./CreateTaskDialog', () => ({ openCreateTask: vi.fn() }));
+// The demo project has no Cloud, so its runs are only named here. Their section has its own tests in automations.
+vi.mock('../automations/TaskRuns', () => ({ TaskRuns: ({ taskId }: { taskId: string }) => `Runs about ${taskId}` }));
 
 /*
  * The detail panel on the demo project, through the Tasks screen: the Payments tree (CAR-31 active, with CAR-32 active holding CAR-33 done and CAR-34 todo, CAR-35 todo with a checklist
@@ -116,6 +118,12 @@ describe('work locations', () => {
         await click(buttonNamed(chat.title, section));
         expect(ui().chatId).toBe(chat.id);
     });
+});
+
+it('shows the automation runs about the task', async () => {
+    await mountScreen({ prepare: window => window.openTask('t-34') });
+
+    expect(panel('CAR-34').textContent).toContain('Runs about t-34');
 });
 
 describe('the Parent pill', () => {

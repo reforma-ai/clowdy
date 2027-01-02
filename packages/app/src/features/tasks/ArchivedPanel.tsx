@@ -8,6 +8,7 @@ import { type ReactNode, useState } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { Markdown } from '../../stream/Markdown';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
+import { TaskRuns } from '../automations/TaskRuns';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import styles from './ArchivedPanel.module.css';
 import { AssigneeProperty } from './AssigneeProperty';
@@ -149,6 +150,8 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                 </div>
 
                 {!project.source && <LocationsSection task={task} />}
+
+                <TaskRuns key={`runs:${task.id}`} taskId={task.id} />
 
                 <ReferencesSection
                     references={task.references ?? []}

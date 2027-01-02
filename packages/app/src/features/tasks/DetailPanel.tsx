@@ -11,6 +11,7 @@ import { type ReactNode, type Ref, useState } from 'react';
 import { CommandHotkey, commandHint } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { TaskRuns } from '../automations/TaskRuns';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { noMachineReason } from '../spaceFolders/SpaceFolders';
 import { AssigneeProperty } from './AssigneeProperty';
@@ -273,6 +274,8 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         expectChecks={activeExecutors(taskRuns).length > 0}
                     />
                 )}
+
+                <TaskRuns key={`runs:${task.id}`} taskId={task.id} />
 
                 <ReferencesSection
                     references={references}
