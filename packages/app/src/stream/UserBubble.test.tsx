@@ -21,6 +21,12 @@ const links = {
     skillOfName: (name: string) => (name === 'review' ? { name, description: 'Review a diff' } : undefined),
     chatOfId: (id: string) => (id === 'cht_1' ? { id, title: 'Review the API' } : undefined),
 };
+const written = (personOf?: (userId: string) => { isMe: boolean }) =>
+    renderToStaticMarkup(
+        <StreamLinksContext value={{ personOf }}>
+            <UserBubble text="Look again" author={{ userId: 'usr_ana', name: 'Ana' }} at={0} />
+        </StreamLinksContext>
+    );
 const bubble = (text: string) =>
     renderToStaticMarkup(
         <RootStoreProvider value={store}>
@@ -31,6 +37,14 @@ const bubble = (text: string) =>
     );
 
 describe('UserBubble', () => {
+    it('names another person who wrote it, with their picture, and not the person here', () => {
+        const out = written(() => ({ isMe: false }));
+        expect(out).toContain('Ana');
+        expect(out).toContain('<svg');
+        expect(written()).toContain('Ana');
+        expect(written(() => ({ isMe: true }))).not.toContain('Ana');
+    });
+
     it('shows a linked reply separately from the message without duplicating the quoted text', () => {
         const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant' as const, text: 'Original' };
         const out = renderToStaticMarkup(

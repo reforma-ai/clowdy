@@ -229,7 +229,9 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 51n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
         await sql`INSERT INTO users (id,name) VALUES ('ada','Ada')`;
         await sql`INSERT INTO browser_sessions VALUES ('session','hash','proof','csrf','ada','https://clowdy.app',100)`;
         await sql`INSERT INTO web_push_keys VALUES (1,'public','private','mailto:test@example.com',1)`;
@@ -241,6 +243,23 @@ postgres('PostgreSQL snapshot import', () => {
         expect(Array.from(await sql`SELECT * FROM web_push_registrations`)).toEqual([]);
         expect(Array.from(await sql`SELECT id FROM web_push_keys`)).toEqual([{ id: 1n }]);
         await migratePostgres(sql);
+    });
+
+    test('upgrades PostgreSQL v52 with a place for what devices say about automations', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE automation_device_checks');
+        await sql`UPDATE clowdy_postgres_schema SET version=52`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        await sql`INSERT INTO teams VALUES ('team', 'Team')`;
+        await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
+        await sql`INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ('machine','key','Computer','ada','linux','x64',1)`;
+        await sql`INSERT INTO automation_device_checks VALUES ('team','machine','','{}',1)`;
+        await expect(sql`INSERT INTO automation_device_checks VALUES ('team','gone','','{}',1)`).rejects.toThrow();
     });
 
     test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {

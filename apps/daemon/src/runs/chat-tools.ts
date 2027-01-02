@@ -5,7 +5,7 @@ import { basename, isAbsolute } from 'node:path';
 import { isTerminalRunStatus, SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
+import { actorOfOwner, getChatOwner, getRunOwner, sameChatOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
@@ -53,6 +53,7 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
             text: body.text,
             ...(body.handoffs?.length && { handoffs: body.handoffs }),
             ...(body.from && { source: body.from }),
+            ...(body.author && { author: body.author.name }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
         };
     if (body.kind === 'assistant')
@@ -72,6 +73,7 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
                 })),
             }),
             answer: body.answer,
+            ...(body.answeredBy && { answeredBy: body.answeredBy.name }),
             ...(body.answers && { answers: body.answers }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
             ...(body.note && {
@@ -397,9 +399,7 @@ export function chatContactTools({ store, threads, config }: ToolDeps, run: Run)
                         : undefined;
                 return store.read(() => {
                     const runOwner = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
-                    const actor = runOwner
-                        ? memberActor(runOwner.backendId, runOwner.userId, new Set([run.projectId]))
-                        : LOCAL_OWNER_ACTOR;
+                    const actor = actorOfOwner(runOwner, run.projectId);
                     const { chats, nextAfter } = searchChats(
                         store.db,
                         run.projectId,

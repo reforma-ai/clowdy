@@ -2,6 +2,7 @@ import { createContext } from 'react';
 
 import type {
     Attachment,
+    BackendProfileAvatar,
     BrowserAnnotation,
     Chat,
     ChatId,
@@ -16,8 +17,8 @@ import type {
 export interface StreamLinks {
     /** The transcript belongs to a different machine: do not resolve paths or image references on this computer. */
     machineContentUnavailable?: boolean;
-    /** Display name of a member who wrote a shared message. */
-    authorOfMessage?: (itemId: string) => string | undefined;
+    /** Whether a person who wrote is the one here, and their picture. Read while rendering: the picture comes when it is known. */
+    personOf?: (userId: string) => { isMe: boolean; avatar?: BackendProfileAvatar };
     /** Working directory of the chat whose stream is displayed. */
     cwd?: string;
     /** Reads an image inside the chat's workspace; the result is the current file, which can differ from what the agent viewed. */

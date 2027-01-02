@@ -13,6 +13,7 @@ import {
     SOCIAL_SCHEMA,
     SPACE_ICON_SCHEMA,
 } from './authSchema';
+import { AUTOMATION_DEVICE_CHECKS_SCHEMA } from './automationDevices/schema';
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from './clientTrustSchema';
 import { IDEMPOTENCY_SCHEMA } from './idempotencySchema';
 import {
@@ -46,7 +47,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 52;
+export const SCHEMA_VERSION = 53;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -990,6 +991,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 52) {
+        const backup = join(directory, `backend.v52-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 52) return;
+            db.exec(AUTOMATION_DEVICE_CHECKS_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 52, to: 53, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=53');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -1016,6 +1034,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     db.exec(PUSH_SCHEMA);
     db.exec(PUSH_DELIVERIES_SCHEMA);
     db.exec(WEB_PUSH_SCHEMA);
+    db.exec(AUTOMATION_DEVICE_CHECKS_SCHEMA);
     if (!existing) {
         db.exec(PUSH_STATUS_SCHEMA);
         db.exec(MACHINE_WORKSPACE_SCHEMA);

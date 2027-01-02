@@ -10,7 +10,7 @@ import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Autopilot } from '@clowdy/icons/14';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { UserAvatar } from '../../backends/UserAvatar';
 import { reasonOf } from '../../remote/remoteActions';
@@ -293,6 +293,11 @@ export function ResourceAccessFields({
                     </GridList>
                 </SettingsLayout.Card>
             )}
+            {people && automationsChecked && (
+                <Text variant="sm" color="secondary">
+                    {m.automation_readiness_space_access()}
+                </Text>
+            )}
         </div>
     );
 }
@@ -311,6 +316,8 @@ export interface ResourceAccessDialogProps {
     loadMembers: () => Promise<ResourceAccessMembers>;
     onSave: (input: BackendResourceAccessInput) => Promise<unknown>;
     onDetach?: () => Promise<unknown>;
+    /** More about the resource, under who may use it. */
+    details?: ReactNode;
 }
 
 export function openResourceAccessDialog(props: ResourceAccessDialogProps): void {
@@ -388,6 +395,7 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
                 isOwn={props.isOwn}
                 isDisabled={pending}
             />
+            {props.details}
             {error && (
                 <Text variant="sm" color="danger" role="alert">
                     {error}

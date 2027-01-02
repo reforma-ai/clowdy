@@ -2,14 +2,7 @@ import { resolve } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import {
-    type ActorContext,
-    getChatOwner,
-    getRunOwner,
-    isWorkspaceVisible,
-    LOCAL_OWNER_ACTOR,
-    memberActor,
-} from '../actor';
+import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner, isWorkspaceVisible } from '../actor';
 import { workerStoreFor } from '../backend/client';
 import { readGitAutoSync, readPullRequestAttribution } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -36,7 +29,7 @@ const HEADS = 'refs/heads/';
 function actorOf(deps: ToolDeps, run: Run): ActorContext {
     const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
 
-    return owner ? memberActor(owner.backendId, owner.userId, new Set([run.projectId])) : LOCAL_OWNER_ACTOR;
+    return actorOfOwner(owner, run.projectId);
 }
 
 /**

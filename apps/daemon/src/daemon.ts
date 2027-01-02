@@ -17,6 +17,7 @@ import {
 import { AttachmentsService } from './attachments/service';
 import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { automationReadiness } from './backend/worker/automationReadiness';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { machineOwner } from './backend/worker/machineOwner';
@@ -986,7 +987,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                             [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
                     },
                     routedControllers?.bind,
-                    sshAgents?.bind
+                    sshAgents?.bind,
+                    automationReadiness(services, workerStore)
                 ),
                 spaceEnsure: (membership, payload) =>
                     actingFor(payload.owner === true, () => spaceEnsurer.ensure(membership, payload)),

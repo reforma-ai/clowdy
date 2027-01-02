@@ -1909,6 +1909,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect([...commands.keys()].sort()).toEqual([
             'automation_cancel',
             'automation_check',
+            'automation_devices',
             'automation_done',
             'automation_log',
             'automation_retry',

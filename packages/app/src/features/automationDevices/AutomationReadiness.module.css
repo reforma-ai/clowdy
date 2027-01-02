@@ -1,0 +1,33 @@
+.readiness {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-xxs) var(--spacing-md);
+}
+
+.mark {
+    display: grid;
+    color: var(--color-secondary-muted-text);
+
+    &[data-answer='yes'] {
+        color: var(--color-success-text);
+    }
+
+    &[data-answer='no'] {
+        color: var(--color-warning-text);
+    }
+}
+
+.lines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    overflow-wrap: anywhere;
+}

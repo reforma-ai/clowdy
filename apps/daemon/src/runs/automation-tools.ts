@@ -11,7 +11,7 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { type ActorContext, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner } from '../actor';
 import { getDelegationSnapshot, readThreadLimits } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { requireChat } from '../domain/chats';
@@ -154,7 +154,7 @@ export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void 
 
 function actorForChat(deps: ToolDeps, chatId: string, projectId: string): ActorContext {
     const owner = getChatOwner(deps.store.db, chatId);
-    return owner ? memberActor(owner.backendId, owner.userId, new Set([projectId])) : LOCAL_OWNER_ACTOR;
+    return actorOfOwner(owner, projectId);
 }
 
 const yamlSourceFields = {

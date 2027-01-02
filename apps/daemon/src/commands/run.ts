@@ -3,9 +3,12 @@ import { setRunArchived } from '../domain/runArchive';
 
 import type { CommandOf, Handlers, Services } from './context';
 
-function answerQuestion({ runs, automations }: Services, command: CommandOf<'run.answer' | 'run.answerWithNote'>) {
+function answerQuestion(
+    { runs, automations, actor }: Services,
+    command: CommandOf<'run.answer' | 'run.answerWithNote'>
+) {
     const { chatId } = runs.require(command.runId);
-    runs.answerQuestion(command.runId, command.questionId, command);
+    runs.answerQuestion(command.runId, command.questionId, command, actor?.automation?.person);
     if (chatId) automations.personWrote(chatId);
     return { runId: command.runId };
 }

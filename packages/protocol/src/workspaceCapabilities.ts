@@ -16,7 +16,8 @@ import {
  * Revision 9 takes `advertise` and the `clientId` of `hello` on the SSH key relay. An older device closes the channel on either.
  * Revision 10 accepts `settings.setRunConcurrency`.
  * Revision 11 accepts `chat.dismissCi`.
- * Revision 12 accepts `automation.cancel` and `automation.retry`.
+ * Revision 12 knows requests made as the Automations account of an Organization, and holds them to what `automationDevices.ts` lists.
+ * It also accepts `automation.cancel` and `automation.retry`.
  */
 export const WORKSPACE_CONTRACT_REVISION = 12;
 /** From this revision a device takes `git.previous` in the folders of a Space. */

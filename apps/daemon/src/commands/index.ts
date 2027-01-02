@@ -2,9 +2,9 @@ import { takeAutopilotProfiles, takeDelegation } from '@clowdy/protocol';
 
 import {
     type ActorContext,
-    actorKey,
     assertMachineOwner,
     assertProjectAccess,
+    commandKey,
     getRunOwner,
     isOwnerVisible,
     isWorkspaceVisible,
@@ -175,40 +175,70 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
     }
 }
 
+const refusalOf = (command: Command, error: CommandError): CommandResult => ({
+    ok: false,
+    requestId: command.requestId,
+    error: {
+        code: error.code,
+        message: error.message,
+        ...(error.messageDescriptor && { messageDescriptor: error.messageDescriptor }),
+        ...(error.details !== undefined && { details: error.details }),
+    },
+});
+
+/** Whether a key of `commandKey` is one of Cloud's own. */
+const isCloudKey = (key: string): boolean => key.includes('\0cloud\0');
+
 /**
- * Runs `handler` in the transaction that also stores the command's result and returns that result: a command that fails rolls back completely, and a caller
- * error (`CommandError`) is remembered like a success; any other error is `internal` and is not, so a retry may succeed.
+ * Why a request on a connection of the Automations account is refused before a kept result is looked for. Access to such a chat can end between a request
+ * and its repeat, and an ID that Cloud used for one Space is not a start in another.
  */
-function settle(
+function automationRefusal(
     services: Services,
     command: Command,
-    idempotencyActorKey: string,
-    handler: () => unknown
-): CommandResult {
+    actor: ActorContext,
+    key: string
+): CommandResult | undefined {
+    if (!actor.automation) return undefined;
+    try {
+        assertCommandAccess(services, command, actor);
+        const others = [
+            ...services.store.otherCommandKeys(command.requestId, key),
+            ...[...(flights.get(services.store)?.keys() ?? [])]
+                .filter(flight => flight.endsWith(`\0${command.requestId}`))
+                .map(flight => flight.slice(0, -command.requestId.length - 1))
+                .filter(other => other !== key),
+        ];
+        if (isCloudKey(key) && others.some(isCloudKey)) throw conflict('This start belongs to another Space');
+        return undefined;
+    } catch (error) {
+        if (error instanceof CommandError) return refusalOf(command, error);
+        throw error;
+    }
+}
+
+/**
+ * Runs `handler` in the transaction that also stores the command's result and returns that result: a command that fails rolls back completely, and a caller
+ * error (`CommandError`) is remembered like a success; any other error is `internal` and is not, so a retry may succeed. A refusal of a start of Cloud is not
+ * remembered either: Cloud repeats it with the same ID once the cause is put right.
+ */
+function settle(services: Services, command: Command, actor: ActorContext, handler: () => unknown): CommandResult {
     const { store } = services;
+    const key = commandKey(actor);
 
     try {
         return store.tx(() => {
             const result: CommandResult = { ok: true, requestId: command.requestId, data: handler() };
 
-            store.saveCommandResult(result, idempotencyActorKey);
+            store.saveCommandResult(result, key);
 
             return result;
         });
     } catch (error) {
         if (error instanceof CommandError) {
-            const result: CommandResult = {
-                ok: false,
-                requestId: command.requestId,
-                error: {
-                    code: error.code,
-                    message: error.message,
-                    ...(error.messageDescriptor && { messageDescriptor: error.messageDescriptor }),
-                    ...(error.details !== undefined && { details: error.details }),
-                },
-            };
+            const result = refusalOf(command, error);
 
-            store.tx(() => store.saveCommandResult(result, idempotencyActorKey));
+            if (actor.automation?.caller !== 'cloud') store.tx(() => store.saveCommandResult(result, key));
 
             return result;
         }
@@ -229,8 +259,10 @@ export function executeCommand(
     command: Command,
     actor: ActorContext = LOCAL_OWNER_ACTOR
 ): CommandResult {
-    const key = actorKey(actor);
-    const prior = services.store.commandResult(command.requestId, key);
+    const scoped: Services = { ...services, actor };
+    const key = commandKey(actor);
+    const prior =
+        automationRefusal(scoped, command, actor, key) ?? services.store.commandResult(command.requestId, key);
 
     if (prior) {
         return prior;
@@ -247,10 +279,9 @@ export function executeCommand(
         };
     }
 
-    const scoped: Services = { ...services, actor };
     const handler = (handlers as Record<string, (services: Services, command: Command) => unknown>)[command.type];
 
-    return settle(scoped, command, key, () => {
+    return settle(scoped, command, actor, () => {
         assertCommandAccess(scoped, command, actor);
         if (!handler) throw new CommandError('unavailable', 'Tasks are managed by the collaboration backend');
         return handler(scoped, command);
@@ -271,9 +302,10 @@ export async function executeCommandAsync(
         return executeCommand(services, command, actor);
     }
 
-    const key = actorKey(actor);
+    const scoped: Services = { ...services, actor };
+    const key = commandKey(actor);
     const { store } = services;
-    const prior = store.commandResult(command.requestId, key);
+    const prior = automationRefusal(scoped, command, actor, key) ?? store.commandResult(command.requestId, key);
 
     if (prior) {
         return prior;
@@ -287,7 +319,6 @@ export async function executeCommandAsync(
         return waiting;
     }
 
-    const scoped: Services = { ...services, actor };
     const handler = (asyncHandlers as Record<string, (services: Services, command: Command) => Promise<() => unknown>>)[
         command.type
     ];
@@ -303,7 +334,7 @@ export async function executeCommandAsync(
             };
         }
 
-        return settle(scoped, command, key, commit);
+        return settle(scoped, command, actor, commit);
     })().finally(() => running.delete(flightKey));
 
     flights.set(store, running);

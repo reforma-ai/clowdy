@@ -10,6 +10,7 @@ import {
     getWorkspaceOwner,
     isOwnerVisible,
     LOCAL_OWNER_ACTOR,
+    toChatOwner,
 } from './actor';
 
 import type { Database } from 'bun:sqlite';
@@ -33,6 +34,7 @@ interface RawEventRow extends EventRow {
     owner_scoped: number;
     owner_backend_id: string | null;
     owner_user_id: string | null;
+    owner_space_id: string | null;
 }
 
 function resolveEventOwner(
@@ -268,7 +270,7 @@ export class Store {
         const { scoped, owner } = resolveEventOwner(this.db, data, explicitOwner, ownerScoped);
         const row = this.db
             .query(
-                'INSERT INTO events (at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING cursor'
+                'INSERT INTO events (at, project_id, type, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING cursor'
             )
             .get(
                 at,
@@ -277,7 +279,8 @@ export class Store {
                 JSON.stringify(data),
                 scoped ? 1 : 0,
                 scoped ? (owner?.backendId ?? null) : null,
-                scoped ? (owner?.userId ?? null) : null
+                scoped ? (owner?.userId ?? null) : null,
+                scoped ? (owner?.spaceId ?? null) : null
             ) as { cursor: number };
         const event: ClowdyEvent = { cursor: row.cursor, at, projectId, data };
 
@@ -401,23 +404,23 @@ export class Store {
                     ? projectId === undefined
                         ? this.db
                               .query(
-                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
                               )
                               .all(nextCursor, skipItemsUpTo, remaining)
                         : this.db
                               .query(
-                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
                               )
                               .all(projectId, nextCursor, skipItemsUpTo, remaining)
                     : projectId === undefined
                       ? this.db
                             .query(
-                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
+                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
                             )
                             .all(nextCursor, remaining)
                       : this.db
                             .query(
-                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE project_id = ? AND cursor > ? ORDER BY cursor LIMIT ?'
+                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id, owner_space_id FROM events WHERE project_id = ? AND cursor > ? ORDER BY cursor LIMIT ?'
                             )
                             .all(projectId, nextCursor, remaining)
             ) as RawEventRow[];
@@ -433,12 +436,9 @@ export class Store {
             for (const row of batch) {
                 nextCursor = row.cursor;
                 if (!canAccessProject(actor, row.project_id)) continue;
+                if (actor.chatsOnly && row.owner_scoped !== 1) continue;
                 if (row.owner_scoped === 1) {
-                    const rowOwner =
-                        row.owner_backend_id !== null && row.owner_user_id !== null
-                            ? { backendId: row.owner_backend_id, userId: row.owner_user_id }
-                            : undefined;
-                    if (!isOwnerVisible(rowOwner, actor)) continue;
+                    if (!isOwnerVisible(toChatOwner(row), actor)) continue;
                 }
                 rows.push({ cursor: row.cursor, at: row.at, project_id: row.project_id, data: row.data });
                 if (rows.length >= pageSize) break;
@@ -495,6 +495,15 @@ export class Store {
         } | null;
 
         return row ? (JSON.parse(row.result) as CommandResult) : undefined;
+    }
+
+    /** The other callers that have a result for this request ID, by their key. */
+    otherCommandKeys(requestId: string, actorKey: string): string[] {
+        const rows = this.db
+            .query('SELECT actor_key FROM commands WHERE request_id = ? AND actor_key <> ?')
+            .all(requestId, actorKey) as { actor_key: string }[];
+
+        return rows.map(row => row.actor_key);
     }
 
     saveCommandResult(result: CommandResult, actorKey = 'owner'): void {

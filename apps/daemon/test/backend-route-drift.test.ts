@@ -61,6 +61,8 @@ const TUNNEL_ONLY_OPERATIONS = new Set<string>([
     'hosted-browser-stream',
     'remote-browser-control',
     'ssh-agent-relay',
+    // Cloud asks it of the worker, which answers it itself.
+    'automation-readiness',
 ]);
 
 /** Routes whose native response is SSE (`text/event-stream`). */
@@ -357,6 +359,7 @@ describe('daemon route <-> protocol Operation Registry 1:1 drift check', () => {
         const missingFromInteractive: string[] = [];
         for (const spec of BACKEND_WORKSPACE_OPERATIONS) {
             if (spec.transport !== 'http' || spec.body === 'bytes') continue;
+            if (TUNNEL_ONLY_OPERATIONS.has(spec.operation)) continue;
             for (const pathRegex of spec.paths) {
                 for (const samplePath of expandPatternSamples(pathRegex)) {
                     const lane = interactiveLane(spec.method, samplePath);

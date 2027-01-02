@@ -210,6 +210,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'EOF',
         'clowdy memory write payments-freeze --description "The freeze ends 2027-02-01"   # updates the note of that name; fields left out stay',
     ],
+    automation_devices: [
+        'clowdy automation devices                          # the devices of the Organization: ready, or what is missing and who can put it right',
+        'clowdy automation devices --agents claude,codex    # ready for work that needs these agents',
+    ],
     memory_delete: ['clowdy memory delete payments-freeze   # a note that is wrong or no longer useful'],
     git_pr_create: [
         'clowdy git pr-create --title "Fix the login redirect" --body-file - <<\'EOF\'',

@@ -38,6 +38,7 @@ import { autoAnswerCountdown } from '../shared/AutoAnswerDot';
 import { ComposerButtonRing } from '../shared/ComposerButtonRing';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
+import { AuthorLine } from './AuthorLine';
 import { Markdown } from './Markdown';
 import { WidgetStreamingContext } from './markdown/widgetContext';
 import { OptionPreview, OptionPreviewDialog, type PreviewedOption } from './OptionPreviews';
@@ -1335,6 +1336,11 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                         </div>
                     )}
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
+                </div>
+            )}
+            {question.answeredBy && (
+                <div className={styles.prose}>
+                    <AuthorLine author={question.answeredBy} answered />
                 </div>
             )}
             {question.autoAnswered && (

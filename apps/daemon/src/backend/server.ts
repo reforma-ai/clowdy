@@ -8,6 +8,7 @@ import {
 
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
+import { BackendAutomationDevices } from './automationDevices';
 import { BackendClientTrust } from './clientTrust';
 import { digest } from './crypto';
 import { BackendError } from './errors';
@@ -32,6 +33,7 @@ import {
     ratePeer,
 } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
+import { AUTOMATION_TUNNEL_ROUTE, handleAutomationDevices } from './http/routes/automationDevices';
 import {
     handleWorkerGitHubDeleteOrigin,
     handleWorkerGitHubMerge,
@@ -153,6 +155,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
 
     const services: BackendRouteServices = {
         store,
+        automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
         auth,
         limiter: browserAuth.limiter,
         accountLimits,
@@ -332,7 +335,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     if (suppliedOrigin !== null && actor.kind !== 'client') throw new BackendError('forbidden');
 
                     const daemonTunnelMatch = /^\/v1\/machines\/([^/]+)\/daemon\/v1\/(.+)$/.exec(url.pathname);
-                    if (!isWsUpgrade && !daemonTunnelMatch)
+                    if (!isWsUpgrade && !daemonTunnelMatch && !AUTOMATION_TUNNEL_ROUTE.test(url.pathname))
                         await accountLimits.request(store.db, actor, request.method, url.pathname);
 
                     if (url.pathname === '/v1/worker/github/delete-origin' && request.method === 'POST') {
@@ -385,6 +388,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             decodeSegment(spaceEnsureMatch[2]!)
                         );
                     }
+                    const automated = await handleAutomationDevices(
+                        services,
+                        request,
+                        server,
+                        url,
+                        token,
+                        actor,
+                        activeMachines
+                    );
+                    if (automated) return automated;
                     if (daemonTunnelMatch) {
                         return await handleDaemonTunnelRequest(
                             services,
@@ -477,6 +490,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     retention.start(withTaskFileEffects, sweepAttachmentDeletions);
     return Object.assign(server, {
         workers: hub,
+        automationDevices: services.automationDevices,
         stop: async (closeActiveConnections?: boolean) => {
             tunnel.stop();
             hub.stop();

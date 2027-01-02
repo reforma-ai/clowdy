@@ -3,11 +3,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { notFound, unauthorized } from './errors';
 
 import type { Database } from 'bun:sqlite';
+import type { AutomationCaller, MessageAuthor } from '@clowdy/protocol';
 
 /** Backend + user identity of a non-owner chat creator. Machine-owner chats use `undefined` (`NULL, NULL`). */
 export interface ChatOwner {
     readonly backendId: string;
     readonly userId: string;
+    /**
+     * The Space the Automations account made the chat for. The account works in every Space of an Organization, so its chats are told apart by this one too: a project
+     * that passes to another Space takes no access to them along. Absent for a person, and on chats of the account that never said their Space, which nobody opens.
+     */
+    readonly spaceId?: string;
 }
 
 /**
@@ -19,7 +25,22 @@ export interface ActorContext {
     readonly owner: boolean;
     readonly backendId?: string;
     readonly userId?: string;
+    /** `ChatOwner.spaceId` of the chats it makes and opens. */
+    readonly spaceId?: string;
     readonly visibleProjectIds?: ReadonlySet<string>;
+    /** Sees the chats it may open and nothing else of the device: no settings, and no events that are not of such a chat. */
+    readonly chatsOnly?: true;
+    /**
+     * Set for a request on a connection that acts as the Automations account, or as the only member of a Personal organization: several callers then share
+     * one identity, so this says which of them it is.
+     */
+    readonly automation?: {
+        readonly caller: AutomationCaller;
+        /** The one Space the connection reaches. */
+        readonly spaceId: string;
+        /** The person, for a `member`. */
+        readonly person?: MessageAuthor;
+    };
     /** Present for machine owners connecting through an enrolled worker. */
     readonly workerScope?: {
         readonly backendId: string;
@@ -59,12 +80,33 @@ export function memberActor(
     return { owner: false, backendId, userId, visibleProjectIds };
 }
 
+/** Whoever owns a chat, at work in one project: what an agent of the chat may see and do. */
+export function actorOfOwner(owner: ChatOwner | undefined, projectId: string): ActorContext {
+    if (!owner) return LOCAL_OWNER_ACTOR;
+    const member = memberActor(owner.backendId, owner.userId, new Set([projectId]));
+
+    return owner.spaceId === undefined ? member : { ...member, spaceId: owner.spaceId };
+}
+
 /** Stable key isolating per-actor daemon state (command idempotency cache, terminals, servers). */
 export function actorKey(actor: ActorContext = LOCAL_OWNER_ACTOR): string {
     if (actor.owner) return 'owner';
     if (!actor.backendId || !actor.userId) return 'anonymous';
 
     return `${actor.backendId}\0${actor.userId}`;
+}
+
+/** Whose request IDs a command belongs to. Callers who share one identity have IDs of their own, so nobody is answered with the result of another. */
+export function commandKey(actor: ActorContext = LOCAL_OWNER_ACTOR): string {
+    const { automation } = actor;
+    if (!automation) return actorKey(actor);
+
+    return [
+        actorKey(actor),
+        automation.caller,
+        automation.spaceId,
+        ...(automation.person ? [automation.person.userId] : []),
+    ].join('\0');
 }
 
 /** The owner of what is stored under an `actorKey`, as `actorChatOwner` says it for the actor itself. */
@@ -76,14 +118,18 @@ export function chatOwnerOfActorKey(key: string): ChatOwner | undefined {
 export function actorChatOwner(actor: ActorContext = LOCAL_OWNER_ACTOR): ChatOwner | undefined {
     if (actor.owner || !actor.backendId || !actor.userId) return undefined;
 
-    return { backendId: actor.backendId, userId: actor.userId };
+    return {
+        backendId: actor.backendId,
+        userId: actor.userId,
+        ...(actor.spaceId !== undefined && { spaceId: actor.spaceId }),
+    };
 }
 
 export function sameChatOwner(a?: ChatOwner, b?: ChatOwner): boolean {
     if (!a && !b) return true;
     if (!a || !b) return false;
 
-    return a.backendId === b.backendId && a.userId === b.userId;
+    return a.backendId === b.backendId && a.userId === b.userId && a.spaceId === b.spaceId;
 }
 
 export function isOwnerVisible(owner: ChatOwner | undefined, actor: ActorContext = LOCAL_OWNER_ACTOR): boolean {
@@ -111,35 +157,41 @@ export function assertMachineOwner(actor: ActorContext = LOCAL_OWNER_ACTOR, mess
 export function sqlChatOwnerCondition(
     actor: ActorContext = LOCAL_OWNER_ACTOR,
     alias = 'chats'
-): { sql: string; params: string[] } {
+): { sql: string; params: (string | null)[] } {
     if (actor.owner) {
         return { sql: `(${alias}.owner_backend_id IS NULL AND ${alias}.owner_user_id IS NULL)`, params: [] };
     }
 
     if (actor.backendId && actor.userId) {
         return {
-            sql: `(${alias}.owner_backend_id = ? AND ${alias}.owner_user_id = ?)`,
-            params: [actor.backendId, actor.userId],
+            sql: `(${alias}.owner_backend_id = ? AND ${alias}.owner_user_id = ? AND ${alias}.owner_space_id IS ?)`,
+            params: [actor.backendId, actor.userId, actor.spaceId ?? null],
         };
     }
 
     return { sql: '0', params: [] };
 }
 
-interface OwnerRow {
+/** The columns that say whose a chat, or what belongs to one, is. */
+export interface OwnerRow {
     owner_backend_id: string | null;
     owner_user_id: string | null;
+    owner_space_id: string | null;
 }
 
-function toChatOwner(row: OwnerRow | null): ChatOwner | undefined {
+export function toChatOwner(row: OwnerRow | null): ChatOwner | undefined {
     if (!row || row.owner_backend_id === null || row.owner_user_id === null) return undefined;
 
-    return { backendId: row.owner_backend_id, userId: row.owner_user_id };
+    return {
+        backendId: row.owner_backend_id,
+        userId: row.owner_user_id,
+        ...(row.owner_space_id !== null && { spaceId: row.owner_space_id }),
+    };
 }
 
 export function getChatOwner(db: Database, chatId: string): ChatOwner | undefined {
     const row = db
-        .query('SELECT owner_backend_id, owner_user_id FROM chats WHERE id = ?')
+        .query('SELECT owner_backend_id, owner_user_id, owner_space_id FROM chats WHERE id = ?')
         .get(chatId) as OwnerRow | null;
 
     return toChatOwner(row);
@@ -148,7 +200,7 @@ export function getChatOwner(db: Database, chatId: string): ChatOwner | undefine
 export function getRunOwner(db: Database, runId: string): ChatOwner | undefined {
     const row = db
         .query(`
-        SELECT c.owner_backend_id, c.owner_user_id
+        SELECT c.owner_backend_id, c.owner_user_id, c.owner_space_id
         FROM runs r
         LEFT JOIN runs root ON root.id = r.root_run_id
         JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
@@ -162,7 +214,7 @@ export function getRunOwner(db: Database, runId: string): ChatOwner | undefined 
 export function getWorkflowRunOwner(db: Database, workflowRunId: string): ChatOwner | undefined {
     const row = db
         .query(`
-        SELECT c.owner_backend_id, c.owner_user_id
+        SELECT c.owner_backend_id, c.owner_user_id, c.owner_space_id
         FROM workflow_runs w
         JOIN chats c ON c.id = w.origin_chat_id
         WHERE w.id = ?
@@ -175,13 +227,13 @@ export function getWorkflowRunOwner(db: Database, workflowRunId: string): ChatOw
 export function getWorkspaceOwner(db: Database, workspaceId: string): ChatOwner | undefined {
     const chatRow = db
         .query(
-            'SELECT owner_backend_id, owner_user_id FROM chats WHERE workspace_id = ? ORDER BY created_at, id LIMIT 1'
+            'SELECT owner_backend_id, owner_user_id, owner_space_id FROM chats WHERE workspace_id = ? ORDER BY created_at, id LIMIT 1'
         )
         .get(workspaceId) as OwnerRow | null;
     if (chatRow) return toChatOwner(chatRow);
 
     const row = db
-        .query('SELECT owner_backend_id, owner_user_id FROM workspaces WHERE id = ?')
+        .query('SELECT owner_backend_id, owner_user_id, owner_space_id FROM workspaces WHERE id = ?')
         .get(workspaceId) as OwnerRow | null;
 
     return toChatOwner(row);
@@ -193,7 +245,7 @@ export function isWorkspaceVisible(
     actor: ActorContext = LOCAL_OWNER_ACTOR
 ): boolean {
     const chatRows = db
-        .query('SELECT owner_backend_id, owner_user_id FROM chats WHERE workspace_id = ?')
+        .query('SELECT owner_backend_id, owner_user_id, owner_space_id FROM chats WHERE workspace_id = ?')
         .all(workspaceId) as OwnerRow[];
 
     if (chatRows.length > 0) {
@@ -201,7 +253,7 @@ export function isWorkspaceVisible(
     }
 
     const row = db
-        .query('SELECT owner_backend_id, owner_user_id FROM workspaces WHERE id = ?')
+        .query('SELECT owner_backend_id, owner_user_id, owner_space_id FROM workspaces WHERE id = ?')
         .get(workspaceId) as OwnerRow | null;
 
     return row !== null && isOwnerVisible(toChatOwner(row), actor);

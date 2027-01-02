@@ -110,6 +110,7 @@ interface RunRow {
     root_chat_id: string | null;
     actor_backend_id: string | null;
     actor_user_id: string | null;
+    actor_space_id: string | null;
     work_ms: number;
     work_started_at: number | null;
     waiting_reason: string | null;
@@ -212,7 +213,13 @@ const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun 
     run: toRun(row, steps),
     createdOrder: row.created_order ?? 0,
     ...(row.actor_backend_id && row.actor_user_id
-        ? { actAs: { backendId: row.actor_backend_id, userId: row.actor_user_id } }
+        ? {
+              actAs: {
+                  backendId: row.actor_backend_id,
+                  userId: row.actor_user_id,
+                  ...(row.actor_space_id !== null && { spaceId: row.actor_space_id }),
+              },
+          }
         : {}),
     ...(row.replaces_run_id ? { replacesRunId: row.replaces_run_id } : {}),
     runtimeState: parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME },
@@ -249,11 +256,11 @@ export function insertAutomationRun(db: Database, stored: StoredAutomationRun): 
         INSERT INTO automation_runs (
             id, project_id, automation_name, subject, state, snapshot, trigger_data,
             folder_id, folder_path, workspace_id, worktree_path, root_chat_id,
-            actor_backend_id, actor_user_id, work_ms, work_started_at,
+            actor_backend_id, actor_user_id, actor_space_id, work_ms, work_started_at,
             waiting_reason, waiting_chat_id, waiting_step_id,
             result, error, cancel_requested_at, replaces_run_id, runtime_state,
             seq, created_at, started_at, finished_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         run.id,
         run.projectId,
@@ -269,6 +276,7 @@ export function insertAutomationRun(db: Database, stored: StoredAutomationRun): 
         run.rootChatId ?? null,
         actAs?.backendId ?? null,
         actAs?.userId ?? null,
+        actAs?.spaceId ?? null,
         run.workMs,
         run.workStartedAt ?? null,
         run.waitingReason ?? null,
@@ -477,22 +485,22 @@ export interface AutomationRunPosition {
     id: AutomationRunId;
 }
 
-function sqlActAsCondition(actAs?: ChatOwner, alias = 'automation_runs'): { sql: string; params: string[] } {
+function sqlActAsCondition(actAs?: ChatOwner, alias = 'automation_runs'): { sql: string; params: (string | null)[] } {
     if (!actAs) {
         return { sql: `(${alias}.actor_backend_id IS NULL AND ${alias}.actor_user_id IS NULL)`, params: [] };
     }
     return {
-        sql: `(${alias}.actor_backend_id = ? AND ${alias}.actor_user_id = ?)`,
-        params: [actAs.backendId, actAs.userId],
+        sql: `(${alias}.actor_backend_id = ? AND ${alias}.actor_user_id = ? AND ${alias}.actor_space_id IS ?)`,
+        params: [actAs.backendId, actAs.userId, actAs.spaceId ?? null],
     };
 }
 
 function whereClause(
     filter: AutomationRunQuery,
     after?: AutomationRunPosition
-): { where: string; params: (string | number)[] } {
+): { where: string; params: (string | number | null)[] } {
     const conditions: string[] = [];
-    const params: (string | number)[] = [];
+    const params: (string | number | null)[] = [];
 
     if (filter.projectId !== undefined) {
         conditions.push('project_id = ?');
@@ -575,7 +583,7 @@ export function listActiveAutomationRuns(
     filter?: { projectId?: string; subject?: string; actAs?: ChatOwner; matchActAs?: boolean }
 ): StoredAutomationRun[] {
     const conditions = ["state NOT IN ('succeeded', 'failed', 'cancelled')"];
-    const params: string[] = [];
+    const params: (string | null)[] = [];
     if (filter?.projectId !== undefined) {
         conditions.push('project_id = ?');
         params.push(filter.projectId);

@@ -1072,6 +1072,15 @@ export type MessageSource =
     | { kind: 'automation'; runId: string; automationName: string; stepId: string }
     | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
 
+/**
+ * The person who wrote a message in a chat several people write in, which has another owner than them: an automation chat of a Space. Absent where the
+ * owner of the chat wrote. It says who the person is and never that somebody else than a person wrote (`MessageSource`).
+ */
+export interface MessageAuthor {
+    userId: string;
+    name: string;
+}
+
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
 
@@ -1114,6 +1123,8 @@ export interface QueuedMessage {
     handoffDoc?: unknown;
     /** Set when another thread wrote it, or it reports threads that stopped (`text` is then a one-line summary): the stream's `user` item carries it. */
     from?: MessageSource;
+    /** The person who wrote it, when that is not the owner of the chat. */
+    author?: MessageAuthor;
     createdAt: number;
 }
 
@@ -1802,6 +1813,8 @@ export type StreamItemBody =
           annotations?: import('./browserAnnotations').BrowserAnnotation[];
           quotes?: import('./quotes').QuoteReference[];
           from?: MessageSource;
+          /** The person who wrote it, when that is not the owner of the chat. */
+          author?: MessageAuthor;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;
       }
@@ -1847,6 +1860,8 @@ export type StreamItemBody =
           questions?: QuestionEntry[];
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */
           answer?: string;
+          /** The person who answered, when that is not the owner of the chat. */
+          answeredBy?: MessageAuthor;
           /** Per-question answers keyed by `QuestionEntry.id` when `questions` is present. */
           answers?: Record<string, QuestionEntryAnswer>;
           /** The daemon accepts a round-level note in `run.answerWithNote` for this card. */

@@ -1652,4 +1652,13 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        // A chat of the Automations account belongs to one Space. Those made before did not say which, so nobody opens them as the account's.
+        version: 90,
+        up(db) {
+            for (const table of ['chats', 'events', 'workspaces', 'attachments'])
+                db.run(`ALTER TABLE ${table} ADD COLUMN owner_space_id TEXT;`);
+            db.run('ALTER TABLE automation_runs ADD COLUMN actor_space_id TEXT;');
+        },
+    },
 ];

@@ -237,6 +237,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
         id: 'automations',
         label: 'Automations',
         tools: [
+            'automation_devices',
             'automation_check',
             'automation_run',
             'automation_runs',
