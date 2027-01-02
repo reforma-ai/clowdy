@@ -68,6 +68,11 @@ Answers the user gave while challenging the draft specification. Anything not li
 | 62 | At most 1000 finished runs are kept for each automation, beside the 90 days | Every minute would leave about 130,000 |
 | 63 | A command in the background explains the silence of an agent only for as long as a script may take, then it is reminded | A dev server left running held a run for hours |
 | 64 | An answer while the device is offline comes with the later part about waiting (`CLO-1356`) | The question is readable, and answering needs the device |
+| 65 | A member without a device gets a way into Automations on the screen that asks to connect one | Everyone with access to the Space sees its runs (`spec.md`), and had no door |
+| 66 | A run with a failed step that no later agent step was told of is failed, and Retry runs that step again. A failure the flow went on with is not repeated | Before, only the last step in document order decided, and a failed reviewer could end as a success |
+| 67 | A run with the result `commit` or `nothing` never pushes by itself. Sync on the timer leaves its worktree alone while the run goes on, and not after it | The format has `commit` and `push` as different results. A block for ever would also stop an ordinary chat in that worktree |
+| 68 | The time with the computer off or asleep is not work. The clock is saved every 15 seconds and with every step | A run left over night would fail on its time limit |
+| 69 | What a device denies a role stays denied there in every Space, also when the Organization's role allows it. A device moves its roles for one owner only | Nobody loses a restriction by an update, and the next owner of a computer does not get the texts of the last one |
 
 Nothing is open.
 
