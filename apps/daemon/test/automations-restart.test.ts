@@ -500,3 +500,15 @@ test('a failure counts as told when the told step stands before it in the docume
     writeFileSync(gate, '');
     await ends(h, 'succeeded');
 });
+
+test('a clean stop of the daemon ends a script that ignores SIGTERM', async () => {
+    const ready = join(tempDir('restart-stubborn'), 'ready');
+    const h = await harness(say.bind(undefined, 'unused'));
+    await start(h, [
+        { script: 'stubborn', run: `trap '' TERM; : > "${ready}"; for i in $(seq 80); do sleep 0.1; done` },
+    ]);
+    await waitFor(() => existsSync(ready), 'the script');
+    const began = Date.now();
+    await h.stop();
+    expect(Date.now() - began).toBeLessThan(5_000);
+});
