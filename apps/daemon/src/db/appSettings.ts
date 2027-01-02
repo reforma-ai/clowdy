@@ -580,6 +580,10 @@ export function setDelegationSnapshot(db: Database, chatId: string, profile: Del
     ).run(chatId, JSON.stringify(profile));
 }
 
+export function deleteDelegationSnapshot(db: Database, chatId: string): void {
+    db.query('DELETE FROM delegation_snapshots WHERE chat_id = ?').run(chatId);
+}
+
 export function getDelegationSnapshot(db: Database, chatId: string): DelegationSnapshot | undefined {
     const row = db
         .query<{ profile: string }, [string]>('SELECT profile FROM delegation_snapshots WHERE chat_id = ?')

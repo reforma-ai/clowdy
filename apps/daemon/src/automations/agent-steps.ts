@@ -1,12 +1,24 @@
 import {
     AUTOMATION_MAX_CRASH_RETRIES,
     AUTOMATION_MAX_REMINDERS,
+    delegationProfiles,
     isTerminalAutomationRunState,
     isTerminalRunStatus,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
 } from '@clowdy/protocol';
 
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
-import { delegatedSnapshot, readBranchPrefix, readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
+import {
+    type DelegationSnapshot,
+    delegatedSnapshot,
+    deleteDelegationSnapshot,
+    readBranchPrefix,
+    readDelegation,
+    readThreadLimits,
+    setDelegationSnapshot,
+} from '../db/appSettings';
 import {
     type AutomationActiveStepState,
     appendAutomationRunEvent,
@@ -90,6 +102,36 @@ function selectAgent(deps: AutomationServiceDeps, project: Project, roleId: stri
     return deps.threads.resolveSelection({ engine: defaultEngine }, project, {
         ...(roleId !== undefined && { role: roleId }),
     });
+}
+
+/**
+ * Resolves only a role's label, instructions, and restrictions without selecting a new agent or checking
+ * model pools. Used when continuing an existing chat or reusing a `chat: same` chat whose agent is already chosen.
+ */
+function resolveRoleProfile(
+    deps: AutomationServiceDeps,
+    roleId: string | undefined
+): { delegationRole: NonNullable<Chat['delegationRole']>; profile?: DelegationSnapshot } {
+    const settings = readDelegation(deps.store.db);
+    const profiles = delegationProfiles(settings);
+    const profile = profiles.find(candidate => candidate.id === (roleId ?? 'default'));
+    if (!profile) throw invalid(`Unknown delegation role: ${roleId}`);
+    const hasSaved = settings.profiles?.some(item => item.id === profile.id) === true;
+    const deny = mergeToolDeny(profile.deny);
+    const context = mergeContext(profile.context);
+    const contextPolicy = mergeContextPolicy(profile.contextPolicy);
+    return {
+        delegationRole: { id: profile.id, label: profile.label },
+        ...(hasSaved && {
+            profile: {
+                id: profile.id,
+                ...(profile.instructions && { instructions: profile.instructions }),
+                ...(deny && { deny }),
+                ...(context && { context }),
+                ...(contextPolicy && { contextPolicy }),
+            },
+        }),
+    };
 }
 
 /** Unarchives `chatId` and every archived ancestor chat above it so thread notices can be delivered. */
@@ -261,7 +303,6 @@ function startAgentChatTurn(
         const project = requireProject(store, current.run.projectId);
         const at = runtime.now();
         const roleId = resolveRoleId(runtime.deps, step.role, current.runtimeState.roleIds?.[step.agent]);
-        const selection = selectAgent(runtime.deps, project, roleId);
 
         let chat: Chat;
         let isContinue = false;
@@ -281,9 +322,12 @@ function startAgentChatTurn(
             parentChatId = chat.parentChatId;
             folderPath = targetRef.folderPath;
             workspaceId = targetRef.workspaceId;
-            if (step.role !== undefined || selection.profile) {
-                const snapshot = delegatedSnapshot(store.db, chat.id, roleId, selection.profile);
+            // Without a role of its own, a continued step keeps the chat's existing role and never consults Default's model pool.
+            if (step.role !== undefined) {
+                const resolved = resolveRoleProfile(runtime.deps, roleId);
+                const snapshot = delegatedSnapshot(store.db, chat.id, roleId, resolved.profile);
                 if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+                chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
             }
             setChatAutomation(store.db, chat.id, runId, step.agent);
         } else if (step.thread_of !== undefined) {
@@ -300,6 +344,7 @@ function startAgentChatTurn(
                     `Threads nest ${maxThreadDepth} levels deep at most, and "${step.thread_of}" is already level ${depth}`
                 );
             }
+            const selection = selectAgent(runtime.deps, project, roleId);
             parentChatId = parentChat.id;
             const snapshot = delegatedSnapshot(store.db, parentChat.id, roleId, selection.profile);
             chat = createChat(store, {
@@ -332,12 +377,14 @@ function startAgentChatTurn(
                 isContinue = true;
                 folderPath = reused.workspace?.path ?? current.run.worktreePath ?? current.run.folderPath;
                 workspaceId = reused.workspace?.id ?? current.run.workspaceId;
-                if (step.role !== undefined || selection.profile) {
-                    const snapshot = delegatedSnapshot(store.db, chat.id, roleId, selection.profile);
-                    if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
-                }
+                // A new `chat: same` run uses the document's role (or Default when omitted) without leftovers from the previous run.
+                const resolved = resolveRoleProfile(runtime.deps, roleId);
+                if (resolved.profile) setDelegationSnapshot(store.db, chat.id, resolved.profile);
+                else deleteDelegationSnapshot(store.db, chat.id);
+                chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
                 setChatAutomation(store.db, chat.id, runId, step.agent);
             } else {
+                const selection = selectAgent(runtime.deps, project, roleId);
                 chat = createChat(store, {
                     projectId: project.id,
                     title: step.name ?? `${current.run.automationName}: ${step.agent}`,

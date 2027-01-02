@@ -588,22 +588,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let input: Record<string, unknown>;
 
     try {
-        const normalized =
-            tool.name === 'automation_check' || tool.name === 'automation_run'
-                ? (() => {
-                      const out: string[] = [];
-                      let stopped = false;
-                      for (const word of rest) {
-                          if (word === '--') stopped = true;
-                          if (!stopped && word === '--file') out.push('--content-file');
-                          else if (!stopped && word.startsWith('--file='))
-                              out.push(`--content-file=${word.slice('--file='.length)}`);
-                          else out.push(word);
-                      }
-                      return out;
-                  })()
-                : rest;
-        const parsed = parseCommand(tool, hideLinkCommas(normalized));
+        const parsed = parseCommand(tool, hideLinkCommas(rest));
 
         if (parsed.help) {
             await io.stdout(helpOf(tool, tools, EXAMPLES[tool.name]));
