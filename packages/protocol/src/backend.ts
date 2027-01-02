@@ -135,6 +135,8 @@ export type BackendAuditAction =
     | 'space.created'
     | 'space.updated'
     | 'space.deleted'
+    | 'integration.connected'
+    | 'integration.disconnected'
     | 'space.moved'
     | 'organization.created'
     | 'organization.renamed'

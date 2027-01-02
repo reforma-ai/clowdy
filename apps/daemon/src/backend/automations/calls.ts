@@ -116,20 +116,20 @@ export async function recallRun(tx: BackendTransaction, id: string, now: number)
     for (const wrong of await wrongCalls(tx, 'r.id=$1', [id])) await recall(tx, wrong, now);
 }
 
-/** Whether a task began to fit and the run failed before any work, for a query that names the runs `r`. A mass change makes many of these at once. */
-export const IS_FAILED_START = `(r."triggerType"='task' AND r."takenAt" IS NULL)`;
-/** Failures of one automation with the same word here are one row of a person: those of its schedules, its starts that failed for one reason, and the others about one task. */
-export const SAME_FAILURES = `CASE WHEN r."triggerType"='schedule' THEN 'schedule' WHEN ${IS_FAILED_START} THEN r.failure ELSE COALESCE(r."taskId", r.id) END`;
+/** Whether a task or an event started the run and it failed before any work, for a query that names the runs `r`. A mass change makes many of these at once. */
+export const IS_FAILED_START = `(r."triggerType" IN ('task','event') AND r."takenAt" IS NULL)`;
+/** Failures of one automation with the same word here are one row of a person: those of its schedules, its starts that failed for one reason, and the others about one subject. */
+export const SAME_FAILURES = `CASE WHEN r."triggerType"='schedule' THEN 'schedule' WHEN ${IS_FAILED_START} THEN r.failure ELSE COALESCE(r."subjectKey", r.id) END`;
 
-/** Whether a later run of the same automation about the same task, or both about none, succeeded, so nobody is wanted for this failure. */
+/** Whether a later run of the same automation about the same subject, or both about none, succeeded, so nobody is wanted for this failure. */
 export const isMended = async (
     tx: BackendTransaction,
-    { automationId, position, taskId }: Pick<RunRow, 'automationId' | 'position' | 'taskId'>
+    { automationId, position, subjectKey }: Pick<RunRow, 'automationId' | 'position' | 'subjectKey'>
 ): Promise<boolean> =>
     (await queryOne(
         tx,
-        `SELECT 1 FROM automation_runs WHERE "automationId"=$1 AND position>$2 AND state='succeeded' AND "taskId" IS NOT DISTINCT FROM $3 LIMIT 1`,
-        [automationId, position, taskId]
+        `SELECT 1 FROM automation_runs WHERE "automationId"=$1 AND position>$2 AND state='succeeded' AND "subjectKey" IS NOT DISTINCT FROM $3 LIMIT 1`,
+        [automationId, position, subjectKey]
     )) !== null;
 
 /** Nobody is wanted any more for the failed runs that `where` names. */
@@ -145,12 +145,12 @@ async function letGo(tx: BackendTransaction, where: string, bindings: readonly D
 /** A run succeeded, which makes up for the failures before it. */
 export const mendEarlier = (
     tx: BackendTransaction,
-    { automationId, position, taskId }: Pick<RunRow, 'automationId' | 'position' | 'taskId'>
+    { automationId, position, subjectKey }: Pick<RunRow, 'automationId' | 'position' | 'subjectKey'>
 ) =>
-    letGo(tx, '"automationId"=$1 AND position<$2 AND "taskId" IS NOT DISTINCT FROM $3', [
+    letGo(tx, '"automationId"=$1 AND position<$2 AND "subjectKey" IS NOT DISTINCT FROM $3', [
         automationId,
         position,
-        taskId,
+        subjectKey,
     ]);
 
 /** The task is gone, and with it what its failures were about. */

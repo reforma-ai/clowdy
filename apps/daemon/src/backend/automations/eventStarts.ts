@@ -1,0 +1,331 @@
+import { queryAll, queryOne } from '../database';
+import { connectedOf, connectionById } from '../integrations/connections';
+import { chainOf, ORIGIN_FIELDS, type OriginRun, pageKey } from './origin';
+import { placesOf } from './places';
+import {
+    aside,
+    type Facts,
+    fits,
+    markUnreadable,
+    type NoStart,
+    readFacts,
+    startByTrigger,
+    type TriggerRow,
+} from './triggers';
+
+import type { IntegrationEvent } from '@clowdy/integrations';
+import type { AutomationEventTrigger, IntegrationDescription, IntegrationTrigger } from '@clowdy/protocol';
+import type { BackendTransaction } from '../database';
+import type { BackendIntegrations, ConnectionRow } from '../integrations/connections';
+import type { BackendStore } from '../store';
+import type { RunEvent, RunRow } from './runs';
+
+const TABLE = 'automation_event_triggers';
+/** How long an event waits for a run to say that what was opened is its own. The service can be faster than the device. */
+const HOLD_MS = 60_000;
+const HOLD_STEP_MS = 5_000;
+/** After a fault of Cloud. */
+const AGAIN_MS = 60_000;
+const GIVE_UP_MS = 60 * 60_000;
+/** No event waits longer than this for its next try, unless the clock went back. */
+const LONGEST_WAIT_MS = 2 * AGAIN_MS;
+const DUE = '("tryAt"<=$1 OR "tryAt">$2)';
+
+const UNKNOWN: NoStart = {
+    failure: 'starter_unknown',
+    error: 'The service did not say whether the person who caused the event is on the team',
+};
+
+interface EventRow {
+    connectionId: string;
+    position: number;
+    event: string;
+    receivedAt: number;
+    tryAt: number | null;
+}
+
+interface EventTriggerRow extends TriggerRow {
+    who: string;
+}
+
+/** Who stands behind an event. `onTeam` is empty when nobody could say. */
+interface Starter {
+    onTeam: boolean | undefined;
+    /** A run that is not the team's did it, or could have, with the account of somebody who is. So the name says nothing. */
+    isRun: boolean;
+    origin: OriginRun[];
+}
+
+/** Whether `who can start` lets them: nothing when it cannot be known. */
+function admits(who: string, { by }: IntegrationEvent, { onTeam, isRun }: Starter): boolean | undefined {
+    const allowed: unknown = JSON.parse(who);
+    if (allowed === 'anyone') return true;
+    if (allowed === 'team') return onTeam;
+    if (!by || isRun) return onTeam === false ? false : undefined;
+    return (allowed as { people: string[] }).people.includes(by.id);
+}
+
+/** Conditions as they are kept. One that the service has no more, or a required one without a value, must never read as "every event". */
+function readConditions(text: string, { conditions }: IntegrationTrigger): Facts | undefined {
+    const when = readFacts(
+        text,
+        conditions.map(({ id }) => id)
+    );
+    return when &&
+        conditions.every(({ id, required }) => !required || (Object.hasOwn(when, id) && when[id]!.length > 0))
+        ? when
+        : undefined;
+}
+
+/** What automations do with the events that were accepted. Everything it knows is in the database, so a restart loses none and starts none twice. */
+export class AutomationEventStarts {
+    constructor(
+        private readonly store: BackendStore,
+        private readonly integrations: BackendIntegrations,
+        private readonly now: () => number = Date.now
+    ) {}
+
+    /** The connections with events to work on, and when the next one is due. */
+    async due(tx: BackendTransaction): Promise<{ connections: string[]; nextAt: number | undefined }> {
+        const now = this.now();
+        const rows = await queryAll<{ connectionId: string; at: number }>(
+            tx,
+            `SELECT "connectionId", MIN(CASE WHEN ${DUE} THEN 0 ELSE "tryAt" END) AS at FROM integration_events WHERE "tryAt" IS NOT NULL
+             GROUP BY "connectionId" ORDER BY MIN("receivedAt")`,
+            [now, now + LONGEST_WAIT_MS]
+        );
+        const waiting = rows.filter(({ at }) => at > now).map(({ at }) => at);
+        return {
+            connections: rows.filter(({ at }) => at <= now).map(({ connectionId }) => connectionId),
+            nextAt: waiting.length > 0 ? Math.min(...waiting) : undefined,
+        };
+    }
+
+    /** Works on the events of one connection, in the order they came. */
+    async work(connectionId: string, isStopped: () => boolean): Promise<void> {
+        while (!isStopped()) {
+            const row = await this.store.db.read(tx => this.next(tx, connectionId));
+            if (!row) return;
+            try {
+                await this.settle(row);
+            } catch (error) {
+                console.error('An event could not be worked on', error instanceof Error ? error.name : 'unknown');
+                const isOver = Math.abs(this.now() - row.receivedAt) > GIVE_UP_MS;
+                await this.store.db.write(async tx => {
+                    if (isOver) await done(tx, row);
+                    else await this.postpone(tx, row, AGAIN_MS);
+                });
+            }
+        }
+    }
+
+    /** The first event that is due and has none about the same subject in front of it. */
+    private next(tx: BackendTransaction, connectionId: string): Promise<EventRow | null> {
+        const now = this.now();
+        return queryOne<EventRow>(
+            tx,
+            `SELECT * FROM integration_events e WHERE "connectionId"=$3 AND "tryAt" IS NOT NULL AND ${DUE}
+                AND NOT EXISTS (SELECT 1 FROM integration_events o WHERE o."connectionId"=e."connectionId" AND o."subjectId"=e."subjectId"
+                    AND o."tryAt" IS NOT NULL AND o.position<e.position)
+             ORDER BY position LIMIT 1`,
+            [now, now + LONGEST_WAIT_MS, connectionId]
+        );
+    }
+
+    private async postpone(tx: BackendTransaction, { connectionId, position }: EventRow, ms: number): Promise<void> {
+        await tx.execute('UPDATE integration_events SET "tryAt"=$3 WHERE "connectionId"=$1 AND position=$2', [
+            connectionId,
+            position,
+            this.now() + ms,
+        ]);
+    }
+
+    private async settle(row: EventRow): Promise<void> {
+        const event = JSON.parse(row.event) as IntegrationEvent;
+        const { db } = this.store;
+        // Most events fit nothing, and the service is not asked about those.
+        if (!(await db.read(tx => this.fitting(tx, row, event))).some) {
+            await db.write(tx => this.start(tx, row, event));
+            return;
+        }
+        const from = await db.read(tx => this.originOf(tx, row, event));
+        if (from === 'wait') {
+            await db.write(tx => this.postpone(tx, row, HOLD_STEP_MS));
+            return;
+        }
+        const starter = from.onTeam === true ? { ...from, onTeam: await this.isOnTeam(row.connectionId, event) } : from;
+        await db.write(tx => this.start(tx, row, event, starter));
+    }
+
+    /** The triggers of an event that begin to fit, and those that cannot be read. An Organization is asked only about its own Spaces. */
+    private async fitting(tx: BackendTransaction, { connectionId }: EventRow, event: IntegrationEvent) {
+        const connection = await connectionById(tx, connectionId);
+        const service = connection ? this.integrations.describe(connection.service) : undefined;
+        const described = service?.triggers.find(({ id }) => id === event.on);
+        const fired: EventTriggerRow[] = [];
+        const unreadable: EventTriggerRow[] = [];
+        if (!connection || !service || !described) return { some: false, fired, unreadable };
+        for (const trigger of await queryAll<EventTriggerRow>(
+            tx,
+            `SELECT t.* FROM ${TABLE} t JOIN spaces s ON s.id=t."spaceId"
+             WHERE t."connectionId"=$1 AND t.event=$2 AND s."teamId"=$3 ORDER BY t."automationId", t.position`,
+            [connectionId, event.on, connection.teamId]
+        )) {
+            const when = readConditions(trigger.conditions, described);
+            if (!when) unreadable.push(trigger);
+            else if (fits(event.facts, when) && !(event.before && fits(event.before, when))) fired.push(trigger);
+        }
+        return { some: fired.length > 0, fired, unreadable, known: { connection, service, described } };
+    }
+
+    /** The run that opened what the event is about, since it did that with the account of a person. */
+    private async originOf(
+        tx: BackendTransaction,
+        { connectionId, receivedAt }: EventRow,
+        { by, subject }: IntegrationEvent
+    ): Promise<Starter | 'wait'> {
+        const page = by?.opened && subject.url ? pageKey(subject.url) : undefined;
+        if (page === undefined) return { onTeam: true, isRun: false, origin: [] };
+        const { teamId } = (await connectionById(tx, connectionId))!;
+        const origin = await queryAll<OriginRun>(
+            tx,
+            `SELECT ${ORIGIN_FIELDS} FROM automation_run_links l JOIN automation_runs r ON r.id=l."runId" JOIN spaces s ON s.id=r."spaceId"
+             WHERE l.url=$1 AND s."teamId"=$2 ORDER BY r."createdAt" DESC`,
+            [page, teamId]
+        );
+        if (origin.length > 0) {
+            const isOutsiders = chainOf(origin).outsider;
+            return { onTeam: !isOutsiders, isRun: isOutsiders, origin };
+        }
+        const working = await queryAll<Pick<RunRow, 'outsider'>>(
+            tx,
+            `SELECT DISTINCT r.outsider FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+             WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
+            [teamId, receivedAt - HOLD_MS]
+        );
+        if (working.length > 0 && Math.abs(this.now() - receivedAt) < HOLD_MS) return 'wait';
+        // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
+        const isUnsure = working.some(({ outsider }) => Boolean(outsider));
+        return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, origin: [] };
+    }
+
+    private async isOnTeam(connectionId: string, { by, subject }: IntegrationEvent): Promise<boolean | undefined> {
+        if (!by) return undefined;
+        const row = await this.store.db.read(tx => connectionById(tx, connectionId));
+        const connection = row && this.integrations.open(row);
+        if (!connection || typeof connection === 'string') return undefined;
+        try {
+            const answer: unknown = await this.integrations.call(context =>
+                connection.module.isOnTeam({ id: by.id, name: by.name }, subject, connectedOf(connection), context)
+            );
+            return typeof answer === 'boolean' ? answer : undefined;
+        } catch (error) {
+            console.error('A service did not say who is on the team', error instanceof Error ? error.name : 'unknown');
+            return undefined;
+        }
+    }
+
+    /** Starts what fits now, which can be something else than when the service was asked, and is done with the event in the same transaction. */
+    private async start(
+        tx: BackendTransaction,
+        row: EventRow,
+        event: IntegrationEvent,
+        starter?: Starter
+    ): Promise<void> {
+        const isOpen = await queryOne(
+            tx,
+            'SELECT 1 FROM integration_events WHERE "connectionId"=$1 AND position=$2 AND "tryAt" IS NOT NULL',
+            [row.connectionId, row.position]
+        );
+        if (!isOpen) return;
+        const { fired, unreadable, known } = await this.fitting(tx, row, event);
+        // Something began to wait for it meanwhile, so everything is asked from the start.
+        if (fired.length > 0 && !starter) return;
+        await markUnreadable(tx, TABLE, unreadable);
+        if (known && starter) await this.startAll(tx, event, fired, starter, known);
+        await done(tx, row);
+    }
+
+    private async startAll(
+        tx: BackendTransaction,
+        event: IntegrationEvent,
+        fired: readonly EventTriggerRow[],
+        starter: Starter,
+        {
+            connection,
+            service,
+            described,
+        }: { connection: ConnectionRow; service: IntegrationDescription; described: IntegrationTrigger }
+    ): Promise<void> {
+        const chosen = new Map<string, { trigger: EventTriggerRow; no?: NoStart }>();
+        for (const trigger of fired) {
+            const isAdmitted = admits(trigger.who, event, starter);
+            const earlier = chosen.get(trigger.automationId);
+            // A trigger that lets them in wins over one that could not find out.
+            if (isAdmitted === false || (earlier && !(earlier.no && isAdmitted))) continue;
+            chosen.set(trigger.automationId, { trigger, ...(isAdmitted === undefined && { no: UNKNOWN }) });
+        }
+        const chain = chainOf(starter.origin);
+        const isOutsider = chain.outsider || starter.onTeam !== true;
+        for (const { trigger: row, no } of chosen.values()) {
+            if (described.once && (await this.hasRun(tx, row.automationId, connection, event))) continue;
+            await aside(tx, `An event could not start ${row.automationId}:`, async () =>
+                startByTrigger(
+                    tx,
+                    TABLE,
+                    row,
+                    await placesOf(tx, this.store, row.spaceId),
+                    this.now(),
+                    trigger => ({
+                        trigger: { type: 'event', at: this.now() },
+                        event: eventOf(event, connection, service, trigger as AutomationEventTrigger),
+                        ...chain,
+                        outsider: isOutsider,
+                    }),
+                    no
+                )
+            );
+        }
+    }
+
+    /** Whether this event already had a run of the automation about the same subject, one that could do something. */
+    private async hasRun(
+        tx: BackendTransaction,
+        automationId: string,
+        { id }: ConnectionRow,
+        { on, subject }: IntegrationEvent
+    ): Promise<boolean> {
+        const runs = await queryAll<{ event: string | null }>(
+            tx,
+            `SELECT event FROM automation_runs WHERE "subjectKey"=$1 AND "automationId"=$2 AND ("takenAt" IS NOT NULL OR "finishedAt" IS NULL)`,
+            [`${id}:${subject.id}`, automationId]
+        );
+        return runs.some(run => run.event !== null && (JSON.parse(run.event) as RunEvent).shown.on === on);
+    }
+}
+
+/** The event has done all it will. What was in it is not needed any more, and that it was here is. */
+const done = (tx: BackendTransaction, { connectionId, position }: EventRow) =>
+    tx.execute('UPDATE integration_events SET "tryAt"=NULL, event=NULL WHERE "connectionId"=$1 AND position=$2', [
+        connectionId,
+        position,
+    ]);
+
+const eventOf = (
+    { on, subject, by, text }: IntegrationEvent,
+    { id, name }: ConnectionRow,
+    service: IntegrationDescription,
+    { when }: AutomationEventTrigger
+): RunEvent => ({
+    connectionId: id,
+    subject,
+    shown: {
+        service: service.id,
+        connection: name,
+        on,
+        ...(when && { when }),
+        ...(by && { by: by.name }),
+        ...(text && { text }),
+        subject: { title: subject.title, ...(subject.url && { url: subject.url }) },
+    },
+});

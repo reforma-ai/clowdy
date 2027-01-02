@@ -844,7 +844,7 @@ for (const dialect of DIALECTS) {
                     await c.settle();
                     await c.take(run.id);
                     await c.store.db.write(tx =>
-                        tx.execute(`UPDATE automation_runs SET "triggerType"=$2, "taskId"=$3 WHERE id=$1`, [
+                        tx.execute(`UPDATE automation_runs SET "triggerType"=$2, "taskId"=$3, "subjectKey"=$3 WHERE id=$1`, [
                             run.id,
                             what,
                             what === 'task' ? 'tsk_1' : null,

@@ -12,7 +12,7 @@ const BASE64_KEY_PATTERN = /^[A-Za-z0-9+/=_-]{43,44}$/;
 export interface BackendSecretAad {
     teamId: string;
     serverId: string;
-    field: 'env' | 'headers';
+    field: 'env' | 'headers' | 'connection';
 }
 
 function parseEnvKey(raw: string): Buffer {
@@ -36,7 +36,7 @@ function encodeAad(aad: BackendSecretAad): Buffer {
 }
 
 /**
- * Encrypts backend-stored MCP secrets at rest using AES-256-GCM with AAD bound to `(teamId, serverId, field)`.
+ * Encrypts the secrets of MCP servers and of connected services at rest using AES-256-GCM with AAD bound to `(teamId, serverId, field)`; `serverId` is the ID of either.
  * Uses `CLOWDY_BACKEND_SECRET_KEY` when set, otherwise persists a 32-byte key in `<directory>/backend-secrets.key` (0600),
  * or an ephemeral in-memory key when `directory === ''` (in-memory tests only).
  */

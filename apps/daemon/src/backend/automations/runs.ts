@@ -27,18 +27,20 @@ import {
 } from './automations';
 import { callKeyOf, callPeople, isMended, mendEarlier } from './calls';
 import { hostOfFolder, pullRequestLink } from './links';
-import { type AskingAgent, chainLimit, chainOf, keepChats, originOf } from './origin';
+import { type AskingAgent, chainLimit, chainOf, keepChats, keepLinks, originOf } from './origin';
 import { missingPlace, placesOf, shown } from './places';
 import { refusal } from './refusal';
 import { bounded, fire } from './schedule';
 import { requestStop } from './stops';
 
+import type { IntegrationSubject } from '@clowdy/integrations';
 import type {
     AutomationAnswer,
     AutomationAuthor,
     AutomationDocument,
     AutomationListItem,
     AutomationRunDetail,
+    AutomationRunEvent,
     AutomationRunFailure,
     AutomationRunFilter,
     AutomationRunListItem,
@@ -79,6 +81,12 @@ export interface RunRow {
     taskId: string | null;
     taskKey: string | null;
     taskTitle: string | null;
+    /** What it is about: the ID of the task, or the connection with what the service calls the subject. */
+    subjectKey: string | null;
+    /** The event it is about, as JSON of a `RunEvent`. */
+    event: string | null;
+    /** Whoever caused it is not known to be on the team. */
+    outsider: number;
     /** Its place in a chain of runs that start each other, from 1. */
     depth: number;
     /** The run whose agent caused this one. */
@@ -123,6 +131,9 @@ const DAY = 24 * 60 * 60_000;
 const MAX_RUNS_IN_LINE = 50;
 /** A run that could not be tried before, because Cloud was away or others were in front, gets at least this long. Devices need a moment to come back after Cloud does. */
 const SHORTEST_WINDOW_MS = 5 * 60_000;
+
+/** How much of the text of an event is in a list. The device gets all that Cloud has. */
+const LISTED_TEXT = 300;
 
 /** Both take the time before which things are old as `$1`. */
 const GONE_AUTOMATIONS = `SELECT a.id FROM automations a WHERE a."deletedAt"<$1 AND NOT EXISTS (SELECT 1 FROM automation_runs r WHERE r."automationId"=a.id)`;
@@ -273,15 +284,31 @@ export async function takeNewestVersion(
     return { ...run, ...changes };
 }
 
+/** The event of a run: what it takes to reply, and what people read. */
+export interface RunEvent {
+    connectionId: string;
+    subject: IntegrationSubject;
+    shown: AutomationRunEvent;
+}
+
 /** What a run is made of, beside its automation. */
 export interface NewRun {
     trigger: AutomationRunTrigger;
     task?: Pick<BackendTask, 'id' | 'key' | 'title'>;
+    event?: RunEvent;
     depth?: number;
     causedBy?: string | null;
+    outsider?: boolean;
 }
 
-/** Whether a new run takes the place of the one before about the same task, as the engine does for everything with one subject. */
+/** What runs are "about the same" by. */
+export const subjectKeyOf = ({ task, event }: Pick<NewRun, 'task' | 'event'>): string | null =>
+    task?.id ?? (event ? `${event.connectionId}:${event.subject.id}` : null);
+
+/** Something that happened started the run, for a query on `automation_runs`. These have a line of their own. */
+export const IS_TRIGGERED = `"triggerType" IN ('task','event')`;
+
+/** Whether a new run takes the place of the one before about the same subject, as the engine does for everything with one subject. */
 export const replaces = ({ where }: AutomationDocument) => where?.chat === 'same' || where?.overlap === 'cancel';
 
 /** Makes a run and puts it in line. With `no` it is kept as one that failed at once, so people see that it did not start. */
@@ -289,7 +316,7 @@ export async function createRun(
     tx: BackendTransaction,
     automation: AutomationRow,
     version: StoredVersion,
-    { trigger, task, depth = 1, causedBy = null }: NewRun,
+    { trigger, task, event, depth = 1, causedBy = null, outsider = false }: NewRun,
     now: number,
     no?: { failure: AutomationRunFailure; error: string }
 ): Promise<string> {
@@ -299,8 +326,8 @@ export async function createRun(
     await tx.execute(
         `INSERT INTO automation_runs (id, "spaceId", "automationId", position, name, version, "machineId", "folderId", state, "triggerType",
             "plannedAt", "startedBy", "againOf", "stepsTotal", "deviceSeq", "createdAt", revision, "triggerWhen", "taskId", "taskKey", "taskTitle",
-            depth, "causedBy")
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$10,$11,$12,$13,0,$14,$4,$15,$16,$17,$18,$19,$20)`,
+            depth, "causedBy", "subjectKey", event, outsider)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$10,$11,$12,$13,0,$14,$4,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
         [
             id,
             automation.spaceId,
@@ -322,6 +349,9 @@ export async function createRun(
             task?.title ?? null,
             depth,
             causedBy,
+            subjectKeyOf({ task, event }),
+            event ? JSON.stringify(event) : null,
+            Number(outsider),
         ]
     );
     const run = (await runById(tx, id))!;
@@ -329,19 +359,19 @@ export async function createRun(
         await failRun(tx, run, no.failure, no.error, now);
         return id;
     }
-    if (task && replaces(version.document)) await replaceEarlier(tx, run, now);
+    if (run.subjectKey !== null && replaces(version.document)) await replaceEarlier(tx, run, now);
     await nextInLine(tx, automation.id, now, false);
     return id;
 }
 
-const REPLACED = 'A newer run about the same task took its place';
+const REPLACED = 'A newer run about the same subject took its place';
 
-/** Ends the runs about the same task that no device has, and has the others stopped. The device itself also waits for them before the new one begins. */
+/** Ends the runs about the same subject that no device has, and has the others stopped. The device itself also waits for them before the new one begins. */
 async function replaceEarlier(tx: BackendTransaction, run: RunRow, now: number): Promise<void> {
     const earlier = await queryAll<RunRow>(
         tx,
-        `SELECT * FROM automation_runs WHERE "taskId"=$1 AND "automationId"=$2 AND id<>$3 AND "finishedAt" IS NULL ORDER BY position`,
-        [run.taskId, run.automationId, run.id]
+        `SELECT * FROM automation_runs WHERE "subjectKey"=$1 AND "automationId"=$2 AND id<>$3 AND "finishedAt" IS NULL ORDER BY position`,
+        [run.subjectKey, run.automationId, run.id]
     );
     // The line goes first, so nobody steps out of it.
     for (const old of earlier.sort((a, b) => Number(b.state === 'queued') - Number(a.state === 'queued')))
@@ -476,6 +506,7 @@ export class BackendAutomationRuns {
         );
         const report = run.report === null ? undefined : (JSON.parse(run.report) as AutomationRunReport);
         const by = run.startedBy === null ? undefined : (JSON.parse(run.startedBy) as AutomationAuthor);
+        const event = run.event === null ? undefined : (JSON.parse(run.event) as RunEvent).shown;
         const wait = await this.waitOf(tx, run, report);
         const error = run.error ?? report?.error;
         const steps = report?.steps ?? [];
@@ -495,6 +526,8 @@ export class BackendAutomationRuns {
                 ...(by && { by }),
                 ...(run.againOf !== null && { againOf: run.againOf }),
                 ...(run.triggerWhen !== null && { when: JSON.parse(run.triggerWhen) as AutomationTaskConditions }),
+                ...(event && { event: { ...event, ...(event.text && { text: event.text.slice(0, LISTED_TEXT) }) } }),
+                ...(run.outsider && { outsider: true as const }),
                 ...(run.causedBy !== null && { causedBy: run.causedBy }),
             },
             ...(run.taskId !== null && { task: await this.taskOf(tx, run, run.taskId) }),
@@ -615,7 +648,7 @@ export class BackendAutomationRuns {
         by: AutomationAuthor,
         spaceId: string,
         automationId: string,
-        { task: reference, againOf, agent }: { task?: string; againOf?: string; agent?: AskingAgent } = {}
+        { task: reference, again, agent }: { task?: string; again?: RunRow; agent?: AskingAgent } = {}
     ): Promise<AutomationRunListItem> {
         const automation = await automationOf(tx, spaceId, automationId);
         const version = await this.automations.assertReady(tx, automation);
@@ -624,18 +657,25 @@ export class BackendAutomationRuns {
         const task = reference === undefined ? undefined : await this.taskToWorkOn(tx, spaceId, reference);
         const { n } = (await queryOne<{ n: number }>(
             tx,
-            `SELECT COUNT(*) AS n FROM automation_runs WHERE "automationId"=$1 AND state='queued' AND "triggerType"<>'task'`,
+            `SELECT COUNT(*) AS n FROM automation_runs WHERE "automationId"=$1 AND state='queued' AND NOT (${IS_TRIGGERED})`,
             [automationId]
         ))!;
         if (n >= MAX_RUNS_IN_LINE) throw refusal('too_many', 'Too many runs of this automation are in line');
         const now = this.now();
-        const trigger: AutomationRunTrigger = { type: 'manual', at: now, by, ...(againOf && { againOf }) };
+        const trigger: AutomationRunTrigger = { type: 'manual', at: now, by, ...(again && { againOf: again.id }) };
         const chain = chainOf(agent ? await originOf(tx, agent) : []);
         const id = await createRun(
             tx,
             automation,
             version,
-            { trigger, ...(task && { task }), ...chain },
+            {
+                trigger,
+                ...(task && { task }),
+                ...(again?.event && { event: JSON.parse(again.event) as RunEvent }),
+                ...chain,
+                // A person repeats it, and what it works on comes from the same people still.
+                outsider: chain.outsider || Boolean(again?.outsider),
+            },
             now,
             chainLimit(chain.depth)
         );
@@ -655,7 +695,7 @@ export class BackendAutomationRuns {
         if (run.taskId !== null && !(await queryOne(tx, 'SELECT 1 FROM tasks WHERE id=$1', [run.taskId])))
             throw refusal('task_missing', 'The task was deleted');
         return this.start(tx, by, spaceId, run.automationId, {
-            againOf: run.id,
+            again: run,
             ...(run.taskId !== null && { task: run.taskId }),
             ...(agent && { agent }),
         });
@@ -835,6 +875,7 @@ export class BackendAutomationRuns {
         const isCancelled = report.state === 'failed' && run.cancelRequestedAt !== null;
         await takeAnswered(tx, run, report, now);
         await keepChats(tx, run, report);
+        await keepLinks(tx, run, report);
         const waits = !ended && report.state !== 'stopping';
         // A device that waits for a person always says since when.
         const asked = waits
@@ -902,7 +943,7 @@ export class BackendAutomationRuns {
     async removeOldRuns(tx: BackendTransaction): Promise<void> {
         const old = await this.oldRuns(tx);
         if (old.length === 0) return;
-        for (const table of ['automation_answers', 'automation_calls', 'automation_chats'])
+        for (const table of ['automation_answers', 'automation_calls', 'automation_chats', 'automation_run_links'])
             await tx.execute(
                 `DELETE FROM ${table} WHERE "runId" IN (${old.map((_, index) => `$${index + 1}`).join(',')})`,
                 old.map(({ id }) => id)

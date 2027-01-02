@@ -2,7 +2,7 @@ import { assignableRoles, assigneeKey, flattenAutomationSteps, isAgentStep } fro
 
 import { deviceOpenness } from '../automationDevices/access';
 import { automationMachineIds } from '../automationDevices/readiness';
-import { queryOne } from '../database';
+import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { rolesOfOrganization } from '../organizationRoles';
@@ -36,6 +36,8 @@ export interface SpacePlaces {
     labels: Named[];
     /** People of the Space and roles that can be assigned, by `assigneeKey`. */
     assignees: Named[];
+    /** The services the Organization has connected, which the triggers by their events name. */
+    connections: (Named & { service: string })[];
 }
 
 /** What things were called when a version was saved, by ID: shown for those that are gone. */
@@ -64,6 +66,11 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
             ...people.map(({ id, name }) => ({ id: assigneeKey({ kind: 'user', id }), name })),
             ...assignableRoles(roles).map(({ id, label }) => ({ id: assigneeKey({ kind: 'role', id }), name: label })),
         ],
+        connections: await queryAll<SpacePlaces['connections'][number]>(
+            tx,
+            'SELECT id, name, service FROM integration_connections WHERE "teamId"=$1 ORDER BY "nameKey"',
+            [space.teamId]
+        ),
     };
 }
 
@@ -118,10 +125,14 @@ export function resolversOf(places: SpacePlaces, names: KnownNames = {}): Automa
             const { found: _, ...resolution } = find('person or role', places.assignees, key ?? text);
             return resolution;
         },
+        connection: text => {
+            const { found: _, ...resolution } = find('connection', places.connections, text);
+            return resolution;
+        },
     };
 }
 
-type NameKind = 'device' | 'folder' | 'role' | 'status' | 'label' | 'assignee';
+type NameKind = 'device' | 'folder' | 'role' | 'status' | 'label' | 'assignee' | 'connection';
 
 /** A copy of the document with the names of everything it names replaced. */
 export function renamed(
@@ -132,6 +143,7 @@ export function renamed(
     if (copy.where?.device !== undefined) copy.where.device = rename('device', copy.where.device);
     if (copy.where?.folder !== undefined) copy.where.folder = rename('folder', copy.where.folder);
     for (const trigger of copy.triggers) {
+        if (trigger.type === 'event') trigger.connection = rename('connection', trigger.connection);
         if (trigger.type !== 'task') continue;
         const { when } = trigger;
         if (when.status) when.status = when.status.map(each => rename('status', each));
@@ -152,6 +164,7 @@ export function shown(document: AutomationDocument, places: SpacePlaces, names: 
         status: places.statuses,
         label: places.labels,
         assignee: places.assignees,
+        connection: places.connections,
     };
     return renamed(document, (kind, id) => {
         const today = all[kind].find(each => each.id === id);

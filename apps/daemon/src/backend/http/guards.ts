@@ -4,6 +4,7 @@ import {
     BACKEND_PROTOCOL_VERSION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_ATTACHMENT_BYTES,
+    MAX_INTEGRATION_EVENT_BYTES,
     MAX_ORGANIZATION_ROLES_BYTES,
     PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
@@ -195,10 +196,13 @@ export const isLargeBodyRoute = (method: string, pathname: string): boolean =>
     /^\/v1\/machines\/[^/]+\/(?:spaces\/[^/]+\/automations\/)?daemon\/v1\//.test(pathname) ||
     (method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(pathname));
 
+export const INTEGRATION_EVENTS_ROUTE = /^\/v1\/integrations\/([^/]+)\/events$/;
+
 export function bodyLimitForRoute(method: string, pathname: string): number {
     if (isSpaceImportRoute(method, pathname)) return MAX_IMPORT_JSON_BODY;
     if (isTaskAttachmentUploadRoute(method, pathname)) return MAX_ATTACHMENT_BYTES;
     if (isIconUploadRoute(method, pathname)) return MAX_SPACE_ICON_BYTES;
+    if (INTEGRATION_EVENTS_ROUTE.test(pathname)) return MAX_INTEGRATION_EVENT_BYTES;
     if (isRolesRoute(method, pathname)) return MAX_ORGANIZATION_ROLES_BYTES + 1024;
     return MAX_JSON_BODY;
 }

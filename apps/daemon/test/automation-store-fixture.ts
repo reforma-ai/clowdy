@@ -18,6 +18,7 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendAutomationRuns } from '../src/backend/automations/runs';
 import type { PushProviders } from '../src/backend/push/config';
+import type { BackendServeOptions } from '../src/backend/server';
 
 // PostgreSQL runs too when CLOWDY_TEST_POSTGRES_URL names a disposable local server; each case gets a scratch database.
 const postgresUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
@@ -54,7 +55,11 @@ export interface Answer<T = any> {
  * Cloud with an Organization, its people and two devices that are known and never connect, on a clock the test moves. Nothing reaches a device here, so what is tested
  * is what Cloud keeps and decides. `settle` lets the loop look at everything once.
  */
-export async function automationStore(dialect: Dialect, push?: PushProviders) {
+export async function automationStore(
+    dialect: Dialect,
+    push?: PushProviders,
+    integrations?: BackendServeOptions['integrations']
+) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-automations-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     const url = dialect === 'postgres' ? await scratch() : undefined;
@@ -62,7 +67,11 @@ export async function automationStore(dialect: Dialect, push?: PushProviders) {
         url ? BackendStore.open(new PostgresBackendDatabase(url), { directory }) : BackendStore.openSqlite(directory);
     const clock = { now: Date.UTC(2027, 0, 4, 10, 0, 0) };
     const serve = (store: BackendStore) =>
-        startBackend(store, { automations: { now: () => clock.now }, ...(push && { push }) });
+        startBackend(store, {
+            automations: { now: () => clock.now },
+            ...(push && { push }),
+            ...(integrations && { integrations }),
+        });
     let store = await open();
     let server = serve(store);
     cleanup.push(
@@ -193,6 +202,7 @@ export async function automationStore(dialect: Dialect, push?: PushProviders) {
 
     return {
         ...made,
+        directory,
         get store() {
             return store;
         },
