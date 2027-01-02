@@ -1,9 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuHeader, MenuItem, MenuSection, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Plus, Trash } from '@clowdy/icons/14';
 import {
@@ -17,12 +18,15 @@ import { observer } from 'mobx-react-lite';
 
 import styles from './Automations.module.css';
 import { useAutomations } from './context';
+import { EventFields } from './EventFields';
+import { useServices } from './eventServices';
 import { ChoiceField, Field, NumberField } from './fields';
 import { TaskConditions } from './TaskConditions';
 import { nameOfChoice, useTaskChoices } from './taskChoices';
 import { dayName, issueText, offsetName, offsetOf, ownTimezone, triggerText } from './text';
 
 import type { AutomationDraft } from './draft';
+import type { SpaceChoices } from './useSpaceChoices';
 
 type ScheduleMode = 'days' | 'minutes' | 'hours' | 'once';
 
@@ -67,10 +71,12 @@ const KINDS: readonly { id: AutomationTrigger['type']; label: () => string; make
 /** Everything that starts the automation. */
 export const TriggerForm = observer(function TriggerForm({
     draft,
+    folders,
     isReadOnly,
     warning,
 }: {
     draft: AutomationDraft;
+    folders: SpaceChoices['folders'];
     isReadOnly: boolean;
     warning?: string;
 }) {
@@ -84,7 +90,14 @@ export const TriggerForm = observer(function TriggerForm({
         store,
         triggers.some(({ type }) => type === 'task')
     );
-    const nameOf = (trigger: AutomationTrigger) => triggerText(trigger, false, nameOfChoice(choices?.value));
+    const services = useServices(store, true);
+    // One for each event of each connected service. Which of two connections it is about is asked below.
+    const events = (services?.services ?? []).flatMap(({ id, name, triggers: offered }) => {
+        const connection = services!.connections.find(({ service }) => service === id);
+        return connection ? [{ name, connection: connection.name, offered }] : [];
+    });
+    const isNothingConnected = services && services.services.length > 0 && events.length === 0;
+    const nameOf = (trigger: AutomationTrigger) => triggerText(trigger, false, nameOfChoice(choices?.value), services);
 
     return (
         <div className={styles.form}>
@@ -125,6 +138,16 @@ export const TriggerForm = observer(function TriggerForm({
                             onChange={next => set(triggers.with(index, next))}
                         />
                     )}
+                    {trigger.type === 'event' && (
+                        <EventFields
+                            draft={draft}
+                            path={`triggers[${index}]`}
+                            trigger={trigger}
+                            folders={folders}
+                            isReadOnly={isReadOnly}
+                            onChange={next => set(triggers.with(index, next))}
+                        />
+                    )}
                     {trigger.type === 'schedule' && (
                         <ScheduleFields
                             draft={draft}
@@ -142,7 +165,7 @@ export const TriggerForm = observer(function TriggerForm({
                 </Text>
             )}
             {!isReadOnly && triggers.length < MAX_AUTOMATION_TRIGGERS && (
-                <div>
+                <div className={styles.addStart}>
                     <MenuTrigger>
                         <Button size="sm" variant="filled" color="secondary">
                             <Plus />
@@ -153,7 +176,9 @@ export const TriggerForm = observer(function TriggerForm({
                                 aria-label={m.automation_trigger_add()}
                                 onAction={key => {
                                     const kind = KINDS.find(({ id }) => id === key);
-                                    if (kind) set([...triggers, kind.make()]);
+                                    if (kind) return set([...triggers, kind.make()]);
+                                    const [connection, on] = JSON.parse(String(key)) as [string, string];
+                                    set([...triggers, { type: 'event', connection, on }]);
                                 }}
                             >
                                 {kinds.map(({ id, label }) => (
@@ -161,9 +186,24 @@ export const TriggerForm = observer(function TriggerForm({
                                         {label()}
                                     </MenuItem>
                                 ))}
+                                {events.map(({ name, connection, offered }) => (
+                                    <MenuSection key={name}>
+                                        <MenuHeader>{name}</MenuHeader>
+                                        {offered.map(({ id, label }) => (
+                                            <MenuItem key={id} id={JSON.stringify([connection, id])}>
+                                                {label[getLocale()]}
+                                            </MenuItem>
+                                        ))}
+                                    </MenuSection>
+                                ))}
                             </Menu>
                         </Popover>
                     </MenuTrigger>
+                    {isNothingConnected && (
+                        <Text variant="sm" color="secondary">
+                            {m.automation_event_nothing_connected({ service: services.services[0]!.name })}
+                        </Text>
+                    )}
                 </div>
             )}
         </div>

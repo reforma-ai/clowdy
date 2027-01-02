@@ -21,6 +21,7 @@ import {
     placeOf,
     placesOf,
     renamed,
+    repositoryOf,
     resolversOf,
     type SpacePlaces,
     shown,
@@ -194,20 +195,43 @@ export const isVerified = (row: Pick<AutomationRow, 'version' | 'verifiedVersion
 
 const isSchedule = (trigger: { type: string }): trigger is AutomationScheduleTrigger => trigger.type === 'schedule';
 
-/** The service with this ID, when Cloud is built with it. */
-export type DescribeService = (service: string) => IntegrationDescription | undefined;
+/** What Cloud is built with, for the triggers by events. */
+export interface KnownServices {
+    /** The service with this ID. */
+    describe: (service: string) => IntegrationDescription | undefined;
+    /** Whether a repository belongs to the account of a connection. */
+    hasRepository: (service: string, repository: string, account: string) => boolean;
+}
 
-const serviceOf = (places: SpacePlaces, describe: DescribeService, connectionId: string) => {
+const serviceOf = (places: SpacePlaces, { describe }: KnownServices, connectionId: string) => {
     const connection = places.connections.find(({ id }) => id === connectionId);
     return connection && describe(connection.service);
 };
 
+/** A trigger that follows the folder hears nothing when the folder is not a repository of its connection, so such a document is not saved. */
+function foreignRepositories(
+    document: AutomationDocument,
+    places: SpacePlaces,
+    services: KnownServices
+): AutomationValidationIssue[] {
+    const repository = repositoryOf(document, places);
+    const isForeign = document.triggers.some(trigger => {
+        if (trigger.type !== 'event') return false;
+        const described = serviceOf(places, services, trigger.connection)?.triggers.find(({ id }) => id === trigger.on);
+        if (!described?.repository) return false;
+        const { service, account } = places.connections.find(({ id }) => id === trigger.connection)!;
+        return !repository || !services.hasRepository(service, repository, account);
+    });
+    const message = 'A start listens to the repository of the folder, and that is none of the connected account';
+    return isForeign ? [{ path: 'where.folder', code: 'foreign_repository', message }] : [];
+}
+
 /** Checks a document with the one validator, against what the Space has today. */
-function check(input: unknown, places: SpacePlaces, describe: DescribeService, names?: KnownNames): Checked {
+function check(input: unknown, places: SpacePlaces, services: KnownServices, names?: KnownNames): Checked {
     const { ok, document, errors, warnings, resolved } = validateAutomationDocument(input, {
         resolvers: resolversOf(places, names),
         requireDevice: true,
-        integrationOf: id => serviceOf(places, describe, id),
+        integrationOf: id => serviceOf(places, services, id),
     });
     if (!ok || !document || !resolved) return { problems: errors, warnings };
     if (Buffer.byteLength(JSON.stringify(document)) > MAX_AUTOMATION_YAML_BYTES)
@@ -222,12 +246,14 @@ function check(input: unknown, places: SpacePlaces, describe: DescribeService, n
         return found.id;
     });
     stored.name = stored.name.trim();
+    const foreign = foreignRepositories(stored, places, services);
+    if (foreign.length > 0) return { problems: foreign, warnings };
     return { problems: [], warnings, stored: { document: stored, names: known } };
 }
 
 /** The same with a refusal for a document that has problems. */
-function checked(input: unknown, places: SpacePlaces, describe: DescribeService, names?: KnownNames): StoredVersion {
-    const { stored, problems, warnings } = check(input, places, describe, names);
+function checked(input: unknown, places: SpacePlaces, services: KnownServices, names?: KnownNames): StoredVersion {
+    const { stored, problems, warnings } = check(input, places, services, names);
     if (!stored) throw refusal('document_invalid', 'The automation has problems', { problems, warnings });
     return stored;
 }
@@ -237,7 +263,7 @@ export class BackendAutomationStore {
     constructor(
         private readonly store: BackendStore,
         private readonly now: () => number = Date.now,
-        private readonly describe: DescribeService = () => undefined
+        private readonly services: KnownServices = { describe: () => undefined, hasRepository: () => false }
     ) {}
 
     async list(tx: BackendTransaction, spaceId: string): Promise<{ automations: AutomationListItem[] }> {
@@ -298,7 +324,7 @@ export class BackendAutomationStore {
         const missing = missingPlace(document, places);
         if (missing) return missing;
         const isGone = document.triggers.some(
-            trigger => trigger.type === 'event' && !serviceOf(places, this.describe, trigger.connection)
+            trigger => trigger.type === 'event' && !serviceOf(places, this.services, trigger.connection)
         );
         if (isGone) return 'connection_missing';
         if (isBroken) return 'trigger_broken';
@@ -323,7 +349,7 @@ export class BackendAutomationStore {
         );
         const document = shown(current.document, places, current.names);
         const verified = row.verifiedVersion === null ? undefined : await versionToShow(tx, row, row.verifiedVersion);
-        const { problems, warnings } = check(current.document, places, this.describe, current.names);
+        const { problems, warnings } = check(current.document, places, this.services, current.names);
         const { teamId } = places;
         return {
             ...this.item(row, stored, places, clock, (await lastRunsOf(tx, [id])).get(id)),
@@ -393,7 +419,7 @@ export class BackendAutomationStore {
     }> {
         const row = id === undefined ? undefined : await automationOf(tx, spaceId, id);
         const places = await this.placesToName(tx, spaceId);
-        const { stored, warnings, ...rest } = check(input, places, this.describe);
+        const { stored, warnings, ...rest } = check(input, places, this.services);
         const problems = [...rest.problems];
         if (!stored) return { ok: false, problems, warnings, changes: [] };
         if (await this.isTaken(tx, spaceId, stored.document.name, id))
@@ -420,7 +446,7 @@ export class BackendAutomationStore {
         input: unknown
     ): Promise<AutomationDetail> {
         await this.store.assertSpaceExists(tx, spaceId);
-        const stored = checked(input, await this.placesToName(tx, spaceId), this.describe);
+        const stored = checked(input, await this.placesToName(tx, spaceId), this.services);
         const { n } = (await queryOne<{ n: number }>(
             tx,
             'SELECT COUNT(*) AS n FROM automations WHERE "spaceId"=$1 AND "deletedAt" IS NULL',
@@ -457,8 +483,8 @@ export class BackendAutomationStore {
         const places = await this.placesToName(tx, spaceId);
         const stored =
             'document' in save
-                ? checked(save.document, places, this.describe)
-                : checked(source!.document, places, this.describe, source!.names);
+                ? checked(save.document, places, this.services)
+                : checked(source!.document, places, this.services, source!.names);
         await this.assertNameFree(tx, spaceId, stored.document.name, id);
 
         const current = await versionToShow(tx, row, row.version);

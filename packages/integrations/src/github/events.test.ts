@@ -38,7 +38,7 @@ describe('a pull request', () => {
                 place: { owner: 'acme', name: 'app', repositoryId: '22', number: '12' },
             },
             facts: { base: ['main'], labels: ['bug'] },
-            by: { id: '666', name: 'eve', opened: true },
+            by: { id: '666', name: 'eve', isAuthor: true, opened: true },
             text: 'It failed on Mondays',
         });
     });
@@ -56,7 +56,7 @@ describe('a pull request', () => {
 
     it('is about its author, whoever adds the label', () => {
         const event = read(pullRequestEvent('labeled', { author: EVE, labels: ['ui'] }, { label: { name: 'ui' } }));
-        expect(event?.by).toEqual({ id: '666', name: 'eve' });
+        expect(event?.by).toEqual({ id: '666', name: 'eve', isAuthor: true });
     });
 
     it('is nothing as a draft, when closed, and for what no condition looks at', () => {

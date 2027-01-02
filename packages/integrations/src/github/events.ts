@@ -152,7 +152,9 @@ function opened(payload: Payload, app: Pick<GitHubApp, 'slug'>): Read | undefine
         on: 'opened',
         facts,
         ...(before && { before }),
-        ...(author && { by: { ...author, ...(action === 'opened' && { opened: true as const }) } }),
+        ...(author && {
+            by: { ...author, isAuthor: true as const, ...(action === 'opened' && { opened: true as const }) },
+        }),
         ...(pull.body && { text: pull.body }),
     };
 }

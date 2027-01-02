@@ -1,6 +1,6 @@
 # The contract of integrations and the real services
 
-How GitHub, GitLab and Slack would fill each part of `IntegrationModule` (`packages/integrations/src/module.ts`), read from the documents of these services in January 2027. Nothing of it is code yet. The second table lists where the contract bends.
+How GitHub, GitLab and Slack would fill each part of `IntegrationModule` (`packages/integrations/src/module.ts`), read from the documents of these services in January 2027. GitHub is built in since then ([github-module.md](github-module.md)). GitLab and Slack are not. The second table lists where the contract bends.
 
 ## Each part
 

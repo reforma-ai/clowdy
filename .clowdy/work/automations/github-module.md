@@ -1,6 +1,6 @@
 # The GitHub module
 
-Design of `CLO-1357`, before its code. It builds on [integrations.md](integrations.md), [github-access.md](github-access.md) and decisions 10, 11, 13, 17, 21 and 70 to 84. GitHub's public documents were read on 2027-01-02. What they do not say is marked **to check**, since nothing here has met a real GitHub.
+Design of `CLO-1357`, written before its code. It builds on [integrations.md](integrations.md), [github-access.md](github-access.md) and decisions 10, 11, 13, 17, 21 and 70 to 84. GitHub's public documents were read on 2027-01-02. What they do not say is marked **to check**, since nothing here has met a real GitHub.
 
 ## In short
 
@@ -198,6 +198,14 @@ Each is committed alone and leaves everything before it working. All run against
 | 4 | The commit, forks, pushing to the branch of the PR | Real Git: a fork whose hook, `worktree.init` and agent settings never land in a worktree. Its commit is readable from the ref. A forced push, local changes |
 | 5 | Messages to chats and failed checks | Two daemons and a Cloud: several tags in one review, a device that is away, a restart between, the same message twice, five wakes |
 | 6 | Review a PR, the texts, the list for the live try | The whole walk with a fake GitHub and an agent. Then the independent security review |
+
+**Built: 1 to 3 (2027-01-02).** What came out differently:
+
+- GitHub sends the person back to the page itself, `/connect/github/callback`, which posts the code with the session of the browser. The walk is bound to that session, so it needs no cookie of its own.
+- The module offers itself only where Cloud has web pages, a public address and browser accounts, since the proof needs them.
+- When the operator gives an installation to another Organization, the connection of the first one ends with it.
+- `check_suite` and the time a pull request was made are not read before slice 5, which is the first to use them.
+- The commit on the page of a run, and that it comes from a fork, come with slice 4, which is the first to know them. Until then a run stands on the base branch and its agent has the link of the pull request.
 
 ## Left out
 

@@ -28,7 +28,7 @@ import { EDIT_LAYOUT, type FlowNode, flowNodes, READ_LAYOUT, TRIGGERS_NODE } fro
 import { stepTitle, titleOfId, triggersText } from './text';
 
 import type { TextColor } from '@clowdy/components/Text';
-import type { AutomationStep } from '@clowdy/protocol';
+import type { AutomationStep, IntegrationsList } from '@clowdy/protocol';
 import type { CSSProperties, ReactNode } from 'react';
 import type { ItemPlace, StepKind } from './flowEdit';
 import type { NameOf } from './text';
@@ -76,6 +76,7 @@ export function FlowGraph({
     viewOf,
     edits,
     nameOf,
+    services,
     heading,
     actions,
 }: {
@@ -89,6 +90,7 @@ export function FlowGraph({
     edits?: FlowEdits;
     /** The words for what the conditions of a start name. */
     nameOf?: NameOf;
+    services?: IntegrationsList;
     heading?: ReactNode;
     actions?: ReactNode;
 }) {
@@ -102,7 +104,10 @@ export function FlowGraph({
     const card = (node: Extract<FlowNode, { kind: 'step' | 'triggers' }>, style: CSSProperties) => {
         const { icon, note, problem } = viewOf(node);
         const title = node.kind === 'triggers' ? m.automation_starts() : titles.get(node.id)!;
-        const own = node.kind === 'triggers' ? triggersText(document.triggers, nameOf) : relationOf(node.step, titles);
+        const own =
+            node.kind === 'triggers'
+                ? triggersText(document.triggers, nameOf, services)
+                : relationOf(node.step, titles);
         const Kind = node.kind === 'triggers' ? Oclock : isAgentStep(node.step) ? Message : Terminal;
         return (
             <GraphCard

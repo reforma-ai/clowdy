@@ -5844,5 +5844,19 @@
     "org_services_disconnect_title": "Отключить {name}?",
     "org_services_disconnect_message": "Автоматизации перестанут узнавать, что там происходит",
     "org_services_disconnect_repositories": "Автоматизации перестанут узнавать, что там происходит, и потеряют доступ к репозиториям во всех Space. Чтобы подключить снова, владельцу нужно будет ещё раз это подтвердить.",
-    "desktop_folder_github_not_connected": "GitHub не подключён к этой организации"
+    "desktop_folder_github_not_connected": "GitHub не подключён к этой организации",
+    "automation_event_nothing_connected": "Чтобы запускать из {service}, подключи {service} в настройках организации",
+    "automation_event_values_hint": "Несколько раздели запятыми. Достаточно любого.",
+    "automation_event_repository": "Следит за репозиторием папки {folder}",
+    "automation_event_fork": "Код форка агент читает, но в рабочую копию он не попадает",
+    "automation_who_people": "Выбранные люди",
+    "automation_who_team_hint": "Те, кто может пушить в репозиторий",
+    "automation_who_people_label": "Люди",
+    "automation_who_find": "Имя в {service}",
+    "automation_who_find_empty": "Введи имя целиком, как в {service}",
+    "automation_who_nobody": "Никого с таким именем нет",
+    "automation_who_anyone_holds": "Пока идёт запуск постороннего, то, что открывает команда, может не запуститься. Тогда запустить придётся вручную.",
+    "automation_issue_repository": "В папке нет репозитория подключённого аккаунта. Выбери другую папку или подключение.",
+    "automation_issue_people": "Добавь хотя бы одного человека",
+    "automation_chat_same_subject_hint": "У каждой задачи и каждого pull request свой чат. Новый запуск останавливает предыдущий."
 }

@@ -1,7 +1,8 @@
 import { queryAll, queryOne } from '../database';
 import { connectedOf, connectionById } from '../integrations/connections';
+import { type AutomationRow, readableVersion } from './automations';
 import { type Chain, chainOf, ORIGIN_FIELDS, type OriginRun, pageKey } from './origin';
-import { placesOf } from './places';
+import { placesOf, repositoryKey, repositoryOf } from './places';
 import {
     aside,
     type Facts,
@@ -167,7 +168,9 @@ export class AutomationEventStarts {
             await db.write(tx => this.postpone(tx, row, HOLD_STEP_MS));
             return;
         }
-        const starter = from.onTeam === true ? { ...from, onTeam: await this.isOnTeam(row.connectionId, event) } : from;
+        // The account of the connection is on no team. What it made was made by the runs that were found.
+        const isAsked = from.onTeam === true && !event.by?.isOwn;
+        const starter = isAsked ? { ...from, onTeam: await this.isOnTeam(row.connectionId, event) } : from;
         await db.write(tx => this.start(tx, row, event, starter));
     }
 
@@ -187,9 +190,23 @@ export class AutomationEventStarts {
         )) {
             const when = readConditions(trigger.conditions, described);
             if (!when) unreadable.push(trigger);
-            else if (fits(event.facts, when) && !(event.before && fits(event.before, when))) fired.push(trigger);
+            else if (!fits(event.facts, when) || (event.before && fits(event.before, when))) continue;
+            else if (!described.repository || (await this.isInRepository(tx, trigger, event))) fired.push(trigger);
         }
         return { some: fired.length > 0, fired, unreadable, known: { connection, service, described } };
+    }
+
+    /** Whether it happened in the repository of the automation's folder, as that is now. */
+    private async isInRepository(
+        tx: BackendTransaction,
+        { automationId, spaceId }: EventTriggerRow,
+        { repository }: IntegrationEvent
+    ): Promise<boolean> {
+        const key = repository && repositoryKey(repository);
+        const automation = await queryOne<AutomationRow>(tx, 'SELECT * FROM automations WHERE id=$1', [automationId]);
+        const version = automation && (await readableVersion(tx, automation));
+        if (!key || !version) return false;
+        return repositoryOf(version.document, await placesOf(tx, this.store, spaceId)) === key;
     }
 
     /**
@@ -202,7 +219,9 @@ export class AutomationEventStarts {
         { at, by, subject }: IntegrationEvent
     ): Promise<Starter | 'wait'> {
         const page = subject.url ? pageKey(subject.url) : undefined;
-        if (page === undefined) return { onTeam: true, isRun: false, chain: chainOf([]) };
+        if (page === undefined) return { onTeam: by?.isOwn ? undefined : true, isRun: false, chain: chainOf([]) };
+        // The name of the connection's own account says even less than that of a person: only the run does.
+        const isOwn = Boolean(by?.isOwn);
         const isOpened = Boolean(by?.opened);
         const { teamId } = (await connectionById(tx, connectionId))!;
         // A run opens something before it ends. One that only says so could otherwise keep what the team opens later from starting anything.
@@ -225,7 +244,7 @@ export class AutomationEventStarts {
                 [teamId, `${connectionId}:${subject.id}`, page]
             );
             const isQuiet = !newest || (newest.finishedAt !== null && receivedAt - newest.finishedAt > QUIET_MS);
-            const isOutsiders = isOpened && outsider;
+            const isOutsiders = (isOpened || isOwn) && outsider;
             return {
                 // The word of an outsider's run is no proof, so people see that nothing started and can start it.
                 onTeam: isOutsiders ? undefined : true,
@@ -242,10 +261,10 @@ export class AutomationEventStarts {
                  WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND r.state<>'waiting_user' AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
                 [teamId, receivedAt - hold]
             )
-        ).filter(({ outsider }) => isOpened || outsider);
+        ).filter(({ outsider }) => isOpened || isOwn || outsider);
         if (working.length > 0 && Math.abs(this.now() - receivedAt) < hold) return 'wait';
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
-        const isUnsure = isOpened && working.some(({ outsider }) => Boolean(outsider));
+        const isUnsure = isOwn || (isOpened && working.some(({ outsider }) => Boolean(outsider)));
         return { onTeam: isUnsure ? undefined : true, isRun: isUnsure, chain: chainOf([]) };
     }
 

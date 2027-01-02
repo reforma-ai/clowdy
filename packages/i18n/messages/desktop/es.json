@@ -5653,5 +5653,19 @@
     "org_services_disconnect_title": "¿Desconectar {name}?",
     "org_services_disconnect_message": "Las automatizaciones dejarán de saber lo que ocurre allí",
     "org_services_disconnect_repositories": "Las automatizaciones dejarán de saber lo que ocurre allí y perderán el acceso a sus repositorios en todos los Spaces. Para volver a conectarla, un propietario tendrá que confirmarlo otra vez.",
-    "desktop_folder_github_not_connected": "GitHub no está conectado a esta organización"
+    "desktop_folder_github_not_connected": "GitHub no está conectado a esta organización",
+    "automation_event_nothing_connected": "Para iniciarla desde {service}, conecta {service} en los ajustes de la organización",
+    "automation_event_values_hint": "Sepáralos con comas. Basta con cualquiera de ellos.",
+    "automation_event_repository": "Escucha el repositorio de la carpeta {folder}",
+    "automation_event_fork": "El código de un fork se lee y no se descarga en la copia de trabajo",
+    "automation_who_people": "Personas elegidas",
+    "automation_who_team_hint": "Quienes pueden hacer push al repositorio",
+    "automation_who_people_label": "Personas",
+    "automation_who_find": "Nombre en {service}",
+    "automation_who_find_empty": "Escribe el nombre completo tal como está en {service}",
+    "automation_who_nobody": "Nadie tiene este nombre",
+    "automation_who_anyone_holds": "Mientras trabaja una ejecución de una persona ajena, lo que abre el equipo puede no iniciarse. Entonces alguien tiene que ejecutarlo de nuevo.",
+    "automation_issue_repository": "La carpeta no tiene un repositorio de la cuenta conectada. Elige otra carpeta o conexión.",
+    "automation_issue_people": "Añade al menos una persona",
+    "automation_chat_same_subject_hint": "Cada tarea o pull request tiene un chat. Una ejecución nueva sobre ella detiene la anterior."
 }

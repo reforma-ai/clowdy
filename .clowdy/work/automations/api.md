@@ -44,12 +44,13 @@ Rules and reasons are in [task-trigger.md](task-trigger.md).
 
 ## Connected services and starts from their events
 
-The types and the routes are in `packages/protocol/src/integrations.ts` (`IntegrationRoutes`), and [integrations.md](integrations.md) says how real services fit. No service is built in yet, so `services` is empty and the app shows nothing of this section. There are no screens for it yet. This is what they are drawn from.
+The types and the routes are in `packages/protocol/src/integrations.ts` (`IntegrationRoutes`), and [integrations.md](integrations.md) says how real services fit. GitHub is built in where the server has its App, and `services` is empty elsewhere. The app then shows nothing of this section.
 
 **Connections, in the settings of the Organization**
 
 - `GET .../integrations` has `services` and `connections`. Show the page when one of the two has something in it. Every member gets the ID, the service and the name of a connection. `account`, `address` and `lastEventAt` are there for administrators only. The list of changes of an automation is the exception: it names the account of a connection that was replaced, to everyone who sees the automation.
 - The form to connect is drawn from `services[n].fields`: `label`, `hint`, `optional`, and `secret` for a field that is typed hidden. The words come in the three languages of the app. Send `POST` with `{ service, name?, fields }`. Without `name` the connection is called as the account is. Cloud asks the service first and keeps nothing when it refuses. Its words are in the error.
+- A service with `signIn` has no fields. `connectAt[service]` is the page where an administrator connects it in the browser. Read the list again when the window gets the focus.
 - What was typed never comes back, secret or not. To change a token, disconnect and connect again.
 - After connecting show `address`, since some services need it pasted into their own settings. It is the public address of Cloud (`CLOWDY_BACKEND_PUBLIC_URL`, otherwise the address the request came to).
 - **Check** is `POST .../check`. `{ ok: false, message }` is an answer and not an error. `lastEventAt` says whether events arrive at all.
@@ -65,6 +66,8 @@ A trigger is `{ type: 'event', connection, on, when?, who_can_start? }`.
 2. Choose the event from `triggers` of its service, by `label`. Send its `id` as `on`. With `once: true` say that it starts once for each subject.
 3. Draw a row for each of `conditions`. `values` is `text` for any words, or `find` for a search: `GET .../find?for=<trigger>.<condition>&text=<part of the name>`. Keep what was found as `{ id, name }`, so a rename in the service changes nothing. The ID decides and the name is only what somebody wrote beside it, so the list of changes shows both, for people too. Any value of a field is enough, and every field that has values must fit. Leave out a field without values. One with `required` has to have some.
 4. **Who can start**: `team` (also when it is left out), `{ people: [{ id, name }] }` found with `for=people`, or `anyone`. With `anyone` keep this warning next to the choice, and not only while saving: "Anyone can start it, so the text and the code of strangers reach an agent with full access to the device" (`automation_who_anyone_warning`). `check` gives it too, as the warning `anyone_can_start`, and the list of changes shows who can start on its own row.
+
+A trigger with `repository` hears only of the repository of `where.folder`, or of the first folder of the Space. When that is none of the connected account, the problem is `foreign_repository` at `where.folder`. Show `write` to copy and `hint` as it is.
 
 Cloud checks the trigger by the same description, so errors come at the paths of the fields. `unknown_connection` and `ambiguous_connection` are at `connection`, and `unknown_service` means that this Cloud is built without it.
 

@@ -112,7 +112,7 @@ This is how Clowdy turns a collection of capable agents into a coordinated engin
 
 ![Demo task board with a selected engineering task, its dependency, linked agent chats and results](./assets/readme-task-orchestration.png)
 
-**Automations in Cloud Spaces (preview, awaiting integration):** Set up agents and scripts that run on a shared device by hand, on a schedule or when a task starts to fit your conditions. Edit the steps as a graph or let an agent change them in a chat, then follow each run with its chats, logs, cost and pull requests.
+**Automations in Cloud Spaces (preview, awaiting integration):** Set up agents and scripts that run on a shared device by hand, on a schedule, when a task starts to fit your conditions, or from a pull request on GitHub. Edit the steps as a graph or let an agent change them in a chat, then follow each run with its chats, logs, cost and pull requests.
 
 **Task retention:** Space settings control when closed tasks leave the board and when archived tasks and their attachments are deleted. Clowdy Cloud also shows the Organization's shared task attachment usage.
 

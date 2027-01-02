@@ -155,8 +155,8 @@ export class IntegrationEvents {
         if (event.at > now + MAX_AHEAD_MS) throw new BackendError('invalid', 'The event is from the future');
         const isNew = await this.store.db.write(async tx => {
             await tx.execute('UPDATE integration_connections SET "lastEventAt"=$2 WHERE id=$1', [id, now]);
-            // What the account of the connection wrote itself starts nothing, and neither does what nobody waits for.
-            if (event.by?.isOwn || !(await isAwaited(tx, id, event.on))) return false;
+            // What the account of the connection wrote itself starts nothing (what it made is the work of a run), and neither does what nobody waits for.
+            if ((event.by?.isOwn && !event.by.isAuthor) || !(await isAwaited(tx, id, event.on))) return false;
             // The ID of a delivery may not be signed, so one body counts once under any ID.
             const made = await tx.execute(
                 `INSERT INTO integration_events ("connectionId", position, "deliveryId", "bodyHash", "subjectId", event, "receivedAt", "tryAt")
@@ -239,6 +239,7 @@ function readable(event: IntegrationEvent, { triggers }: IntegrationDescription)
                 id: by.id,
                 name: plain(by.name, MAX_TITLE) || by.id,
                 ...(by.isOwn && { isOwn: true as const }),
+                ...(by.isAuthor && { isAuthor: true as const }),
                 ...(by.opened && { opened: true as const }),
             },
         }),

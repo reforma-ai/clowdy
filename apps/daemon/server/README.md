@@ -381,6 +381,26 @@ Read the Space's current grants with `GET /v1/spaces/:space/github`. To opt in a
 
 The chats of automations use the same grants for all of their Git: `clone`, `fetch`, `push`, `create_pull_request` and `merge_pull_request`. A device then needs no GitHub sign-in for them. The App needs **Contents: Read and write** and **Pull requests: Read and write**, and **Checks** and **Actions** read for Merge when ready. A token is made for one repository and one operation and revoked after it. A grant still trusts every device that serves the Space with that repository, since agents run there as the user of the daemon.
 
+### GitHub starts for automations
+
+A pull request or a tag in its comments can start an automation. It is the same App with more settings. Without them Git works as before and the service is not offered.
+
+| Setting | What |
+| --- | --- |
+| `CLOWDY_BACKEND_GITHUB_APP_SLUG` | The name in the address of the App, `github.com/apps/<slug>`. People tag `@<slug>` |
+| `CLOWDY_BACKEND_GITHUB_APP_CLIENT_ID` | The client ID of the App, not that of the OAuth App for sign-in |
+| `CLOWDY_BACKEND_GITHUB_APP_CLIENT_SECRET_FILE` | A private file with a client secret of the App |
+| `CLOWDY_BACKEND_GITHUB_APP_WEBHOOK_SECRET_FILE` | A private file with the webhook secret |
+
+Set all four together. They also need `CLOWDY_BACKEND_PUBLIC_URL`, browser accounts and the web pages. In the settings of the App:
+
+- **Callback URL** `https://<server>/connect/github/callback` and **Setup URL** `https://<server>/connect/github`
+- **Webhook** on, `https://<server>/v1/integrations/github/events`, with the same secret
+- **Permissions**: beside those above, **Issues: Read** for the comments and **Members: Read** to see who owns an organization
+- **Events**: Pull request, Issue comment, Pull request review, Pull request review comment
+
+An administrator of an Organization then connects GitHub in Settings → Organization → Connected services and needs no operator.
+
 ## Push notifications
 
 A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.

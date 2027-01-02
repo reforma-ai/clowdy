@@ -203,7 +203,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
     };
 
-    const automationStore = new BackendAutomationStore(store, automations?.now, connected.describe);
+    const automationStore = new BackendAutomationStore(store, automations?.now, connected);
     const deviceRuns = new DeviceRuns(tunnel);
     const automationRuns = new BackendAutomationRuns(
         store,

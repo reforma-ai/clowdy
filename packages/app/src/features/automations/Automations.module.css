@@ -680,6 +680,19 @@
     min-height: var(--spacing-30);
 }
 
+/* Lines about one thing, closer to each other than fields are. */
+.eventFacts,
+.addStart {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-md);
+}
+
+.addStart {
+    align-items: flex-start;
+}
+
 /* The values of a condition and the way to add one, on as many lines as they need. */
 .conditions {
     display: flex;

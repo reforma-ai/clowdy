@@ -213,6 +213,21 @@ const FROM_TASKS: AutomationDocument = {
     where: { ...where, chat: 'same' },
     flow: [{ agent: 'work', name: 'Do the task', do: 'Do the task and open a pull request.' }],
 };
+/** Both starts of a connected service. */
+const FROM_GITHUB: AutomationDocument = {
+    name: 'Review pull requests',
+    triggers: [
+        { type: 'event', connection: 'acme', on: 'opened', when: { base: ['main'] } },
+        {
+            type: 'event',
+            connection: 'acme',
+            on: 'tagged',
+            who_can_start: { people: [{ id: '583231', name: 'octocat' }] },
+        },
+    ],
+    where: { ...where, chat: 'same' },
+    flow: [{ agent: 'review', name: 'Review', do: 'Read the changes and comment on what is wrong.' }],
+};
 const LANDING: AutomationRunTask = { id: 'task_1', key: 'WEB-1', title: 'Redesign the landing page' };
 
 const nextOf = (triggers: AutomationTrigger[], now: number): number | undefined => {
@@ -425,6 +440,7 @@ export function fixtureAutomations({
         const big = seed('auto_big', [BIG], 1, { enabled: false });
 
         const fromTasks = seed('auto_from_tasks', [FROM_TASKS], 1);
+        seed('auto_from_github', [FROM_GITHUB], 1);
         const waiting = makeRun(task, ['succeeded', 'waiting_user'], {
             task: LANDING,
             id: 'run_waiting',

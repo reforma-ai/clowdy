@@ -17,6 +17,7 @@ import { formatAgo } from '../tasks/taskView';
 import styles from './Automations.module.css';
 import { switchAutomation } from './actions';
 import { useAutomations } from './context';
+import { hasEvents, useServices } from './eventServices';
 import { FailedState, PageNote, SectionHead, StateIcon } from './parts';
 import { SectionTabs } from './SectionTabs';
 import { AUTOMATION_TEMPLATES } from './templates';
@@ -101,7 +102,8 @@ const AutomationRow = observer(function AutomationRow({ automation }: { automati
     const now = useNow();
     const { name, place, lastRun, nextRunAt, triggers, enabled } = automation;
     const problem = problemText(automation);
-    const starts = triggersText(triggers);
+    const services = useServices(store, hasEvents(triggers));
+    const starts = triggersText(triggers, undefined, services);
     const next = nextRunAt === null ? '–' : formatMessageTime(nextRunAt, now);
     const device = place?.machineName ?? '–';
 

@@ -1,6 +1,7 @@
 import { AUTOMATIONS_POLL_MS, isTerminalAutomationRunState } from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
+import { readConnectedServices } from '../backends/backendActions';
 import { AutomationsApi, type AutomationsFailure, failureOf } from './automationsApi';
 import { AutomationDraft } from './draft';
 import { type TaskChoices, taskChoicesOf } from './taskChoices';
@@ -13,6 +14,8 @@ import type {
     AutomationRunListItem,
     AutomationsRevision,
     BackendTaskLabel,
+    IntegrationFound,
+    IntegrationsList,
 } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 import type { Backends } from '../backends/backendsStore';
@@ -161,6 +164,8 @@ export class AutomationsStore {
     listFailure: AutomationsFailure | undefined;
     /** What the conditions of a start can name, and the tasks a run can be about. */
     taskChoices: Entry<TaskChoices> = {};
+    /** The services whose events can start an automation. Absent until they are read. */
+    services: IntegrationsList | undefined;
     /** The latest question about the revision got no answer. */
     isAway = false;
     readonly details = observable.map<string, Entry<AutomationDetail>>({}, { deep: false });
@@ -184,6 +189,7 @@ export class AutomationsStore {
     #onlineAt = 0;
     #isAsking = false;
     #choices: Promise<unknown> | undefined;
+    #services: Promise<unknown> | undefined;
     readonly #listAnswers = new AnswersInOrder();
     readonly #answers = new Map<string, AnswersInOrder>();
     /** How far the clock of Cloud is ahead of the one here. */
@@ -214,6 +220,7 @@ export class AutomationsStore {
             runsOf: false,
             automations: observableRef,
             taskChoices: observableRef,
+            services: observableRef,
             revision: observableRef,
         });
     }
@@ -292,6 +299,30 @@ export class AutomationsStore {
             )
             .finally(() => (this.#choices = undefined));
         await this.#choices;
+    }
+
+    /** What is known stays when this fails: a form shows what the document says without it. */
+    async readServices(): Promise<void> {
+        const { teamId } = this;
+        const connection = this.backends.connections.find(({ id }) => id === this.connectionId);
+        if (!teamId || !connection) return;
+        this.#services ??= readConnectedServices(this.backends, connection, teamId)
+            .then(
+                services => runInAction(() => (this.services = services)),
+                () => undefined
+            )
+            .finally(() => (this.#services = undefined));
+        await this.#services;
+    }
+
+    /** People of a connected service by their name there. For administrators. */
+    async findPeople(connection: string, text: string): Promise<IntegrationFound[]> {
+        const { found } = await this.backends.request<{ found: IntegrationFound[] }>(
+            this.connectionId,
+            'GET',
+            `/v1/organizations/${encodeURIComponent(this.teamId ?? '')}/integrations/${encodeURIComponent(connection)}/find?${new URLSearchParams({ for: 'people', text })}`
+        );
+        return found;
     }
 
     /** Makes a label on the board of the Space, and answers when the conditions can name it. */

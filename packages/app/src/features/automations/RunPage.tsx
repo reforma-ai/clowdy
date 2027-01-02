@@ -23,6 +23,7 @@ import styles from './Automations.module.css';
 import { actOnRun } from './actions';
 import { askedOf } from './answers';
 import { useAutomations } from './context';
+import { hasEvents, useServices } from './eventServices';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { FailedState, HeadTitle, PageNote, RunStateChip, SectionHead, StateIcon } from './parts';
 import { waitingRunsOf } from './runNotifications';
@@ -89,6 +90,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const run = value && withEndedSteps(value);
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
+    const services = useServices(store, hasEvents(value?.document.triggers ?? []));
     useTypedAnswers(value);
     useNow(5_000);
     const back = () => go({ page: 'runs' });
@@ -213,6 +215,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                         <FlowGraph
                             document={run.document}
                             viewKey={run.id}
+                            services={services}
                             selected={selected}
                             onSelect={setChosen}
                             viewOf={node =>
@@ -238,7 +241,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                         <StepOfRun key={step.stepId} run={run} step={step} />
                     ) : selected === TRIGGERS_NODE ? (
                         <div className={styles.stepFacts}>
-                            <Text variant="sm">{triggersText(run.document.triggers)}</Text>
+                            <Text variant="sm">{triggersText(run.document.triggers, undefined, services)}</Text>
                             <Text variant="sm" color="secondary">
                                 {runTriggerText(run)}
                             </Text>

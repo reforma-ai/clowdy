@@ -24,7 +24,8 @@ describe.each(DIALECTS)('the shared address of GitHub on %s', dialect => {
         const acme = await d.bind();
         const globex = await d.bind(12, d.org.id, 'globex');
         await d.automate();
-        await d.automate({ connection: 'globex' }, { name: 'Other', where: { device: 'Laptop' } });
+        d.ok(await d.alice('POST', 'folders', { name: 'theirs', gitUrl: 'https://github.com/globex/app.git' }));
+        await d.automate({ connection: 'globex' }, { name: 'Other', where: { device: 'Laptop', folder: 'theirs' } });
 
         const event = pullRequestEvent('opened');
         expect(await d.deliver(event, { delivery: 'first' })).toEqual({ status: 200, text: '{"ok":true}' });
