@@ -126,9 +126,10 @@ test('the agent of a member reads and starts, and changes nothing', async () => 
         () => clowdy('off', { automation: 'Upkeep' }),
         () => clowdy('delete', { automation: 'Upkeep' }),
         // A file runs with the rights of the device, which are not theirs.
-        () => clowdy('run', { content: yaml(c) }),
+        () => clowdy('run', { content: yaml(c, { where: undefined }) }),
     ];
     for (const work of refused) expect(await refusal(work())).not.toBe('done');
+    expect(await refusal(refused.at(-1)!())).toContain('Member chats');
     expect((await c.request<any>(c.admin, 'GET', `automations/${automation.id}`)).body).toMatchObject({
         version: 1,
         enabled: false,

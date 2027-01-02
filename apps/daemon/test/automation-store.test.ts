@@ -241,6 +241,10 @@ for (const dialect of DIALECTS) {
                 }),
             };
             for (const agent of Object.values(agents)) await expectNoChange(c, id, agent);
+            // One without access to the Space reads nothing through the device either.
+            const outsider = c.as(c.laptop.token, { ...chat, 'x-clowdy-chat-owner': c.people.carol.user.id });
+            for (const path of ['automations', `automations/${id}`, 'automation-runs'])
+                expect((await outsider('GET', path)).status).not.toBe(200);
             const account = agents['the account of automations'];
             expect((await account('GET', 'automations')).status).toBe(200);
             expect((await account('POST', `automations/${id}/runs`, {})).status).toBe(403);
@@ -264,6 +268,21 @@ for (const dialect of DIALECTS) {
             expect(
                 (await c.alice('POST', 'automations', { document: c.document({ where: undefined }) })).status
             ).not.toBe(200);
+            const access = (mode: 'members' | 'all') =>
+                c.store.db.write(tx =>
+                    c.store.resourceAccess.setAccess(tx, c.people.alice.principal, c.org.id, 'machine', c.laptop.id, {
+                        mode,
+                    })
+                );
+            await access('members');
+            const closed = await c.alice('POST', 'automations', { document: c.document() });
+            expect(closed.body.problems).toEqual([
+                expect.objectContaining({
+                    path: 'where.device',
+                    message: expect.stringContaining('not open to automations'),
+                }),
+            ]);
+            await access('all');
             expect(await c.rows('SELECT id FROM automations')).toEqual([]);
             const check = c.ok(
                 await c.alice('POST', 'automations/check', { document: c.document({ where: { device: 'Nowhere' } }) })

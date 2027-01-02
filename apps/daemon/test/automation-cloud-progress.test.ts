@@ -7,6 +7,7 @@ import { getChat } from '../src/db/chats';
 import { type CloudAutomations, cloudAutomations } from './automation-cloud-fixture';
 import { closeFixtures } from './backend-workspace-fixture';
 import { cleanTempDirs, restartHarness, startHarness, tempDir, waitFor } from './helpers';
+import { json } from './shared-device-fixture';
 
 afterEach(closeFixtures);
 afterAll(cleanTempDirs);
@@ -155,6 +156,29 @@ describe('a run', () => {
 });
 
 describe('what members reach on the device', () => {
+    test('only Cloud starts, follows and stops its runs there', async () => {
+        const c = await cloudAutomations();
+        const automation = await c.create(long);
+        const { id } = await c.start(automation.id);
+        await c.until(id, 'running');
+        const bodies = {
+            start: { runId: 'atr_theirs', projectId: c.projectId, document: c.document(), roleIds: {} },
+            retry: { runId: id },
+            progress: { runs: [{ runId: id, after: 0 }], waitMs: 0 },
+            stop: { runs: [{ runId: id, reason: 'Mine' }] },
+        };
+        for (const [what, body] of Object.entries(bodies)) {
+            const target = `automations/cloud-runs/${what}`;
+            for (const token of [c.admin, c.bob.credential.token]) {
+                expect((await c.open(token, target, json(body))).ok).toBe(false);
+                expect((await c.f.remote(token, target, 'POST', json(body))).ok).toBe(false);
+            }
+            expect((await c.h.fetch(`/v1/${target}`, json(body))).ok).toBe(false);
+        }
+        expect(c.onDevice(id)?.state).toBe('running');
+        expect(c.onDevice('atr_theirs')).toBeUndefined();
+    });
+
     test('the chat and the log of a step open to the Space, without the place of the log', async () => {
         const c = await cloudAutomations({
             script: async function* (turn) {

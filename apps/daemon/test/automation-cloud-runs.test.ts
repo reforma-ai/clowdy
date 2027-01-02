@@ -92,10 +92,14 @@ describe('a start', () => {
         const automation = await c.create({ flow });
         let asked = 0;
         intercept(c, 'start', async ask => {
-            asked++;
             await ask();
             throw new NoAnswer('lost');
         });
+        const start = c.device.start.bind(c.device);
+        c.device.start = (...args) => {
+            asked++;
+            return start(...args);
+        };
         const { id } = await c.start(automation.id);
         await c.until(id, 'succeeded');
         expect({ asked, times: times() }).toEqual({ asked: 1, times: 1 });
