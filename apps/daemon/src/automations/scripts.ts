@@ -32,7 +32,7 @@ import {
     unarchiveChatChain,
     waitForStep,
 } from './agent-steps';
-import { runStepDisplayName, scriptFailurePrompt } from './prompts';
+import { runStepDisplayName, scriptFailurePrompt, stepDisplayName } from './prompts';
 
 import type { AutomationRunId, AutomationScriptStep, AutomationTriggerData } from '@clowdy/protocol';
 import type { RunProcess } from '../db/runs';
@@ -725,7 +725,7 @@ async function handleScriptFailure(
         updateAutomationRun(runtime.deps.store.db, current);
     });
 
-    await runtime.withChatLock(live, targetRef.chatId, signal, async () => {
+    await runtime.withChatLock(live, step.script, targetRef.chatId, signal, async () => {
         runtime.checkSignal(live, signal);
         await drainPendingReportsForChat(runtime, live, step.script, targetRef.chatId, signal);
         runtime.checkSignal(live, signal);
@@ -790,6 +790,8 @@ export async function executeScriptStep(
     const stepRow = stored.run.steps.find(candidate => candidate.stepId === step.script)!;
 
     if (stepRow.state === 'succeeded') return;
+    // It failed the run, which waited for its other lanes when the daemon ended. A script never runs twice by itself.
+    if (stepRow.state === 'failed') throw new Error(stepRow.error ?? `Script "${stepDisplayName(stepRow)}" failed`);
 
     // 1. Resuming a script failure already handed off to an agent before restart, regardless of whether the step
     // is currently waiting for a person, between crash retries, or waiting on a durable question.
@@ -799,7 +801,7 @@ export async function executeScriptStep(
         (existingActive.scriptHandedOff || existingActive.phase === 'telling_agent') &&
         existingActive.chatId
     ) {
-        await runtime.withChatLock(live, existingActive.chatId, signal, () =>
+        await runtime.withChatLock(live, step.script, existingActive.chatId, signal, () =>
             waitForStep(runtime, live, step.script, existingActive.chatId!, signal)
         );
         return;

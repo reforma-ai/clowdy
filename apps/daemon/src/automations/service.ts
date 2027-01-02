@@ -226,7 +226,14 @@ export interface StepRuntime {
     isShuttingDown(live: LiveAutomationRun): boolean;
     checkSignal(live: LiveAutomationRun, signal?: AbortSignal): void;
     waitForWake(live: LiveAutomationRun, signal: AbortSignal, maxWaitMs?: number): Promise<void>;
-    withChatLock<T>(live: LiveAutomationRun, chatId: string, signal: AbortSignal, work: () => Promise<T>): Promise<T>;
+    /** Runs `work` of a step while no other step of the run has its chat. */
+    withChatLock<T>(
+        live: LiveAutomationRun,
+        stepId: string,
+        chatId: string,
+        signal: AbortSignal,
+        work: () => Promise<T>
+    ): Promise<T>;
     completeStepRow(live: LiveAutomationRun, stepId: string, result: string): void;
     /** `goesOn`: the flow goes on past the failure, so no restart and no retry runs the step again. */
     failStepRow(live: LiveAutomationRun, stepId: string, error: string, options?: { goesOn?: boolean }): void;
@@ -372,7 +379,7 @@ export class AutomationService implements AutomationRunController {
             isShuttingDown: live => this.isShuttingDown(live),
             checkSignal: (live, signal) => this.checkSignal(live, signal),
             waitForWake: (live, signal, maxWaitMs) => this.waitForWake(live, signal, maxWaitMs),
-            withChatLock: (live, chatId, signal, work) => this.withChatLock(live, chatId, signal, work),
+            withChatLock: (live, stepId, chatId, signal, work) => this.withChatLock(live, stepId, chatId, signal, work),
             completeStepRow: (live, stepId, result) => this.completeStepRow(live, stepId, result),
             failStepRow: (live, stepId, error, options) => this.failStepRow(live, stepId, error, options),
             markStepRetrying: (live, stepId, error) => this.markStepRetrying(live, stepId, error),
@@ -2282,12 +2289,25 @@ export class AutomationService implements AutomationRunController {
 
     /* -------------------------------- Helpers -------------------------------- */
 
+    /** Whether a step works in a chat that `stepId` wants. The locks are gone after a restart, and the open steps are not. */
+    private isHeldByOtherStep(runId: AutomationRunId, stepId: string, chatId: string): boolean {
+        const holders = Object.values(
+            getStoredAutomationRun(this.deps.store.db, runId)?.runtimeState.activeSteps ?? {}
+        ).filter(step => step.chatId === chatId && step.phase !== 'starting');
+        return holders.length > 0 && !holders.some(step => step.stepId === stepId);
+    }
+
     private async withChatLock<T>(
         live: LiveAutomationRun,
+        stepId: string,
         chatId: string,
         signal: AbortSignal,
         work: () => Promise<T>
     ): Promise<T> {
+        while (this.isHeldByOtherStep(live.runId, stepId, chatId)) {
+            await this.waitForWake(live, signal, 250);
+            this.checkSignal(live, signal);
+        }
         const previous = live.chatLocks.get(chatId) ?? Promise.resolve();
         let release!: () => void;
         const current = new Promise<void>(resolve => {

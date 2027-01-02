@@ -1111,6 +1111,8 @@ export async function executeAgentStep(
     ) {
         return { ...lane, recentAgents: [...lane.recentAgents, step.agent] };
     }
+    // It failed the run, which waited for its other lanes when the daemon ended.
+    if (stepRow.state === 'failed') throw new Error(stepRow.error ?? `Step "${stepDisplayName(stepRow)}" failed`);
 
     const existingActive = stored.runtimeState.activeSteps[step.agent];
     const continueChatId =
@@ -1218,7 +1220,7 @@ export async function executeAgentStep(
     };
 
     if (lockChatId) {
-        return runtime.withChatLock(live, lockChatId, signal, runStep);
+        return runtime.withChatLock(live, step.agent, lockChatId, signal, runStep);
     }
     return runStep();
 }
