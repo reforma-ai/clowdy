@@ -55,9 +55,19 @@ Permissions of the repository: **Contents** read and write, **Pull requests** re
 Two people set it up, in this order:
 
 1. The operator of the Clowdy server, and not an administrator of the Organization, binds the installation to the Organization with `github-installation-bind <installation> <team>` (`apps/daemon/src/backend/admin.ts`, `POST /v1/github/installations` with the credential of the server's administrator). Before that the operator makes sure that the installation is the Organization's own. Binding it again, or taking it away with `github-installation-revoke <installation>`, removes the grants made with it.
-2. An administrator of the Organization grants each repository in each Space with `PUT /v1/spaces/:space/github`. It needs `repository` (`owner/name`), `installationId` of a bound installation, `repositoryId` (GitHub's ID of the repository, `gh api repos/<owner>/<name> --jq .id`), `operations` (any of `clone`, `fetch`, `push`, `create_pull_request`, `merge_pull_request`) and `revision` (0 for a new grant, else the one it has now). The repository also has to be a folder of the Space.
+2. An administrator of the Organization allows each repository in the folder of a Space: Settings > Spaces > the Space > the folder > Edit, **GitHub access for automations**. It is shown only to an administrator of a team Organization and for a folder whose address is on GitHub.com. An older Cloud shows no choice.
 
-There is no page for it yet.
+| Choice | Operations of the grant |
+| --- | --- |
+| Off | none, and the device uses its own Git as if there were no grant |
+| Read | `clone`, `fetch` |
+| Push and pull requests | those and `push`, `create_pull_request` |
+| Push, pull requests and merging | those and `merge_pull_request`, which opens the default branch |
+| Custom | any other set, made through the API. It stays until another choice is saved |
+
+The devices shared with the Space get that access. The choice saves with `PUT /v1/spaces/:space/github`, which needs `repository`, `installationId`, `repositoryId`, `operations` and `revision` (0 for a new grant, else the one it has now). `GET /v1/spaces/:space/folders/:folder/github` gives an administrator the two IDs and what the App may do there, or the reason why there is no access: `not_configured` (no App on the server), `not_bound` (no installation of this Organization), `not_installed` (suspended), `not_covered` or `unavailable`. It answers only for folders of the Space, and an installation of another Organization reads as `not_covered`. Choices for which the App lacks a permission are disabled.
+
+A grant belongs to a repository and not to a folder, so it stays when the folder gets another address or is removed. No operation uses it then.
 
 ## To try with a real repository
 
