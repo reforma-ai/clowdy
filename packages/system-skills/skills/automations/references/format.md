@@ -33,7 +33,7 @@ Quote times. An interval counts from the moment the automation is turned on or c
 | Field | Value | Left out |
 | --- | --- | --- |
 | `device` | The name of a device, as `clowdy automation devices` lists it | Cloud refuses the save |
-| `folder` | The name of a folder of the Space | The main folder |
+| `folder` | The name of a folder of the Space | The first folder of the Space |
 | `checkout` | `new worktree`: each run gets its own copy and branch. `existing`: it works in the folder itself, among the user's changes | `new worktree` |
 | `chat` | `new`: each run has new chats. `same`: a run goes on in the chat of the last one | `new` |
 | `overlap` | When the last run still works: `alongside` runs both, `cancel` stops the last one | `alongside`, and `cancel` with `chat: same` |
