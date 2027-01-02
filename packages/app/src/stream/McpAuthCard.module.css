@@ -1,0 +1,52 @@
+@reference '@clowdy/styles/rulesets';
+
+.heading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.headingIcon {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.url {
+    overflow-wrap: anywhere;
+}
+
+.meta {
+    overflow-wrap: anywhere;
+}
+
+.error {
+    overflow-wrap: anywhere;
+}
+
+.outcome {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-sm);
+    margin-left: auto;
+    color: var(--color-success-text);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+}
+
+.status {
+    margin-right: auto;
+}

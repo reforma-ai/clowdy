@@ -13,6 +13,7 @@ import {
     getRunOwner,
     isOwnersWork,
     isSomeoneElsesWork,
+    sameChatOwner,
 } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
@@ -41,10 +42,13 @@ import { installShimOrWarn, writeAppRepositories } from './cli/shim';
 import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
+import { listPendingMcpAuthItems } from './db/items';
 import { readMemberProfile } from './db/memberProfiles';
 import { getPersonalProject, listProjects } from './db/projects';
+import { getRun } from './db/runs';
 import { foldUsage } from './db/usage';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
+import { updateItem } from './domain/items';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
 import { reserveClone } from './domain/workspaces';
@@ -114,6 +118,7 @@ import { CiRuns, type CiSource } from './runs/ciRuns';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { dropImageCopies, pruneImageCopies } from './runs/image-copies';
+import { sendMessage } from './runs/messages';
 import { ThreadNotices } from './runs/notices';
 import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
 import { PullRequestMerge } from './runs/pullRequestMerge';
@@ -629,6 +634,63 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             source: ciSource,
             pullRequestCi,
             dataDir: config.dataDir,
+        });
+        mcp.setOnAuthorized(event => {
+            if (stopping) return;
+            const callerOwner = actorChatOwner(event.actor);
+            let continueServerName: string | undefined;
+            store.tx(() => {
+                const pending = listPendingMcpAuthItems(store.db, event.serverId, event.projectId);
+                for (const item of pending) {
+                    if (item.body.kind !== 'mcp_auth' || item.body.state !== 'pending') continue;
+                    if (!sameChatOwner(getRunOwner(store.db, item.runId), callerOwner)) continue;
+                    const { detail: _detail, ...rest } = item.body;
+                    updateItem(store, item.runId, item.seq, {
+                        ...rest,
+                        state: 'authorized',
+                        authorizedAt: event.authorizedAt,
+                    });
+                    if (event.continueRunId && item.runId === event.continueRunId) {
+                        continueServerName = item.body.serverName;
+                    }
+                }
+            });
+            if (!event.continueRunId || !continueServerName) return;
+            const serverName = continueServerName;
+            const targetRun = getRun(store.db, event.continueRunId);
+            const targetChat = targetRun?.chatId ? getChat(store.db, targetRun.chatId) : undefined;
+            if (!targetRun || !targetChat || targetChat.archivedAt !== undefined) return;
+            const continuationText =
+                targetRun.status === 'waiting_background'
+                    ? `Signed in to ${serverName}. Background work is still open in this session, so the server's tools will load once a fresh turn starts.`
+                    : `Signed in to ${serverName}. The MCP server is now authorized and connected. Continue with the user's request.`;
+            try {
+                store.tx(() =>
+                    sendMessage(
+                        {
+                            store,
+                            actor: event.actor,
+                            runs,
+                            driver,
+                            attachments,
+                            agents,
+                            queue,
+                            config,
+                            autopilot,
+                            prTriage,
+                            ciRuns,
+                        },
+                        targetChat.id,
+                        {
+                            text: continuationText,
+                            mode: 'queue',
+                            from: { kind: 'mcpAuth', serverName },
+                        }
+                    )
+                );
+            } catch (error) {
+                console.warn(`[clowdy] Could not auto-continue chat ${targetChat.id} after MCP OAuth sign-in`, error);
+            }
         });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
         runs.onOrchestratorStatus = run => {

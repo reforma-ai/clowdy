@@ -73,6 +73,7 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'session-handoff' ||
     item.body.kind === 'question' ||
+    item.body.kind === 'mcp_auth' ||
     isFailedSetup(item) ||
     (item.body.kind === 'tool' &&
         !isImageView(item.body) &&

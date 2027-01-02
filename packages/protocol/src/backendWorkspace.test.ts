@@ -1048,6 +1048,12 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
     expect(
         parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', code: 'code_1' }))
     ).not.toBeNull();
+    expect(
+        parseBackendWorkspaceBody(
+            'mcp-oauth-finish',
+            JSON.stringify({ state: 'st_1', code: 'code_1', continueRunId: 'run_1' })
+        )
+    ).not.toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'linear' }))).not.toBeNull();
     expect(backendWorkspaceDeadlineMs('mcp-probe')).toBe(75_000);
     expect(backendWorkspaceDeadlineMs('mcp-oauth-start')).toBe(75_000);
@@ -1063,6 +1069,9 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
     expect(parseBackendWorkspaceBody('mcp-probe', JSON.stringify({}))).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-start', JSON.stringify({ id: 'linear' }))).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', extra: 'nope' }))).toBeNull();
+    expect(
+        parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', continueRunId: '../bad' }))
+    ).toBeNull();
     expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'a'.repeat(201) }))).toBeNull();
 
     expect(isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '1', type: 'project.add', name: 'X' }))).toBe(true);

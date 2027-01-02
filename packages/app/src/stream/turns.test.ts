@@ -65,6 +65,47 @@ describe('foldFinishedWork', () => {
         ]);
     });
 
+    it('keeps mcp_auth cards visible outside the worked fold in both pending and authorized states', () => {
+        const pendingCard = item(
+            {
+                kind: 'mcp_auth',
+                authId: 'mcp_1',
+                serverId: 'srv_1',
+                serverName: 'reforma',
+                scope: 'space',
+                projectId: 'prj_1',
+                state: 'pending',
+            },
+            1500
+        );
+        const authorizedCard = item(
+            {
+                kind: 'mcp_auth',
+                authId: 'mcp_2',
+                serverId: 'srv_1',
+                serverName: 'reforma',
+                scope: 'space',
+                projectId: 'prj_1',
+                state: 'authorized',
+                authorizedAt: 2500,
+            },
+            2000
+        );
+
+        expect(shape(foldFinishedWork([user(0), tool(1000), pendingCard, said(3000)], false))).toEqual([
+            'user',
+            'worked(1): Worked for 3s',
+            'mcp_auth',
+            'assistant',
+        ]);
+        expect(shape(foldFinishedWork([user(0), tool(1000), authorizedCard, said(3000)], false))).toEqual([
+            'user',
+            'worked(1): Worked for 3s',
+            'mcp_auth',
+            'assistant',
+        ]);
+    });
+
     it("folds the work between the person's message and the answer of a finished turn", () => {
         const items = [user(0), said(1000, 'Looking.'), tool(2000), tool(3000), note(4000), said(125_000, 'All done.')];
 

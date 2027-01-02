@@ -73,6 +73,10 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
             }
         } else if (body.kind === 'approval' && body.decision !== undefined) {
             sections.push(`## Decision\n\n${block(value(body))}\n`);
+        } else if (body.kind === 'mcp_auth') {
+            sections.push(
+                `## MCP sign-in: ${line(body.serverName)}\n\n${block(body.state === 'authorized' ? 'Signed in' : 'Pending sign-in')}\n`
+            );
         } else if (body.kind === 'user' || body.kind === 'assistant') {
             const turns =
                 body.kind === 'user' && body.from

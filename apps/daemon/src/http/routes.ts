@@ -2840,6 +2840,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         code: z.string().max(4000).optional(),
                         error: z.string().max(500).optional(),
                         errorDescription: z.string().max(2000).optional(),
+                        continueRunId: z.string().min(1).max(200).optional(),
                     })
                 );
                 return json(await mcp.finishOAuth(body, actorOf(request)));

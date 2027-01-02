@@ -6,7 +6,7 @@ import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
+import { ArrowUp, Clip, Collapse, EditPen, Mcp, Message, Trash } from '@clowdy/icons/14';
 import { quoteDisplayLabel } from '@clowdy/protocol';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
@@ -22,7 +22,7 @@ import {
     resolveFileMention,
     scanQuotedFenceLine,
 } from '../../stream/personMarkdown';
-import { autopilotLine, ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
+import { autopilotLine, ciLine, mcpAuthLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import {
     ADJACENT_REFERENCE_RUN,
@@ -210,6 +210,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
+    if (item.from?.kind === 'mcpAuth') return mcpAuthLine(item.from);
     if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
@@ -592,6 +593,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
 
         return <OutcomeMark outcome={isPlainMerge ? 'finished' : CI_OUTCOME[from.state]} />;
     }
+    if (from.kind === 'mcpAuth') return <Mcp className={styles.mark} aria-hidden />;
 
     return <AgentMark engine={chatEngine(project.chats, project.runs, from.chatId)} />;
 }

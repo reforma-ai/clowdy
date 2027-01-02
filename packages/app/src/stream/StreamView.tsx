@@ -142,6 +142,8 @@ export interface StreamViewProps {
     onAnswerQuestions?: StreamRowContext['onAnswerQuestions'];
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
+    /** Starts desktop browser OAuth for a pending `mcp_auth` card against the chat's daemon transport. */
+    onMcpSignIn?: StreamRowContext['onMcpSignIn'];
     /** Shown while there are no items. */
     emptyState?: ReactNode;
     /** Rendered right after the stream blocks (before any idle or waiting notice); hidden while an open question owns the bottom of the stream. */
@@ -213,6 +215,7 @@ export const StreamView = observer(function StreamView({
     onAnswer,
     onAnswerQuestions,
     onDecide,
+    onMcpSignIn,
     emptyState,
     links = NO_LINKS,
     errorAction,
@@ -641,12 +644,24 @@ export const StreamView = observer(function StreamView({
             onAnswer,
             onAnswerQuestions,
             onDecide,
+            onMcpSignIn,
             errorAction,
             setupActions,
             active,
             childCalls,
         }),
-        [messageActions, editing, onAnswer, onAnswerQuestions, onDecide, errorAction, setupActions, active, childCalls]
+        [
+            messageActions,
+            editing,
+            onAnswer,
+            onAnswerQuestions,
+            onDecide,
+            onMcpSignIn,
+            errorAction,
+            setupActions,
+            active,
+            childCalls,
+        ]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;

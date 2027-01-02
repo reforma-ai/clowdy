@@ -173,6 +173,8 @@ export interface McpOAuthFinishInput {
     code?: string;
     error?: string;
     errorDescription?: string;
+    /** Optional chat run whose in-chat `mcp_auth` card initiated sign-in, so the daemon continues it once authorized. */
+    continueRunId?: string;
 }
 
 /** Request payload for `POST /v1/mcp/oauth/sign-out`. */
