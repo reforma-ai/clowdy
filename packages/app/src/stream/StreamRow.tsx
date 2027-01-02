@@ -125,6 +125,7 @@ export function StreamRow({
                     attachments={body.attachments}
                     annotations={body.annotations}
                     quotes={body.quotes}
+                    author={body.author}
                     at={item.at}
                     actions={actions}
                 />

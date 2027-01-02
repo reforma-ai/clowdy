@@ -5206,5 +5206,7 @@
     "automation_reason_push_denied": "Git не может отправлять изменения в {subject}",
     "automation_reason_push_unknown": "Не удалось проверить, может ли Git отправлять изменения в {subject}",
     "automation_reason_pull_requests_signed_out": "Нет аккаунта, который может открывать pull request",
-    "automation_reason_pull_requests_unknown": "Не удалось проверить, какой аккаунт открывает pull request"
+    "automation_reason_pull_requests_unknown": "Не удалось проверить, какой аккаунт открывает pull request",
+    "automation_reason_pull_requests_unsupported": "Для {subject} pull request открываться не будут",
+    "stream_answered_by": "Ответ от {name}"
 }

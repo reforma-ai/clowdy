@@ -5039,5 +5039,7 @@
     "automation_reason_push_denied": "Git no puede hacer push a {subject}",
     "automation_reason_push_unknown": "No se pudo comprobar si Git puede hacer push a {subject}",
     "automation_reason_pull_requests_signed_out": "Ninguna cuenta puede abrir pull requests",
-    "automation_reason_pull_requests_unknown": "No se pudo comprobar qué cuenta abre los pull requests"
+    "automation_reason_pull_requests_unknown": "No se pudo comprobar qué cuenta abre los pull requests",
+    "automation_reason_pull_requests_unsupported": "No se abrirán pull requests para {subject}",
+    "stream_answered_by": "Respondido por {name}"
 }
