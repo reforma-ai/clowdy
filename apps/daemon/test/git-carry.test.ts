@@ -117,7 +117,7 @@ test('the Windows wrapper asks the daemon first and runs the real git when told 
     };
     const order = [
         'if not defined CLOWDY_CLI_AUTH goto run',
-        'if not exist "%CLOWDY_GIT_LIST%" goto run',
+        'if not defined CLOWDY_GIT_CARRY if not exist "%CLOWDY_GIT_LIST%" goto run',
         ':scan',
         ':listed',
         'if not defined CLOWDY_GIT_URL goto run',

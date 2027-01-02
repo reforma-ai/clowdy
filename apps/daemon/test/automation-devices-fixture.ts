@@ -9,7 +9,6 @@ import type { AutomationStartInput } from '../src/backend/automationDevices/star
 import type { TunnelPeer } from '../src/backend/workspace/authorization';
 import type { TunnelRequestProxy } from '../src/backend/workspace/requestProxy';
 import type { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
-import type { DaemonOptions } from '../src/daemon';
 import type { Script } from './helpers';
 
 /** What a test reaches inside the tunnel. */
@@ -25,7 +24,11 @@ const quick: Script = async function* () {
 };
 
 /** A shared device whose Space has one repository in Cloud too, with Cloud's own entry to it, and how people open its automation chats. */
-export async function automationDevice(script: Script = quick, mode: Mode = 'native', options: DaemonOptions = {}) {
+export async function automationDevice(
+    script: Script = quick,
+    mode: Mode = 'native',
+    options: Parameters<typeof sharedDevice>[1] = {}
+) {
     const engine = new ScriptEngine(script);
     const d = await sharedDevice(mode, { engines: scriptEngines(engine), ...options });
     const { store, server } = d.f;

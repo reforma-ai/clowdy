@@ -76,6 +76,7 @@ export function actionResultText(tool: string, result: unknown): string | undefi
             }
             return '';
         case 'git_pr_create':
+        case 'git_pr_comment':
             return typeof value.url === 'string' ? value.url : undefined;
         case 'git_pr_list': {
             if (!Array.isArray(value.pullRequests)) return undefined;

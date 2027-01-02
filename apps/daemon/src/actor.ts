@@ -52,11 +52,14 @@ export interface ActorContext {
 
 export const LOCAL_OWNER_ACTOR: ActorContext = { owner: true };
 
-const whoseWork = new AsyncLocalStorage<{ owner: boolean; member?: ChatOwner }>();
+const whoseWork = new AsyncLocalStorage<{ owner: boolean; member?: ChatOwner; chatId?: string }>();
 
-/** Runs `work`, and what it starts, for the machine's owner or for somebody else (a member whose chat or request it is, `member` when it is known who). */
-export function actingFor<T>(owner: boolean, work: () => T, member?: ChatOwner): T {
-    return whoseWork.run({ owner, ...(!owner && member && { member }) }, work);
+/**
+ * Runs `work`, and what it starts, for the machine's owner or for somebody else (a member whose chat or request it is, `member` when it is known who). `chatId` is the chat an
+ * agent works in.
+ */
+export function actingFor<T>(owner: boolean, work: () => T, member?: ChatOwner, chatId?: string): T {
+    return whoseWork.run({ owner, ...(!owner && member && { member }), ...(chatId && { chatId }) }, work);
 }
 
 /** Whether what runs now is known to be the owner's. False for work nobody asked for, so what only the owner may use stays out of it. */
@@ -67,6 +70,13 @@ export const isSomeoneElsesWork = (): boolean => whoseWork.getStore()?.owner ===
 
 /** The member what runs now is for. Nothing for the owner's work and for work nobody asked for. */
 export const actingMember = (): ChatOwner | undefined => whoseWork.getStore()?.member;
+
+/** The chat of the agent what runs now is for. Nothing when no agent asked for it. */
+export const actingChat = (): string | undefined => whoseWork.getStore()?.chatId;
+
+/** Whether a chat is one of the Automations account of an Organization. Only its chats name their Space. */
+export const isAutomationAccount = (owner: ChatOwner | undefined): owner is ChatOwner & { spaceId: string } =>
+    owner?.spaceId !== undefined;
 
 export function requestActor(context: { actorOf?(request: Request): ActorContext }, request: Request): ActorContext {
     return context.actorOf?.(request) ?? LOCAL_OWNER_ACTOR;

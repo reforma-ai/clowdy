@@ -1945,6 +1945,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'git_carry',
             'git_post_commit',
             'git_pr_attribution',
+            'git_pr_comment',
             'git_pr_create',
             'git_pr_list',
             'git_pr_merge',

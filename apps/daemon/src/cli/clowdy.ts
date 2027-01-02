@@ -242,6 +242,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy git pr-create --title "Try the new cache" --body-file pr.md --base next --draft',
     ],
     git_pr_list: ['clowdy git pr-list --head next --base main   # open PRs with URL, branches and head SHA'],
+    git_pr_comment: ["clowdy git pr-comment 12 --body-file - <<'EOF'", '<the comment>', 'EOF'],
     git_pr_merge: [
         'clowdy git pr-merge https://github.com/acme/app/pull/12 --sha <full sha> --method merge   # merge, squash or rebase',
         'clowdy git pr-merge 12 --method squash',
@@ -471,7 +472,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             return EXIT.refused;
         }
         const result = JSON.parse(answer.text) as CarryResult;
-        if (!result.carried) return CARRY_NATIVE;
+        if (!result.carried) {
+            if (result.note) await io.stderr(result.note);
+            return CARRY_NATIVE;
+        }
         await io.stderr(result.message);
         return result.conflicts ? EXIT.refused : EXIT.done;
     }
@@ -622,6 +626,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         if (
             tool.name === 'git_pr_create' ||
             tool.name === 'git_pr_list' ||
+            tool.name === 'git_pr_comment' ||
             tool.name === 'git_pr_merge' ||
             tool.name === 'git_workflow_run'
         ) {

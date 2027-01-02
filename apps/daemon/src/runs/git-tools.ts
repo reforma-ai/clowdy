@@ -16,6 +16,7 @@ import { type Place, workingFolder } from '../domain/places';
 import { samePlace } from '../domain/workspaces';
 import { errorMessage, invalid, unauthorized, unavailable } from '../errors';
 import { checkoutAt, nativePullRequestHint } from '../git/agentGit';
+import { mergeableHead, pullRequestNumber } from '../git/createPullRequest';
 import { rebaseUnderWay, workingTreeRoot } from '../git/state';
 import { MERGE_METHODS } from './pullRequestMerge';
 import { defineTool } from './tool-kit';
@@ -223,7 +224,9 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
             async ({ cwd, ...request }, signal) => {
                 if (!deps.pullRequests) throw unavailable('Pull requests are unavailable');
                 const { root, place } = await resolveAppPlace(deps, run, cwd);
-                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root);
+                const { organizationGitHub } = deps;
+                const access = await organizationGitHub?.accessTo(root, 'create_pull_request');
+                if (!access && !(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root);
 
                 let attribution = false;
                 try {
@@ -232,7 +235,12 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                     // A stored value that is no choice adds nothing to the text.
                 }
 
-                const opened = await deps.pullRequests.open(place, { ...request, attribution }, signal);
+                const opened = await deps.pullRequests.open(
+                    place,
+                    { ...request, attribution },
+                    signal,
+                    access && ((_repo, pull) => organizationGitHub!.open(access, pull))
+                );
                 recordUsage(deps.store.db, {
                     projectId: run.projectId,
                     at: Date.now(),
@@ -269,11 +277,40 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
             async ({ cwd, ...request }, signal) => {
                 if (!deps.pullRequests) throw unavailable('Pull requests are unavailable');
                 const { root, place } = await resolveAppPlace(deps, run, cwd);
-                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root);
+                const access = await deps.organizationGitHub?.accessTo(root, 'create_pull_request');
+                if (access)
+                    return {
+                        repository: `${access.repo.owner}/${access.repo.name}`,
+                        pullRequests: await deps.organizationGitHub!.list(access, request),
+                    };
+                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root, 'list');
 
                 return deps.pullRequests.list(place, request, signal);
             },
             { cli: {} }
+        ),
+        defineTool(
+            'git_pr_comment',
+            'Comments on a pull request of the repository where it uses the Clowdy GitHub App, which gh cannot use',
+            z.object({
+                url: z.string().min(1).max(2048).describe('Pull request URL or number'),
+                body: z.string().trim().min(1).max(60_000).describe('The comment, in Markdown'),
+                cwd: z.string().optional().describe('Folder of the repository; the current one'),
+            }),
+            async ({ cwd, url, body }, signal) => {
+                if (!deps.pullRequests) throw unavailable('Pull requests are unavailable');
+                const { root, place } = await resolveAppPlace(deps, run, cwd);
+                const access = await deps.organizationGitHub?.accessTo(root, 'create_pull_request');
+                if (access)
+                    return deps.organizationGitHub!.comment(access, {
+                        number: pullRequestNumber(url, access.repo),
+                        body,
+                    });
+                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root, 'comment');
+
+                return deps.pullRequests.comment(place, { url, body }, signal);
+            },
+            { cli: { positional: ['url'] } }
         ),
         defineTool(
             'git_pr_merge',
@@ -296,7 +333,23 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
 
                 if (!deps.pullRequests) throw unavailable('Merging is unavailable');
                 const { root, place } = await resolveAppPlace(deps, run, cwd);
-                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root);
+                // A repository the Organization granted is merged with its access or not at all, as everywhere else.
+                const access = await deps.organizationGitHub?.grantOf(root);
+                if (access) {
+                    if (!access.grant.operations.includes('merge_pull_request'))
+                        throw unauthorized(
+                            'The GitHub connection of the Organization is not allowed to merge pull requests here. An administrator can allow it'
+                        );
+                    const number = pullRequestNumber(url, access.repo);
+                    const live = await deps.organizationGitHub!.read(access, number);
+                    const merged = await deps.organizationGitHub!.merge(access, {
+                        number,
+                        sha: mergeableHead(live, sha),
+                        method,
+                    });
+                    return { url: live.url, sha: merged.sha };
+                }
+                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root, 'merge');
                 if (!actorOf(deps, run).owner) {
                     throw unauthorized('A chat on a shared device needs Team GitHub access to merge a pull request');
                 }

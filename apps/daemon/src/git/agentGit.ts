@@ -1,3 +1,4 @@
+import { actingMember, isAutomationAccount } from '../actor';
 import { type CarriedCommand, carryRefusal, parseGitInvocation } from '../cli/git-carry';
 import { gitAnswer } from '../domain/git';
 import { CommandError, conflict, invalid } from '../errors';
@@ -5,12 +6,16 @@ import { inheritedEnv } from '../process/env';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
 import { workingTreeRoot } from './state';
 
+import type { OrganizationGitHub } from '../backend/worker/organizationGitHub';
 import type { Place } from '../domain/places';
 import type { GitHubGitTransport } from '../github/gitTransport';
 import type { RepositoryModes } from '../github/repositoryModes';
 import type { GitRemote } from './remote';
 
 const HEADS = 'refs/heads/';
+
+const DEVICE_GIT =
+    'The GitHub connection of the Organization is not allowed for this here, so git uses the sign-in of this device';
 
 /** What the agent's shell says of a git command it was about to run. All of it is data to judge: none of it is passed to git. */
 export interface CarryRequest {
@@ -21,8 +26,8 @@ export interface CarryRequest {
 }
 
 export type CarryResult =
-    /** Not a command of the daemon's: the real git runs as it was typed. */
-    | { carried: false }
+    /** Not a command of the daemon's: the real git runs as it was typed. `note` says why, where that is not plain. */
+    | { carried: false; note?: string }
     /** Done, in words for the agent. `conflicts` is a merge that waits to be finished. */
     | { carried: true; message: string; conflicts?: true };
 
@@ -43,10 +48,17 @@ export class AgentGit {
             network: Pick<GitHubGitTransport, 'route'>;
             modes: Pick<RepositoryModes, 'read'>;
             remote: Pick<GitRemote, 'push' | 'pull' | 'fetch'>;
+            organization?: Pick<OrganizationGitHub, 'accessTo'>;
             /** What GitHub says of the branch is asked again after it moved. */
             forget?: (place: Place) => Promise<unknown>;
         }
     ) {}
+
+    /** Whether the GitHub connection of the chat's Organization does this command here. */
+    async #isOrganizations(root: string, command: CarriedCommand): Promise<boolean> {
+        const access = await this.deps.organization?.accessTo(root, command === 'push' ? 'push' : 'fetch');
+        return access !== undefined;
+    }
 
     /** Whether the checkout's `origin` is reached through the App. A remote whose addresses do not agree is not, and gets no credential of the App. */
     async usesApp(root: string): Promise<boolean> {
@@ -78,7 +90,9 @@ export class AgentGit {
 
         const root = await checkoutAt(asked.cwd);
 
-        if (!root || !(await this.usesApp(root))) return { carried: false };
+        if (!root) return { carried: false };
+        if (!(await this.#isOrganizations(root, command)) && !(await this.usesApp(root)))
+            return isAutomationAccount(actingMember()) ? { carried: false, note: DEVICE_GIT } : { carried: false };
         if (asked.unsupported !== undefined)
             throw invalid(carryRefusal(command, `${asked.unsupported} is not supported`));
 
@@ -182,11 +196,20 @@ export class AgentGit {
 }
 
 /** Why the daemon opens no pull request here: the agent's own programs are signed in to the host, or nothing is. */
-export async function nativePullRequestHint(root: string): Promise<CommandError> {
+export async function nativePullRequestHint(
+    root: string,
+    what: 'create' | 'comment' | 'merge' | 'list' = 'create'
+): Promise<CommandError> {
     const address = await gitAnswer(root, ['remote', 'get-url', 'origin']);
     const isGitHub = address !== undefined && isGitHubComRemote(address);
 
+    const access = isAutomationAccount(actingMember())
+        ? 'The GitHub connection of the Organization is not allowed for this here, and the device does not use the Clowdy GitHub App for this repository'
+        : 'This repository does not use the Clowdy GitHub App';
+    const verb = { create: 'Open it', comment: 'Comment', merge: 'Merge it', list: 'List them' }[what];
+    const glab = what === 'comment' ? 'note' : what;
+
     return conflict(
-        `This repository does not use the Clowdy GitHub App. Open it with ${isGitHub ? 'gh pr create' : 'the command line of its host (gh pr create, glab mr create)'}`
+        `${access}. ${verb} with ${isGitHub ? `gh pr ${what}` : `the command line of its host (gh pr ${what}, glab mr ${glab})`}`
     );
 }

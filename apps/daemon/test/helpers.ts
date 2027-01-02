@@ -176,6 +176,7 @@ export function toolDeps({
     config,
     gitRemote,
     agentGit,
+    organizationGitHub,
     createPullRequests,
     prTriage,
 }: Daemon['services']): ToolDeps {
@@ -189,6 +190,7 @@ export function toolDeps({
         config,
         gitRemote,
         agentGit,
+        organizationGitHub,
         pullRequests: createPullRequests,
         prTriage,
     };

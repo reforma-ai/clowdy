@@ -8,7 +8,21 @@ import { git, REAL_GIT, tempDir } from './helpers';
  * A local smart-HTTP Git server that stands in for github.com: every request needs the App's token as Basic auth, and says 401 without it, as GitHub does of a private
  * repository. `open` serves reads without one, as of a public repository. `other` is the token of another account that is let in as well.
  */
-export function startGitHubGit({ token = FAKE_TOKEN, open = false, other = '' } = {}) {
+export function startGitHubGit({
+    token = FAKE_TOKEN,
+    open = false,
+    other = '',
+    tls,
+    lets,
+}: {
+    token?: string;
+    open?: boolean;
+    other?: string;
+    /** Serves HTTPS with this certificate. */
+    tls?: { cert: string; key: string };
+    /** Decides by the token alone who is let in, in place of `token` and `other`. */
+    lets?: (token: string | undefined, request: { repository: string; write: boolean; path: string }) => boolean;
+} = {}) {
     const root = tempDir('github-git-server');
     const basic = `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     const others = other && `Basic ${Buffer.from(`other:${other}`).toString('base64')}`;
@@ -16,12 +30,24 @@ export function startGitHubGit({ token = FAKE_TOKEN, open = false, other = '' } 
     const server = Bun.serve({
         port: 0,
         hostname: '127.0.0.1',
+        ...(tls && { tls }),
         async fetch(request) {
             const url = new URL(request.url);
             const authorization = request.headers.get('authorization');
             seen.push({ path: `${url.pathname}${url.search}`, authorization });
             const isRead = !`${url.pathname}${url.search}`.includes('git-receive-pack');
-            if (authorization !== basic && !(others && authorization === others) && !(open && isRead))
+            const given = Buffer.from(authorization?.slice(6) ?? '', 'base64')
+                .toString()
+                .split(':')[1];
+            const repository = /^\/(.+?)\.git\//.exec(url.pathname)?.[1] ?? '';
+            const isLet = lets?.(given, { repository, write: !isRead, path: `${url.pathname}${url.search}` });
+            if (
+                isLet === false ||
+                (isLet === undefined &&
+                    authorization !== basic &&
+                    !(others && authorization === others) &&
+                    !(open && isRead))
+            )
                 return new Response('auth', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="GitHub"' } });
 
             const body = request.method === 'POST' ? new Uint8Array(await request.arrayBuffer()) : undefined;
@@ -62,7 +88,7 @@ export function startGitHubGit({ token = FAKE_TOKEN, open = false, other = '' } 
     });
 
     return {
-        url: `http://127.0.0.1:${server.port}`,
+        url: `${tls ? 'https' : 'http'}://127.0.0.1:${server.port}`,
         /** Whether every request that signed in did so with the App's token. */
         onlyApp: () => seen.every(({ authorization }) => authorization === null || authorization === basic),
         seen,

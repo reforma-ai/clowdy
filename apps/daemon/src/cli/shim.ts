@@ -18,7 +18,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../errors';
-import { CARRY_NATIVE } from './git-carry';
+import { CARRY_GITHUB_ENV, CARRY_NATIVE } from './git-carry';
 
 /**
  * The program the command runs. It sits beside the module that runs this line: `clowdy.ts` next to this file in the sources, `clowdy.js` next to
@@ -194,7 +194,7 @@ export function installShim(
             // Whether the command is about a repository in the list: the first word is how many of the others come before the command. The address is the one git would use, so
             // it is asked with the same options. Everything else is the real git's, and no daemon is started or asked for it.
             'is_listed() {',
-            '    [ -s "$app_repos" ] || return 1',
+            `    [ -n "\${${CARRY_GITHUB_ENV}:-}" ] || [ -s "$app_repos" ] || return 1`,
             '    before=$1',
             '    shift',
             '    left=$#',
@@ -211,6 +211,7 @@ export function installShim(
             '    url=${url%/}',
             '    url=${url%.git}',
             '    case "$url" in *github.com*) ;; *) return 1 ;; esac',
+            `    [ -z "\${${CARRY_GITHUB_ENV}:-}" ] || return 0`,
             '    while IFS= read -r repo; do',
             '        case "$url" in *[:/]"$repo") return 0 ;; esac',
             '    done < "$app_repos"',
@@ -332,7 +333,7 @@ export function installShim(
             'if not defined CLOWDY_CLI_AUTH goto run',
             'if not defined CLOWDY_CLI goto run',
             `set "CLOWDY_GIT_LIST=%~dp0${APP_REPOSITORIES}.txt"`,
-            'if not exist "%CLOWDY_GIT_LIST%" goto run',
+            `if not defined ${CARRY_GITHUB_ENV} if not exist "%CLOWDY_GIT_LIST%" goto run`,
             'set "CLOWDY_GIT_GLOBALS="',
             'set "CLOWDY_GIT_URL="',
             // The options before the command go to the git that is asked for the address too. `shift` leaves `%*` whole.
@@ -377,7 +378,9 @@ export function installShim(
             'if /i "%CLOWDY_GIT_URL:~-4%"==".git" set "CLOWDY_GIT_URL=%CLOWDY_GIT_URL:~0,-4%"',
             // The address is printed by `set`, never put on a command line, where a sign in it could mean something. No space before the pipe: `set` could take it for a part of the name.
             'set CLOWDY_GIT_URL|findstr /i /l "github.com" >nul || goto run',
+            `if defined ${CARRY_GITHUB_ENV} goto carry`,
             'set CLOWDY_GIT_URL|findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
+            ':carry',
             'call "%CLOWDY_CLI%" git-carry %*',
             'set "CARRY_EXIT=%ERRORLEVEL%"',
             `if not "%CARRY_EXIT%"=="${CARRY_NATIVE}" exit /b %CARRY_EXIT%`,
