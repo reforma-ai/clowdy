@@ -111,6 +111,12 @@ class ClowdyNativePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun clearStatusNotifications(call: PluginCall) {
+        StatusNotifications.clearConversationShortcuts(context)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun takePushSyncNeeded(call: PluginCall) {
         call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
     }

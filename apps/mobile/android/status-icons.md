@@ -1,9 +1,15 @@
 # Android notification Space icons and status dots
 
-Android chat notifications use `NotificationCompat.MessagingStyle` paired with a
-hidden long-lived per-chat `ShortcutInfoCompat` (`SURFACE_LAUNCHER` excluded) so
-Android 11–16 replaces the left app launcher icon with the Space's circular
-avatar and badges it with the small Clowdy monochrome icon (`ic_stat_clowdy`).
+Android chat notifications on API 28+ use `NotificationCompat.MessagingStyle`
+paired with a published long-lived per-chat conversation `ShortcutInfoCompat`
+(`LocusIdCompat` plus `android.shortcut.conversation`, without `SURFACE_LAUNCHER`
+exclusion) so Android 11–16 promotes the notification to `ConversationLayout`,
+replacing the top-left app launcher icon with the Space's circular avatar and
+showing Android's small app corner badge. Dynamic conversation shortcuts are
+removed when a chat notification is cancelled (`StatusNotifications.remove`) or
+swiped away (`StatusNotificationDismissReceiver`), and all dynamic and cached
+conversation shortcuts are cleared on sign-out (`clearStatusNotifications`) so
+chat titles and stale status dots do not linger in the launcher.
 
 Both remote FCM data pushes and foreground local notifications share
 `StatusNotifications` and read Space avatars from `SpaceNotificationIcons`:
@@ -18,16 +24,20 @@ Both remote FCM data pushes and foreground local notifications share
   initial matching `ProjectIcon.tsx` (`hsl(hash(spaceName) % 360, 52%, 78%)`
   with `#26212A` text).
 
-The status line (`● Finished`, `● Replied`, `● Needs your answer`, `● Failed`)
-prepends a colored dot using `ForegroundColorSpan` with the `DESIGN.md` palette:
+Because Android's `MessagingStyle` strips or contrast-overrides `ForegroundColorSpan`
+on message text, `SpaceNotificationIcons.withStatusDot` composites the colored
+status dot (with a transparent cutout halo) onto the upper-right of the Space
+avatar bitmap, clear of Android's bottom-right app badge, using the `DESIGN.md`
+palette:
 
 - `completion` and `reply` use `status_warning` (`#D9A441`)
 - `attention` uses `status_accent` (`#6D6AF8` in light mode, `#8C8AFA` in night mode)
 - `failure` uses `status_danger` (`#D96C5F`)
 
-Non-chat notifications (`ssh-approval`) stay on
+Non-chat notifications (`ssh-approval`) and Android 8.0–8.1 (API 26–27, where
+platform `MessagingStyle` does not display `Person` avatars) stay on
 `NotificationCompat.DecoratedCustomViewStyle` with Clowdy's launcher icon and
-the 8 dp oval drawable (`ic_status_dot_accent`), since they belong to no Space.
+the 8 dp oval status dot drawables (`ic_status_dot_*`).
 
 `StatusNotifications` still sets `contentTitle`, `contentText`, and `subText` on
 the builder so system surfaces (Wear OS, Android Auto, collapsed notification
