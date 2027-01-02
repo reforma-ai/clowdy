@@ -1,10 +1,11 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { blockerOf } from '../src/backend/automations/runner';
+import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
 import { play } from './automation-devices-fixture';
-import { closeFixtures } from './backend-workspace-fixture';
+import { cleanup, closeFixtures } from './backend-workspace-fixture';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
 import { organizationDevice } from './organization-github-fixture';
 
@@ -147,5 +148,21 @@ describe('whether a device is ready', () => {
         expect(made.status).toBe(200);
         await readiness(d);
         expect(d.organization.atOnce).toBe(2);
+    }, 60_000);
+
+    test('GitHub is asked once for everybody who wants to know at the same moment, and again after an error', async () => {
+        const d = await organizationDevice();
+        const asked = spyOn(GitHubInstallationIssuer.prototype, 'check').mockImplementationOnce(async () => {
+            // Long enough for the other one to ask as well.
+            await Bun.sleep(500);
+            throw new Error('Broken');
+        });
+        cleanup.push(() => asked.mockRestore());
+        await Promise.allSettled([readiness(d), readiness(d)]);
+        expect(asked).toHaveBeenCalledTimes(1);
+        const all = await Promise.all([readiness(d), readiness(d), readiness(d)]);
+        expect(all.map(({ check }) => check('git')?.answer)).toEqual(['yes', 'yes', 'yes']);
+        expect(asked).toHaveBeenCalledTimes(2);
+        expect(d.organization.tokens.size).toBe(1);
     }, 60_000);
 });

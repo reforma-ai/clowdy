@@ -47,7 +47,7 @@ export const permits = (permissions: NonNullable<GitHubChecked['permissions']>, 
 
 /** What the GitHub connection of an Organization does for its automations before there is a chat: whether it reaches a repository, its first clone and the newest state of it. */
 export class OrganizationGit {
-    private readonly checked = new Map<string, { until: number; result: GitHubChecked }>();
+    private readonly checked = new Map<string, { until: number; result: Promise<GitHubChecked> }>();
     /** The clones a device is known to have, by device, Space, folder and repository. */
     private readonly cloned = new Set<string>();
 
@@ -104,13 +104,21 @@ export class OrganizationGit {
         const key = JSON.stringify([spaceId, repository, installationId, revision]);
         const kept = this.checked.get(key);
         if (kept && kept.until > Date.now()) return kept.result;
-        const result = await githubIssuer.check({ repository, repositoryId, installationId });
+        // Whoever asks while GitHub is being asked waits for the same answer.
+        const asked = {
+            until: Number.POSITIVE_INFINITY,
+            result: githubIssuer.check({ repository, repositoryId, installationId }),
+        };
         if (this.checked.size >= MAX_KEPT) this.checked.clear();
-        this.checked.set(key, {
-            until: Date.now() + (result.problem ? PROBLEM_KEEP_MS : CHECKED_KEEP_MS),
-            result,
-        });
-        return result;
+        this.checked.set(key, asked);
+        try {
+            const result = await asked.result;
+            asked.until = Date.now() + (result.problem ? PROBLEM_KEEP_MS : CHECKED_KEEP_MS);
+            return result;
+        } catch (error) {
+            if (this.checked.get(key) === asked) this.checked.delete(key);
+            throw error;
+        }
     }
 
     /**
