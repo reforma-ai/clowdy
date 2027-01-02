@@ -59,6 +59,8 @@ export class BackendDaemonTunnel {
     private messages = new WeakMap<TunnelPeer, PeerInbox>();
     private grantRpcs = new WeakMap<TunnelPeer, number>();
     private stopped = false;
+    /** Told when a device has connected and can be asked. */
+    onReady?: (machineId: string) => void;
     private readonly returns = new DeviceReturns();
     private readonly clientIdSecret = randomBytes(32);
     private readonly host: TunnelHost;
@@ -179,6 +181,7 @@ export class BackendDaemonTunnel {
             peer.data.executionGrantVersion = negotiateExecutionGrantVersion(m.executionGrantVersion);
             peer.data.ready = true;
             this.returns.settle(peer.data.machineId);
+            this.onReady?.(peer.data.machineId);
             return;
         }
         if (!isRequestId(m?.id)) throw new Error();

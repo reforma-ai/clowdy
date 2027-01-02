@@ -37,18 +37,15 @@ export interface AutomationStarted {
     runId?: string;
 }
 
-/**
- * Prepares the Space on the device (its folders, cloned when they are not there) and starts one chat there as the account `automationActor` names. Access is decided
- * here and again by every request on the way, so a start that waited for a clone does not outlive it. A start that failed can be repeated with its ID: it goes on in
- * the chat that was made. An ID belongs to one Space, and the device refuses it for another.
- */
-export async function startAutomationChat(
+/** Makes sure the device has the Space with its folders, cloned when they are not there. Answers the device's own IDs for it. */
+export async function prepareSpace(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
-    input: AutomationStartInput
-): Promise<AutomationStarted> {
-    const { machineId, spaceId, startId, prompt, ...chat } = input;
+    machineId: string,
+    spaceId: string,
+    folderId?: string
+): Promise<{ projectId: string; folder?: string; git: boolean }> {
     const connection: AutomationConnection = { spaceId };
     const { ensured, spaceFolder } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
         const { space, folders, personal } = await store.db.read(async tx => {
@@ -64,8 +61,8 @@ export async function startAutomationChat(
                 personal: Boolean(personal),
             };
         });
-        const spaceFolder = chat.folderId === undefined ? folders[0] : folders.find(({ id }) => id === chat.folderId);
-        if (chat.folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
+        const spaceFolder = folderId === undefined ? folders[0] : folders.find(({ id }) => id === folderId);
+        if (folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
         const ensured = await tunnel.ensureSpace(connection, machineId, {
             spaceId,
             spaceName: space.name,
@@ -76,15 +73,41 @@ export async function startAutomationChat(
     });
     const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === spaceFolder?.id);
     if (spaceFolder && !folder) throw new BackendError('conflict', 'The device has no such folder');
+    return {
+        projectId: ensured.projectId,
+        ...(folder && { folder: folder.id }),
+        git: Boolean(spaceFolder?.git),
+    };
+}
 
-    const { projectId } = ensured;
+/**
+ * Prepares the Space on the device (its folders, cloned when they are not there) and starts one chat there as the account `automationActor` names. Access is decided
+ * here and again by every request on the way, so a start that waited for a clone does not outlive it. A start that failed can be repeated with its ID: it goes on in
+ * the chat that was made. An ID belongs to one Space, and the device refuses it for another.
+ */
+export async function startAutomationChat(
+    store: BackendStore,
+    tunnel: BackendDaemonTunnel,
+    withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
+    input: AutomationStartInput
+): Promise<AutomationStarted> {
+    const { machineId, spaceId, startId, prompt, ...chat } = input;
+    const connection: AutomationConnection = { spaceId };
+    const { projectId, folder, git } = await prepareSpace(
+        store,
+        tunnel,
+        withEnsureLock,
+        machineId,
+        spaceId,
+        chat.folderId
+    );
     const created = (await command(tunnel, connection, machineId, {
         ...chat,
         requestId: `${startId}:create`,
         type: 'chat.create',
         projectId,
-        folderId: folder?.id,
-        workspace: chat.workspace ?? (spaceFolder?.git ? { mode: 'new' } : undefined),
+        folderId: folder,
+        workspace: chat.workspace ?? (git ? { mode: 'new' } : undefined),
     })) as { chat: { id: string } };
     const chatId = created.chat.id;
     const sent = (await command(tunnel, connection, machineId, {

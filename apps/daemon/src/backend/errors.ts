@@ -14,7 +14,9 @@ export class BackendError extends Error {
         public readonly code: BackendErrorCode,
         /** Safe to show to the caller; never contains credentials. */
         public readonly detail?: string,
-        public readonly messageDescriptor?: MessageDescriptor
+        public readonly messageDescriptor?: MessageDescriptor,
+        /** More fields of the answer, for a caller that acts on the reason. As safe to show as `detail`. */
+        public readonly fields?: Readonly<Record<string, unknown>>
     ) {
         super(detail ?? code);
     }

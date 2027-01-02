@@ -32,6 +32,8 @@ const TEXT_TABLES: readonly (readonly [table: string, columns: readonly string[]
     ['memory_notes', ['name', 'description', 'body', 'author'], 'x.scope=\'space\' AND x."subjectId"=s.id'],
     ['idempotency_keys', ['key', 'route', 'response'], "x.scope='space:' || s.id"],
 ];
+/** What people and agents wrote in automations. The copies of runs are not theirs to delete, and go away by themselves. */
+const AUTOMATION_TEXT = ['document', 'names', 'savedBy'] as const;
 const TASK_TEXT_TABLES: readonly (readonly [table: string, columns: readonly string[]])[] = [
     ['task_comments', ['author', 'body']],
     ['task_events', ['actor', 'fromValue', 'toValue']],
@@ -62,6 +64,7 @@ function usageQuery(dialect: BackendTransaction['dialect']): string {
             ([table, columns, condition]) =>
                 `SELECT SUM(${size(columns)}) FROM spaces s ${join} ${table} x ON ${condition} WHERE s."teamId"=$1`
         ),
+        `SELECT SUM(${size(AUTOMATION_TEXT)}) FROM spaces s ${join} automations a ON a."spaceId"=s.id ${join} automation_versions x ON x."automationId"=a.id WHERE s."teamId"=$1`,
         ...TASK_TEXT_TABLES.map(
             ([table, columns]) =>
                 `SELECT SUM(${size(columns)}) FROM spaces s ${join} tasks t ON t."spaceId"=s.id ${join} ${table} x ON x."taskId"=t.id WHERE s."teamId"=$1`
@@ -92,10 +95,12 @@ export interface TextWrite {
 }
 
 const SPACE_ROUTE = /^\/v1\/spaces\/([^/]+)(?:\/(.+))?$/;
-const ADDING_ROUTE = /^(?:tasks|tasks\/[^/]+\/(?:comments|locations)|labels|folders|memory|memory\/import|import)$/;
+const ADDING_ROUTE =
+    /^(?:tasks|tasks\/[^/]+\/(?:comments|locations)|labels|folders|memory|memory\/import|import|automations)$/;
 const SETTLING_ROUTE = /^(?:tasks\/archive|tasks\/[^/]+\/archive|claims\/[^/]+)$/;
-/** Settings that replace themselves, and what only reads. Retention also makes room. */
-const FREE_ROUTE = /^(?:github.*|task-retention(?:\/preview)?)$/;
+/** Settings that replace themselves, and what only reads. Retention also makes room. A run is no text of the Organization. */
+const FREE_ROUTE =
+    /^(?:github.*|task-retention(?:\/preview)?|automations\/check|automations\/[^/]+\/(?:verify|enabled|runs)|automation-runs\/.+)$/;
 
 export function textWrite(method: string, path: string, body: Record<string, unknown>): TextWrite | undefined {
     if (method === 'GET' || method === 'HEAD') return undefined;

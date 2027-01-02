@@ -4,6 +4,7 @@ import { findOrganizationServiceUserId } from '../src/backend/store/serviceUsers
 import { ScriptEngine, scriptEngines } from './helpers';
 import { json, type Mode, type SharedDevice, sharedDevice } from './shared-device-fixture';
 
+import type { AgentSignIn } from '@clowdy/protocol';
 import type { AutomationStartInput } from '../src/backend/automationDevices/start';
 import type { TunnelPeer } from '../src/backend/workspace/authorization';
 import type { TunnelRequestProxy } from '../src/backend/workspace/requestProxy';
@@ -12,7 +13,7 @@ import type { DaemonOptions } from '../src/daemon';
 import type { Script } from './helpers';
 
 /** What a test reaches inside the tunnel. */
-interface TunnelParts {
+export interface TunnelParts {
     timer: ReturnType<typeof setInterval>;
     peers: Map<string, TunnelPeer>;
     send: (peer: TunnelPeer, message: Record<string, unknown>) => boolean;
@@ -89,6 +90,24 @@ export async function repository(d: AutomationDeviceFixture, at = 'https://githu
     await d.f.store.db.write(tx => tx.execute('UPDATE space_folders SET "gitUrl"=$1 WHERE id=$2', [at, folder.id]));
     if (here) linkFolder(d, folder.id);
     return folder.id;
+}
+
+/** Plays the agents of the device and its GitHub account, which a test daemon does not have. */
+export function play(
+    d: AutomationDeviceFixture,
+    agents: Record<string, { status?: string; signIn?: unknown }>,
+    account: unknown = { state: 'ready', host: 'github.com', login: 'acme-bot', organizations: [] }
+) {
+    const { services } = d.h.daemon;
+    const infos = Object.entries(agents).map(([id, { status = 'ready' }]) => ({ id, name: `Agent ${id}`, status }));
+    Object.assign(services.agents, { list: async () => infos });
+    Object.assign(services.providers, {
+        signedIn: async () => true,
+        decorate: (list: { id: string }[]) =>
+            list.map(info => ({ ...info, signIn: agents[info.id]?.signIn as AgentSignIn })),
+    });
+    Object.assign(services.githubApp, { connected: async () => false });
+    Object.assign(services.gitPublish, { account: async () => account });
 }
 
 export function linkFolder(d: AutomationDeviceFixture, folderId: string) {

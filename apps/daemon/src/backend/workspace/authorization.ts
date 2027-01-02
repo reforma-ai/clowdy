@@ -41,7 +41,7 @@ export interface TunnelAuthorization {
     /** Whose quota the requests are taken from. */
     countedAs: string;
     /** Set for a connection that acts as the Automations account: who is behind it, and the one Space it reaches, if any. */
-    automations?: { caller: AutomationCaller; spaceId: string | undefined };
+    automations?: { caller: AutomationCaller; spaceId: string | undefined; stop: boolean };
 }
 
 /** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always reads it again. */
@@ -108,7 +108,7 @@ export async function authorizeTunnelWorkspace(
                 clientIdentity: 'automations',
                 credentialId: null,
                 countedAs,
-                automations: { caller, spaceId: token.spaceId },
+                automations: { caller, spaceId: token.spaceId, stop: token.stop === true },
             };
         }
         const actor = await store.authenticate(tx, token);
