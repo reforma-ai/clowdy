@@ -233,6 +233,19 @@ export const DELEGATION_TOOL_CATEGORIES = [
         ],
     },
     {
+        id: 'automations',
+        label: 'Automations',
+        tools: [
+            'automation_check',
+            'automation_run',
+            'automation_runs',
+            'automation_run_get',
+            'automation_log',
+            'automation_cancel',
+            'automation_retry',
+        ],
+    },
+    {
         id: 'chats',
         label: 'Other chats',
         tools: [
@@ -1469,6 +1482,21 @@ export const commandSchema = z.discriminatedUnion('type', [
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */
     z.object({ ...base, type: z.literal('skills.setEnabled'), name: z.string().min(1), enabled: z.boolean() }),
+
+    /* Automations */
+    /** Cancels an active automation run on this device. */
+    z.object({
+        ...base,
+        type: z.literal('automation.cancel'),
+        runId: z.string().min(1),
+        reason: z.string().max(500).optional(),
+    }),
+    /** Retries a failed automation run from its failed step. */
+    z.object({
+        ...base,
+        type: z.literal('automation.retry'),
+        runId: z.string().min(1),
+    }),
 
     /* MCP servers */
     /** Creates or updates a Clowdy-configured MCP server globally or for one Space (`projectId`). */

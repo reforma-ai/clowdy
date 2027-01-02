@@ -243,6 +243,10 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setAutopilotProfiles': OWNER_COMMAND_2,
     'settings.takePreferences': OWNER_COMMAND_4,
 
+    // Automations
+    'automation.cancel': { access: 'owner', since: 12 },
+    'automation.retry': { access: 'owner', since: 12 },
+
     // Skills
     'skills.setEnabled': OWNER_COMMAND,
 
@@ -721,6 +725,26 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: `/v1/workflow-runs/${ID_TEXT}`,
         query: { limit: digits(3), cursor: token },
+    }),
+    defineOp({
+        operation: 'project-automation-runs',
+        method: 'GET',
+        path: `${P}/automation-runs`,
+        query: { limit: digits(3), cursor: token, state: token, name: text(200) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'automation-run',
+        method: 'GET',
+        path: `/v1/automation-runs/${ID_TEXT}`,
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'automation-run-log',
+        method: 'GET',
+        path: `/v1/automation-runs/${ID_TEXT}/steps/${ID_TEXT}/log`,
+        query: { tail: digits(5) },
+        ownerOnly: true,
     }),
     defineOp({
         operation: 'chat-items',

@@ -320,6 +320,10 @@ export const ROUTES = {
         `/v1/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
     projectWorkflowRuns: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/workflow-runs`,
     workflowRun: (runId: string) => `/v1/workflow-runs/${encodeURIComponent(runId)}`,
+    projectAutomationRuns: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/automation-runs`,
+    automationRun: (runId: string) => `/v1/automation-runs/${encodeURIComponent(runId)}`,
+    automationStepLog: (runId: string, stepId: string) =>
+        `/v1/automation-runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/log`,
     docsTree: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/docs`,
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
     projectGitStatus: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/status`,

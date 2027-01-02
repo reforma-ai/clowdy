@@ -706,7 +706,9 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(11);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(12);
+        expect(workspaceCommandRevision({ type: 'automation.cancel' })).toBe(12);
+        expect(workspaceCommandRevision({ type: 'automation.retry' })).toBe(12);
         expect(workspaceCommandRevision({ type: 'chat.dismissCi', ...chat })).toBe(11);
         expect(workspaceCommandRevision({ type: 'settings.setRunConcurrency' })).toBe(10);
         expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
