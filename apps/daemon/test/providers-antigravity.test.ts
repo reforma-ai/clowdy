@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { providerQuotaWeight } from '@clowdy/protocol';
+import { hasModelQuota, providerQuotaWeight } from '@clowdy/protocol';
 
 import { antigravity, readAntigravityUsage } from '../src/providers/antigravity';
 import { antigravityCommitMessage, antigravityPullRequest } from '../src/providers/antigravity-text';
@@ -249,6 +249,30 @@ describe('Antigravity provider', () => {
                 [0, 1, 1],
             ],
         ]);
+    });
+
+    test('recognizes a live legacy model quota when the other pool has reset', () => {
+        const agent: Pick<AgentInfo, 'id' | 'usage'> = {
+            id: 'antigravity',
+            usage: {
+                state: 'ok',
+                windows: [
+                    { id: 'weekly', label: 'Week', usedPercent: 0 },
+                    {
+                        id: 'session:claude-and-gpt-models',
+                        label: 'Session (Claude and GPT)',
+                        usedPercent: 100,
+                        resetsAt: 1,
+                    },
+                ],
+            },
+        };
+
+        expect({
+            needsModel: hasModelQuota(agent, 2),
+            gemini: providerQuotaWeight(agent, 'gemini-neon', 80, 100, 2),
+            gpt: providerQuotaWeight(agent, 'gpt-sol', 80, 100, 2),
+        }).toEqual({ needsModel: true, gemini: 1, gpt: undefined });
     });
 
     test('says signed in with the quota when agy usage lists it, and signed out for the message it printed', async () => {
