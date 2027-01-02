@@ -1,7 +1,7 @@
 import { actingMember, isAutomationAccount } from '../actor';
 import { type CarriedCommand, carryRefusal, parseGitInvocation } from '../cli/git-carry';
-import { gitAnswer } from '../domain/git';
-import { CommandError, conflict, invalid } from '../errors';
+import { gitAnswer, gitRead } from '../domain/git';
+import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
 import { workingTreeRoot } from './state';
@@ -31,6 +31,11 @@ export type CarryResult =
     /** Done, in words for the agent. `conflicts` is a merge that waits to be finished. */
     | { carried: true; message: string; conflicts?: true };
 
+const ONLY_ITS_CHECKOUT =
+    "The Organization allows this repository only from the chat's own checkout, with one address for origin";
+
+const operationOf = (command: CarriedCommand) => (command === 'push' ? 'push' : 'fetch');
+
 /** The root of the checkout a folder is in, by its real path. */
 export async function checkoutAt(folder: string): Promise<string | undefined> {
     const top = await gitAnswer(folder, ['rev-parse', '--show-toplevel']);
@@ -56,19 +61,30 @@ export class AgentGit {
 
     /** Whether the GitHub connection of the chat's Organization does this command here. */
     async #isOrganizations(root: string, command: CarriedCommand): Promise<boolean> {
-        const access = await this.deps.organization?.accessTo(root, command === 'push' ? 'push' : 'fetch');
+        const access = await this.deps.organization?.accessTo(root, operationOf(command));
         return access !== undefined;
     }
 
-    /** Whether one of the addresses in these words is a repository of the chat's Organization, which its agent reaches through the connection or not at all. */
-    async #isGranted(words: string[]): Promise<boolean> {
+    /**
+     * In a chat of automations, what its own git would do with the repositories of GitHub.com it may reach: those of the remotes of the repository it finds with `at`, and
+     * those whose address is in the arguments. `granted`: the Organization allows this command in one of them, so it goes through the connection or not at all.
+     */
+    async #reached(
+        command: CarriedCommand,
+        cwd: string,
+        args: string[],
+        at: string[] = []
+    ): Promise<'granted' | 'device' | undefined> {
         const { organization } = this.deps;
-        if (!organization || !isAutomationAccount(actingMember())) return false;
-        for (const address of new Set(words.flatMap(text => text.split(/\s+/)))) {
-            const repo = isGitHubComRemote(address) ? parseRemote(address) : undefined;
-            if (repo && (await organization.isGranted(repo))) return true;
-        }
-        return false;
+        if (!organization || !isAutomationAccount(actingMember())) return undefined;
+        const remotes = await gitRead(cwd, [...at, 'remote', '-v']);
+        // Not knowing is no reason to let it go out under the account of the device.
+        if (!remotes.ok && remotes.reason === 'unavailable') throw unavailable('git did not answer');
+        const words = [remotes.ok ? remotes.stdout : '', ...args];
+        const addresses = new Set(words.flatMap(text => text.split(/\s+/)).filter(isGitHubComRemote));
+        for (const address of addresses)
+            if (await organization.isGranted(parseRemote(address)!, operationOf(command))) return 'granted';
+        return addresses.size > 0 ? 'device' : undefined;
     }
 
     /** Whether the checkout's `origin` is reached through the App. A remote whose addresses do not agree is not, and gets no credential of the App. */
@@ -97,19 +113,19 @@ export class AgentGit {
             const address = await gitAnswer(asked.cwd, [...at, 'remote', 'get-url', 'origin']);
             const repo = address && isGitHubComRemote(address) ? parseRemote(address) : undefined;
             const isApp = repo !== undefined && this.deps.modes.read(repo.owner, repo.name) === 'app';
-            if (
-                !isApp &&
-                !(await this.#isGranted([(await gitAnswer(asked.cwd, [...at, 'remote', '-v'])) ?? '', ...request.args]))
-            )
+            if (!isApp && (await this.#reached(command, asked.cwd, request.args, at)) !== 'granted')
                 return { carried: false };
             throw invalid(carryRefusal(command, 'A repository named by --git-dir or GIT_DIR is not supported'));
         }
 
         const root = await checkoutAt(asked.cwd);
 
-        if (!root) return { carried: false };
-        if (!(await this.#isOrganizations(root, command)) && !(await this.usesApp(root)))
-            return isAutomationAccount(actingMember()) ? { carried: false, note: DEVICE_GIT } : { carried: false };
+        if (!root || (!(await this.#isOrganizations(root, command)) && !(await this.usesApp(root)))) {
+            // Another checkout of a repository of the Organization, a bare one too, must not go out under the account of the device.
+            const reached = await this.#reached(command, asked.cwd, request.args);
+            if (reached === 'granted') throw invalid(carryRefusal(command, ONLY_ITS_CHECKOUT));
+            return { carried: false, ...(reached === 'device' && { note: DEVICE_GIT }) };
+        }
         if (asked.unsupported !== undefined)
             throw invalid(carryRefusal(command, `${asked.unsupported} is not supported`));
 

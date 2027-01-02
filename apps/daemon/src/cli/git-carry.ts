@@ -10,7 +10,7 @@ export type CarriedCommand = 'push' | 'pull' | 'fetch';
 /** The exit code of `clowdy git-carry` that says the command is not the daemon's: the wrapper then runs the real git. Git itself does not use it. */
 export const CARRY_NATIVE = 86;
 
-/** Set for an agent whose git hands over every repository of GitHub, listed or not: its Organization may have an access of its own. */
+/** Set for an agent whose git hands over every push, pull and fetch, whatever it goes to: its Organization may have an access of its own. */
 export const CARRY_GITHUB_ENV = 'CLOWDY_GIT_CARRY';
 
 export interface GitInvocation {

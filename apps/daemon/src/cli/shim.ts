@@ -194,7 +194,9 @@ export function installShim(
             // Whether the command is about a repository in the list: the first word is how many of the others come before the command. The address is the one git would use, so
             // it is asked with the same options. Everything else is the real git's, and no daemon is started or asked for it.
             'is_listed() {',
-            `    [ -n "\${${CARRY_GITHUB_ENV}:-}" ] || [ -s "$app_repos" ] || return 1`,
+            // In a chat of automations the daemon looks at every one: a remote that is not `origin` or an address in the command may be the Organization's.
+            `    [ -z "\${${CARRY_GITHUB_ENV}:-}" ] || return 0`,
+            '    [ -s "$app_repos" ] || return 1',
             '    before=$1',
             '    shift',
             '    left=$#',
@@ -211,7 +213,6 @@ export function installShim(
             '    url=${url%/}',
             '    url=${url%.git}',
             '    case "$url" in *github.com*) ;; *) return 1 ;; esac',
-            `    [ -z "\${${CARRY_GITHUB_ENV}:-}" ] || return 0`,
             '    while IFS= read -r repo; do',
             '        case "$url" in *[:/]"$repo") return 0 ;; esac',
             '    done < "$app_repos"',
@@ -366,6 +367,7 @@ export function installShim(
             'shift /1',
             'goto scan',
             ':listed',
+            `if defined ${CARRY_GITHUB_ENV} goto carry`,
             // Through a file: inside `for /f (...)` a bracket or `&` in a path (`C:\Program Files (x86)`) would end the command early.
             'set "CLOWDY_GIT_ANSWER=%TEMP%\\clowdy-git-%RANDOM%%RANDOM%%RANDOM%.txt"',
             '"%REAL_GIT%"%CLOWDY_GIT_GLOBALS% ls-remote --get-url origin >"%CLOWDY_GIT_ANSWER%" 2>nul',
@@ -378,7 +380,6 @@ export function installShim(
             'if /i "%CLOWDY_GIT_URL:~-4%"==".git" set "CLOWDY_GIT_URL=%CLOWDY_GIT_URL:~0,-4%"',
             // The address is printed by `set`, never put on a command line, where a sign in it could mean something. No space before the pipe: `set` could take it for a part of the name.
             'set CLOWDY_GIT_URL|findstr /i /l "github.com" >nul || goto run',
-            `if defined ${CARRY_GITHUB_ENV} goto carry`,
             'set CLOWDY_GIT_URL|findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
             ':carry',
             'call "%CLOWDY_CLI%" git-carry %*',

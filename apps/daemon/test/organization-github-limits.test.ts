@@ -77,6 +77,43 @@ describe('when Cloud does not say what is allowed', () => {
         expect(run.git).toBe('device');
         expect(pushes).toEqual([expect.stringContaining('127.0.0.1')]);
     }, 60_000);
+
+    test('a run in a folder without a repository goes on with the device too', async () => {
+        const pushes: string[] = [];
+        let d: OrganizationDevice;
+        d = await organizationDevice({
+            script: async function* (turn) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                const { chatId } = d.h.store.db
+                    .query('SELECT id AS chatId FROM chats WHERE automation_run_id IS NOT NULL')
+                    .get() as { chatId: string };
+                const { sh, path } = await d.shell(chatId, turn.options.cwd);
+                const own = join(path, 'own');
+                git(path, 'init', '-q', own);
+                commit(own);
+                git(own, 'remote', 'add', 'origin', 'https://github.com/acme/unknown.git');
+                const restore = restartedWith(d, () => new Response('Bad gateway', { status: 503 }));
+                pushes.push((await sh('git -C own push -u origin HEAD')).stderr);
+                restore();
+                yield* turn.call('automation_done', { result: 'Tried' });
+                yield { type: 'done' };
+            },
+        });
+        const made = await d.f.call(d.f.client.token, `/v1/spaces/${d.space.id}/folders`, 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: 'notes' }),
+        });
+        const { id } = (await made.json()) as { id: string };
+        d.worker.mapFolder(d.f.backendId, d.space.id, id, tempDir('notes'));
+        const c = await cloudAutomations({ on: d });
+        const automation = await c.create({
+            where: { device: 'Workspace', folder: 'notes' },
+            flow: [{ agent: 'work', do: 'Do the work' }],
+        });
+        const run = await c.until((await c.start(automation.id)).id, ({ finishedAt }) => finishedAt !== undefined);
+        expect(run.git).toBeUndefined();
+        expect(pushes).toEqual([expect.stringContaining('127.0.0.1')]);
+    }, 60_000);
 });
 
 test("a repository named apart from the folder is refused when the Organization allows it, and is the device's own otherwise", async () => {
@@ -99,6 +136,60 @@ test("a repository named apart from the folder is refused when the Organization 
     git(other, 'remote', 'set-url', 'origin', 'https://github.com/acme/unknown.git');
     expect((await sh(forms[2]!)).stderr).toContain('GIT_DIR is not supported');
     expect((await sh(forms[0]!)).stderr).not.toContain('GIT_DIR is not supported');
+}, 60_000);
+
+test('another checkout of the repository does not go out under the account of the device where the Organization allows the command', async () => {
+    const d = await organizationDevice();
+    const { sh, path } = await d.chat();
+    const url = 'https://github.com/acme/app.git';
+    const dir = tempDir('again');
+    const made = (name: string, ...options: string[]) => {
+        const at = join(dir, name);
+        git(path, 'init', '-q', ...options, at);
+        return at;
+    };
+    const clone = made('clone');
+    commit(clone);
+    git(clone, 'remote', 'add', 'origin', url);
+    const bare = made('bare.git', '--bare');
+    git(bare, 'remote', 'add', 'origin', url);
+    const nested = join(path, 'nested');
+    git(path, 'init', '-q', nested);
+    commit(nested);
+    const double = made('double');
+    commit(double);
+    git(double, 'remote', 'add', 'origin', 'https://github.com/acme/unknown.git');
+    git(double, 'remote', 'set-url', '--push', 'origin', 'https://github.com/acme/unknown.git');
+    git(double, 'remote', 'set-url', '--add', '--push', 'origin', url);
+    const pushes = [
+        `git -C ${clone} push origin HEAD`,
+        `cd ${clone} && git push origin HEAD`,
+        `git -C ${bare} push origin HEAD`,
+        `git -C nested push ${url} HEAD:refs/heads/work`,
+        `git -C ${double} push origin HEAD`,
+    ];
+    const fetches = [`git -C ${clone} fetch`, `git -C ${clone} pull origin main`];
+    const isRefused = async (line: string) => {
+        const { code, stderr } = await sh(line);
+        expect([line, code]).not.toEqual([line, 0]);
+        return [line, stderr.includes("only from the chat's own checkout")];
+    };
+    for (const line of [...pushes, ...fetches]) expect(await isRefused(line)).toEqual([line, true]);
+
+    // What the Organization does not allow goes the way of the device, from every one of them.
+    await d.allow(['clone', 'fetch']);
+    (d.h.daemon.services.organizationGitHub as unknown as { grants: Map<string, unknown> }).grants.clear();
+    for (const line of pushes) expect(await isRefused(line)).toEqual([line, false]);
+    for (const line of fetches) expect(await isRefused(line)).toEqual([line, true]);
+    const named = await sh(`git --git-dir=${clone}/.git push origin HEAD`);
+    expect(named.stderr).not.toContain('GIT_DIR is not supported');
+    expect(named.stderr).toContain('127.0.0.1');
+    expect(d.organization.alive()).toEqual([]);
+
+    // A repository that is not on GitHub.com is nobody's business, and nothing is said about it.
+    git(nested, 'remote', 'add', 'origin', bare);
+    const local = await sh('git -C nested push origin HEAD:refs/heads/work');
+    expect(local).toMatchObject({ code: 0, stderr: expect.not.stringContaining('Organization') });
 }, 60_000);
 
 test('the default branch is changed only where merging is allowed, by a push and by Sync alike', async () => {

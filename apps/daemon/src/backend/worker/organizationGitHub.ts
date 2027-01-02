@@ -109,12 +109,14 @@ export class OrganizationGitHub implements GitNetwork {
         return { owner, chatId, link };
     }
 
-    /** Whether the Organization allows anything in this repository where the chat works, whatever checkout it is reached from. */
-    async isGranted(repo: Pick<GitHubRepo, 'owner' | 'name'>): Promise<boolean> {
+    /** Whether the Organization allows `operation` in this repository where the chat works, whatever checkout it is reached from. */
+    async isGranted(repo: Pick<GitHubRepo, 'owner' | 'name'>, operation: BackendGitHubOperation): Promise<boolean> {
         const at = this.working();
         if (!at) return false;
         const grants = await this.grantsOf(at.link, at.chatId);
-        return grants.some(({ repository }) => repository.toLowerCase() === slugOf(repo));
+        return grants.some(
+            ({ repository, operations }) => repository.toLowerCase() === slugOf(repo) && operations.includes(operation)
+        );
     }
 
     /** The same whatever the Organization allows there. */
@@ -168,10 +170,12 @@ export class OrganizationGitHub implements GitNetwork {
             if (!(error instanceof CommandError) || error.code !== 'unavailable') throw error;
             // Without Cloud there is no access of the Organization. What it allowed last says whose way it is, and the operation then says that Cloud is away.
             if (kept) return kept.grants;
-            // Nothing is known since the daemon started, and the account of this device may stand in only where the run was told to use it.
+            // Nothing is known since the daemon started, and the account of this device may stand in unless the run was told to use the Organization's. A run whose folder has no
+            // repository was told nothing.
             const { db } = this.deps.store;
             const runId = automationRunOfChat(db, chatId);
-            if (runId && getAutomationRun(db, runId)?.git === 'device') return [];
+            const run = runId && getAutomationRun(db, runId);
+            if (run && run.git !== 'organization') return [];
             throw error;
         }
     }
