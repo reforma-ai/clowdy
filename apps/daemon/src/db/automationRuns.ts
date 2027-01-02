@@ -766,6 +766,19 @@ export function activeAutomationRunForChat(db: Database, chat: Chat): Automation
     return undefined;
 }
 
+/**
+ * Automation run ID for a newly spawned thread under `chat`:
+ * - While `chat`'s run is active, follows `activeAutomationRunForChat` so person-started threads between steps stay outside the run.
+ * - Once `chat`'s run has ended, threads under that chat still inherit `chat.automationRunId` so the app keeps them hidden with the run.
+ */
+export function threadAutomationRunForChat(db: Database, chat: Chat): AutomationRunId | undefined {
+    const rid = chat.automationRunId;
+    if (!rid) return undefined;
+    const stored = getStoredAutomationRun(db, rid);
+    if (!stored || isTerminalAutomationRunState(stored.run.state)) return rid;
+    return activeAutomationRunForChat(db, chat);
+}
+
 /** Records that `workflowRunId` was started by automation run `runId`. */
 export function recordAutomationWorkflow(db: Database, runId: AutomationRunId, workflowRunId: string): void {
     const stored = getStoredAutomationRun(db, runId);

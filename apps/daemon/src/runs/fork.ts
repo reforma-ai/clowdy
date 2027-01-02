@@ -25,6 +25,7 @@ interface ForkThread {
     title: string;
     role: NonNullable<Chat['delegationRole']>;
     snapshot: DelegationSnapshot | undefined;
+    automationRunId?: string;
 }
 
 /** `(1) foo` for `foo`, `(2) foo` for `(1) foo`: the number counts the forks the title has been through. A chat with no title of its own keeps none. */
@@ -170,6 +171,7 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
             ...choiceOf(run),
             orchestratorRunId: runId,
             ...(thread && { parentChatId: source.id, delegationRole: thread.role }),
+            ...(thread?.automationRunId && { automationRunId: thread.automationRunId }),
             // The copy's session lives in the folder the source works in, and a later turn resumes it there.
             ...(source.folderId && { folderId: source.folderId }),
             // Its session was opened in the source's worktree: the same row, so the chats that share the worktree are all known.
