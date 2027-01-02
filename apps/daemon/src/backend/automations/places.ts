@@ -1,10 +1,11 @@
-import { delegationProfiles, delegationSettingsSchema, flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
+import { flattenAutomationSteps, isAgentStep } from '@clowdy/protocol';
 
 import { deviceOpenness } from '../automationDevices/access';
 import { automationMachineIds } from '../automationDevices/readiness';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
+import { rolesOfOrganization } from '../organizationRoles';
 import { readSpaceFolders } from '../tasks/folders';
 
 import type {
@@ -48,28 +49,8 @@ export async function placesOf(tx: BackendTransaction, store: BackendStore, spac
         teamId: space.teamId,
         devices,
         folders: (await readSpaceFolders(tx, spaceId)).map(({ id, name }) => ({ id, name })),
-        roles: await rolesOf(tx, space.teamId, spaceId),
+        roles: (await rolesOfOrganization(tx, space.teamId)).roles.map(({ id, label }) => ({ id, name: label })),
     };
-}
-
-/** The AI roles the Organization and the Space share through Cloud, over the built-in ones. */
-async function rolesOf(tx: BackendTransaction, teamId: string, spaceId: string): Promise<Named[]> {
-    let delegation: unknown;
-    for (const [scope, id] of [
-        ['space', spaceId],
-        ['team', teamId],
-    ]) {
-        const row = await queryOne<{ value: string }>(
-            tx,
-            'SELECT value FROM scoped_settings WHERE scope=$1 AND "subjectId"=$2',
-            [scope!, id!]
-        );
-        const own = row && (JSON.parse(row.value) as { delegation?: unknown }).delegation;
-        // What the Organization decides stands over the Space, as in `BackendSettingsService.resolved`.
-        if (own !== undefined && own !== null) delegation = own;
-    }
-    const settings = delegationSettingsSchema.safeParse(delegation ?? {});
-    return delegationProfiles(settings.success ? settings.data : {}).map(({ id, label }) => ({ id, name: label }));
 }
 
 /** Reads names and IDs. An ID wins, so a document that was given out with one reads the same. */

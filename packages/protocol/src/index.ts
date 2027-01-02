@@ -35,6 +35,7 @@ export * from './hostedBrowser';
 export * from './interactive';
 export * from './mcp';
 export * from './messages';
+export * from './organizationRoles';
 export * from './paths';
 export * from './power';
 export * from './quotes';

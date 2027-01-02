@@ -24,6 +24,7 @@ import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/gith
 import { machineOwner } from './backend/worker/machineOwner';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { WorkerPushEvents } from './backend/worker/pushEvents';
+import { DeviceRoles } from './backend/worker/roles';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
@@ -959,6 +960,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 join(config.workspacesDir, 'backend'),
                 new WorkerSpaceFolders(services, workerStore)
             );
+            const deviceRoles = new DeviceRoles(services.store, workerStore, config.dataDir);
             let chatActivityRef: WorkerChatActivity | undefined;
             const pushEvents = new WorkerPushEvents(services.store, event => backendWorker?.push(event), undefined, {
                 remove: event => backendWorker?.removePush(event),
@@ -974,6 +976,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onConnected: backendId => {
                     chatActivityRef?.syncBackend(backendId);
                     void usageSync?.sync();
+                    void deviceRoles.connected(backendId);
                     commitIdentity.accountsChanged();
                 },
                 onPushState: active => pushEvents.setActive(active),

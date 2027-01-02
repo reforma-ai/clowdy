@@ -2,6 +2,7 @@ import { backendSettingsSchema } from '@clowdy/protocol';
 
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
+import { rolesOfOrganization } from './organizationRoles';
 
 import type {
     BackendPrincipal,
@@ -107,6 +108,7 @@ export class BackendSettingsService {
         }
         const canEditPolicy =
             actor.kind === 'client' && (await this.store.access.isAdmin(tx, space.teamId, actor.userId));
-        return { values, sources, user, team, space: overrides, canEditPolicy };
+        const roles = await rolesOfOrganization(tx, space.teamId);
+        return { values, sources, user, team, space: overrides, canEditPolicy, roles };
     }
 }

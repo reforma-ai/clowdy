@@ -36,6 +36,7 @@ import {
 import { getChat } from '../../db/chats';
 import { findQuestion } from '../../db/items';
 import { CommandError, errorMessage } from '../../errors';
+import { refreshSpaceSettings } from './settings';
 
 import type { Services } from '../../commands';
 import type { WorkerMembership } from './store';
@@ -62,7 +63,7 @@ const refused = (
  * The device's side of a run that Cloud starts. Every start is written down with the backend and the Space it came from, and everything asked later is answered only for
  * those, so Cloud never sees or stops a run of the device's own. Nothing waits here for Cloud: a start is done now or not at all.
  */
-export function automationRuns({ store, automations, runs: agents }: Services): AutomationRunsHandler {
+export function automationRuns({ store, config, automations, runs: agents }: Services): AutomationRunsHandler {
     /** The run when this backend started it for the Space of the connection. */
     const own = (runId: string, membership: WorkerMembership, actor: ActorContext): CloudAutomationRun | undefined => {
         const known = cloudAutomationRun(store.db, runId);
@@ -80,6 +81,8 @@ export function automationRuns({ store, automations, runs: agents }: Services): 
         const until = performance.now() + input.validMs;
         const spaceId = actor.automation?.spaceId;
         const { runId, projectId } = input;
+        // Cloud checked the roles against the list of today, which this device may not have yet. First, since a stop can come meanwhile.
+        if (Object.keys(input.roleIds ?? {}).length) await refreshSpaceSettings(config.dataDir, projectId);
         const known = cloudAutomationRun(store.db, runId);
         if (!spaceId || (known && !own(runId, membership, actor) && known.stoppedAt === undefined))
             return refused('invalid');
@@ -119,6 +122,8 @@ export function automationRuns({ store, automations, runs: agents }: Services): 
         membership: WorkerMembership,
         actor: ActorContext
     ): Promise<AutomationRunTaken> => {
+        const projectId = automations.getRun(runId)?.projectId;
+        if (projectId) await refreshSpaceSettings(config.dataDir, projectId);
         const known = own(runId, membership, actor);
         if (!known || !automations.report(runId)) return refused('not_found');
         if (known.stoppedAt !== undefined) return refused('stopped');

@@ -7,19 +7,11 @@ import { parseIdempotencyHeader } from '../idempotency';
 import { MAX_SPACE_ICON_BYTES } from '../store/spaceIcons';
 import { BackendTaskFileEffects, NeedsSpaceInitError } from '../tasks';
 import { textWrite } from '../textQuota';
-import { errorResponse, isSpaceImportRoute, jsonResponse } from './guards';
+import { bodyLimitForRoute, errorResponse, jsonResponse } from './guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT } from './rateLimit';
 import { executeSpaceGitHub } from './routes/githubExecution';
 import { AfterBackendCommit, type BackendRouteServices, type RouteEntry } from './routes/types';
-import {
-    decodeSegment,
-    executionHeaders,
-    MAX_IMPORT_JSON_BODY,
-    MAX_JSON_BODY,
-    parseJson,
-    readBytes,
-    readJson,
-} from './validation';
+import { decodeSegment, executionHeaders, parseJson, readBytes, readJson } from './validation';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
@@ -269,7 +261,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         for (const [method, pattern, route, scope] of routes) {
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
-            const limit = isSpaceImportRoute(request.method, url.pathname) ? MAX_IMPORT_JSON_BODY : MAX_JSON_BODY;
+            const limit = bodyLimitForRoute(request.method, url.pathname);
             const body =
                 method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readJson(request, { limit }) : {};
             const params = match.slice(1).map(segment => decodeSegment(segment, 'The path is not valid'));

@@ -4,6 +4,7 @@ import {
     BACKEND_PROTOCOL_VERSION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_ATTACHMENT_BYTES,
+    MAX_ORGANIZATION_ROLES_BYTES,
     PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
@@ -182,6 +183,11 @@ export const isSpaceImportRoute = (method: string, pathname: string): boolean =>
 const isTaskAttachmentUploadRoute = (method: string, pathname: string): boolean =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 
+/** A whole list of roles with their instructions, which is checked against its own limit when it is saved. */
+const isRolesRoute = (method: string, pathname: string): boolean =>
+    (method === 'PUT' && /^\/v1\/organizations\/[^/]+\/roles$/.test(pathname)) ||
+    (method === 'POST' && pathname === '/v1/roles/import');
+
 const isIconUploadRoute = (method: string, pathname: string): boolean =>
     method === 'PUT' && /^\/v1\/(?:spaces|organizations)\/[^/]+\/icon$/.test(pathname);
 
@@ -193,6 +199,7 @@ export function bodyLimitForRoute(method: string, pathname: string): number {
     if (isSpaceImportRoute(method, pathname)) return MAX_IMPORT_JSON_BODY;
     if (isTaskAttachmentUploadRoute(method, pathname)) return MAX_ATTACHMENT_BYTES;
     if (isIconUploadRoute(method, pathname)) return MAX_SPACE_ICON_BYTES;
+    if (isRolesRoute(method, pathname)) return MAX_ORGANIZATION_ROLES_BYTES + 1024;
     return MAX_JSON_BODY;
 }
 

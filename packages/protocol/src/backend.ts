@@ -137,6 +137,7 @@ export type BackendAuditAction =
     | 'space.moved'
     | 'organization.created'
     | 'organization.renamed'
+    | 'organization.roles-changed'
     | 'membership.set'
     | 'membership.removed'
     | 'user.created'

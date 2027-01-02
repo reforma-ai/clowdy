@@ -249,7 +249,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
         const { maxThreadDepth } = readThreadLimits(deps.store.db, deps.config);
         const device = cloudDeviceForProject(deps.config.dataDir, project.id);
         return validateAutomationYaml(yamlText, {
-            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog(), { mode, ...device }),
+            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog(project.id), { mode, ...device }),
             maxThreadDepth,
         });
     };

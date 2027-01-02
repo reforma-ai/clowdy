@@ -17,6 +17,7 @@ const OWN = [
     new RegExp(`^Step ${QUOTED} failed$`),
     /^The (?:agent|thread) (?:failed without saying why|was stopped)$/,
     /^Unknown delegation role: [\w.:-]{1,200}$/,
+    /^No configured model is available for this role on this device: [\w .,:/()[\]+-]{1,2000}$/,
 ];
 
 const KNOWN: [RegExp, string][] = [

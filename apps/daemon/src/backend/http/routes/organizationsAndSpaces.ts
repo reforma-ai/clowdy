@@ -2,6 +2,13 @@ import { backendSettingsSchema, PREFERENCE_NAME } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../../errors';
+import {
+    importDeviceRoles,
+    importRolesSchema,
+    readOrganizationRoles,
+    saveOrganizationRoles,
+    saveRolesSchema,
+} from '../../organizationRoles';
 import { changePreferences, readPreferences } from '../../preferences';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
 import {
@@ -362,6 +369,22 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 await store.clearOrganizationIcon(tx, actor, teamId!);
                 return { ok: true };
             },
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/roles$/,
+            ({ tx, actor, params: [teamId] }) => readOrganizationRoles(tx, store, actor, teamId!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/organizations\/([^/]+)\/roles$/,
+            ({ tx, actor, params: [teamId], body }) =>
+                saveOrganizationRoles(tx, store, actor, teamId!, parseJson(body, saveRolesSchema)),
+        ],
+        [
+            'POST',
+            /^\/v1\/roles\/import$/,
+            ({ tx, actor, body }) => importDeviceRoles(tx, store, actor, parseJson(body, importRolesSchema)),
         ],
         [
             'GET',

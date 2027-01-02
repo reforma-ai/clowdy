@@ -711,7 +711,7 @@ describe('thread_spawn', () => {
             },
         });
         const service = h.daemon.services.threads;
-        expect(service.roleCatalog()).toContainEqual({
+        expect(service.roleCatalog(project.id)).toContainEqual({
             id: 'custom-role',
             label: 'Custom role',
             description: 'Choose for documentation',
@@ -741,20 +741,18 @@ describe('thread_spawn', () => {
     });
 
     test('a role that denies Clowdy tools leaves them out of its threads, nested threads and workers, across settings edits and a restart', async () => {
-        const { h, engine, root, spawn, turnOf, exec, on, runOf } = await setupLinked();
+        const { h, engine, root, spawn, turnOf, exec, on, runOf, backend } = await setupLinked();
         const parent = await root('Deny parent', latch());
-        h.ok('settings.setDelegation', {
-            settings: {
-                profiles: [
-                    {
-                        id: 'reader',
-                        label: 'Reader',
-                        description: 'Reads only',
-                        deny: { categories: ['tasks'], tools: ['chat_tell'] },
-                    },
-                    { id: 'code', label: 'Code', description: 'Writes code', deny: { tools: ['worktree_name'] } },
-                ],
-            },
+        await backend.saveRoles({
+            profiles: [
+                {
+                    id: 'reader',
+                    label: 'Reader',
+                    description: 'Reads only',
+                    deny: { categories: ['tasks'], tools: ['chat_tell'] },
+                },
+                { id: 'code', label: 'Code', description: 'Writes code', deny: { tools: ['worktree_name'] } },
+            ],
         });
         const names = (prompt: string) => turnOf(prompt)?.tools.map(tool => tool.name) ?? [];
         const gate = latch();
@@ -780,7 +778,7 @@ describe('thread_spawn', () => {
         expect(names('Nested default task')).toContain('chat_read');
 
         // Settings edits apply to new threads only: the snapshot keeps the thread restricted on its next turn.
-        h.ok('settings.setDelegation', { settings: {} });
+        await backend.saveRoles({});
         on('Deny followup', held(latch()));
         await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Deny followup', mode: 'queue' });
         gate.release();
@@ -836,15 +834,13 @@ describe('thread_spawn', () => {
     });
 
     test("a role's Claude Code tool denial reaches only Claude Code sessions, adds up down the tree and holds across settings edits", async () => {
-        const { h, root, spawn, turnOf, exec, on } = await setupLinked();
+        const { h, root, spawn, turnOf, exec, on, backend } = await setupLinked();
         const parent = await root('Native parent', latch());
-        h.ok('settings.setDelegation', {
-            settings: {
-                profiles: [
-                    { id: 'reader', label: 'Reader', description: 'Reads only', deny: { claude: ['shell'] } },
-                    { id: 'offline', label: 'Offline', description: 'No web', deny: { claude: ['web'] } },
-                ],
-            },
+        await backend.saveRoles({
+            profiles: [
+                { id: 'reader', label: 'Reader', description: 'Reads only', deny: { claude: ['shell'] } },
+                { id: 'offline', label: 'Offline', description: 'No web', deny: { claude: ['web'] } },
+            ],
         });
         const gate = latch();
         const thread = await spawn(parent.run, 'Native claude task', held(gate), { role: 'reader', engine: 'claude' });
@@ -873,7 +869,7 @@ describe('thread_spawn', () => {
         });
 
         // Settings edits apply to new threads only.
-        h.ok('settings.setDelegation', { settings: {} });
+        await backend.saveRoles({});
         on('Native followup', held(latch()));
         await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Native followup', mode: 'queue' });
         gate.release();
@@ -1027,8 +1023,8 @@ describe('thread_spawn', () => {
         const parent = await root('Role parent', latch());
         const threads = h.daemon.services.threads;
         h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: ['review', 'advisor'] } });
-        expect(threads.roleCatalog().map(role => role.id)).not.toContain('review');
-        expect(threads.roleCatalog().map(role => role.id)).not.toContain('advisor');
+        expect(threads.roleCatalog(project.id).map(role => role.id)).not.toContain('review');
+        expect(threads.roleCatalog(project.id).map(role => role.id)).not.toContain('advisor');
         expect(() =>
             threads.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'review' })
         ).toThrow('Unknown delegation role');
@@ -1040,13 +1036,13 @@ describe('thread_spawn', () => {
     });
 
     test('an unreadable delegation row leaves the built-in role catalog instead of failing', async () => {
-        const { h } = await setup();
+        const { h, project } = await setup();
         h.store.db
             .query(
                 "INSERT INTO app_settings (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
             )
             .run('{"profiles":"bad"}');
-        expect(h.daemon.services.threads.roleCatalog().map(role => role.id)).toEqual([
+        expect(h.daemon.services.threads.roleCatalog(project.id).map(role => role.id)).toEqual([
             'default',
             'research',
             'code',
