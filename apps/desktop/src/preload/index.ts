@@ -9,6 +9,7 @@ import {
     type BackendWorkspaceStatus,
 } from '../shared/backends';
 import {
+    type AppCommand,
     type DesktopBridge,
     type FindCommand,
     IPC_CHANNELS,
@@ -476,6 +477,15 @@ const desktop: DesktopBridge = {
         ipcRenderer.on(IPC_CHANNELS.findCommand, handler);
 
         return () => void ipcRenderer.removeListener(IPC_CHANNELS.findCommand, handler);
+    },
+    onAppCommand: listener => {
+        const handler = (_event: unknown, command: unknown) => {
+            if (command === 'addSpace') listener(command as AppCommand);
+        };
+
+        ipcRenderer.on(IPC_CHANNELS.appCommand, handler);
+
+        return () => void ipcRenderer.removeListener(IPC_CHANNELS.appCommand, handler);
     },
     getOpenApps: () => ipcRenderer.invoke(IPC_CHANNELS.openApps),
     openPath: (path, app) => ipcRenderer.invoke(IPC_CHANNELS.openPath, path, app),

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,7 +33,8 @@ beforeEach(async () => {
     store.selectProject(FIXTURE_PROJECT_ID, { instant: true });
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
     act(() => view.unmount());
     container.remove();
     store.dispose();
@@ -187,34 +189,75 @@ describe('Space switcher', () => {
         ]);
     });
 
-    it('offers a plus that manages spaces in the tabs only while the personal space is the only one', async () => {
-        const manage = () => container.querySelector<HTMLButtonElement>('button[aria-label="Manage spaces"]');
-        const draw = () =>
-            act(async () =>
-                view.render(
-                    <RootStoreProvider value={store}>
-                        <Switcher />
-                    </RootStoreProvider>
-                )
-            );
+    it.each([false, true])(
+        'always offers a plus that opens Settings > Spaces (vertical: %s), separated from org groups when several exist',
+        async vertical => {
+            const manage = () => container.querySelector<HTMLButtonElement>('button[aria-label="Manage spaces"]');
+            const manageRow = () => container.querySelector<HTMLElement>('[data-space-bar-manage]');
+            const draw = () =>
+                act(async () =>
+                    view.render(
+                        <RootStoreProvider value={store}>
+                            <Switcher vertical={vertical} />
+                        </RootStoreProvider>
+                    )
+                );
 
-        await draw();
-        expect(store.projects.some(project => !project.personal)).toBe(true);
-        expect(manage()).toBeNull();
+            await draw();
+            expect(store.projects.some(project => !project.personal)).toBe(true);
+            expect(manage()).not.toBeNull();
+            expect(manageRow()?.previousElementSibling?.tagName).not.toBe('SPAN');
 
-        act(() => {
-            store.projects = store.projects.filter(project => project.personal);
-        });
-        await draw();
-        expect(store.ui.settingsOpen).toBe(false);
-        expect(manage()).not.toBeNull();
-        await act(async () => manage()!.click());
-        expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsProjectId]).toEqual([
-            true,
-            'projects',
-            null,
-        ]);
-    });
+            await act(async () => manage()!.click());
+            expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsProjectId]).toEqual([
+                true,
+                'projects',
+                null,
+            ]);
+
+            // With multiple org groups, a divider separates the plus button from the last org group.
+            act(() => {
+                store.ui.closeSettings();
+                store.sharedSpaces = [
+                    {
+                        connection: {
+                            id: 'cloud',
+                            kind: 'remote',
+                            name: 'Clowdy Cloud',
+                            url: 'https://cloud.example',
+                            backendId: 'bk_cloud',
+                            user: null,
+                            ca: null,
+                            status: 'connected',
+                        },
+                        space: { id: 'spc_shared', teamId: 'team_other', name: 'Shared project' },
+                    },
+                ];
+                store.organizations = [
+                    { id: 'team_local', shortId: 'loc', name: 'Local', role: 'admin', personal: false },
+                    { id: 'team_other', shortId: 'oth', name: 'Other', role: 'admin', personal: false },
+                ];
+            });
+            await draw();
+            expect(manageRow()?.previousElementSibling?.tagName).toBe('SPAN');
+            expect(manageRow()?.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+
+            // Shift+F10 on the plus button opens the space bar menu and Escape returns focus to the button.
+            const plus = manage()!;
+            act(() => plus.focus());
+            await act(async () => {
+                plus.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+            });
+            const menu = () => document.body.querySelector<HTMLElement>('[role="menu"]');
+            expect(menu()).not.toBeNull();
+            await act(async () => {
+                menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                menu()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+            });
+            await vi.waitFor(() => expect(menu()).toBeNull());
+            await vi.waitFor(() => expect(document.activeElement).toBe(plus));
+        }
+    );
 
     it.each([false, true])(
         'opens the space actions menu on right-click in %s vertical layout and routes actions to that space',
@@ -285,14 +328,33 @@ describe('Space switcher', () => {
                 'Archived chats',
             ]);
 
-            if (vertical) {
-                await act(async () => {
-                    menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                    menu()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
-                });
-                await rightClick(buttonNamed('Manage spaces'));
-                expect(menu()).toBeNull();
-            }
+            await act(async () => {
+                menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                menu()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+            });
+
+            // Right-clicking the space bar empty area or plus button offers Add space… and Manage spaces….
+            await rightClick(nav);
+            expect(menuItems().map(item => item.textContent?.trim())).toEqual(['Add space…', 'Manage spaces…']);
+            const manageItem = menuItems().find(item => item.textContent?.includes('Manage spaces'))!;
+            await act(async () => manageItem.click());
+            expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsProjectId]).toEqual([
+                true,
+                'projects',
+                null,
+            ]);
+            act(() => store.ui.closeSettings());
+
+            const create = Modal.create.bind(Modal);
+            const createSpy = vi
+                .spyOn(Modal, 'create')
+                .mockImplementation(options => create({ ...options, animate: false }));
+            await rightClick(buttonNamed('Manage spaces'));
+            expect(menuItems().map(item => item.textContent?.trim())).toEqual(['Add space…', 'Manage spaces…']);
+            const addItem = menuItems().find(item => item.textContent?.includes('Add space'))!;
+            await act(async () => addItem.click());
+            expect(createSpy).toHaveBeenCalledOnce();
+            createSpy.mockRestore();
         }
     );
 

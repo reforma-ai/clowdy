@@ -13,6 +13,7 @@ import type { RootStore } from '../stores';
  */
 export function openAddProject(root: RootStore, options?: { daemonId?: string }): void {
     Modal.create({
+        id: 'add-space',
         width: 460,
         shadow: true,
         clickOut: true,

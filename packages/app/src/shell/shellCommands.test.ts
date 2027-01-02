@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +13,7 @@ import { commandPresses, createRegistry, type HotkeyRegistry } from '../hotkeys/
 import { UiStore } from '../stores';
 import { findCommands } from './findCommands';
 import { PROJECT_SLOTS, projectSwitchCommand, projectSwitchKeys } from './projectSwitch';
-import { NEW_CHAT_COMMAND, type ShellCommandsRoot, shellCommands } from './shellCommands';
+import { ADD_SPACE_COMMAND, NEW_CHAT_COMMAND, type ShellCommandsRoot, shellCommands } from './shellCommands';
 
 let registry: HotkeyRegistry;
 let uninstall: () => void;
@@ -90,8 +91,10 @@ beforeEach(() => {
     uninstall = installDispatcher(registry);
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
     uninstall();
+    vi.restoreAllMocks();
 });
 
 describe('the keys that went with the sections', () => {
@@ -487,6 +490,7 @@ describe('the keymap', () => {
             'help.open',
             'settings.open',
             'chats.new',
+            'spaces.add',
             'shell.close',
             'browser.reopen',
             'sideChats.toggle',
@@ -1112,5 +1116,53 @@ describe('Mod+W close shortcut', () => {
         });
         expect(press({ key: 'w', code: 'KeyW', metaKey: true }).defaultPrevented).toBe(false);
         expect(projectUi.checkout).toBeNull();
+    });
+});
+
+describe('add space shortcut', () => {
+    it('opens the Add space dialog on Cmd+Shift+N when ready, over Settings, and stays off while loading or behind another dialog', () => {
+        const create = vi.spyOn(Modal, 'create').mockImplementation(() => ({}) as Modal);
+        expect(commandHint(ADD_SPACE_COMMAND, registry)).toEqual([['shift', 'meta', 'n']]);
+
+        runInAction(() => {
+            loading.phase = 'unreachable';
+        });
+        expect(press({ key: 'n', code: 'KeyN', metaKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+        expect(create).not.toHaveBeenCalled();
+
+        runInAction(() => {
+            loading.phase = 'ready';
+        });
+        const input = document.body.appendChild(document.createElement('textarea'));
+        expect(press({ key: 'n', code: 'KeyN', metaKey: true, shiftKey: true }, input).defaultPrevented).toBe(true);
+        expect(create).toHaveBeenCalledOnce();
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ id: 'add-space' }));
+        input.remove();
+
+        // Works over the Settings dialog itself.
+        create.mockClear();
+        ui.openSettings('projects');
+        const settingsOverlay = document.createElement('div');
+        settingsOverlay.setAttribute('data-modal-overlay', '');
+        const settingsDialog = document.createElement('div');
+        settingsDialog.setAttribute('role', 'dialog');
+        settingsDialog.setAttribute('data-name', 'settings');
+        document.body.append(settingsOverlay, settingsDialog);
+        expect(press({ key: 'n', code: 'KeyN', metaKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+        expect(create).toHaveBeenCalledOnce();
+
+        // Blocked when another dialog is open on top.
+        create.mockClear();
+        const nestedDialog = document.createElement('div');
+        nestedDialog.setAttribute('role', 'dialog');
+        nestedDialog.setAttribute('data-name', 'add-space');
+        document.body.append(nestedDialog);
+        expect(press({ key: 'n', code: 'KeyN', metaKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+        expect(create).not.toHaveBeenCalled();
+
+        settingsOverlay.remove();
+        settingsDialog.remove();
+        nestedDialog.remove();
+        ui.closeSettings();
     });
 });

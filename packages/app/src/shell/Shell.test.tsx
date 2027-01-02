@@ -412,3 +412,46 @@ it('keeps the wide shell above the visual viewport keyboard and releases its fra
     await act(async () => viewport.dispatchEvent(new Event('resize')));
     expect([shell.style.top, shell.style.height, shell.style.bottom]).toEqual(['', '', '']);
 });
+
+it('opens Add space when the native app menu triggers addSpace, and skips it when blocked by another dialog', async () => {
+    let listener: ((command: 'addSpace') => void) | undefined;
+    vi.stubGlobal('desktop', {
+        platform: 'darwin',
+        onFindCommand: () => () => undefined,
+        onAppCommand: (cb: (command: 'addSpace') => void) => {
+            listener = cb;
+            return () => {
+                listener = undefined;
+            };
+        },
+    });
+    const create = vi.spyOn(Modal, 'create').mockImplementation(() => ({}) as Modal);
+    store = new RootStore(new FixtureTransport(), { storage: undefined });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <Shell />
+            </RootStoreProvider>
+        )
+    );
+
+    // Ignored before the store finishes loading.
+    expect(listener).toBeDefined();
+    act(() => listener!('addSpace'));
+    expect(create).not.toHaveBeenCalled();
+
+    await store.load();
+    act(() => listener!('addSpace'));
+    expect(create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ id: 'add-space' }));
+
+    // Blocked while a non-Settings dialog is already open.
+    create.mockClear();
+    const blocker = document.createElement('div');
+    blocker.setAttribute('role', 'dialog');
+    document.body.append(blocker);
+    act(() => listener!('addSpace'));
+    expect(create).not.toHaveBeenCalled();
+    blocker.remove();
+    create.mockRestore();
+});
