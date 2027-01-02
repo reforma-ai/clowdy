@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
 import { Plus, Sliders } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
@@ -20,6 +21,7 @@ import { SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
 
 import type { ProjectId } from '@clowdy/protocol';
+import type { ReactNode, Ref } from 'react';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. On a phone (`touch`) the tabs are larger. */
 export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: boolean; touch?: boolean }) {
@@ -162,7 +164,7 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                 openBarContextMenu(trigger, rect.left, rect.bottom, event.currentTarget.ownerDocument);
             }}
         >
-            <div ref={list} className={styles.items}>
+            <SpaceItems scrollRef={list} fadeEdges={touch && !vertical}>
                 {projects.map(project => {
                     const current = project.id === root.selectedProjectId;
                     const activity =
@@ -259,7 +261,7 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                         <Plus aria-hidden />
                     </Button>
                 )}
-            </div>
+            </SpaceItems>
             {!overlayOpen &&
                 cardRow &&
                 rail.current &&
@@ -365,5 +367,37 @@ export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: 
                 className={styles.popover}
             />
         </nav>
+    );
+}
+
+function SpaceItems({
+    scrollRef,
+    fadeEdges,
+    children,
+}: {
+    scrollRef: Ref<HTMLDivElement>;
+    fadeEdges: boolean;
+    children: ReactNode;
+}) {
+    if (!fadeEdges) {
+        return (
+            <div ref={scrollRef} className={styles.items}>
+                {children}
+            </div>
+        );
+    }
+
+    return (
+        <Scrollable
+            horizontal
+            vertical={false}
+            scrollbar={false}
+            edgeFade
+            className={styles.touchScroll}
+            containerRef={scrollRef}
+            contentClass={styles.items}
+        >
+            {children}
+        </Scrollable>
     );
 }
