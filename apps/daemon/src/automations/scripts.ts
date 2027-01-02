@@ -42,8 +42,26 @@ export const SCRIPT_RESTART_INTERRUPTED_REASON = 'interrupted by a restart, it m
 export const MAX_SCRIPT_OUTPUT_TAIL_BYTES = 8 * 1024;
 /** Maximum bytes written to a single script log file on disk (4 MiB). */
 const MAX_SCRIPT_LOG_FILE_BYTES = 4 * 1024 * 1024;
-/** Upper bound after SIGKILL while waiting for the kernel to reap a terminated process group. */
-const POST_SIGKILL_WAIT_MS = 5_000;
+/** Calm polling interval after SIGKILL while confirming a process tree has ended. */
+const DEFAULT_STOPPING_POLL_MS = 500;
+
+/** Overridable OS process liveness checks (real OS checks by default; injectable for deterministic tests). */
+export interface ScriptProcessLiveness {
+    isAlive?: (pid: number) => boolean;
+    isGroupAlive?: (pgid: number) => boolean;
+    isSameProcess?: (ref: RunProcess) => boolean;
+}
+
+export interface ProcessStopOptions {
+    /** Aborted only on daemon shutdown or explicit force-cancel; never on normal cancel/timeout. */
+    signal?: AbortSignal;
+    /** Calm poll interval in ms after SIGKILL (default 500 ms). */
+    pollMs?: number;
+    /** Optional OS liveness overrides (for tests). */
+    liveness?: ScriptProcessLiveness;
+    /** Called once SIGKILL has been sent and the process still appears alive. */
+    onWaiting?: (pid: number) => void;
+}
 
 export interface ScriptContextPayload {
     runId: string;
@@ -70,6 +88,14 @@ export interface RunScriptInput {
     graceMs: number;
     context: ScriptContextPayload;
     signal: AbortSignal;
+    /** Aborted only on daemon shutdown or explicit force-cancel to unwind a stuck post-SIGKILL wait. */
+    forceStopSignal?: AbortSignal;
+    /** Calm poll interval in ms after SIGKILL while waiting for a stubborn process to end. */
+    stoppingPollMs?: number;
+    /** Optional OS liveness overrides (for tests). */
+    processLiveness?: ScriptProcessLiveness;
+    /** Called if a cancelled/timed-out process still appears alive after SIGKILL. */
+    onWaitingProcess?: (pid: number) => void;
     /** Optional environment override for tests; defaults to `process.env`. */
     daemonEnv?: Record<string, string | undefined>;
     onSpawn?: (handle: SpawnedScriptHandle) => void;
@@ -80,6 +106,8 @@ export interface RunScriptResult {
     signal?: string;
     timedOut: boolean;
     cancelled: boolean;
+    /** False if waiting for process termination was interrupted by daemon shutdown or explicit force-cancel while still alive. */
+    processStopped: boolean;
     logPath: string;
     outputTail: string;
 }
@@ -181,17 +209,35 @@ export function buildScriptEnv(
     return env;
 }
 
-function anyBelowAlive(below: readonly Below[]): boolean {
+function anyBelowAlive(
+    below: readonly Below[],
+    checkAlive: (pid: number) => boolean,
+    checkGroupAlive: (pgid: number) => boolean
+): boolean {
     if (process.platform === 'win32') return false;
     const seenGroups = new Set<number>();
     for (const entry of below) {
-        if (entry.pid > 1 && isAlive(entry.pid)) return true;
+        if (entry.pid > 1 && checkAlive(entry.pid)) return true;
         if (entry.pgid > 1 && !seenGroups.has(entry.pgid)) {
             seenGroups.add(entry.pgid);
-            if (processGroupAlive(entry.pgid)) return true;
+            if (checkGroupAlive(entry.pgid)) return true;
         }
     }
     return false;
+}
+
+function sleepUntilOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal?.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+        const done = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        timer.unref?.();
+        signal?.addEventListener('abort', done, { once: true });
+    });
 }
 
 function mergeBelow(a: readonly Below[], b: readonly Below[]): Below[] {
@@ -206,16 +252,21 @@ function mergeBelow(a: readonly Below[], b: readonly Below[]): Below[] {
 }
 
 /**
- * Ends a running script's whole process tree and waits until the group and any known descendants are gone.
- * On POSIX: sends SIGTERM to the process group and any children that left the group, waits up to `graceMs`
- * even if the shell exits early, then sends SIGKILL and confirms termination.
- * On Windows: runs `taskkill /PID <pid> /T /F` and waits for it to exit.
+ * Ends a running script's whole process tree and waits until the group and any known descendants are confirmed gone.
+ * Never abandons the wait on a timer after SIGKILL: keeps checking at a calm interval (`pollMs`) until the tree
+ * actually exits or `options.signal` aborts (daemon shutdown or explicit force-cancel).
+ * Returns `{ stopped: true }` only when termination is confirmed.
  */
 export async function terminateProcessTree(
     pid: number,
     graceMs: number,
-    initialBelow: readonly Below[] = []
-): Promise<void> {
+    initialBelow: readonly Below[] = [],
+    options: ProcessStopOptions = {}
+): Promise<{ stopped: boolean }> {
+    const checkAlive = options.liveness?.isAlive ?? isAlive;
+    const checkGroupAlive = options.liveness?.isGroupAlive ?? processGroupAlive;
+    const pollMs = Math.max(10, options.pollMs ?? DEFAULT_STOPPING_POLL_MS);
+
     if (process.platform === 'win32') {
         try {
             const killer = Bun.spawn(['taskkill', '/PID', String(pid), '/T', '/F'], {
@@ -228,43 +279,71 @@ export async function terminateProcessTree(
         } catch {
             // Tree already exited or taskkill unavailable.
         }
-        return;
+        if (checkAlive(pid)) {
+            options.onWaiting?.(pid);
+            while (!options.signal?.aborted && checkAlive(pid)) {
+                await sleepUntilOrAbort(pollMs, options.signal);
+            }
+        }
+        return { stopped: !checkAlive(pid) };
     }
 
     const below = mergeBelow(initialBelow, processesBelow(pid));
     killTree(pid, 'SIGTERM');
     signalBelow(below, pid, 'SIGTERM');
 
-    const treeAlive = () => processGroupAlive(pid) || isAlive(pid) || anyBelowAlive(below);
+    const treeAlive = () =>
+        checkGroupAlive(pid) || checkAlive(pid) || anyBelowAlive(below, checkAlive, checkGroupAlive);
 
     const graceDeadline = Date.now() + Math.max(50, graceMs);
-    while (Date.now() < graceDeadline && treeAlive()) {
-        await Bun.sleep(25);
+    while (!options.signal?.aborted && Date.now() < graceDeadline && treeAlive()) {
+        await sleepUntilOrAbort(25, options.signal);
+    }
+
+    if (options.signal?.aborted) {
+        return { stopped: !treeAlive() };
     }
 
     if (treeAlive()) {
         killTree(pid, 'SIGKILL');
         signalBelow(below, pid, 'SIGKILL');
+        // Brief check for immediate kernel reap before reporting a lingering process.
+        await sleepUntilOrAbort(25, options.signal);
 
-        const killDeadline = Date.now() + POST_SIGKILL_WAIT_MS;
-        while (Date.now() < killDeadline && treeAlive()) {
-            await Bun.sleep(25);
+        if (treeAlive()) {
+            options.onWaiting?.(pid);
+            while (!options.signal?.aborted && treeAlive()) {
+                await sleepUntilOrAbort(pollMs, options.signal);
+            }
         }
     }
+
+    return { stopped: !treeAlive() };
 }
 
 /**
  * Stops a script process tree that survived a daemon restart, verifying the recorded start time first so a
- * recycled PID is never signalled. Returns whether the original process was found alive and stopped.
+ * recycled PID is never signalled. Never forgets a still-alive process after a timer: waits calmly until
+ * confirmed gone or `options.signal` aborts (daemon shutdown or explicit force-cancel).
+ * Returns `{ found, stopped }` where `stopped` is true only when no original process remains alive.
  */
-export async function killInterruptedScript(ref: RunProcess, graceMs: number): Promise<boolean> {
-    if (!isSameProcess(ref)) {
-        return false;
+export async function killInterruptedScript(
+    ref: RunProcess,
+    graceMs: number,
+    options: ProcessStopOptions = {}
+): Promise<{ found: boolean; stopped: boolean }> {
+    const checkSame = options.liveness?.isSameProcess ?? isSameProcess;
+    const checkAlive = options.liveness?.isAlive ?? isAlive;
+    const checkGroupAlive = options.liveness?.isGroupAlive ?? processGroupAlive;
+    const pollMs = Math.max(10, options.pollMs ?? DEFAULT_STOPPING_POLL_MS);
+
+    if (!checkSame(ref)) {
+        return { found: false, stopped: true };
     }
 
     if (process.platform === 'win32') {
-        await terminateProcessTree(ref.pid, graceMs);
-        return true;
+        const res = await terminateProcessTree(ref.pid, graceMs, [], options);
+        return { found: true, stopped: res.stopped };
     }
 
     const pgid = ref.pgid ?? ref.pid;
@@ -272,24 +351,32 @@ export async function killInterruptedScript(ref: RunProcess, graceMs: number): P
     signalProcess(ref, 'SIGTERM');
     signalBelow(below, pgid, 'SIGTERM');
 
-    const treeAlive = () => isAlive(ref.pid) || processGroupAlive(pgid) || anyBelowAlive(below);
+    const treeAlive = () =>
+        checkAlive(ref.pid) || checkGroupAlive(pgid) || anyBelowAlive(below, checkAlive, checkGroupAlive);
 
     const graceDeadline = Date.now() + Math.max(50, graceMs);
-    while (Date.now() < graceDeadline && treeAlive()) {
-        await Bun.sleep(25);
+    while (!options.signal?.aborted && Date.now() < graceDeadline && treeAlive()) {
+        await sleepUntilOrAbort(25, options.signal);
+    }
+
+    if (options.signal?.aborted) {
+        return { found: true, stopped: !treeAlive() };
     }
 
     if (treeAlive()) {
         signalProcess(ref, 'SIGKILL');
         signalBelow(below, pgid, 'SIGKILL');
+        await sleepUntilOrAbort(25, options.signal);
 
-        const killDeadline = Date.now() + POST_SIGKILL_WAIT_MS;
-        while (Date.now() < killDeadline && treeAlive()) {
-            await Bun.sleep(25);
+        if (treeAlive()) {
+            options.onWaiting?.(ref.pid);
+            while (!options.signal?.aborted && treeAlive()) {
+                await sleepUntilOrAbort(pollMs, options.signal);
+            }
         }
     }
 
-    return true;
+    return { found: true, stopped: !treeAlive() };
 }
 
 /**
@@ -310,7 +397,7 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
 
     const logPath = join(realRunDir, `${input.stepId}.log`);
     if (input.signal.aborted) {
-        return { exitCode: null, timedOut: false, cancelled: true, logPath, outputTail: '' };
+        return { exitCode: null, timedOut: false, cancelled: true, processStopped: true, logPath, outputTail: '' };
     }
 
     const logFd = openSafeWriteFd(realRoot, realRunDir, `${input.stepId}.log`);
@@ -363,13 +450,18 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
 
     let timedOut = false;
     let cancelled = false;
-    let terminationPromise: Promise<void> | undefined;
+    let terminationPromise: Promise<{ stopped: boolean }> | undefined;
 
     const terminate = () => {
         if (terminationPromise || child.pid === undefined) return;
         const pid = child.pid;
         const below = processesBelow(pid);
-        terminationPromise = terminateProcessTree(pid, input.graceMs, below);
+        terminationPromise = terminateProcessTree(pid, input.graceMs, below, {
+            signal: input.forceStopSignal,
+            pollMs: input.stoppingPollMs,
+            liveness: input.processLiveness,
+            onWaiting: input.onWaitingProcess,
+        });
     };
 
     input.onSpawn?.({ kill: terminate, ...(recordedProcess && { process: recordedProcess }) });
@@ -413,8 +505,10 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
 
     // Wait for the whole process tree to be confirmed gone whenever cancellation or timeout fired,
     // even if the shell itself already closed while a descendant ignored SIGTERM and redirected stdio.
+    let processStopped = true;
     if (terminationPromise) {
-        await terminationPromise;
+        const result = await terminationPromise;
+        processStopped = result.stopped;
     }
 
     await new Promise<void>(resolve => {
@@ -433,6 +527,7 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
         ...(outcome.signal && { signal: outcome.signal }),
         timedOut,
         cancelled,
+        processStopped,
         logPath: logFd.path,
         outputTail,
     };
@@ -664,10 +759,24 @@ export async function executeScriptStep(
     }
 
     // Script was running when the daemon restarted: NEVER rerun it silently.
-    // Stop any surviving process tree first, then fail with the interrupted reason and apply `if_fails`.
+    // Stop any surviving process tree first, never clearing `process` while it may still be alive.
     if (existingActive?.phase === 'running') {
         if (existingActive.process) {
-            await killInterruptedScript(existingActive.process, runtime.deps.config.timings.killGraceMs);
+            const killed = await killInterruptedScript(
+                existingActive.process,
+                runtime.deps.config.timings.killGraceMs,
+                {
+                    signal: live.forceStopController.signal,
+                    pollMs: runtime.stoppingPollMs,
+                    liveness: runtime.processLiveness,
+                    onWaiting: pid => runtime.reportWaitingForStop(runId, `Waiting for the process ${pid} to end`),
+                }
+            );
+            if (!killed.stopped) {
+                // Daemon shutting down or explicit force-cancel: keep `active.process` persisted.
+                if (runtime.isShuttingDown(live)) throw runtime.shutdownError();
+                throw runtime.cancelledError('Stopped waiting for process');
+            }
             runtime.deps.store.tx(() => {
                 const current = getStoredAutomationRun(runtime.deps.store.db, runId);
                 const active = current?.runtimeState.activeSteps[step.script];
@@ -747,6 +856,10 @@ export async function executeScriptStep(
                 results: priorResults,
             },
             signal,
+            forceStopSignal: live.forceStopController.signal,
+            stoppingPollMs: runtime.stoppingPollMs,
+            processLiveness: runtime.processLiveness,
+            onWaitingProcess: pid => runtime.reportWaitingForStop(runId, `Waiting for the process ${pid} to end`),
             onSpawn: handle => {
                 live.activeScripts.set(step.script, { kill: handle.kill });
                 if (handle.process) {
@@ -766,6 +879,16 @@ export async function executeScriptStep(
 
     if (runtime.isShuttingDown(live)) throw runtime.shutdownError();
     if (scriptResult.cancelled || signal.aborted) {
+        // Keep `active.process` recorded if termination was not confirmed!
+        if (scriptResult.processStopped) {
+            runtime.deps.store.tx(() => {
+                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                const active = current?.runtimeState.activeSteps[step.script];
+                if (!current || !active) return;
+                delete active.process;
+                updateAutomationRun(runtime.deps.store.db, current);
+            });
+        }
         throw signal.reason instanceof Error ? signal.reason : runtime.cancelledError();
     }
 

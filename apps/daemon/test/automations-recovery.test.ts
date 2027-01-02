@@ -939,4 +939,192 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             h.daemon.services.automations.getRun('atr_slow_stop_1')!.rootChatId
         );
     });
+
+    test('stuck script process stays in stopping with recorded process across restart, blocks replacement, and only an explicit cancel after 1 minute frees the subject', async () => {
+        let clock = Date.now();
+        let stuckAlive = true;
+        const liveness = {
+            isAlive: () => stuckAlive,
+            isGroupAlive: () => stuckAlive,
+            isSameProcess: () => stuckAlive,
+        };
+        const baseTimings = testConfig().timings;
+        const autoOpts = {
+            ...FAST_AUTO,
+            now: () => clock,
+            stoppingPollMs: 25,
+            processLiveness: liveness,
+        };
+
+        const engine1 = new ScriptEngine(async function* () {
+            yield { type: 'done' };
+        });
+        const h1 = await startHarness(
+            { timings: { ...baseTimings, killGraceMs: 50 } },
+            { engines: scriptEngines(engine1), automations: autoOpts }
+        );
+        harnesses.push(h1);
+        const project = h1.openRepo();
+
+        // Run 1 starts a script whose process appears stuck alive after SIGKILL via injected liveness.
+        await h1.daemon.services.automations.start({
+            runId: 'atr_stuck_proc_1',
+            projectId: project.id,
+            subject: 'stuck-proc-subject',
+            document: {
+                name: 'Stuck Process Subject',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ script: 'hang', run: 'sleep 30', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: clock },
+        });
+        await waitFor(
+            () =>
+                Boolean(
+                    getStoredAutomationRun(h1.store.db, 'atr_stuck_proc_1')?.runtimeState.activeSteps.hang?.process
+                ),
+            'script process identity to be persisted'
+        );
+        const recordedPid = getStoredAutomationRun(h1.store.db, 'atr_stuck_proc_1')!.runtimeState.activeSteps.hang!
+            .process!.pid;
+
+        // Start Run 2 on the same subject: triggers overlap cancel (allowForce: false) and MUST wait in `preparing`.
+        await h1.daemon.services.automations.start({
+            runId: 'atr_stuck_proc_2',
+            projectId: project.id,
+            subject: 'stuck-proc-subject',
+            document: {
+                name: 'Stuck Process Subject',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ script: 'next_work', run: 'echo freed', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: clock },
+        });
+
+        await waitFor(
+            () =>
+                h1.daemon.services.automations.getRun('atr_stuck_proc_1')?.state === 'stopping' &&
+                h1.daemon.services.automations.getRun('atr_stuck_proc_1')?.waitingReason ===
+                    `Waiting for the process ${recordedPid} to end`,
+            'run 1 to report waiting for stuck process'
+        );
+        // Recorded process is NOT forgotten and Run 2 is blocked in `preparing`.
+        expect(
+            getStoredAutomationRun(h1.store.db, 'atr_stuck_proc_1')!.runtimeState.activeSteps.hang?.process?.pid
+        ).toBe(recordedPid);
+        expect(h1.daemon.services.automations.getRun('atr_stuck_proc_2')!.state).toBe('preparing');
+
+        // Restart daemon while process is STILL alive: must stay in `stopping` with recorded process & waiting reason!
+        await h1.stop();
+        const engine2 = new ScriptEngine(async function* () {
+            yield { type: 'done' };
+        });
+        const h2 = await restartHarness(
+            h1,
+            { engines: scriptEngines(engine2), automations: autoOpts },
+            { timings: { ...baseTimings, killGraceMs: 50 } }
+        );
+        harnesses.push(h2);
+
+        await waitFor(
+            () =>
+                h2.daemon.services.automations.getRun('atr_stuck_proc_1')?.state === 'stopping' &&
+                h2.daemon.services.automations.getRun('atr_stuck_proc_1')?.waitingReason ===
+                    `Waiting for the process ${recordedPid} to end`,
+            'recovered run 1 to keep waiting for stuck process after restart'
+        );
+        expect(
+            getStoredAutomationRun(h2.store.db, 'atr_stuck_proc_1')!.runtimeState.activeSteps.hang?.process?.pid
+        ).toBe(recordedPid);
+        expect(h2.daemon.services.automations.getRun('atr_stuck_proc_2')!.state).toBe('preparing');
+
+        // Advance clock by only 30s (<= 1 min): an explicit cancel must NOT force-cancel yet!
+        clock += 30_000;
+        const earlyCancel = h2.daemon.services.automations.cancel('atr_stuck_proc_1', 'Too early');
+        await Bun.sleep(100);
+        expect(h2.daemon.services.automations.getRun('atr_stuck_proc_1')!.state).toBe('stopping');
+        expect(h2.daemon.services.automations.getRun('atr_stuck_proc_2')!.state).toBe('preparing');
+
+        // Advance clock past 1 minute (> 60s) WITHOUT calling cancel: timer alone NEVER force-cancels!
+        clock += 35_000;
+        await Bun.sleep(100);
+        expect(h2.daemon.services.automations.getRun('atr_stuck_proc_1')!.state).toBe('stopping');
+        expect(h2.daemon.services.automations.getRun('atr_stuck_proc_2')!.state).toBe('preparing');
+
+        // Explicit second cancel after > 1 minute in `stopping` ends Run 1 and frees the subject for Run 2!
+        const forced = await h2.daemon.services.automations.cancel('atr_stuck_proc_1', 'Force cancel');
+        await earlyCancel;
+        expect(forced.state).toBe('cancelled');
+        expect(forced.error).toContain('may still be running');
+
+        // Allow Run 2's script to finish cleanly once Run 1 freed the subject.
+        stuckAlive = false;
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_stuck_proc_2')?.state === 'succeeded',
+            'replacement run 2 to run and succeed once subject is freed'
+        );
+    });
+
+    test('stuck agent session shows plain waiting wording and allows explicit cancel after 1 minute', async () => {
+        let clock = Date.now();
+        const releaseSession = latch();
+        const baseTimings = testConfig().timings;
+
+        try {
+            const engine = new ScriptEngine(async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                await releaseSession.wait();
+                yield { type: 'done' };
+            });
+            const h = await startHarness(
+                { timings: { ...baseTimings, killGraceMs: 50 } },
+                {
+                    engines: scriptEngines(engine),
+                    automations: { ...FAST_AUTO, now: () => clock, stoppingPollMs: 25 },
+                }
+            );
+            harnesses.push(h);
+            const project = h.openRepo();
+
+            await h.daemon.services.automations.start({
+                runId: 'atr_stuck_sess',
+                projectId: project.id,
+                document: {
+                    name: 'Stuck Session',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing' },
+                    flow: [{ agent: 'lead', do: 'Never unwinds' }],
+                },
+                trigger: { type: 'manual', firedAt: clock },
+            });
+            await waitFor(
+                () => h.daemon.services.automations.getRun('atr_stuck_sess')?.steps[0]?.state === 'running',
+                'agent step running'
+            );
+
+            const firstCancel = h.daemon.services.automations.cancel('atr_stuck_sess', 'First cancel');
+            await waitFor(
+                () =>
+                    h.daemon.services.automations.getRun('atr_stuck_sess')?.state === 'stopping' &&
+                    /^Waiting for the session run_\S+ to end$/.test(
+                        h.daemon.services.automations.getRun('atr_stuck_sess')?.waitingReason ?? ''
+                    ),
+                'run to report plain waiting wording for stuck session'
+            );
+
+            // Advance past 1 minute: stays in `stopping` until explicit second cancel.
+            clock += 65_000;
+            await Bun.sleep(100);
+            expect(h.daemon.services.automations.getRun('atr_stuck_sess')!.state).toBe('stopping');
+
+            const forced = await h.daemon.services.automations.cancel('atr_stuck_sess', 'Force cancel session');
+            await firstCancel;
+            expect(forced.state).toBe('cancelled');
+            expect(forced.error).toContain('may still be running');
+        } finally {
+            releaseSession.release();
+        }
+    });
 });

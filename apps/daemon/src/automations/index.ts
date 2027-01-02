@@ -4,6 +4,7 @@ export {
     readScriptLog,
     runAutomationScript,
     SCRIPT_RESTART_INTERRUPTED_REASON,
+    type ScriptProcessLiveness,
     scriptContextPath,
     scriptLogPath,
     terminateProcessTree,

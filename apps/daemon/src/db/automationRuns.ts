@@ -56,6 +56,8 @@ export interface AutomationRuntimeState {
     agentChats: Record<string, AutomationAgentChatRef>;
     activeSteps: Record<string, AutomationActiveStepState>;
     roleIds?: Record<string, string>;
+    /** Epoch ms when this run first entered `stopping` (persisted across restarts for the >1 min explicit cancel escape hatch). */
+    stoppingStartedAt?: number;
     /** Persisted cancel reason written alongside `cancelRequestedAt` before stopping work. */
     cancelReason?: string;
     /** Persisted `automation stop` intention written immediately before stopping lanes and calling turn. */
