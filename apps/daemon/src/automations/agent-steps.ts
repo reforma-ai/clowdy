@@ -318,8 +318,13 @@ function startAgentChatTurn(
             // Without a role of its own, a continued step keeps the chat's existing role and never consults Default's model pool.
             if (step.role !== undefined) {
                 const resolved = resolveRoleProfile(runtime.deps, project.id, roleId);
-                const snapshot = delegatedSnapshot(store.db, chat.id, roleId, resolved.profile);
-                if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+                // A role without words of its own still replaces those of the role before it.
+                const profile = resolved.profile ?? { id: resolved.delegationRole.id };
+                setDelegationSnapshot(
+                    store.db,
+                    chat.id,
+                    delegatedSnapshot(store.db, chat.id, roleId, profile) ?? profile
+                );
                 chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
             }
             setChatAutomation(store.db, chat.id, runId, step.agent);
