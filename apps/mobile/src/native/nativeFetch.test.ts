@@ -266,4 +266,58 @@ describe('explicit native HTTP', () => {
         });
         expect({ status: response.status, body: response.body }).toEqual({ status: 304, body: null });
     });
+
+    it('shares one native stream listener per event across concurrent SSE requests', async () => {
+        const boundary = nativeBoundary();
+        const first = await boundary.fetch('https://server.test/v1/events/1', {
+            headers: { Accept: 'text/event-stream' },
+        });
+        const second = await boundary.fetch('https://server.test/v1/events/2', {
+            headers: { Accept: 'text/event-stream' },
+        });
+        expect(boundary.plugin.addListener).toHaveBeenCalledTimes(2);
+        const [firstId, secondId] = boundary.plugin.httpStreamStart.mock.calls.map(([options]) => options.requestId);
+        boundary.emit('httpStreamChunk', { requestId: secondId!, chunkBase64: 'dHdv' });
+        boundary.emit('httpStreamChunk', { requestId: firstId!, chunkBase64: 'b25l' });
+        boundary.emit('httpStreamEnd', { requestId: firstId! });
+        boundary.emit('httpStreamEnd', { requestId: secondId! });
+        expect(await Promise.all([first.text(), second.text()])).toEqual(['one', 'two']);
+    });
+
+    it('cleans up partial stream listeners on setup failure so a retry does not duplicate chunks', async () => {
+        const listeners = new Map<string, Set<(event: never) => void>>();
+        let failOnce = true;
+        const plugin = {
+            httpRequest: vi.fn(),
+            httpCancel: vi.fn(async () => undefined),
+            httpStreamStart: vi.fn(async (_options: Parameters<ClowdyNativePlugin['httpStreamStart']>[0]) => ({
+                status: 200,
+                statusText: 'OK',
+                headers: { 'content-type': 'text/event-stream' },
+            })),
+            httpStreamCancel: vi.fn(async () => undefined),
+            addListener: vi.fn(async (name: string, listener: (event: never) => void) => {
+                if (name === 'httpStreamEnd' && failOnce) {
+                    failOnce = false;
+                    throw new Error('Bridge temporarily unavailable');
+                }
+                const set = listeners.get(name) ?? new Set();
+                set.add(listener);
+                listeners.set(name, set);
+                return { remove: async () => void set.delete(listener) };
+            }),
+        };
+        const fetchFn = createNativeFetch(plugin as unknown as ClowdyNativePlugin);
+        await expect(
+            fetchFn('https://server.test/v1/events', { headers: { Accept: 'text/event-stream' } })
+        ).rejects.toThrow('Bridge temporarily unavailable');
+        await vi.waitFor(() => expect(listeners.get('httpStreamChunk')?.size ?? 0).toBe(0));
+
+        const response = await fetchFn('https://server.test/v1/events', { headers: { Accept: 'text/event-stream' } });
+        const requestId = plugin.httpStreamStart.mock.calls[0]![0].requestId;
+        for (const listener of listeners.get('httpStreamChunk') ?? [])
+            listener({ requestId, chunkBase64: 'aGk=' } as never);
+        for (const listener of listeners.get('httpStreamEnd') ?? []) listener({ requestId } as never);
+        expect(await response.text()).toBe('hi');
+    });
 });

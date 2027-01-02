@@ -17,8 +17,52 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         "sshKeyCapabilities", "sshKeyList", "sshKeyCreate", "sshKeyDelete", "sshKeySign",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let lock = NSLock()
+    private let listenerLock = NSRecursiveLock()
     private var requests: [String: NativeHTTP] = [:]
     private var sockets: [String: NativeSocket] = [:]
+
+    // CAPPlugin.eventListeners is an unsynchronized NSMutableDictionary mutated on Capacitor's bridge queue
+    // and cleared on main during WebView navigation resets. Guard every access with a leaf lock.
+    @objc public override func addListener(_ call: CAPPluginCall) {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        super.addListener(call)
+    }
+
+    @objc public override func removeListener(_ call: CAPPluginCall) {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        super.removeListener(call)
+    }
+
+    @objc public override func removeAllListeners(_ call: CAPPluginCall?) {
+        listenerLock.lock()
+        eventListeners?.removeAllObjects()
+        listenerLock.unlock()
+        call?.resolve()
+    }
+
+    fileprivate func emit(_ eventName: String, data: [String: Any]) {
+        let payload = EventPayload(data: data)
+        if let capacitorBridge = bridge as? CapacitorBridge {
+            capacitorBridge.dispatchQueue.async { [weak self] in
+                self?.deliverEvent(eventName, data: payload.data)
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.deliverEvent(eventName, data: payload.data)
+            }
+        }
+    }
+
+    private func deliverEvent(_ eventName: String, data: [String: Any]) {
+        listenerLock.lock()
+        let calls = (eventListeners?.object(forKey: eventName) as? [CAPPluginCall]) ?? []
+        listenerLock.unlock()
+        for call in calls {
+            call.successHandler(CAPPluginCallResult(data), call)
+        }
+    }
 
     private func request(_ call: CAPPluginCall, streaming: Bool) {
         guard let id = call.getString("requestId"), let raw = call.getString("url"),
@@ -275,6 +319,10 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
             }
         }
     }
+}
+
+private struct EventPayload: @unchecked Sendable {
+    let data: [String: Any]
 }
 
 private struct SSHKeyError: LocalizedError {
@@ -546,7 +594,7 @@ private final class NativeHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         if streaming {
-            plugin?.notifyListeners(
+            plugin?.emit(
                 "httpStreamChunk", data: ["requestId": id, "chunkBase64": data.base64EncodedString()])
         } else {
             body.append(data)
@@ -563,7 +611,7 @@ private final class NativeHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
             if let error = error as NSError?, error.code != NSURLErrorCancelled {
                 event["error"] = error.localizedDescription
             }
-            plugin?.notifyListeners("httpStreamEnd", data: event)
+            plugin?.emit("httpStreamEnd", data: event)
         } else if let error {
             call.reject(error.localizedDescription)
         } else if let response {
@@ -616,7 +664,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
         queue.async {
             guard !self.closed else { return }
             self.opened = true
-            self.plugin?.notifyListeners("wsOpen", data: ["socketId": self.id, "protocol": `protocol` ?? ""])
+            self.plugin?.emit("wsOpen", data: ["socketId": self.id, "protocol": `protocol` ?? ""])
             self.receive()
         }
     }
@@ -628,10 +676,10 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
                 case .success(let message):
                     switch message {
                     case .string(let text):
-                        self.plugin?.notifyListeners(
+                        self.plugin?.emit(
                             "wsMessage", data: ["socketId": self.id, "data": text, "isBinary": false])
                     case .data(let data):
-                        self.plugin?.notifyListeners(
+                        self.plugin?.emit(
                             "wsMessage",
                             data: ["socketId": self.id, "data": data.base64EncodedString(), "isBinary": true])
                     @unknown default: break
@@ -691,7 +739,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
                 guard !self.closed else { return }
                 self.sending = false
                 self.pendingBytes -= size
-                self.plugin?.notifyListeners(
+                self.plugin?.emit(
                     "wsBuffered", data: ["socketId": self.id, "bufferedAmount": self.pendingBytes])
                 if let error { self.fail(error) } else { self.drain() }
             }
@@ -699,7 +747,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
     }
     private func fail(_ error: Error) {
         guard !closed else { return }
-        plugin?.notifyListeners("wsError", data: ["socketId": id, "message": error.localizedDescription])
+        plugin?.emit("wsError", data: ["socketId": id, "message": error.localizedDescription])
         finish(code: 1006, reason: "", clean: false)
     }
     private func finish(code: Int, reason: String, clean: Bool) {
@@ -707,8 +755,8 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
         closed = true
         sends.removeAll()
         pendingBytes = 0
-        plugin?.notifyListeners("wsBuffered", data: ["socketId": id, "bufferedAmount": 0])
-        plugin?.notifyListeners("wsClose", data: ["socketId": id, "code": code, "reason": reason, "wasClean": clean])
+        plugin?.emit("wsBuffered", data: ["socketId": id, "bufferedAmount": 0])
+        plugin?.emit("wsClose", data: ["socketId": id, "code": code, "reason": reason, "wasClean": clean])
         plugin?.removeSocket(id, socket: self)
         session.invalidateAndCancel()
     }

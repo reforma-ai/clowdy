@@ -473,4 +473,32 @@ describe('Modal compact drawers', () => {
         expect(modal.windowEl!.hasAttribute('data-drawer-dragging')).toBe(false);
         expect(modal.overlay.isConnected).toBe(true);
     });
+
+    it('clears an in-flight drawer pull when the page hides or loses focus', async () => {
+        const modal = Modal.create({ animate: false, component: <div data-body>Body</div> });
+        await settle();
+        const body = modal.windowEl!.querySelector<HTMLElement>('[data-body]')!;
+        const dragValue = () => modal.windowEl!.style.getPropertyValue('--drawer-drag');
+
+        await act(async () => {
+            touchOn(body, 'touchstart', [[100, 100]], 10);
+            touchOn(body, 'touchmove', [[100, 110]], 20);
+            touchOn(body, 'touchmove', [[100, 150]], 30);
+        });
+        expect(dragValue()).toBe('40px');
+        expect(modal.windowEl!.hasAttribute('data-drawer-dragging')).toBe(true);
+
+        const prevVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+        try {
+            Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+            await act(async () => {
+                document.dispatchEvent(new Event('visibilitychange'));
+            });
+            expect(dragValue()).toBe('');
+            expect(modal.windowEl!.hasAttribute('data-drawer-dragging')).toBe(false);
+        } finally {
+            if (prevVisibility) Object.defineProperty(document, 'visibilityState', prevVisibility);
+            else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+        }
+    });
 });

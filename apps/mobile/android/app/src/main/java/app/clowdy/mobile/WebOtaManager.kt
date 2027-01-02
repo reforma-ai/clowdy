@@ -8,6 +8,7 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.security.MessageDigest
+import java.util.UUID
 
 internal data class WebOtaState(
     val channel: String = "stable",
@@ -87,33 +88,43 @@ class WebOtaManager internal constructor(
             activeVersion = state.previousVersion, activeChannel = state.previousChannel)
     }
 
-    internal fun cancelReadyIfRunning(channel: String, version: Long): Boolean = synchronized(lock) {
-        val running = runningState()
-        if (running.activeChannel != channel || running.activeVersion != version) return false
-        val state = store.read()
-        if (state.readyVersion != null) {
-            store.write(state.copy(activePath = state.previousPath, activeVersion = state.previousVersion,
-                activeChannel = state.previousChannel, previousPath = null, previousVersion = null,
-                previousChannel = null, pendingVersion = null, pendingChannel = null, pendingAttempts = 0,
-                readyVersion = null, readyChannel = null))
-            syncCapacitor(store.read().activePath)
-            pruneLocked()
+    internal fun cancelReadyIfRunning(channel: String, version: Long): Boolean {
+        val (cancelled, garbage) = synchronized(lock) {
+            val running = runningState()
+            if (running.activeChannel != channel || running.activeVersion != version) return@synchronized false to emptyList<File>()
+            val state = store.read()
+            if (state.readyVersion != null) {
+                store.write(state.copy(activePath = state.previousPath, activeVersion = state.previousVersion,
+                    activeChannel = state.previousChannel, previousPath = null, previousVersion = null,
+                    previousChannel = null, pendingVersion = null, pendingChannel = null, pendingAttempts = 0,
+                    readyVersion = null, readyChannel = null))
+                syncCapacitor(store.read().activePath)
+                return@synchronized true to stagePruneLocked()
+            }
+            true to emptyList()
         }
-        true
+        deleteOutsideLock(garbage)
+        return cancelled
     }
 
-    internal fun changeChannel(channel: String) = synchronized(lock) {
-        require(channel in setOf("stable", "dev")) { "Invalid OTA channel" }
-        channelRevision.incrementAndGet()
-        val state = store.read()
-        if (state.readyVersion != null && state.readyChannel != channel) {
-            store.write(state.copy(activePath = state.previousPath, activeVersion = state.previousVersion,
-                activeChannel = state.previousChannel, previousPath = null, previousVersion = null,
-                previousChannel = null, pendingVersion = null, pendingChannel = null, pendingAttempts = 0,
-                readyVersion = null, readyChannel = null, channel = channel))
-            syncCapacitor(store.read().activePath)
-            pruneLocked()
-        } else store.write(state.copy(channel = channel))
+    internal fun changeChannel(channel: String) {
+        val garbage = synchronized(lock) {
+            require(channel in setOf("stable", "dev")) { "Invalid OTA channel" }
+            channelRevision.incrementAndGet()
+            val state = store.read()
+            if (state.readyVersion != null && state.readyChannel != channel) {
+                store.write(state.copy(activePath = state.previousPath, activeVersion = state.previousVersion,
+                    activeChannel = state.previousChannel, previousPath = null, previousVersion = null,
+                    previousChannel = null, pendingVersion = null, pendingChannel = null, pendingAttempts = 0,
+                    readyVersion = null, readyChannel = null, channel = channel))
+                syncCapacitor(store.read().activePath)
+                stagePruneLocked()
+            } else {
+                store.write(state.copy(channel = channel))
+                emptyList()
+            }
+        }
+        deleteOutsideLock(garbage)
     }
 
     private fun validBundle(path: String?): Boolean {
@@ -123,57 +134,75 @@ class WebOtaManager internal constructor(
             file.isDirectory && File(file, "index.html").isFile
     }
 
-    internal fun prepare(shellVersion: String, versionCode: Long) = synchronized(lock) {
-        val old = store.read()
-        if (old.lastShellVersion != shellVersion || old.lastVersionCode != versionCode) {
-            // Persist bundled fallback before deleting anything referenced by the old state.
-            store.write(WebOtaState(channel = old.channel, lastShellVersion = shellVersion, lastVersionCode = versionCode))
-            syncCapacitor(null)
-            root.deleteRecursively()
-        } else {
+    internal fun prepare(shellVersion: String, versionCode: Long) {
+        val (deleteRoot, garbage) = synchronized(lock) {
+            val old = store.read()
+            if (old.lastShellVersion != shellVersion || old.lastVersionCode != versionCode) {
+                // Persist bundled fallback before deleting anything referenced by the old state.
+                store.write(WebOtaState(channel = old.channel, lastShellVersion = shellVersion, lastVersionCode = versionCode))
+                syncCapacitor(null)
+                return@synchronized true to emptyList<File>()
+            }
+            val stale = mutableListOf<File>()
             if (old.pendingVersion != null) {
                 val next = old.copy(pendingAttempts = old.pendingAttempts + 1, readyVersion = null, readyChannel = null)
                 store.write(next)
-                if (next.pendingAttempts >= 2) rollbackLocked("The web update did not finish starting")
+                if (next.pendingAttempts >= 2) stale += rollbackLocked("The web update did not finish starting")
             }
             if (store.read().activePath != null && !validBundle(store.read().activePath)) {
-                rollbackLocked("The web update files are missing")
+                stale += rollbackLocked("The web update files are missing")
             }
             syncCapacitor(store.read().activePath)
+            stale += stagePruneLocked()
+            false to stale
         }
-        // Interrupted downloads and extraction never become a boot candidate.
-        File(root, "staging").deleteRecursively()
-        File(root, "download.zip").delete()
-        pruneLocked()
+        if (deleteRoot) {
+            root.deleteRecursively()
+        } else {
+            // Interrupted downloads and extraction never become a boot candidate.
+            File(root, "staging").deleteRecursively()
+            File(root, "download.zip").delete()
+            deleteOutsideLock(garbage)
+            File(root, "trash").deleteRecursively()
+        }
     }
 
-    internal fun activate(staging: File, manifest: WebOtaManifest, body: String? = null, revision: Long? = null) = synchronized(lock) {
-        check(revision == null || revision == channelRevision.get()) { "The update channel changed during download" }
-        val old = store.read()
-        check(old.pendingVersion == null || old.readyVersion != null) { "Confirm or roll back the current web update first" }
-        check("${manifest.channel}:${manifest.version}" !in old.blocked) { "This web update was blocked after a failed boot" }
-        val bundles = File(root, "bundles")
-        check(bundles.isDirectory || bundles.mkdirs()) { "Could not create OTA bundle directory" }
-        val destination = File(bundles, "${manifest.channel}-${manifest.version}")
-        val running = runningState()
-        check(destination.absolutePath != running.activePath) { "This web update is already active" }
-        // Switching back to a retained previous channel/version is valid. Replace it with the verified staging.
-        check(!destination.exists() || destination.deleteRecursively()) { "Could not replace the previous OTA bundle" }
-        check(File(staging, "index.html").isFile) { "Missing OTA index" }
-        Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        // A crash between rename and this commit leaves only an unreferenced directory.
-        store.write(old.copy(
-            previousPath = running.activePath, previousVersion = running.activeVersion, previousChannel = running.activeChannel,
-            activePath = destination.absolutePath, activeVersion = manifest.version, activeChannel = manifest.channel,
-            pendingVersion = manifest.version, pendingChannel = manifest.channel, pendingAttempts = 0,
-            readyVersion = manifest.version, readyChannel = manifest.channel, lastError = null
-        ))
-        if (body != null) {
-            val metadata = File(root, "manifests/${manifest.channel}-${manifest.version}/manifest.json")
-            metadata.parentFile!!.mkdirs()
-            metadata.writeText(body)
+    internal fun activate(staging: File, manifest: WebOtaManifest, body: String? = null, revision: Long? = null) {
+        val garbage = synchronized(lock) {
+            check(revision == null || revision == channelRevision.get()) { "The update channel changed during download" }
+            val old = store.read()
+            check(old.pendingVersion == null || old.readyVersion != null) { "Confirm or roll back the current web update first" }
+            check("${manifest.channel}:${manifest.version}" !in old.blocked) { "This web update was blocked after a failed boot" }
+            val bundles = File(root, "bundles")
+            check(bundles.isDirectory || bundles.mkdirs()) { "Could not create OTA bundle directory" }
+            val destination = File(bundles, "${manifest.channel}-${manifest.version}")
+            val running = runningState()
+            check(destination.absolutePath != running.activePath) { "This web update is already active" }
+            val stale = mutableListOf<File>()
+            // Switching back to a retained previous channel/version is valid. Move it aside before placing the verified staging.
+            if (destination.exists()) {
+                val moved = moveAsideLocked(destination)
+                if (moved != null) stale += moved
+                else check(destination.deleteRecursively()) { "Could not replace the previous OTA bundle" }
+            }
+            check(File(staging, "index.html").isFile) { "Missing OTA index" }
+            Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            // A crash between rename and this commit leaves only an unreferenced directory.
+            store.write(old.copy(
+                previousPath = running.activePath, previousVersion = running.activeVersion, previousChannel = running.activeChannel,
+                activePath = destination.absolutePath, activeVersion = manifest.version, activeChannel = manifest.channel,
+                pendingVersion = manifest.version, pendingChannel = manifest.channel, pendingAttempts = 0,
+                readyVersion = manifest.version, readyChannel = manifest.channel, lastError = null
+            ))
+            if (body != null) {
+                val metadata = File(root, "manifests/${manifest.channel}-${manifest.version}/manifest.json")
+                metadata.parentFile!!.mkdirs()
+                metadata.writeText(body)
+            }
+            stale += stagePruneLocked()
+            stale
         }
-        pruneLocked()
+        deleteOutsideLock(garbage)
     }
 
     /** Revalidate retained bytes against the freshly authenticated manifest before local reuse. */
@@ -231,14 +260,17 @@ class WebOtaManager internal constructor(
         }
     }
 
-    internal fun rollbackIfPending(loadedPath: String?): Boolean = synchronized(lock) {
-        val state = store.read()
-        if (state.pendingVersion == null || state.activePath != loadedPath) return false
-        rollbackLocked("The web update renderer stopped before startup completed")
-        true
+    internal fun rollbackIfPending(loadedPath: String?): Boolean {
+        val (rolledBack, garbage) = synchronized(lock) {
+            val state = store.read()
+            if (state.pendingVersion == null || state.activePath != loadedPath) return@synchronized false to emptyList<File>()
+            true to rollbackLocked("The web update renderer stopped before startup completed")
+        }
+        deleteOutsideLock(garbage)
+        return rolledBack
     }
 
-    private fun rollbackLocked(reason: String) {
+    private fun rollbackLocked(reason: String): List<File> {
         val old = store.read()
         val fallback = old.previousPath.takeIf { validBundle(it) }
         val blocked = if (old.pendingVersion != null) old.blocked + "${old.pendingChannel}:${old.pendingVersion}" else old.blocked
@@ -250,15 +282,32 @@ class WebOtaManager internal constructor(
             readyVersion = null, readyChannel = null, blocked = blocked, lastError = reason
         ))
         syncCapacitor(fallback)
-        pruneLocked()
+        return stagePruneLocked()
     }
 
     internal fun error(message: String) = synchronized(lock) { store.write(store.read().copy(lastError = message)) }
 
-    private fun pruneLocked() {
+    private fun moveAsideLocked(target: File): File? {
+        val trash = File(root, "trash")
+        if (!trash.isDirectory && !trash.mkdirs()) return null
+        val destination = File(trash, UUID.randomUUID().toString())
+        return runCatching {
+            Files.move(target.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            destination
+        }.getOrNull()
+    }
+
+    private fun stagePruneLocked(): List<File> {
         val state = store.read()
         val keep = setOfNotNull(state.activePath, state.previousPath)
-        File(root, "bundles").listFiles()?.filter { it.absolutePath !in keep }?.forEach { it.deleteRecursively() }
+        val stale = File(root, "bundles").listFiles()?.filter { it.absolutePath !in keep }.orEmpty()
+        return stale.mapNotNull { entry ->
+            moveAsideLocked(entry) ?: run { entry.deleteRecursively(); null }
+        }
+    }
+
+    private fun deleteOutsideLock(entries: List<File>) {
+        entries.forEach { it.deleteRecursively() }
     }
 
     companion object {
