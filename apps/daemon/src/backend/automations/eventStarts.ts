@@ -64,6 +64,16 @@ interface EventRow {
     tryAt: number | null;
 }
 
+/** An event that waits, with what is known of it by then. */
+interface WaitingEvent extends IntegrationEvent {
+    known?: {
+        /** When its subject was opened, which never changes. */
+        openedAt?: number;
+        /** The automations whose run has heard it. They start nothing for it any more, also when that run ends before the event is done. */
+        told?: string[];
+    };
+}
+
 interface EventTriggerRow extends TriggerRow {
     who: string;
 }
@@ -189,7 +199,7 @@ export class AutomationEventStarts {
     }
 
     private async settle(row: EventRow): Promise<void> {
-        const event = JSON.parse(row.event) as IntegrationEvent;
+        const event = JSON.parse(row.event) as WaitingEvent;
         const { db } = this.store;
         const kind = await db.read(tx => this.messageKind(tx, row, event));
         if (kind) {
@@ -207,9 +217,9 @@ export class AutomationEventStarts {
             return;
         }
         let from = await db.read(tx => this.originOf(tx, row, event));
-        // A run of an outsider that only linked what was there before made nothing of it.
-        if (from !== 'wait' && from.isRun && event.by?.isAuthor && !event.by.opened) {
-            const openedAt = (await this.codeOf(row.connectionId, event.subject).catch(() => undefined))?.openedAt;
+        // A run of an outsider made nothing of what was there before it, whether it linked that or is only at work now.
+        if ((from === 'wait' || from.isRun) && event.by?.isAuthor && !event.by.opened) {
+            const openedAt = await this.openedAtOf(row, event).catch(() => undefined);
             if (openedAt !== undefined) from = await db.read(tx => this.originOf(tx, row, event, openedAt));
         }
         if (from === 'wait') {
@@ -227,6 +237,29 @@ export class AutomationEventStarts {
     /* -------------------------------- Messages ------------------------------- */
 
     private readonly wait = (row: EventRow) => this.store.db.write(tx => this.postpone(tx, row, MESSAGE_STEP_MS));
+    /** Keeps with an event what is not to be asked or done again when its work goes on. */
+    private async remember(
+        { connectionId, position }: EventRow,
+        event: WaitingEvent,
+        known: WaitingEvent['known']
+    ): Promise<void> {
+        event.known = { ...event.known, ...known };
+        await this.store.db.write(tx =>
+            tx.execute(
+                'UPDATE integration_events SET event=$3 WHERE "connectionId"=$1 AND position=$2 AND "tryAt" IS NOT NULL',
+                [connectionId, position, JSON.stringify(event)]
+            )
+        );
+    }
+
+    private async openedAtOf(row: EventRow, event: WaitingEvent): Promise<number | undefined> {
+        if (event.known?.openedAt === undefined) {
+            const openedAt = (await this.codeOf(row.connectionId, event.subject))?.openedAt;
+            if (openedAt !== undefined) await this.remember(row, event, { openedAt });
+        }
+        return event.known?.openedAt;
+    }
+
     private readonly isOver = ({ receivedAt }: EventRow) => Math.abs(this.now() - receivedAt) > GIVE_UP_MS;
 
     /** What the event is for a chat, or nothing when it only starts automations. */
@@ -243,13 +276,15 @@ export class AutomationEventStarts {
 
     /**
      * The run that made what the event is about: it has the link, it was at work when that was opened, and it is not about the same itself. A run that only linked it, as a review
-     * does, answers for nothing.
+     * does, answers for nothing. When several fit, one of the team is believed before one of an outsider, whose word it is that it made it.
      */
     private async makerOf(
-        { connectionId, receivedAt }: EventRow,
-        { subject, commit }: IntegrationEvent,
+        row: EventRow,
+        event: WaitingEvent,
         kind: AutomationRunMessage['kind']
     ): Promise<RunRow | 'waits' | undefined> {
+        const { connectionId, receivedAt } = row;
+        const { subject, commit } = event;
         const page = subject.url ? pageKey(subject.url) : undefined;
         const { db } = this.store;
         const { linked, isWorking } = await db.read(async tx => {
@@ -274,14 +309,15 @@ export class AutomationEventStarts {
             const isEarly = kind === 'checks' && isWorking && Math.abs(this.now() - receivedAt) < HOLD_MS;
             return isEarly ? 'waits' : undefined;
         }
-        if (
-            !this.isOver({ receivedAt } as EventRow) &&
-            !linked.some(({ machineId }) => this.device.isOnline(machineId))
-        )
-            return 'waits';
-        const code = await this.codeOf(connectionId, subject);
-        if (!code || (commit !== undefined && commit !== code.commit)) return undefined;
-        return linked.find(run => wasAtWork(run, code.openedAt));
+        const openedAt = await this.openedAtOf(row, event);
+        if (openedAt === undefined) return undefined;
+        const makers = linked.filter(run => wasAtWork(run, openedAt));
+        const maker = makers.find(({ outsider }) => !outsider) ?? makers[0];
+        if (!maker) return undefined;
+        if (!this.isOver(row) && !this.device.isOnline(maker.machineId)) return 'waits';
+        // The newest commit is asked for only now, since it can change while the device is away.
+        if (commit !== undefined && (await this.codeOf(connectionId, subject))?.commit !== commit) return undefined;
+        return maker;
     }
 
     private async tellMaker(
@@ -304,12 +340,13 @@ export class AutomationEventStarts {
      */
     private async tellOpenRuns(
         row: EventRow,
-        event: IntegrationEvent,
+        event: WaitingEvent,
         starter: Starter
     ): Promise<ReadonlySet<string> | 'waits'> {
         const { db } = this.store;
-        const told = new Set<string>();
+        const told = new Set(event.known?.told);
         for (const { run, no } of await db.read(tx => this.openRuns(tx, row, event, starter))) {
+            if (told.has(run.automationId)) continue;
             // The hour is over: it starts as if there was none, and is seen.
             if (no || run.takenAt === null) {
                 if (this.isOver(row)) continue;
@@ -324,7 +361,10 @@ export class AutomationEventStarts {
                 ...(isOutsider && { outsider: true }),
             });
             if (became === 'waits') return became;
-            if (became === 'done') told.add(run.automationId);
+            if (became === 'done') {
+                told.add(run.automationId);
+                await this.remember(row, event, { told: [...told] });
+            }
         }
         return told;
     }
@@ -470,13 +510,13 @@ export class AutomationEventStarts {
         // A run that waits for a person opens nothing meanwhile, and nobody may keep the team waiting with a question.
         const hold = isAuthors ? HOLD_MS : SHORT_HOLD_MS;
         const working = (
-            await queryAll<Pick<RunRow, 'outsider'>>(
+            await queryAll<Pick<RunRow, 'outsider' | 'sentAt' | 'finishedAt'>>(
                 tx,
-                `SELECT DISTINCT r.outsider FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
+                `SELECT r.outsider, r."sentAt", r."finishedAt" FROM automation_runs r JOIN spaces s ON s.id=r."spaceId"
                  WHERE s."teamId"=$1 AND r."sentAt" IS NOT NULL AND r.state<>'waiting_user' AND (r."finishedAt" IS NULL OR r."finishedAt">$2)`,
                 [teamId, receivedAt - hold]
             )
-        ).filter(({ outsider }) => isAuthors || isOwn || outsider);
+        ).filter(run => (isAuthors || isOwn || run.outsider) && (openedAt === undefined || wasAtWork(run, openedAt)));
         if (working.length > 0 && Math.abs(this.now() - receivedAt) < hold) return 'wait';
         // Nobody said that it is theirs. With a run of an outsider about, that is not enough to call it the team's.
         const isUnsure = isOwn || (isAuthors && working.some(({ outsider }) => Boolean(outsider)));

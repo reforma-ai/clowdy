@@ -28,21 +28,39 @@ const BOTH = [
 async function fixture(dialect: Dialect) {
     const d = await withGitHub(dialect);
     await d.bind();
-    const says: { answer: AutomationRunMessaged } = { answer: { taken: true } };
-    const played = { isOnline: true };
+    const says: { answer: AutomationRunMessaged | ((message: AutomationRunMessage) => AutomationRunMessaged) } = {
+        answer: { taken: true },
+    };
+    const played = { isOnline: true, away: [] as string[] };
     const messages: (AutomationRunMessage & { machineId: string })[] = [];
     /** Only the messages reach the device. A start or a question about progress finds it away. */
     const play = () => {
         const { eventStarts } = d.cloud().services as unknown as { eventStarts: { device: object } };
         eventStarts.device = {
-            isOnline: () => played.isOnline,
+            isOnline: (machineId: string) => played.isOnline && !played.away.includes(machineId),
             message: async (machineId: string, _space: string, message: AutomationRunMessage) => {
                 messages.push({ ...message, machineId });
-                return says.answer;
+                return typeof says.answer === 'function' ? says.answer(message) : says.answer;
             },
         };
     };
     play();
+    /** A run that is at work and says that the pull request is its own. */
+    const linker = async (name: string, { machineId = d.laptop.id, outsider = false } = {}) => {
+        const automation = await d.create({ name });
+        await d.enable(automation.id);
+        const run = await d.startRun(automation.id);
+        await d.take(run.id);
+        await d.store.db.write(tx =>
+            tx.execute('UPDATE automation_runs SET "machineId"=$2, outsider=$3 WHERE id=$1', [
+                run.id,
+                machineId,
+                Number(outsider),
+            ])
+        );
+        await d.report(run.id, { pullRequests: LINK } as never, machineId);
+        return run.id;
+    };
     /** A run of an automation that opened the pull request. */
     const maker = async () => {
         const fix = await d.create({ name: 'Fix' });
@@ -58,7 +76,7 @@ async function fixture(dialect: Dialect) {
         d.automate({}, { triggers: BOTH as never, where: { device: 'Laptop', folder: 'app', chat: 'same' }, ...more });
     const runsOf = (automation: { id: string }) => d.runs(`?automation=${automation.id}`);
     const open = async () => (await d.rows('SELECT 1 FROM integration_events WHERE "tryAt" IS NOT NULL')).length;
-    return { ...d, says, played, play, messages, maker, review, runsOf, open };
+    return { ...d, says, played, play, messages, linker, maker, review, runsOf, open };
 }
 
 describe.each(DIALECTS)('messages to chats on %s', dialect => {
@@ -104,6 +122,70 @@ describe.each(DIALECTS)('messages to chats on %s', dialect => {
         expect(await d.runsOf(review)).toHaveLength(1);
         await d.send(checksEvent('failure'));
         expect(d.messages).toEqual([]);
+    });
+
+    test('the run of the team answers, and not that of an outsider who says the same later', async () => {
+        const d = await fixture(dialect);
+        d.github.pulls.set(12, { openedAt: d.clock.now });
+        const maker = await d.linker('Fix');
+        await d.pass(1000);
+        await d.linker('Outside', { outsider: true });
+        await d.send(commentEvent(`${TAG} fix this`));
+        await d.send(checksEvent('failure'));
+        expect(d.messages.map(({ runId }) => runId)).toEqual([maker, maker]);
+    });
+
+    test('only the device of the run that opened it is waited for', async () => {
+        const d = await fixture(dialect);
+        const review = await d.review();
+        d.played.away = [d.bobs.id];
+        // One that was there before the run on the device that sleeps.
+        d.github.pulls.set(12, { openedAt: d.clock.now - 10 * MINUTE });
+        await d.linker('Linked', { machineId: d.bobs.id });
+        await d.send(commentEvent(`${TAG} look`));
+        expect(await d.runsOf(review)).toHaveLength(1);
+
+        // One that the run on that device opened itself.
+        d.github.pulls.set(12, { openedAt: d.clock.now });
+        const calls = d.github.calls.length;
+        await d.send(commentEvent(`${TAG} and now`));
+        await d.pass(MINUTE);
+        expect([d.messages, await d.open()]).toMatchObject([[], 1]);
+        // When it was opened is asked once and not at each try.
+        expect(d.github.calls.slice(calls).filter(call => call.endsWith('/pulls/12'))).toHaveLength(1);
+        d.played.away = [];
+        await d.pass(MINUTE);
+        expect(d.messages).toMatchObject([{ machineId: d.bobs.id, text: `${TAG} and now` }]);
+    });
+
+    test('a tag that one run has heard starts nothing of the same automation while it waits for another', async () => {
+        const d = await fixture(dialect);
+        const one = await d.review({ name: 'One' });
+        const two = await d.review({ name: 'Two' });
+        d.github.pulls.set(12, { openedAt: d.clock.now });
+        await d.send(commentEvent(`${TAG} one`));
+        const [[first], [second]] = [await d.runsOf(one), await d.runsOf(two)];
+        for (const run of [first!, second!]) {
+            await d.take(run.id);
+            await d.report(run.id);
+        }
+        // One of them hears it and ends, and the other has no chat yet.
+        const heard: string[] = [];
+        d.says.answer = message => {
+            if (heard.length > 0 && message.runId !== heard[0]) return { taken: false, reason: 'later' };
+            if (!heard.includes(message.runId)) heard.push(message.runId);
+            return { taken: true };
+        };
+        await d.send(commentEvent(`${TAG} two`));
+        expect([heard.length, await d.open()]).toEqual([1, 1]);
+        await d.report(heard[0]!, { seq: 2, state: 'succeeded' } as never);
+        d.says.answer = { taken: true };
+        await d.restart();
+        d.play();
+        await d.pass(MINUTE);
+        expect(await d.open()).toBe(0);
+        expect(new Set(d.messages.map(({ runId }) => runId))).toEqual(new Set([first!.id, second!.id]));
+        expect([await d.runsOf(one), await d.runsOf(two)].map(({ length }) => length)).toEqual([1, 1]);
     });
 
     test('several tags of one review go to the run that they started', async () => {

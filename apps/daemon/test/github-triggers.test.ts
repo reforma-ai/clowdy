@@ -160,6 +160,19 @@ describe.each(DIALECTS)('starts from GitHub on %s', dialect => {
         expect(run!.trigger.outsider).toBeUndefined();
     });
 
+    test('an outsider’s run that is at work on something else holds up no label of an old pull request', async () => {
+        const d = await fixture(dialect);
+        await d.automate({ ...ON_TAG, ...ANYONE }, { name: 'Answer' });
+        const ready = await d.automate({}, { name: 'Ready' });
+        d.github.pulls.set(12, { openedAt: d.clock.now - 10 * MINUTE });
+        await d.send(commentEvent(`${TAG} go`, { by: EVE, number: 11 }));
+        await d.take((await d.started())[0]!.id);
+        await d.send(pullRequestEvent('ready_for_review'));
+        const [run] = await d.runs(`?automation=${ready.id}`);
+        expect(run).toMatchObject({ trigger: { event: { by: 'ann' } } });
+        expect([run!.failure, run!.trigger.outsider]).toEqual([undefined, undefined]);
+    });
+
     test('one that was made ready while it was closed starts once, when it is reopened', async () => {
         const d = await fixture(dialect);
         await d.automate();
