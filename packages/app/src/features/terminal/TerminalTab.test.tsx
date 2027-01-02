@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import {
     createFixtureData,
     FIXTURE_PROJECT_ID,
@@ -12,7 +13,10 @@ import {
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { WorkspaceBindingProvider } from '../../stores/WorkspaceBinding';
+import { onHostedBrowserLink } from '../browser/hostedBrowserLinks';
 import { codeQuote, terminalQuoteReference } from '../chats/codeQuote';
 import { registerComposer } from '../chats/composerBridge';
 import { resolveCloseTarget } from '../sidePanel/closeTarget';
@@ -31,6 +35,7 @@ const views: Array<{
     unmounts: number;
     disposed: boolean;
     options: { onGone: () => void };
+    openLinkInPanel?: (uri: string) => boolean;
     addToChat?: (selected: { from: number; to: number; text: string }) => boolean;
 }> = [];
 
@@ -39,11 +44,12 @@ vi.mock('./TerminalView', () => ({
         mounts = 0;
         unmounts = 0;
         disposed = false;
+        openLinkInPanel?: (uri: string) => boolean;
         addToChat?: (selected: { from: number; to: number; text: string }) => boolean;
 
         constructor(
             _session: unknown,
-            readonly options: { onGone: () => void }
+            readonly options: (typeof views)[number]['options']
         ) {
             views.push(this);
         }
@@ -54,10 +60,14 @@ vi.mock('./TerminalView', () => ({
 
         unmount() {
             this.unmounts++;
+            this.openLinkInPanel = undefined;
         }
 
         fit() {}
         syncTheme() {}
+        setOpenLinkInPanel(open: ((uri: string) => boolean) | undefined) {
+            this.openLinkInPanel = open;
+        }
         setAddToChat(handler?: (selected: { from: number; to: number; text: string }) => boolean) {
             this.addToChat = handler;
         }
@@ -230,8 +240,9 @@ describe('the Terminal tab', () => {
         expect(ui.sidePanelOpen).toBe(false);
     });
 
-    it('does not start a second shell on a second look, and brings back the one the daemon already runs', async () => {
+    it('finds a shell created by another client after the initial load before opening the panel', async () => {
         const folder = store.selectedProject!.project.folders[0];
+        await terminalsStoreOf(store.transport).load(store.selectedProjectId!);
 
         await store.transport.createTerminal({
             projectId: store.selectedProjectId!,
@@ -243,6 +254,43 @@ describe('the Terminal tab', () => {
 
         expect(labels()).toEqual(['zsh']);
         expect(await store.transport.listTerminals()).toHaveLength(1);
+    });
+
+    it('opens a loopback link on the terminal device in the Browser panel', async () => {
+        const projectId = store.selectedProjectId!;
+        const transport = overrideTransport(store.transport, {
+            capabilities: { ...resolveChannelConfig({ backendTunnel: true }).capabilities, hostedBrowserStream: true },
+        });
+        const binding = {
+            uiProjectId: projectId,
+            daemonId: 'device-server',
+            nativeProjectId: projectId,
+            status: 'connected' as const,
+            isLocal: false,
+            transport,
+        };
+        const open = vi.fn();
+        const release = onHostedBrowserLink(binding, open);
+
+        try {
+            await draw(
+                <WorkspaceBindingProvider value={binding}>
+                    <Tab />
+                </WorkspaceBindingProvider>
+            );
+            const openLink = views[0].openLinkInPanel!;
+            expect(openLink('https://example.com/')).toBe(false);
+            expect(openLink('http://username:password@localhost:5278/')).toBe(false);
+            expect(open).not.toHaveBeenCalled();
+
+            act(() => {
+                expect(openLink('http://127.0.0.1:5278/')).toBe(true);
+            });
+            expect(open).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:5278/');
+            expect(store.selectedProjectUi?.sidePanelTab).toBe('browser');
+        } finally {
+            release();
+        }
     });
 
     it('says the reason in a toast and shuts the panel when the daemon refuses to start a shell', async () => {

@@ -76,6 +76,7 @@ export class TerminalView implements TerminalViewHandle {
     #fit: FitAddon | undefined;
     #host: HTMLElement | undefined;
     #stream: TerminalStream | undefined;
+    #openLinkInPanel: ((uri: string) => boolean) | undefined;
     #resizeTimer: ReturnType<typeof setTimeout> | undefined;
     #disposed = false;
     /** Set while a message box can take a quote. Absent, and the selection offers nothing, so Mod-i is not taken either. */
@@ -115,8 +116,14 @@ export class TerminalView implements TerminalViewHandle {
         if (this.#host) this.#xterm?.focus();
     }
 
+    /** The panel that currently shows the terminal can route device-local links. */
+    setOpenLinkInPanel(open: ((uri: string) => boolean) | undefined): void {
+        this.#openLinkInPanel = open;
+    }
+
     /** Leaves the host and takes the xterm's element along. */
     unmount(): void {
+        this.#openLinkInPanel = undefined;
         this.#quoteButton?.host.remove();
         this.#host = undefined;
         this.#xterm?.element?.remove();
@@ -262,9 +269,10 @@ export class TerminalView implements TerminalViewHandle {
         }
     }
 
-    /** Cmd+click (Ctrl+click off Mac) opens a link using the browser preference. */
+    /** Device-local links can open in the panel directly; other links use Cmd/Ctrl+click. */
     #openLink(event: MouseEvent, uri: string): void {
         if (this.#options.allowLinks === false) return;
+        if (this.#openLinkInPanel?.(uri)) return;
         if (hotkeys.platform === 'darwin' ? event.metaKey : event.ctrlKey)
             openExternalUrl(uri, { target: PREFERRED_BROWSER_TARGET });
     }

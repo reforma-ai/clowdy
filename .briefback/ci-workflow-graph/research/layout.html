@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clowdy CI graph layout prototype</title>
+<style>
+    :root {
+        color-scheme: light dark;
+        --surface: light-dark(#f8f7f5, #2a2826);
+        --plate: light-dark(#fff, #201f1d);
+        --fill: light-dark(#f0ece8, #34312e);
+        --border: light-dark(#ded8d2, #47413c);
+        --wire: light-dark(#b9afa6, #776d65);
+        --text: light-dark(#1b1c1d, #f8f7f5);
+        --muted: light-dark(#625c56, #bcb3aa);
+        --accent: light-dark(#6257df, #a39afb);
+        --success: light-dark(#36794a, #79b98a);
+        font: 13px/18px Onest, system-ui, sans-serif;
+        color: var(--text);
+        background: var(--surface);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; padding: 20px 12px; }
+    main { max-width: 860px; margin-inline: auto; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 16px; font-weight: 550; margin-bottom: 12px; }
+    h2 { font-size: 13px; font-weight: 550; }
+    button, select { font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .preview-controls { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+    .preview-controls button, .graph-action, .close, select {
+        min-height: 32px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--plate);
+        padding: 4px 10px;
+    }
+    .preview-controls button[aria-pressed=true], .graph-action:hover, .close:hover { background: var(--fill); }
+    .card {
+        width: 100%;
+        margin-inline: auto;
+        container: ci-card / inline-size;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--plate);
+        overflow: clip;
+    }
+    .card[data-width=narrow] { max-width: 560px; }
+    .card[data-width=phone] { max-width: 360px; }
+    .bar, .workflow-controls, .dialog-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; }
+    .bar { background: var(--fill); }
+    .bar h2 { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+    .bar h2 span { color: var(--muted); font-weight: 400; }
+    .run-states { display: flex; gap: 4px; flex: none; }
+    .run-states span { background: var(--accent); border-radius: 10px; width: 12px; height: 4px; }
+    .run-states span:last-child { background: var(--success); }
+    .columns { display: grid; grid-template-columns: 156px minmax(0, 1fr); }
+    .rail { min-width: 0; border-right: 1px solid var(--border); padding: 8px; }
+    .rail button, .job-list button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-height: 36px;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+        text-align: left;
+    }
+    .rail button:hover, .rail button[aria-pressed=true], .job-list button:hover, .job-list button[aria-pressed=true] { background: var(--fill); }
+    .rail button + button { margin-top: 2px; }
+    .workflow-controls, .job-list { display: none; }
+    .workflow-controls select { min-width: 0; max-width: 100%; }
+    .pane { min-width: 0; padding: 12px; }
+    .graph {
+        position: relative;
+        min-width: 0;
+        height: 176px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+    }
+    .graph svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .graph path { fill: none; stroke: var(--wire); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .node {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        justify-content: flex-start;
+        left: var(--x);
+        top: var(--y);
+        width: 21%;
+        min-height: 36px;
+        padding: 4px 6px;
+        transform: translate(-50%, -50%);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--plate);
+        text-align: left;
+        font-size: 12px;
+        line-height: 16px;
+    }
+    .node:hover, .node[aria-pressed=true] { border-color: var(--accent); }
+    .indicator { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--muted); }
+    .indicator.running { border: 2px solid var(--accent); border-right-color: color-mix(in srgb, var(--accent) 25%, transparent); }
+    .indicator.passed { border-color: var(--success); background: var(--success); }
+    .step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 8px 4px 0; }
+    .step span, .duration { color: var(--muted); font-size: 12px; }
+    .duration { margin-left: auto; }
+    .graph-action { display: none; }
+    .job-list { max-height: 200px; overflow-y: auto; }
+    dialog {
+        width: min(600px, 100%);
+        max-width: calc(100% - 24px);
+        max-height: calc(100% - 24px);
+        color: var(--text);
+        background: var(--plate);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 0;
+    }
+    dialog::backdrop { background: #17141273; }
+    dialog[data-phone=true] {
+        width: min(400px, 100%);
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+    }
+    .dialog-bar { background: var(--fill); }
+    .dialog-body { padding: 12px; }
+    .vertical { height: 264px; }
+    .vertical .node { width: 30%; min-height: 40px; }
+    @container ci-card (width < 680px) {
+        .rail { display: none; }
+        .columns { display: block; }
+        .workflow-controls { display: flex; padding-bottom: 0; }
+    }
+    @container ci-card (width < 480px) {
+        .inline-graph { display: none; }
+        .graph-action { display: inline-flex; align-items: center; white-space: nowrap; }
+        .job-list { display: block; }
+        .job-list button { min-height: 40px; }
+    }
+</style>
+<main>
+    <h1>CI graph layout prototype</h1>
+    <div class="preview-controls" role="group" aria-label="Preview width">
+        <button type="button" data-width="wide" aria-pressed="true">Wide</button>
+        <button type="button" data-width="narrow" aria-pressed="false">Narrow</button>
+        <button type="button" data-width="phone" aria-pressed="false">Phone</button>
+    </div>
+    <section class="card" aria-labelledby="pr-title">
+        <header class="bar">
+            <h2 id="pr-title">PR #163 <span>Release checks</span></h2>
+            <div class="run-states" role="img" aria-label="Two runs in progress, one passed">
+                <span></span><span></span><span></span>
+            </div>
+        </header>
+        <div class="columns">
+            <nav class="rail" aria-label="Workflow runs"></nav>
+            <div>
+                <div class="workflow-controls">
+                    <select aria-label="Workflow run"></select>
+                    <button type="button" class="graph-action" aria-haspopup="dialog">Open graph</button>
+                </div>
+                <div class="pane">
+                    <div class="graph inline-graph" role="group" aria-label="Job dependencies"></div>
+                    <div class="job-list" role="group" aria-label="Jobs"></div>
+                    <div class="step" aria-live="polite"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+<dialog aria-labelledby="dialog-title">
+    <header class="dialog-bar">
+        <h2 id="dialog-title"></h2>
+        <button type="button" class="close" autofocus>Close</button>
+    </header>
+    <div class="dialog-body">
+        <div class="graph vertical" role="group" aria-label="Job dependencies"></div>
+        <div class="step" aria-live="polite"></div>
+    </div>
+</dialog>
+<script>
+    const workflows = [
+        {
+            name: 'Mobile Canary', state: 'running', jobs: [
+                { name: 'Web', state: 'running', duration: '1m 23s', step: 'Build mobile web', column: 0, row: 0 },
+                { name: 'Sign web', wait: 'Web', column: 1, row: 0 },
+                { name: 'iOS', wait: 'Web', column: 1, row: 1 },
+                { name: 'Android', wait: 'Web', column: 1, row: 2 },
+                { name: 'TestFlight', wait: 'Web and iOS', column: 2, row: 1 },
+                { name: 'Publish APK', wait: 'Web and Android', column: 2, row: 2 },
+                { name: 'Publish web', wait: 'Web, Sign web, TestFlight and Publish APK', column: 3, row: 0 }
+            ]
+        },
+        {
+            name: 'Desktop and Linux Canary', state: 'running', jobs: [
+                { name: 'Publish', state: 'running', duration: '38s', step: 'Build archives without the signing key', column: 0, row: 0 }
+            ]
+        },
+        {
+            name: 'Install scripts', state: 'passed', jobs: [
+                { name: 'Publish', state: 'passed', duration: '17s', step: 'Published install scripts', column: 0, row: 0 }
+            ]
+        }
+    ];
+
+    const card = document.querySelector('.card');
+    const workflowSelect = document.querySelector('select');
+    const dialog = document.querySelector('dialog');
+    const rail = document.querySelector('.rail');
+    const list = document.querySelector('.job-list');
+    const wide = document.querySelector('.inline-graph');
+    const vertical = document.querySelector('.vertical');
+    const steps = document.querySelectorAll('.step');
+    const openGraph = document.querySelector('.graph-action');
+
+    const wideEdges = 'M230 200 H270 M230 200 C250 200 250 240 250 280 V720 Q250 800 270 800 M250 425 Q250 500 270 500 M480 500 H520 M480 800 H520 M480 200 H770 M730 500 Q750 500 750 425 V275 Q750 200 770 200 M730 800 Q750 800 750 725 V425';
+    const tallEdges = 'M500 196 V284 M500 210 Q500 240 455 240 H215 Q170 240 170 276 V284 M500 210 Q500 240 545 240 H785 Q830 240 830 276 V284 M500 436 V544 M830 436 V544 M170 436 V718 Q170 760 220 760 H455 Q500 760 500 784 M500 696 V784 M830 696 V718 Q830 760 780 760 H545 Q500 760 500 784';
+
+    let workflowIndex = 0;
+    let jobIndex = 0;
+
+    const dot = state => '<i class="indicator ' + (state ?? '') + '" aria-hidden="true"></i>';
+
+    function renderGraph(surface, jobs, upright) {
+        const paths = upright ? tallEdges : wideEdges;
+        const edges = jobs.length === 1 ? '' :
+            '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="' + paths + '"></path></svg>';
+        surface.innerHTML = edges + jobs.map((job, index) => {
+            const x = upright ? (job.column === 0 || job.column === 3 ? 50 : [17, 50, 83][job.row]) : 12.5 + 25 * job.column;
+            const y = upright ? [12, 36, 62, 86][job.column] : [20, 50, 80][job.row];
+            return '<button type="button" class="node" aria-label="' + job.name + ', ' + (job.state ?? 'waiting') +
+                '" data-job="' + index + '" style="--x:' + x + '%;--y:' + y + '%">' + dot(job.state) +
+                '<span>' + job.name + '</span></button>';
+        }).join('');
+    }
+
+    function selectJob(index) {
+        jobIndex = index;
+        const job = workflows[workflowIndex].jobs[index];
+        const description = job.step ?? 'Waiting for ' + job.wait;
+        for (const step of steps) {
+            const name = document.createElement('strong');
+            const detail = document.createElement('span');
+            name.textContent = job.name;
+            detail.textContent = description;
+            step.replaceChildren(name, detail);
+            if (job.duration) {
+                const duration = document.createElement('span');
+                duration.className = 'duration';
+                duration.textContent = job.duration;
+                step.append(duration);
+            }
+        }
+        document.querySelectorAll('[data-job]').forEach(button => {
+            button.setAttribute('aria-pressed', String(Number(button.dataset.job) === index));
+        });
+        if (list.clientHeight) {
+            const row = list.querySelector('[aria-pressed=true]').getBoundingClientRect();
+            const viewport = list.getBoundingClientRect();
+            list.scrollTop += Math.min(0, row.top - viewport.top) + Math.max(0, row.bottom - viewport.bottom);
+        }
+    }
+
+    function selectWorkflow(index) {
+        workflowIndex = index;
+        workflowSelect.selectedIndex = index;
+        const workflow = workflows[index];
+        document.querySelector('#dialog-title').textContent = workflow.name;
+        rail.querySelectorAll('button').forEach((button, number) => {
+            button.setAttribute('aria-pressed', String(number === index));
+        });
+        renderGraph(wide, workflow.jobs, false);
+        renderGraph(vertical, workflow.jobs, true);
+        list.innerHTML = workflow.jobs.map((job, number) =>
+            '<button type="button" data-job="' + number + '" aria-label="' + job.name + ', ' + (job.state ?? 'waiting') +
+            '">' + dot(job.state) + '<span>' + job.name + '</span>' +
+            (job.duration ? '<span class="duration">' + job.duration + '</span>' : '') + '</button>'
+        ).join('');
+        selectJob(0);
+    }
+
+    for (const [index, workflow] of workflows.entries()) {
+        workflowSelect.append(new Option(workflow.name));
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.innerHTML = dot(workflow.state) + '<span>' + workflow.name + '</span>';
+        button.addEventListener('click', () => selectWorkflow(index));
+        rail.append(button);
+    }
+
+    workflowSelect.addEventListener('change', () => selectWorkflow(workflowSelect.selectedIndex));
+    openGraph.addEventListener('click', () => {
+        dialog.dataset.phone = String(card.getBoundingClientRect().width < 480);
+        selectJob(jobIndex);
+        openGraph.focus();
+        dialog.showModal();
+    });
+    document.querySelector('.close').addEventListener('click', () => dialog.close());
+    document.querySelectorAll('.preview-controls button').forEach(button => {
+        button.addEventListener('click', () => {
+            card.dataset.width = button.dataset.width;
+            document.querySelectorAll('.preview-controls button').forEach(choice => {
+                choice.setAttribute('aria-pressed', String(choice === button));
+            });
+        });
+    });
+    document.body.addEventListener('click', event => {
+        const job = event.target.closest('[data-job]');
+        if (job) selectJob(Number(job.dataset.job));
+    });
+
+    selectWorkflow(0);
+</script>
+</html>
