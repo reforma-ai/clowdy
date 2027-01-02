@@ -1,0 +1,11 @@
+{
+    "source": "10504dbc34a1f59168741ce74056f9a4bca1d934",
+    "desktop": {
+        "kind": "ota"
+    },
+    "cloud": true,
+    "mobileWeb": true,
+    "android": false,
+    "ios": false,
+    "notes": "- fix(app): match workflow controls to the ci card header (9613a0fed)\n- fix(app): enlarge workflow controls in CI cards (5876b66fb)\n- fix(app): show device reconnects only with confirmed presence (d85786827)\n- chore(release): prepare stable from 8c627be2b31c (6dcf37bd8)\n- feat(terminal): open device-local links in panel and discover shared (1be04a096)\n- feat(components): open mermaid diagrams full screen with pinch zoom (c19a3d42f)\n- feat(changes): show head-to-base branch direction in PR preview card (49ea90389)\n- fix(app): clarify server update dialog states and toast check errors (b91ea59ea)\n- fix(chats): prevent stale bound new-chat drafts and duplicate send tooltip (026e06dad)\n- fix(app): keep thread notices in the same turn after progress-only updates (86a28d9d0)\n- refactor(app): remove hand-drawn mermaid diagram style and setting (c30872b16)\n- fix(git): show blocking files for merge-ort, rebase, and sync overwrite failures (8b9899091)\n- feat(app): add worktree settings action to space folder menu (b48059fcf)\n- fix(mobile): soften the tap of a panel swipe on Android (4532c476c)\n- refactor(app): ask in a dialog before removing, drop ConfirmButton (0cced15ce)\n- revert: restore ConfirmButton component accidentally staged in previous commit (4019d9389)\n- fix(skills): address review findings for notices, docs metadata, fixtures, and skill guides (c836cb3ab)\n- feat(app): make question note tray an inline placeholder input (6a89cbb5f)\n- feat(app): make question note tray an inline placeholder input (abd7d901f)\n- feat(skills): remove briefback installer and add work doc source (4156363b6)"
+}

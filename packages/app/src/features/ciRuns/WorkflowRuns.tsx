@@ -202,13 +202,13 @@ export function WorkflowRuns({
                                 {!isWide && groups.length > 1 ? (
                                     <GroupSelect groups={groups} group={group} onChoose={choose} />
                                 ) : (
-                                    <Text variant="xs" weight="medium" truncate className={styles.barTitle}>
+                                    <Text variant="sm" weight="medium" truncate className={styles.barTitle}>
                                         {group.name}
                                     </Text>
                                 )}
                                 {group.graph && (
                                     <Button
-                                        size="xs"
+                                        size="sm"
                                         variant="filling"
                                         color="secondary"
                                         iconOnly
@@ -219,7 +219,9 @@ export function WorkflowRuns({
                                         <Workflow aria-hidden="true" />
                                     </Button>
                                 )}
-                                {group.url && <CiLinkButton url={group.url} title={group.name} isPullRequest={false} />}
+                                {group.url && (
+                                    <CiLinkButton url={group.url} title={group.name} isPullRequest={false} size="sm" />
+                                )}
                             </div>
                         )}
                         {group.jobs.length > 0 ? (
@@ -275,8 +277,10 @@ function GroupSelect({
     return (
         <Select
             aria-label={m.desktop_ci_workflow()}
-            size="xs"
+            size="sm"
             className={styles.select}
+            triggerClassName={styles.selectTrigger}
+            popoverClassName={styles.selectMenu}
             items={groups}
             selectedKey={group.id}
             onSelectionChange={(key: unknown) => {
@@ -289,7 +293,7 @@ function GroupSelect({
                     textValue={`${each.name}, ${STATE_WORDS[each.state]()}`}
                     icon={<CiStateIcon state={each.state} decorative />}
                 >
-                    <Text slot="label" variant="xs" truncate>
+                    <Text slot="label" variant="sm" truncate className={styles.selectName}>
                         {each.name}
                     </Text>
                 </ListBoxItem>
