@@ -5235,7 +5235,6 @@
     "automation_add_script_beside": "Добавить скрипт рядом",
     "automation_admin_can_confirm": "Подтвердить эту версию может администратор организации",
     "automation_agent": "Агент",
-    "automation_answer_when_online": "Ответить можно, когда устройство снова будет в сети",
     "automation_back_to_list": "К автоматизациям",
     "automation_back_to_runs": "К запускам",
     "automation_can_confirm": "Могут подтвердить эту версию: {names}",
@@ -5666,5 +5665,40 @@
                 "category=*": "Показать ещё {count} строки"
             }
         }
-    ]
+    ],
+    "automation_answer": "Ответить",
+    "automation_open_chat": "Открыть чат",
+    "automation_answer_failed": "Не удалось отправить ответ",
+    "automation_answer_kept": "Cloud не отвечает. Твой ответ остался здесь, его можно отправить ещё раз.",
+    "automation_answered_by": "Ответ дан: {name}",
+    "automation_answered_on_device": "Ответ дан на устройстве",
+    "automation_answered_first": "Ответ уже дан: {name}",
+    "automation_answered_before": "Твой ответ уже есть",
+    "automation_question_closed": "Вопрос закрыт",
+    "automation_answer_not_sent": "Агент не получил твой ответ:",
+    "automation_answer_offline": "Ответить можно сейчас. Агент получит ответ, когда устройство снова будет в сети.",
+    "automation_answer_on_its_way": "{answered}. Агент получит ответ, когда устройство снова будет в сети.",
+    "automation_run_space_gone": "Не удалось открыть запуск: нет доступа к его Space",
+    "automation_no_longer_waits": "Этот запуск тебя больше не ждёт",
+    "automation_notice_failed": "Запуск не удался",
+    "automation_notice_waits": "Запуск ждёт тебя",
+    "automation_dismiss": "Убрать {name} из списка",
+    "automation_dismiss_failed": "Не удалось убрать из списка",
+    "automation_waiting_where": "{space}: {text}",
+    "automation_nothing_waits": "Тебя ничего не ждёт",
+    "automation_failed_times": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Не удалось {count} раз подряд",
+                "category=few": "Не удалось {count} раза подряд",
+                "category=many": "Не удалось {count} раз подряд",
+                "category=*": "Не удалось {count} раза подряд"
+            }
+        }
+    ],
+    "automation_handed_to": "Ошибка, передана агенту {name}",
+    "automation_handed_done": "Ошибка, разобрался агент {name}",
+    "automation_usage_cost_less": "Меньше {cost} по ценам API"
 }

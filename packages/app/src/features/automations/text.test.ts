@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { offsetOf, triggersText } from './text';
+import { costText, offsetOf, triggersText } from './text';
 
 import type { AutomationScheduleEvery } from '@clowdy/protocol';
 
@@ -33,5 +33,20 @@ describe('a one-time start', () => {
     it('should know every way an offset is written', () => {
         const ends = ['Z', '+0530', '-07:00', ''];
         expect(ends.map(end => offsetOf(`2031-02-03T04:05${end}`))).toEqual(['+00:00', '+05:30', '-07:00', undefined]);
+    });
+});
+
+describe('the cost of a run', () => {
+    it.each([
+        [0.002, undefined, 'Less than $0.01 at API prices'],
+        [0.01, undefined, '$0.01 at API prices'],
+        [0, undefined, '$0.00 at API prices'],
+        [0.5, true, 'At least $0.50 at API prices'],
+        // Codex reports no cost: nothing is known, so nothing is said.
+        [0, true, undefined],
+        [0.002, true, undefined],
+    ] as const)('should say %d, incomplete: %s, as %s', (costUsd, incomplete, text) => {
+        const usage = { inputTokens: 1, cacheReadTokens: 0, outputTokens: 1, costUsd };
+        expect(costText({ ...usage, ...(incomplete && { incomplete }) })).toBe(text);
     });
 });

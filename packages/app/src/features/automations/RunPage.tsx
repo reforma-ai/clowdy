@@ -16,17 +16,20 @@ import { useEffect, useState } from 'react';
 
 import { formatDuration, formatMessageTime } from '../../shared/time';
 import { useNow } from '../../shared/useNow';
+import { QuestionOfRun, UnusedAnswerNote, useTypedAnswers } from './AnswerParts';
 import { AutomationChatView } from './AutomationChatView';
 import styles from './Automations.module.css';
 import { actOnRun } from './actions';
+import { askedOf } from './answers';
 import { useAutomations } from './context';
 import { FlowGraph, TRIGGERS_NODE } from './FlowGraph';
 import { FailedState, HeadTitle, PageNote, RunStateChip, SectionHead, StateIcon } from './parts';
 import { SideSheet } from './SideSheet';
 import { StepLog } from './StepLog';
 import {
-    costText,
+    answeredText,
     failureText,
+    handedText,
     noteText,
     offlineText,
     runLine,
@@ -34,9 +37,10 @@ import {
     STEP_STATES,
     shownState,
     titleOfId,
-    tokensText,
     triggersText,
+    usageFacts,
 } from './text';
+import { removeRunNotification } from './waitingRuns';
 
 import type { CardView } from './FlowGraph';
 
@@ -63,14 +67,25 @@ function withEndedSteps(run: AutomationRunDetail): AutomationRunDetail {
     return { ...run, steps };
 }
 
+/** The step whose question has an answer on its way to the device. With several that ask, Cloud does not say which one it is for. */
+function answeredStep({ wait, steps }: AutomationRunDetail): AutomationRunStepCopy | undefined {
+    const waiting = steps.filter(({ state }) => state === 'waiting_user');
+    return wait?.for === 'answer' && waiting.length === 1 ? waiting[0] : undefined;
+}
+
 /** One run: its graph with what each step does, and the chat or the log of the chosen one. */
 export const RunPage = observer(function RunPage({ id }: { id: string }) {
     const { store, go } = useAutomations();
     useEffect(() => store.followRun(id), [store, id]);
     const { value, failure } = store.runDetails.get(id) ?? {};
+    const machineId = value?.device.machineId;
+    useEffect(() => {
+        if (machineId) removeRunNotification(store.connectionId, id, machineId);
+    }, [store, id, machineId]);
     const run = value && withEndedSteps(value);
     const [chosen, setChosen] = useState<string | null>();
     const [acting, setActing] = useState<'cancel' | 'retry' | 'again'>();
+    useTypedAnswers(value);
     useNow(5_000);
     const back = () => go({ page: 'runs' });
 
@@ -100,6 +115,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     // On a phone the drawer stands over the graph, so nothing opens by itself there.
     const selected = chosen === undefined ? firstStep(run) : (chosen ?? undefined);
     const step = run.steps.find(({ stepId }) => stepId === selected);
+    const asking = run.wait?.for === 'person' ? run.wait : undefined;
 
     const act = async (action: 'cancel' | 'retry' | 'again') => {
         setActing(action);
@@ -179,7 +195,11 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
             {failure && <PageNote title={m.automation_cloud_away()} />}
             <div className={styles.body}>
                 <div className={styles.main}>
-                    <RunFacts run={run} />
+                    <RunFacts
+                        run={run}
+                        isShown={asking !== undefined && selected === asking.stepId}
+                        onShow={asking?.stepId === undefined ? undefined : () => setChosen(asking.stepId!)}
+                    />
                     <div className={styles.graph}>
                         <FlowGraph
                             document={run.document}
@@ -189,7 +209,11 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                             viewOf={node =>
                                 node.kind === 'triggers'
                                     ? { note: { text: runTriggerText(run), label: runTriggerText(run) } }
-                                    : stepView(run.steps.find(({ stepId }) => stepId === node.id))
+                                    : stepView(
+                                          run.steps.find(({ stepId }) => stepId === node.id),
+                                          run.steps,
+                                          answeredStep(run)?.stepId === node.id
+                                      )
                             }
                         />
                     </div>
@@ -200,6 +224,7 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
                     isPinned={selected !== undefined}
                     onClose={() => setChosen(null)}
                 >
+                    <UnusedAnswerNote runId={run.id} />
                     {step ? (
                         <StepOfRun key={step.stepId} run={run} step={step} />
                     ) : selected === TRIGGERS_NODE ? (
@@ -216,25 +241,53 @@ export const RunPage = observer(function RunPage({ id }: { id: string }) {
     );
 });
 
-function stepView(step: AutomationRunStepCopy | undefined): CardView {
+function stepView(
+    step: AutomationRunStepCopy | undefined,
+    steps: readonly AutomationRunStepCopy[],
+    isAnswered: boolean
+): CardView {
     if (!step) return {};
+    if (isAnswered) {
+        const text = m.automation_state_waiting_device();
+        return { icon: <StateIcon state="waiting_device" />, note: { text, label: text, color: 'secondary' } };
+    }
     const { label, tone } = STEP_STATES[step.state];
     const time =
         step.startedAt !== undefined && step.finishedAt !== undefined
             ? formatDuration(step.finishedAt - step.startedAt)
             : undefined;
+    const handed = handedText(step, steps);
+    // What a person has to do comes before what happened to the script.
+    if (handed && step.state !== 'waiting_user')
+        return {
+            icon: <StateIcon state={step.state === 'succeeded' ? 'handed' : step.state} />,
+            note: {
+                text: handed,
+                label: [handed, time].filter(Boolean).join(', '),
+                color: step.state === 'failed' ? 'danger' : 'secondary',
+            },
+        };
     return {
         icon: <StateIcon state={step.state} />,
         note: {
             text: step.state === 'succeeded' && time ? time : label(),
-            label: [label(), time].filter(Boolean).join(', '),
+            label: [handed, label(), time].filter(Boolean).join(', '),
             color: tone === 'danger' ? 'danger' : tone === 'accent' ? 'accent' : 'secondary',
         },
     };
 }
 
 /** What Cloud knows of a run, readable whether or not its device is there. */
-function RunFacts({ run }: { run: AutomationRunDetail }) {
+function RunFacts({
+    run,
+    isShown,
+    onShow,
+}: {
+    run: AutomationRunDetail;
+    /** The step that waits is the chosen one. On a narrow page its part is still closed. */
+    isShown: boolean;
+    onShow?: () => void;
+}) {
     const now = useNow();
     const isOver = isTerminalAutomationRunState(run.state);
     const text = run.state === 'failed' ? failureText(run) : isOver ? run.result : undefined;
@@ -245,7 +298,7 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
         formatMessageTime(run.createdAt, now),
         run.device.name,
         ...(run.workMs > 0 ? [m.automation_run_took({ time: formatDuration(run.workMs) })] : []),
-        ...(run.usage ? [tokensText(run.usage), costText(run.usage)] : []),
+        ...usageFacts(run.usage),
     ];
     return (
         <div className={styles.facts}>
@@ -258,6 +311,11 @@ function RunFacts({ run }: { run: AutomationRunDetail }) {
             >
                 {text ?? line}
             </Text>
+            {onShow && (
+                <Button size="sm" color="primary" className={isShown ? styles.narrowClose : undefined} onPress={onShow}>
+                    {askedOf(run) ? m.automation_answer() : m.automation_open_chat()}
+                </Button>
+            )}
             <div className={styles.factsLine}>
                 {facts.map(fact => (
                     <Text key={fact} variant="sm" color="secondary">
@@ -317,18 +375,22 @@ const StepOfRun = observer(function StepOfRun({
     const hasStarted = step.attempts > 0 || step.state === 'running';
     const isWorking = step.state === 'running' || step.state === 'retrying';
     const isActive = isWorking || step.state === 'waiting_user';
-    const question =
-        run.wait?.for === 'person' && run.wait.stepId === step.stepId && !run.device.online
-            ? run.wait.question
-            : undefined;
+    const question = run.wait?.for === 'person' && run.wait.stepId === step.stepId ? run.wait.question : undefined;
+    const isAnswered = answeredStep(run)?.stepId === step.stepId;
+    const answer = isAnswered && run.wait?.for === 'answer' ? run.wait.answer : undefined;
+    const handed = handedText(step, run.steps);
+    const isEnded = step.state === 'succeeded' || step.state === 'failed';
     const facts = [
-        STEP_STATES[step.state].label(),
+        ...(handed ? [handed] : []),
+        ...(handed && isEnded
+            ? []
+            : [isAnswered ? m.automation_state_waiting_device() : STEP_STATES[step.state].label()]),
         ...(step.startedAt !== undefined && step.finishedAt !== undefined
             ? [m.automation_run_took({ time: formatDuration(step.finishedAt - step.startedAt) })]
             : []),
         ...(step.exitCode !== undefined ? [m.automation_exit_code({ code: step.exitCode })] : []),
         ...(step.attempts > 1 ? [m.automation_attempts({ count: step.attempts })] : []),
-        ...(step.usage ? [tokensText(step.usage), costText(step.usage)] : []),
+        ...usageFacts(step.usage),
     ];
 
     return (
@@ -341,6 +403,11 @@ const StepOfRun = observer(function StepOfRun({
                         </Text>
                     ))}
                 </div>
+                {handed && step.result && run.device.online && (
+                    <Text variant="sm" wrap="anywhere" whitespace="pre-line">
+                        {step.result}
+                    </Text>
+                )}
                 {step.error && (
                     <Text variant="sm" color="danger" wrap="anywhere" whitespace="pre-line">
                         {step.error}
@@ -363,35 +430,15 @@ const StepOfRun = observer(function StepOfRun({
                         </Text>
                         <Text as="p" variant="sm" color="secondary">
                             {question
-                                ? m.automation_answer_when_online()
-                                : step.kind === 'agent'
-                                  ? m.automation_chat_when_online()
-                                  : m.automation_log_when_online()}
+                                ? m.automation_answer_offline()
+                                : answer
+                                  ? m.automation_answer_on_its_way({ answered: answeredText(answer) })
+                                  : step.kind === 'agent'
+                                    ? m.automation_chat_when_online()
+                                    : m.automation_log_when_online()}
                         </Text>
                     </div>
-                    {question && (
-                        <div className={styles.copy}>
-                            <Text as="p" variant="md" weight="medium" wrap="anywhere">
-                                {question.title}
-                            </Text>
-                            {question.questions.map(({ prompt, options }) => (
-                                <div key={prompt}>
-                                    <Text as="p" variant="sm" wrap="anywhere">
-                                        {prompt}
-                                    </Text>
-                                    <ul className={styles.options}>
-                                        {options.map(option => (
-                                            <li key={option}>
-                                                <Text variant="sm" color="secondary" wrap="anywhere">
-                                                    {option}
-                                                </Text>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+                    {question && <QuestionOfRun run={run} asked={question} />}
                     {step.result && (
                         <div className={styles.copy}>
                             <Text as="p" variant="sm" weight="medium">
@@ -418,6 +465,8 @@ const StepOfRun = observer(function StepOfRun({
                     chatId={step.chatId}
                     isWorking={isWorking}
                     isActive={isActive}
+                    run={run}
+                    question={question}
                 />
             ) : (
                 <PanelLoadingState label={m.automation_chat_opening()} />

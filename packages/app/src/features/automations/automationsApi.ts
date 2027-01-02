@@ -1,6 +1,8 @@
 import { BackendRequestError } from '../backends/backendsStore';
 
 import type {
+    AutomationAnswer,
+    AutomationAnswerCopy,
     AutomationChange,
     AutomationDetail,
     AutomationDocument,
@@ -28,6 +30,8 @@ export class AutomationError extends Error {
     readonly reason: AutomationRefusalReason | undefined;
     readonly currentVersion: number | undefined;
     readonly problems: readonly AutomationValidationIssue[];
+    /** The answer that was first, when somebody else has answered. */
+    readonly answer: AutomationAnswerCopy | undefined;
 
     constructor(
         message: string,
@@ -40,10 +44,11 @@ export class AutomationError extends Error {
         this.reason = refusal.reason;
         this.currentVersion = refusal.currentVersion;
         this.problems = refusal.problems ?? [];
+        this.answer = refusal.answer;
     }
 }
 
-function errorOf(error: unknown): AutomationError {
+export function errorOf(error: unknown): AutomationError {
     if (error instanceof AutomationError) return error;
     if (error instanceof BackendRequestError)
         return new AutomationError(error.message, error.status, error.details as Partial<AutomationRefusal>);
@@ -135,6 +140,9 @@ export class AutomationsApi {
 
     again = (runId: string, idempotencyKey: string): Promise<AutomationRunListItem> =>
         this.#space('POST', `automation-runs/${id(runId)}/again`, { idempotencyKey });
+
+    answer = (runId: string, answer: AutomationAnswer, idempotencyKey: string): Promise<AutomationRunListItem> =>
+        this.#space('POST', `automation-runs/${id(runId)}/answer`, { ...answer, idempotencyKey });
 
     /** The path of a route of the daemon as a member of the Space may ask it. Everyone goes this way, the owner of the device too. */
     devicePath = (machineId: string, route: string): string =>

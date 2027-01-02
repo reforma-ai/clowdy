@@ -9,12 +9,6 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { notificationPreferences } from '../notifications/notificationPreferences';
 import { NativeActivityPopover } from './ActivityPopover';
 
-vi.mock('../../shell/ActivityStatus', async importOriginal => {
-    const { ActivityMenuBody } = await importOriginal<typeof import('../../shell/ActivityStatus')>();
-    const { observer } = await import('mobx-react-lite');
-    return { ActivityMenuBody: observer(ActivityMenuBody) };
-});
-
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;

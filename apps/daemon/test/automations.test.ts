@@ -4,11 +4,13 @@ import { delimiter, join } from 'node:path';
 import {
     type AutomationDocument,
     type AutomationProgressEvent,
+    automationRunReportSchema,
     defaultAutopilotPolicy,
     formatAutomationYaml,
     preferencesFromAutopilotPolicy,
 } from '@clowdy/protocol';
 
+import { automationRunReport } from '../src/automations/report';
 import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
 import { workerStoreFor } from '../src/backend/client';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
@@ -18,7 +20,7 @@ import {
     writeAutopilotProfiles,
     writeGitAutoSync,
 } from '../src/db/appSettings';
-import { placeHasLocalOnlyAutomation } from '../src/db/automationRuns';
+import { getStoredAutomationRun, placeHasLocalOnlyAutomation } from '../src/db/automationRuns';
 import { getChat } from '../src/db/chats';
 import { saveCiRun } from '../src/db/ciRuns';
 import { listItems, listOpenQuestions } from '../src/db/items';
@@ -568,6 +570,10 @@ describe('automation engine core flows', () => {
             exitCode: 42,
             result: 'Fixed broken test',
         });
+        // Cloud tells by it that the script failed, though the step ended well.
+        const stored = getStoredAutomationRun(h.store.db, 'atr_scr_tell')!;
+        const report = automationRunReportSchema.parse(automationRunReport(h.store.db, stored, Date.now()));
+        expect(report.steps.map(({ handedTo }) => handedTo)).toEqual([undefined, 'lead']);
 
         // Case 2: if_fails: 'stop'
         const stopDoc: AutomationDocument = {
@@ -3246,6 +3252,11 @@ flow:
     test('blocks automatic git_post_commit and timer Sync push for commit/nothing runs and their threads, while push runs and ordinary chats keep syncing', async () => {
         const pushedPlaces: string[] = [];
         const postCommitResults: Record<string, unknown> = {};
+        let blockedWhileRunning: boolean | undefined;
+        const placeIsLocal = (runId: string): boolean => {
+            const run = h.daemon.services.automations.getRun(runId)!;
+            return placeHasLocalOnlyAutomation(h.store.db, run.workspaceId, run.worktreePath!);
+        };
         const systemPrompts: Record<string, string> = {};
         const engine = new ScriptEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
@@ -3253,6 +3264,7 @@ flow:
             if (p.includes('Commit work')) {
                 systemPrompts.commit = turn.options.systemPrompt ?? '';
                 postCommitResults.commitRoot = yield* turn.call('git_post_commit', {});
+                blockedWhileRunning = placeIsLocal('atr_sync_commit');
                 yield* turn.call('thread_spawn', { title: 'Commit Helper', prompt: 'Helper commit check' });
                 yield { type: 'done', result: 'spawned helper' };
                 return;
@@ -3326,12 +3338,13 @@ flow:
             () => h.daemon.services.automations.getRun('atr_sync_commit')?.state === 'succeeded',
             'commit run succeeded'
         );
-        const commitRun = h.daemon.services.automations.getRun('atr_sync_commit')!;
         expect(postCommitResults.commitRoot).toEqual({ synced: false, reason: 'automation-local' });
         expect(postCommitResults.commitThread).toEqual({ synced: false, reason: 'automation-local' });
         expect(systemPrompts.commit).not.toContain('automatically push to origin via Sync');
         expect(systemPrompts.commit).toContain('leave the branch local');
-        expect(placeHasLocalOnlyAutomation(h.store.db, commitRun.workspaceId, commitRun.worktreePath!)).toBe(true);
+        // The timer leaves the place alone while the run works there, and not for ever: an ordinary chat may use it next.
+        expect(blockedWhileRunning).toBe(true);
+        expect(placeIsLocal('atr_sync_commit')).toBe(false);
         expect(pushedPlaces).toEqual([]);
 
         // 2. `work.result: nothing` must NOT push.

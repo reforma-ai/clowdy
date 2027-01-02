@@ -179,7 +179,7 @@
 
 /* Room for the graph stays under it. What is cut fades, so nobody takes the part for the whole. */
 .barList {
-    max-height: 40dvh;
+    max-height: 25dvh;
 }
 
 .barHead {
@@ -496,9 +496,15 @@
     gap: var(--spacing-sm);
 }
 
-.options {
-    margin: 0;
-    padding-inline-start: var(--spacing-xl);
+.noteActions {
+    display: flex;
+    gap: var(--spacing-xs);
+}
+
+.unused {
+    max-height: 7.5rem;
+    margin-top: var(--spacing-xs);
+    overflow: auto;
 }
 
 .chat {
@@ -550,10 +556,10 @@
 .logText {
     @ruleset typography-text-code-xs;
 
-    width: max-content;
-    min-width: 100%;
     margin: 0;
     padding: var(--spacing-md) var(--spacing-lg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     outline: none;
 }
 

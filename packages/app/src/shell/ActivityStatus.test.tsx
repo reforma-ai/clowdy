@@ -185,7 +185,8 @@ describe('agent activity in the title band', () => {
         expect(container.querySelector('button')).toBeNull();
 
         state.store.activity.total = 1;
-        await act(async () => root.render(<ActivityStatus />));
+        // The store of this test is a plain object, which nobody is told about.
+        await act(async () => root.render(<ActivityStatus key="again" />));
         expect(container.querySelector('button[aria-label="Agent activity: 1 agent"]')).not.toBeNull();
     });
 

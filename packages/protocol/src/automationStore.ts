@@ -348,6 +348,8 @@ export interface AutomationRunStepCopy {
     /** The chat of an agent. It opens through the device. */
     chatId?: string;
     exitCode?: number;
+    /** The script failed and the run went on: the ID of the agent that was told about it. The step ends when that agent does, so `succeeded` is about the agent. */
+    handedTo?: string;
     result?: string;
     error?: string;
     attempts: number;

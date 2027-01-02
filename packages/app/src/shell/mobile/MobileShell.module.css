@@ -4,6 +4,8 @@
  */
 .shell {
     --view-bar-height: var(--spacing-44);
+    /* The icon and up to `99+`. */
+    --waiting-width: 3.5rem;
     --view-slide: 240ms;
     /* The home indicator's room, which the keyboard covers while it is open (`watchVisualViewport`). */
     --bottom-safe-area: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
@@ -290,6 +292,33 @@
 
 .toTools {
     right: var(--view-bar-end);
+}
+
+.waiting {
+    display: flex;
+}
+
+/* After the button of the list. The title starts past it. */
+.waiting[data-kind='bar'] {
+    position: absolute;
+    z-index: var(--z-raised);
+    top: 0;
+    left: calc(var(--view-bar-start) + var(--view-bar-height) - var(--spacing-4));
+    align-items: center;
+    width: var(--waiting-width);
+    height: var(--view-bar-height);
+}
+
+.waiting button {
+    color: var(--color-accent);
+}
+
+.page:has(:global([data-conversation-header])) > .waiting[data-kind='bar'] {
+    height: calc(1.875rem + 2 * var(--spacing-md));
+}
+
+.page[data-has-bar]:has(> .waiting):has(:global([data-conversation-header])) {
+    --page-header-inset: calc(var(--view-bar-height) - var(--spacing-4) + var(--waiting-width) + var(--view-bar-start));
 }
 
 /* The icon buttons of the top bars fill the finger's room. */

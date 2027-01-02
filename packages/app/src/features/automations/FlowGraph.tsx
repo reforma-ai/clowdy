@@ -128,7 +128,12 @@ export function FlowGraph({
                     <Text variant="sm" weight="medium" truncate onPointerEnter={titleWhenCut(title)}>
                         {title}
                     </Text>
-                    <Text variant="xs" color={note?.color ?? 'secondary'} truncate onPointerEnter={titleWhenCut(own)}>
+                    <Text
+                        variant="xs"
+                        color={note?.color ?? 'secondary'}
+                        truncate
+                        onPointerEnter={titleWhenCut(typeof note?.text === 'string' ? note.text : own)}
+                    >
                         {note?.text ?? own}
                     </Text>
                 </span>

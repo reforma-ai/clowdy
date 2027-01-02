@@ -4,7 +4,6 @@ import { type ActorContext, actorChatOwner, type ChatOwner } from '../actor';
 import { getChat } from './chats';
 import { lastUserItem } from './items';
 import { clean, parseJson, toJson } from './json';
-import { chatsOfWorkspace } from './workspaces';
 
 import type { Database } from 'bun:sqlite';
 import type {
@@ -895,42 +894,16 @@ export function automationBlocksAutoPush(db: Database, chatId: string | undefine
 }
 
 /**
- * True when a checkout/worktree belongs to a local-only automation run (`commit` or `nothing`) so timer-based
- * Sync never pushes its branch automatically. Ordinary chats keep their existing behavior.
+ * True while a run whose `work.result` keeps branches local (`commit` or `nothing`) works in this place, so Sync on the timer does not push its
+ * commits. A finished run blocks nothing: the place may belong to an ordinary chat, and the timer pushes only a branch that is on origin already.
  */
 export function placeHasLocalOnlyAutomation(db: Database, workspaceId: string | undefined, path: string): boolean {
-    if (workspaceId !== undefined) {
-        for (const chatId of chatsOfWorkspace(db, workspaceId)) {
-            if (automationBlocksAutoPush(db, chatId)) return true;
-        }
-        const byWorkspace = db
-            .query('SELECT snapshot FROM automation_runs WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1')
-            .get(workspaceId) as { snapshot: string } | null;
-        if (byWorkspace) {
-            const snapshot = parseJson<AutomationDocument>(byWorkspace.snapshot);
-            if (snapshot && isLocalOnlyResult(snapshot.work)) return true;
-        }
-    }
-    const byWorktree = db
-        .query('SELECT snapshot FROM automation_runs WHERE worktree_path = ? ORDER BY rowid DESC LIMIT 1')
-        .get(path) as { snapshot: string } | null;
-    if (byWorktree) {
-        const snapshot = parseJson<AutomationDocument>(byWorktree.snapshot);
-        if (snapshot && isLocalOnlyResult(snapshot.work)) return true;
-    }
-    if (workspaceId === undefined) {
-        const activeOnFolder = db
-            .query(
-                `SELECT snapshot FROM automation_runs
-                 WHERE folder_path = ? AND worktree_path IS NULL
-                   AND state NOT IN ('succeeded', 'failed', 'cancelled')
-                 ORDER BY rowid DESC LIMIT 1`
-            )
-            .get(path) as { snapshot: string } | null;
-        if (activeOnFolder) {
-            const snapshot = parseJson<AutomationDocument>(activeOnFolder.snapshot);
-            if (snapshot && isLocalOnlyResult(snapshot.work)) return true;
-        }
-    }
-    return false;
+    const rows = db
+        .query(
+            `SELECT snapshot FROM automation_runs
+             WHERE state NOT IN ('succeeded', 'failed', 'cancelled')
+               AND (workspace_id = ?1 OR worktree_path = ?2 OR (folder_path = ?2 AND worktree_path IS NULL))`
+        )
+        .all(workspaceId ?? null, path) as { snapshot: string }[];
+    return rows.some(row => isLocalOnlyResult(parseJson<AutomationDocument>(row.snapshot)?.work));
 }

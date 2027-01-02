@@ -1,10 +1,13 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { automationRunOfPush } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
 import { AutoAnswerMark, useAutoAnswerRemaining } from '../../shared/AutoAnswerDot';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { StatusDot } from '../../shared/StatusDot';
+import { openNotification } from '../automations/openNotification';
+import { projectOfSpace } from '../automations/waitingRuns';
 import { notificationPreferences } from './notificationPreferences';
 
 import type { AutoAnswerCountdown } from '@clowdy/protocol';
@@ -30,7 +33,9 @@ function flush(): void {
     for (const { notification, root } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
         if (notification.body === 'Chat replied' && !notificationPreferences.intermediateReply) continue;
-        const project = root.projectById(root.uiProjectIdFor(notification.projectId));
+        const run = automationRunOfPush(notification);
+        const projectId = run ? projectOfSpace(root, run.spaceId) : root.uiProjectIdFor(notification.projectId);
+        const project = projectId === undefined ? undefined : root.projectById(projectId);
         // Older shells can report a failure without the event kind.
         const kind =
             notification.kind ??
@@ -66,7 +71,7 @@ function flush(): void {
             timeout: 12_000,
             press: {
                 label: m.desktop_conversation_open_notification_chat({ title: notification.title }),
-                onPress: () => root.activity.open(notification.projectId, notification.chatId),
+                onPress: () => openNotification(root, notification),
             },
         });
     }
