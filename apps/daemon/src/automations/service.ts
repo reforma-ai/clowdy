@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import {
     DEFAULT_AUTOMATION_RUN_MINUTES,
     flattenAutomationSteps,
@@ -44,7 +46,7 @@ import { listItems } from '../db/items';
 import { getRun } from '../db/runs';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { requireProject } from '../domain/projects';
-import { createStandaloneWorktree, samePlace } from '../domain/workspaces';
+import { createStandaloneWorktree, hasNoCommit, readRepository, samePlace } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { describeItem } from '../runs/threads';
 import { executeAgentStep, flowStepChatIds, inspectChatRest, willRetryCrashedThread } from './agent-steps';
@@ -1316,7 +1318,12 @@ export class AutomationService implements AutomationRunController {
         let workspaceId = reusedWorkspaceId ?? stored.run.workspaceId;
         let worktreePath = reusedWorktreePath ?? stored.run.worktreePath;
 
-        if (!reusedRootChatId && document.where?.checkout !== 'existing' && !workspaceId) {
+        if (
+            !reusedRootChatId &&
+            document.where?.checkout !== 'existing' &&
+            !workspaceId &&
+            !(await this.worksInFolder(stored.run))
+        ) {
             const project = requireProject(this.deps.store, projectId);
             const branchPrefix =
                 cachedSpaceBranchPrefix(this.deps.config.dataDir, project.id) ?? readBranchPrefix(this.deps.store.db);
@@ -1357,6 +1364,18 @@ export class AutomationService implements AutomationRunController {
             const event = appendAutomationRunEvent(this.deps.store.db, runId, 'run.updated', current.run, at);
             this.publishEvent(current, event);
         });
+    }
+
+    /**
+     * A repository without a commit has nothing to make a worktree from, and its first commit may be the very work. The same goes for a folder without a repository, unless
+     * the document asks for a worktree by name. A `.git` that git cannot read is an error and not such a folder.
+     */
+    private async worksInFolder(run: AutomationRun): Promise<boolean> {
+        const folder = requireProject(this.deps.store, run.projectId).folders.find(({ id }) => id === run.folderId);
+        if (!folder) return false;
+        const repository = await readRepository(folder);
+        const isPlain = !repository.root && !existsSync(join(folder.path, '.git'));
+        return hasNoCommit(repository) || (isPlain && run.snapshot.where?.checkout === undefined);
     }
 
     private async runSequence(
