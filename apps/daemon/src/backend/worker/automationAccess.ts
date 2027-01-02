@@ -1,8 +1,11 @@
 import { type AutomationCaller, allowsAutomationCommand, allowsAutomationOperation } from '@clowdy/protocol';
 
 import { type ActorContext, assertProjectAccess, getChatOwner, isOwnerVisible } from '../../actor';
-import { chatsOfWorkspace, getWorkspace } from '../../db/workspaces';
+import { listProjects } from '../../db/projects';
+import { chatsOfWorkspace, getWorkspace, listWorkspaces } from '../../db/workspaces';
+import { placeOf, samePlace } from '../../domain/workspaces';
 import { CommandError, conflict, notFound } from '../../errors';
+import { isBelow } from '../../fs/paths';
 
 import type { AutomationChangesRefusal, BackendWorkspaceRoute } from '@clowdy/protocol';
 import type { Store } from '../../store';
@@ -48,18 +51,25 @@ const sharedFolder = () =>
     } satisfies AutomationChangesRefusal);
 
 /**
- * Changes are read only in a worktree that Clowdy made for an automation chat and that holds such chats and no other. What changed in a folder
- * people share, also during one turn of the chat, may be somebody else's work.
+ * Changes are read only in a worktree that Clowdy made for an automation chat and that holds such chats and no other, in any project: two projects with the
+ * same repository have a row each for one folder. What changed in a folder people share, also during one turn of the chat, may be somebody else's work.
  */
 function assertChangesOfChat(store: Store, actor: ActorContext, projectId: string, query: URLSearchParams): void {
     const workspaceId = query.get('workspaceId');
     if (!workspaceId) throw sharedFolder();
     const workspace = getWorkspace(store.db, workspaceId);
-    const chats = workspace?.projectId === projectId ? chatsOfWorkspace(store.db, workspaceId) : [];
-    const own = chats.filter(id => isOwnerVisible(getChatOwner(store.db, id), actor));
-    if (!workspace || own.length === 0) throw notFound('Changes', workspaceId);
+    const isOwn = (id: string) => isOwnerVisible(getChatOwner(store.db, id), actor);
+    if (workspace?.projectId !== projectId || !chatsOfWorkspace(store.db, workspaceId).some(isOwn))
+        throw notFound('Changes', workspaceId);
     const isMadeForIt = workspace.managed && workspace.ownerUserId === actor.userId;
-    if (own.length < chats.length || !isMadeForIt) throw sharedFolder();
+    const isAlone = listWorkspaces(store.db)
+        .filter(each => each.id === workspaceId || samePlace(each.path, workspace.path))
+        .every(each => chatsOfWorkspace(store.db, each.id).every(isOwn));
+    // A chat in the folder of a project has no row of a worktree.
+    const isProjectFolder = listProjects(store.db).some(({ folders }) =>
+        folders.some(folder => isBelow(placeOf(workspace.path), placeOf(folder.path), { allowSelf: true }))
+    );
+    if (!isMadeForIt || !isAlone || isProjectFolder) throw sharedFolder();
     const scope = query.get('scope') ?? 'all';
     if (scope !== 'all' && scope !== 'branch' && scope !== 'uncommitted') throw notFound('Changes', scope);
 }

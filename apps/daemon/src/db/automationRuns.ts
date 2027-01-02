@@ -1,3 +1,8 @@
+import { isTerminalAutomationRunState } from '@clowdy/protocol';
+
+import { type ActorContext, actorChatOwner, type ChatOwner } from '../actor';
+import { getChat } from './chats';
+import { lastUserItem } from './items';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -12,8 +17,8 @@ import type {
     AutomationStepRun,
     AutomationStepState,
     AutomationTriggerData,
+    Chat,
 } from '@clowdy/protocol';
-import type { ChatOwner } from '../actor';
 import type { RunProcess } from './runs';
 
 export interface AutomationAgentChatRef {
@@ -21,6 +26,15 @@ export interface AutomationAgentChatRef {
     folderPath: string;
     workspaceId?: string;
     isThread: boolean;
+}
+
+export interface AutomationScriptFailureOutcome {
+    exitCode: number | null;
+    timedOut: boolean;
+    reason?: string;
+    failureMessage: string;
+    outputTail: string;
+    logPath?: string;
 }
 
 export interface AutomationActiveStepState {
@@ -40,10 +54,14 @@ export interface AutomationActiveStepState {
     /** Folder/worktree context of this step's lane. */
     folderPath?: string;
     workspaceId?: string;
+    /** Persisted script failure outcome recorded BEFORE waiting for the target chat lock (survives restart). */
+    scriptOutcome?: AutomationScriptFailureOutcome;
     /** True once a script command ended and its failure was handed off to an agent chat (survives waiting/retrying). */
     scriptHandedOff?: boolean;
-    /** Per-step waiting reason when this step is in `waiting_user` (used to derive run-level waiting fields). */
+    /** Per-step waiting reason (used to derive run-level waiting fields without one lane clobbering another). */
     waitingReason?: string;
+    /** Epoch ms when this step first entered `waiting_background` (so background commands expire after `script_minutes`). */
+    backgroundSince?: number;
     /** Recorded OS process identity of a running script so restart recovery can stop survivors safely. */
     process?: RunProcess;
 }
@@ -68,6 +86,12 @@ export interface AutomationRuntimeState {
     pendingStop?: AutomationPendingStop;
     /** Persisted work time limit breach recorded before stopping work. */
     timedOutReason?: string;
+    /** True when this run ended via explicit force-cancel while something could still be running (chat/worktree abandoned). */
+    abandonedOnForceCancel?: boolean;
+    /** Thread step IDs whose failure was actually delivered to their parent chat (not skipped on retry unless present here). */
+    reportedFailedThreads?: string[];
+    /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
+    ownedWorkflowRunIds?: string[];
 }
 
 export interface StoredAutomationRun {
@@ -95,6 +119,7 @@ interface RunRow {
     root_chat_id: string | null;
     actor_backend_id: string | null;
     actor_user_id: string | null;
+    actor_space_id: string | null;
     work_ms: number;
     work_started_at: number | null;
     waiting_reason: string | null;
@@ -197,7 +222,13 @@ const toStored = (row: RunRow, steps: AutomationStepRun[]): StoredAutomationRun 
     run: toRun(row, steps),
     createdOrder: row.created_order ?? 0,
     ...(row.actor_backend_id && row.actor_user_id
-        ? { actAs: { backendId: row.actor_backend_id, userId: row.actor_user_id } }
+        ? {
+              actAs: {
+                  backendId: row.actor_backend_id,
+                  userId: row.actor_user_id,
+                  ...(row.actor_space_id !== null && { spaceId: row.actor_space_id }),
+              },
+          }
         : {}),
     ...(row.replaces_run_id ? { replacesRunId: row.replaces_run_id } : {}),
     runtimeState: parseJson<AutomationRuntimeState>(row.runtime_state) ?? { ...EMPTY_RUNTIME },
@@ -234,11 +265,11 @@ export function insertAutomationRun(db: Database, stored: StoredAutomationRun): 
         INSERT INTO automation_runs (
             id, project_id, automation_name, subject, state, snapshot, trigger_data,
             folder_id, folder_path, workspace_id, worktree_path, root_chat_id,
-            actor_backend_id, actor_user_id, work_ms, work_started_at,
+            actor_backend_id, actor_user_id, actor_space_id, work_ms, work_started_at,
             waiting_reason, waiting_chat_id, waiting_step_id,
             result, error, cancel_requested_at, replaces_run_id, runtime_state,
             seq, created_at, started_at, finished_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
         run.id,
         run.projectId,
@@ -254,6 +285,7 @@ export function insertAutomationRun(db: Database, stored: StoredAutomationRun): 
         run.rootChatId ?? null,
         actAs?.backendId ?? null,
         actAs?.userId ?? null,
+        actAs?.spaceId ?? null,
         run.workMs,
         run.workStartedAt ?? null,
         run.waitingReason ?? null,
@@ -453,6 +485,8 @@ export interface AutomationRunQuery {
     subject?: string;
     automationName?: string;
     states?: readonly AutomationRunState[];
+    /** When given, restricts results to runs whose `actAs` matches `actor` under the same rule as chats. */
+    actor?: ActorContext;
 }
 
 export interface AutomationRunPosition {
@@ -460,12 +494,22 @@ export interface AutomationRunPosition {
     id: AutomationRunId;
 }
 
+function sqlActAsCondition(actAs?: ChatOwner, alias = 'automation_runs'): { sql: string; params: (string | null)[] } {
+    if (!actAs) {
+        return { sql: `(${alias}.actor_backend_id IS NULL AND ${alias}.actor_user_id IS NULL)`, params: [] };
+    }
+    return {
+        sql: `(${alias}.actor_backend_id = ? AND ${alias}.actor_user_id = ? AND ${alias}.actor_space_id IS ?)`,
+        params: [actAs.backendId, actAs.userId, actAs.spaceId ?? null],
+    };
+}
+
 function whereClause(
     filter: AutomationRunQuery,
     after?: AutomationRunPosition
-): { where: string; params: (string | number)[] } {
+): { where: string; params: (string | number | null)[] } {
     const conditions: string[] = [];
-    const params: (string | number)[] = [];
+    const params: (string | number | null)[] = [];
 
     if (filter.projectId !== undefined) {
         conditions.push('project_id = ?');
@@ -482,6 +526,15 @@ function whereClause(
     if (filter.states !== undefined && filter.states.length > 0) {
         conditions.push(`state IN (${filter.states.map(() => '?').join(', ')})`);
         params.push(...filter.states);
+    }
+    if (filter.actor !== undefined) {
+        if (!filter.actor.owner && (!filter.actor.backendId || !filter.actor.userId)) {
+            conditions.push('0');
+        } else {
+            const cond = sqlActAsCondition(actorChatOwner(filter.actor));
+            conditions.push(cond.sql);
+            params.push(...cond.params);
+        }
     }
     if (after) {
         conditions.push('(created_at, id) < (?, ?)');
@@ -534,16 +587,24 @@ export function countAutomationRuns(db: Database, filter: AutomationRunQuery = {
     return (db.query(`SELECT COUNT(*) AS n FROM automation_runs ${where}`).get(...params) as { n: number }).n;
 }
 
-export function listActiveAutomationRuns(db: Database, projectId?: string, subject?: string): StoredAutomationRun[] {
+export function listActiveAutomationRuns(
+    db: Database,
+    filter?: { projectId?: string; subject?: string; actAs?: ChatOwner; matchActAs?: boolean }
+): StoredAutomationRun[] {
     const conditions = ["state NOT IN ('succeeded', 'failed', 'cancelled')"];
-    const params: string[] = [];
-    if (projectId !== undefined) {
+    const params: (string | null)[] = [];
+    if (filter?.projectId !== undefined) {
         conditions.push('project_id = ?');
-        params.push(projectId);
+        params.push(filter.projectId);
     }
-    if (subject !== undefined) {
+    if (filter?.subject !== undefined) {
         conditions.push('subject = ?');
-        params.push(subject);
+        params.push(filter.subject);
+    }
+    if (filter?.matchActAs) {
+        const cond = sqlActAsCondition(filter.actAs);
+        conditions.push(cond.sql);
+        params.push(...cond.params);
     }
     const rows = db
         .query(`SELECT rowid AS created_order, * FROM automation_runs WHERE ${conditions.join(' AND ')} ORDER BY rowid`)
@@ -551,40 +612,57 @@ export function listActiveAutomationRuns(db: Database, projectId?: string, subje
     return rows.map(row => toStored(row, listAutomationSteps(db, row.id)));
 }
 
-/** Most recent earlier run for a `(projectId, subject)` (including finished ones), strictly older than `beforeOrder`. */
-export function latestSubjectRun(
+/**
+ * Most recent earlier run for a `(projectId, subject, actAs)` that actually created or used a chat, strictly
+ * older than `beforeOrder`. Returns `undefined` if that run was abandoned on force-cancel so the next run takes
+ * a fresh chat and worktree instead of waiting on or reusing the abandoned ones.
+ */
+export function latestSubjectRunWithChat(
     db: Database,
     projectId: string,
     subject: string,
+    actAs: ChatOwner | undefined,
     excludeRunId: string,
     beforeOrder: number
 ): StoredAutomationRun | undefined {
+    const act = sqlActAsCondition(actAs);
     const row = db
         .query(`
             SELECT rowid AS created_order, *
             FROM automation_runs
-            WHERE project_id = ? AND subject = ? AND id <> ? AND rowid < ?
+            WHERE project_id = ? AND subject = ? AND ${act.sql} AND id <> ? AND rowid < ?
+              AND (
+                root_chat_id IS NOT NULL
+                OR EXISTS (SELECT 1 FROM automation_steps s WHERE s.run_id = automation_runs.id AND s.chat_id IS NOT NULL)
+              )
             ORDER BY rowid DESC
             LIMIT 1
         `)
-        .get(projectId, subject, excludeRunId, beforeOrder) as RunRow | null;
+        .get(projectId, subject, ...act.params, excludeRunId, beforeOrder) as RunRow | null;
     if (!row) return undefined;
-    return toStored(row, listAutomationSteps(db, row.id));
+    const stored = toStored(row, listAutomationSteps(db, row.id));
+    if (stored.runtimeState.abandonedOnForceCancel) return undefined;
+    return stored;
 }
 
-/** Most recent run for a `(projectId, subject)` that established a root chat, excluding `excludeRunId`. */
+/**
+ * Most recent run for a `(projectId, subject, actAs)` that established a root chat, excluding `excludeRunId`.
+ * Returns `undefined` if that latest run was abandoned on force-cancel so the next run starts fresh.
+ */
 export function latestSubjectRootChat(
     db: Database,
     projectId: string,
     subject: string,
+    actAs: ChatOwner | undefined,
     excludeRunId?: string,
     beforeOrder?: number
 ): { runId: string; rootChatId: string; workspaceId?: string; worktreePath?: string } | undefined {
+    const act = sqlActAsCondition(actAs);
     const row = db
         .query(`
-            SELECT id, root_chat_id, workspace_id, worktree_path
+            SELECT id, root_chat_id, workspace_id, worktree_path, runtime_state
             FROM automation_runs
-            WHERE project_id = ? AND subject = ? AND root_chat_id IS NOT NULL
+            WHERE project_id = ? AND subject = ? AND ${act.sql} AND root_chat_id IS NOT NULL
               AND (? IS NULL OR id <> ?)
               AND (? IS NULL OR rowid < ?)
             ORDER BY rowid DESC
@@ -593,6 +671,7 @@ export function latestSubjectRootChat(
         .get(
             projectId,
             subject,
+            ...act.params,
             excludeRunId ?? null,
             excludeRunId ?? null,
             beforeOrder ?? null,
@@ -602,12 +681,95 @@ export function latestSubjectRootChat(
         root_chat_id: string;
         workspace_id: string | null;
         worktree_path: string | null;
+        runtime_state: string | null;
     } | null;
     if (!row) return undefined;
+    const runtimeState = parseJson<AutomationRuntimeState>(row.runtime_state);
+    if (runtimeState?.abandonedOnForceCancel) return undefined;
     return {
         runId: row.id,
         rootChatId: row.root_chat_id,
         ...(row.workspace_id && { workspaceId: row.workspace_id }),
         ...(row.worktree_path && { worktreePath: row.worktree_path }),
     };
+}
+
+/**
+ * Single ownership rule for threads (spawned or messaged via `thread_tell`) and workflows started from `chat`:
+ * - While a step of an active automation run is open in `chat`, everything its agent starts or writes to belongs
+ *   to that run, whatever woke the agent (automation prompt, CI, workflow, thread notice, or person message).
+ * - For a thread already owned by an active automation run, nested threads and workflows inherit that run.
+ * - Between steps (no step open in `chat`), only work woken by the run itself belongs to it; work a person's own
+ *   message asked for stays outside the run.
+ */
+export function activeAutomationRunForChat(db: Database, chat: Chat): AutomationRunId | undefined {
+    const rid = chat.automationRunId;
+    if (!rid) return undefined;
+    const stored = getStoredAutomationRun(db, rid);
+    if (!stored || isTerminalAutomationRunState(stored.run.state)) return undefined;
+
+    if (chat.parentChatId !== undefined) return rid;
+
+    const hasOpenStepHere = Object.values(stored.runtimeState.activeSteps).some(
+        step => step.chatId === chat.id && step.phase !== 'starting'
+    );
+    if (hasOpenStepHere) return rid;
+
+    if (chat.orchestratorRunId) {
+        const lastUser = lastUserItem(db, chat.orchestratorRunId);
+        if (lastUser?.body.kind === 'user') {
+            const from = lastUser.body.from;
+            if (from === undefined) return undefined;
+            if (from.kind === 'automation' && from.runId === rid) return rid;
+            if (from.kind === 'threadNotice') {
+                return from.threads.some(entry => getChat(db, entry.chatId)?.automationRunId === rid) ? rid : undefined;
+            }
+            if (from.kind === 'workflow') {
+                return stored.runtimeState.ownedWorkflowRunIds?.includes(from.runId) ? rid : undefined;
+            }
+        }
+    }
+    return undefined;
+}
+
+/** Records that `workflowRunId` was started by automation run `runId`. */
+export function recordAutomationWorkflow(db: Database, runId: AutomationRunId, workflowRunId: string): void {
+    const stored = getStoredAutomationRun(db, runId);
+    if (!stored) return;
+    const existing = stored.runtimeState.ownedWorkflowRunIds ?? [];
+    if (existing.includes(workflowRunId)) return;
+    stored.runtimeState.ownedWorkflowRunIds = [...existing, workflowRunId];
+    updateAutomationRun(db, stored);
+}
+
+/** Returns the active automation run that owns `workflowRunId`, if any. */
+export function automationRunOfWorkflow(db: Database, workflowRunId: string): AutomationRunId | undefined {
+    const rows = db
+        .query('SELECT id, runtime_state FROM automation_runs WHERE runtime_state LIKE ?')
+        .all(`%${workflowRunId}%`) as { id: string; runtime_state: string | null }[];
+    for (const row of rows) {
+        const state = parseJson<AutomationRuntimeState>(row.runtime_state);
+        if (state?.ownedWorkflowRunIds?.includes(workflowRunId)) return row.id;
+    }
+    return undefined;
+}
+
+/** Returns whether `chatId` was abandoned by any force-cancelled automation run (so retry must not reuse it). */
+export function isChatAbandonedByForceCancel(db: Database, chatId: string): boolean {
+    const rows = db
+        .query(
+            'SELECT id, root_chat_id, runtime_state FROM automation_runs WHERE runtime_state LIKE \'%"abandonedOnForceCancel":true%\''
+        )
+        .all() as { id: string; root_chat_id: string | null; runtime_state: string | null }[];
+    for (const row of rows) {
+        const state = parseJson<AutomationRuntimeState>(row.runtime_state);
+        if (!state?.abandonedOnForceCancel) continue;
+        if (row.root_chat_id === chatId) return true;
+        if (Object.values(state.agentChats ?? {}).some(ref => ref.chatId === chatId)) return true;
+        const hasStep = db
+            .query('SELECT 1 FROM automation_steps WHERE run_id = ? AND chat_id = ? LIMIT 1')
+            .get(row.id, chatId);
+        if (hasStep) return true;
+    }
+    return false;
 }

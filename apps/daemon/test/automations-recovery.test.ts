@@ -1938,4 +1938,788 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             '7f listener retry'
         );
     });
+
+    test('preparing waits explain their reason and cancel cleanly, waiting_background accepts next run, cancelled queued notices are dropped, and force-cancel abandons chat/worktree', async () => {
+        // 1. Next same-chat run does not block on waiting_background (replaces stale lingering session with fresh step prompt/tools and succeeds).
+        const bgEngine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Start server')) {
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-1', kind: 'command', title: 'dev server', startedAt: Date.now() }],
+                };
+                yield { type: 'text', delta: 'server running', done: true };
+                yield { type: 'done', result: 'server running' };
+                await turn.hold(latch());
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'ok-after-bg' });
+            yield { type: 'done' };
+        });
+        bgEngine.sendAnswer = () => true;
+        const h1 = await startHarness({}, { engines: scriptEngines(bgEngine), automations: FAST_AUTO });
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        const sameDoc: AutomationDocument = {
+            name: 'Same Subject',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'Work' }],
+        };
+        await h1.daemon.services.automations.start({
+            runId: 'atr_bg_1',
+            projectId: p1.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h1.daemon.services.automations.getRun('atr_bg_1')?.state === 'succeeded', 'bg_1');
+        const bgChat = h1.daemon.services.automations.getRun('atr_bg_1')!.rootChatId!;
+        h1.ok('chat.send', { chatId: bgChat, text: 'Start server' });
+        await waitFor(
+            () =>
+                getRun(h1.store.db, getChat(h1.store.db, bgChat)!.orchestratorRunId!)?.status === 'waiting_background',
+            'chat waiting_background'
+        );
+        await h1.daemon.services.automations.start({
+            runId: 'atr_bg_2',
+            projectId: p1.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h1.daemon.services.automations.getRun('atr_bg_2')?.state === 'succeeded', 'bg_2');
+        expect(h1.daemon.services.automations.getRun('atr_bg_2')!.result).toBe('ok-after-bg');
+
+        // 2. Preparing wait shows waitingReason even after an intermediate run was cancelled with no chat, and cancels cleanly.
+        const holdPerson = latch();
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        if (turn.options.prompt.includes('Person busy')) await holdPerson.wait(turn.options.signal);
+                        else yield* turn.call('automation_done', { result: 'ok' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_prep_1',
+            projectId: p2.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h2.daemon.services.automations.getRun('atr_prep_1')?.state === 'succeeded', 'prep_1');
+        const prepChat = h2.daemon.services.automations.getRun('atr_prep_1')!.rootChatId!;
+        h2.ok('chat.send', { chatId: prepChat, text: 'Person busy' });
+        await waitFor(
+            () => getRun(h2.store.db, getChat(h2.store.db, prepChat)!.orchestratorRunId!)?.status === 'running',
+            'person busy'
+        );
+        await h2.daemon.services.automations.start({
+            runId: 'atr_prep_2',
+            projectId: p2.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_prep_2')?.waitingReason),
+            'prep_2 waitingReason'
+        );
+        expect(h2.daemon.services.automations.getRun('atr_prep_2')!.state).toBe('preparing');
+        await h2.daemon.services.automations.cancel('atr_prep_2', 'stop prep');
+        expect(h2.daemon.services.automations.getRun('atr_prep_2')!.state).toBe('cancelled');
+        // Third run still finds atr_prep_1 (latest run WITH a chat) and waits with waitingReason.
+        await h2.daemon.services.automations.start({
+            runId: 'atr_prep_3',
+            projectId: p2.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_prep_3')?.waitingReason),
+            'prep_3 waitingReason'
+        );
+        expect(h2.daemon.services.automations.getRun('atr_prep_3')!.waitingReason).toContain(prepChat);
+        holdPerson.release();
+        await waitFor(() => h2.daemon.services.automations.getRun('atr_prep_3')?.state === 'succeeded', 'prep_3');
+        expect(h2.daemon.services.automations.getRun('atr_prep_3')!.rootChatId).toBe(prepChat);
+
+        // 3. Force-cancelled run with stuck session is abandoned so the next same-chat run takes a brand-new chat.
+        const holdStuck = latch();
+        let nowMs = 1_700_000_000_000;
+        const h3 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        if (turn.options.prompt.includes('Stuck')) {
+                            try {
+                                await holdStuck.wait(turn.options.signal);
+                            } finally {
+                                await latch().wait();
+                            }
+                        }
+                        yield* turn.call('automation_done', { result: 'fresh' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: {
+                    ...FAST_AUTO,
+                    now: () => nowMs,
+                    stoppingPollMs: 30,
+                    forceCancelAfterMs: 60_000,
+                },
+            }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+        await h3.daemon.services.automations.start({
+            runId: 'atr_fc_1',
+            projectId: p3.id,
+            subject: 'sub-fc',
+            document: {
+                name: 'Force Cancel Abandon',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'Stuck' }],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => Boolean(h3.daemon.services.automations.getRun('atr_fc_1')?.rootChatId), 'fc_1 chat');
+        const abandonedChat = h3.daemon.services.automations.getRun('atr_fc_1')!.rootChatId!;
+        const firstCancel = h3.daemon.services.automations.cancel('atr_fc_1', 'stop');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_fc_1')?.state === 'stopping', 'fc_1 stopping');
+        nowMs += 65_000;
+        await h3.daemon.services.automations.cancel('atr_fc_1', 'force');
+        await firstCancel;
+        expect(h3.daemon.services.automations.getRun('atr_fc_1')!.state).toBe('cancelled');
+
+        await h3.daemon.services.automations.start({
+            runId: 'atr_fc_2',
+            projectId: p3.id,
+            subject: 'sub-fc',
+            document: {
+                name: 'Force Cancel Abandon',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'Fresh work' }],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_fc_2')?.state === 'succeeded', 'fc_2');
+        expect(h3.daemon.services.automations.getRun('atr_fc_2')!.rootChatId).not.toBe(abandonedChat);
+
+        // 4. Queued thread notice of a cancelled run is dropped and never reaches the next same-chat run.
+        const allowT1 = latch();
+        const holdSlow = latch();
+        const seenNext: string[] = [];
+        const h4 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead one')) yield* turn.call('automation_done', { result: 'l1' });
+                        else if (prompt.includes('Hold lead')) {
+                            await holdSlow.wait(turn.options.signal);
+                        } else if (prompt.includes('Fast report')) {
+                            await allowT1.wait(turn.options.signal);
+                            yield { type: 'text', delta: 'stale-thread-report', done: true };
+                            yield { type: 'done', result: 'stale-thread-report' };
+                            return;
+                        } else if (prompt.includes('Slow thread')) {
+                            await holdSlow.wait(turn.options.signal);
+                        } else if (prompt.includes('stale-thread-report')) {
+                            seenNext.push('leaked-notice');
+                        } else if (prompt.includes('Lead two')) {
+                            seenNext.push('lead-two');
+                            yield* turn.call('automation_done', { result: 'l2' });
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h4);
+        const p4 = h4.openRepo();
+        await h4.daemon.services.automations.start({
+            runId: 'atr_dropq_1',
+            projectId: p4.id,
+            subject: 'sub-dropq',
+            document: {
+                name: 'Drop Queue',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [
+                    { agent: 'lead', do: 'Lead one' },
+                    {
+                        parallel: [
+                            { agent: 't1', thread_of: 'lead', do: 'Fast report' },
+                            { agent: 't2', thread_of: 'lead', do: 'Slow thread' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h4.daemon.services.automations.getRun('atr_dropq_1')?.steps[1]?.state === 'running',
+            'dropq_1 t1 running'
+        );
+        const dropqChat = h4.daemon.services.automations.getRun('atr_dropq_1')!.rootChatId!;
+        // Stop a turn on lead so its status is cancelled and t1's incoming report is held in lead's paused queue.
+        h4.ok('chat.send', { chatId: dropqChat, text: 'Hold lead' });
+        await waitFor(
+            () => getRun(h4.store.db, getChat(h4.store.db, dropqChat)!.orchestratorRunId!)?.status === 'running',
+            'hold lead running'
+        );
+        h4.ok('run.cancel', { runId: getChat(h4.store.db, dropqChat)!.orchestratorRunId! });
+        await waitFor(
+            () => getRun(h4.store.db, getChat(h4.store.db, dropqChat)!.orchestratorRunId!)?.status === 'cancelled',
+            'hold lead cancelled'
+        );
+        allowT1.release();
+        await waitFor(
+            () => (getChat(h4.store.db, dropqChat)?.queue?.length ?? 0) > 0,
+            't1 notice sitting in paused queue'
+        );
+        await h4.daemon.services.automations.cancel('atr_dropq_1', 'cancel');
+        expect(getChat(h4.store.db, dropqChat)?.queue?.length ?? 0).toBe(0);
+        await h4.daemon.services.automations.start({
+            runId: 'atr_dropq_2',
+            projectId: p4.id,
+            subject: 'sub-dropq',
+            document: {
+                name: 'Drop Queue',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'Lead two' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h4.daemon.services.automations.getRun('atr_dropq_2')?.state === 'succeeded', 'dropq_2');
+        expect(seenNext).toEqual(['lead-two']);
+    });
+
+    test('lingering script process after timeout keeps run running with waitingReason, script exitCode persists before chat lock, and retry handles unnotified failed threads, parallel new-chat runs, and archived parent chains', async () => {
+        // 1. Lingering timed-out script process sets/clears waitingReason without entering stopping.
+        let checks = 0;
+        const statesSeen: string[] = [];
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        yield* turn.call('automation_done', { result: 'handled' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: {
+                    ...FAST_AUTO,
+                    scriptTimeoutMs: 120,
+                    stoppingPollMs: 40,
+                    processLiveness: {
+                        isAlive: () => checks <= 4,
+                        isGroupAlive: () => ++checks <= 4,
+                    },
+                },
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        h1.daemon.services.automations.subscribe(event => {
+            if (event.runId === 'atr_linger_to' && statesSeen.at(-1) !== event.run.state) {
+                statesSeen.push(event.run.state);
+            }
+        });
+        await h1.daemon.services.automations.start({
+            runId: 'atr_linger_to',
+            projectId: p1.id,
+            document: {
+                name: 'Linger Timeout',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Seed' },
+                    { script: 'slow', run: 'sleep 30', if_fails: { tell: 'lead' } },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_linger_to')?.state === 'succeeded',
+            'linger timeout run to succeed'
+        );
+        expect(statesSeen).not.toContain('stopping');
+
+        // 2. Script exitCode is persisted before waiting for chat lock across restart.
+        const countFile = join(tempDir('auto-lock-exit'), 'n');
+        const holdMore = latch();
+        const told: string[] = [];
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead seed')) yield* turn.call('automation_done', { result: 'seeded' });
+                        else if (prompt.includes('Hold chat')) await holdMore.wait(turn.options.signal);
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_lock_exit',
+            projectId: p2.id,
+            document: {
+                name: 'Lock Exit Persist',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead seed' },
+                    {
+                        parallel: [
+                            { agent: 'more', continue: 'lead', do: 'Hold chat' },
+                            {
+                                script: 'fail3',
+                                run: `echo x >> "${countFile}"; sleep 0.1; exit 3`,
+                                if_fails: { tell: 'lead' },
+                            },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_lock_exit')?.steps[2]?.exitCode === 3,
+            'script exitCode 3 persisted before chat lock'
+        );
+        await h2.stop();
+        const h2b = await restartHarness(h2, {
+            engines: scriptEngines(
+                new ScriptEngine(async function* (turn: Turn) {
+                    yield { type: 'session', sessionId: `s-${turn.number}` };
+                    if (turn.options.prompt.includes('exit code 3')) told.push('exit-code-3');
+                    yield* turn.call('automation_done', { result: 'ok' });
+                    yield { type: 'done' };
+                })
+            ),
+            automations: FAST_AUTO,
+        });
+        harnesses.push(h2b);
+        await waitFor(
+            () => h2b.daemon.services.automations.getRun('atr_lock_exit')?.state === 'succeeded',
+            'lock exit run to succeed after restart'
+        );
+        expect(told).toEqual(['exit-code-3']);
+        expect(readFileSync(countFile, 'utf8').trim().split('\n').length).toBe(1);
+
+        // 3. Retry re-runs a thread whose failure was never reported to parent (user-cancelled), allows parallel new-chat runs, and unarchives parent chains.
+        const reviewRuns: string[] = [];
+        const holdRev1 = latch();
+        const gateFile = join(tempDir('auto-retry-chain'), 'ok');
+        const h3 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead goes') || prompt.includes('Close it')) {
+                            yield* turn.call('automation_done', { result: 'ok' });
+                        } else if (prompt.includes('Review it')) {
+                            reviewRuns.push('rev');
+                            if (reviewRuns.length === 1) await holdRev1.wait(turn.options.signal);
+                            yield { type: 'text', delta: 'review report', done: true };
+                            yield { type: 'done', result: 'review report' };
+                            return;
+                        } else if (prompt.includes('Long side')) {
+                            await latch().wait(turn.options.signal);
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+
+        // 18a: user-cancelled thread step is retried even though parallel sibling succeeded.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_18a_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Unnotified Thread Retry',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    {
+                        parallel: [
+                            { agent: 'rev', thread_of: 'lead', do: 'Review it' },
+                            { script: 'quick', run: 'true', if_fails: 'stop' },
+                        ],
+                    },
+                    { agent: 'close', continue: 'lead', do: 'Close it' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () =>
+                h3.daemon.services.automations.getRun('atr_18a_reg')?.steps[2]?.state === 'succeeded' &&
+                reviewRuns.length === 1,
+            'parallel quick done and rev running'
+        );
+        const revChat = h3.daemon.services.automations.getRun('atr_18a_reg')!.steps[1]!.chatId!;
+        h3.ok('run.cancel', { runId: getChat(h3.store.db, revChat)!.orchestratorRunId! });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_18a_reg')?.state === 'failed', '18a failed');
+        await h3.daemon.services.automations.retry('atr_18a_reg');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_18a_reg')?.state === 'succeeded', '18a retried');
+        expect(reviewRuns).toEqual(['rev', 'rev']);
+
+        // 18b: retry of chat:new run succeeds while another chat:new run for same subject is active.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_18b_reg1',
+            projectId: p3.id,
+            subject: 'sub-parallel-new',
+            document: {
+                name: 'Parallel New',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'new' },
+                flow: [{ script: 's', run: `test -f "${gateFile}"`, if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_18b_reg1')?.state === 'failed', '18b1 failed');
+        await h3.daemon.services.automations.start({
+            runId: 'atr_18b_reg2',
+            projectId: p3.id,
+            subject: 'sub-parallel-new',
+            document: {
+                name: 'Parallel New',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'new' },
+                flow: [{ agent: 'lead', do: 'Long side' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        writeFileSync(gateFile, '');
+        await h3.daemon.services.automations.retry('atr_18b_reg1');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_18b_reg1')?.state === 'succeeded',
+            '18b1 retried alongside 18b2'
+        );
+
+        // 18d: retry unarchives archived parent chain when continuing a thread step.
+        const gate18d = join(tempDir('auto-retry-18d'), 'ok');
+        await h3.daemon.services.automations.start({
+            runId: 'atr_18d_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Unarchive Parent Chain',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Review it' },
+                    { script: 's', run: `test -f "${gate18d}"`, if_fails: 'stop' },
+                    { agent: 'again', continue: 'rev', do: 'Review it' },
+                    { agent: 'close', continue: 'lead', do: 'Close it' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_18d_reg')?.state === 'failed', '18d failed');
+        const lead18d = h3.daemon.services.automations.getRun('atr_18d_reg')!.rootChatId!;
+        const rev18d = h3.daemon.services.automations.getRun('atr_18d_reg')!.steps[1]!.chatId!;
+        h3.ok('chat.setArchived', { chatId: lead18d, archived: true });
+        expect(getChat(h3.store.db, lead18d)!.archivedAt).toBeDefined();
+        expect(getChat(h3.store.db, rev18d)!.archivedAt).toBeDefined();
+        writeFileSync(gate18d, '');
+        await h3.daemon.services.automations.retry('atr_18d_reg');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_18d_reg')?.state === 'succeeded',
+            '18d retried and unarchived parent chain'
+        );
+        expect(getChat(h3.store.db, lead18d)!.archivedAt).toBeUndefined();
+        expect(getChat(h3.store.db, rev18d)!.archivedAt).toBeUndefined();
+    });
+
+    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, unmarks dropped failure reports, and retries abandoned chats in fresh chats', async () => {
+        // 1. Thread continue respects person-paused queue (`22a`), cancel drops run's queued message keeping person's (`22c`).
+        const gate1 = join(tempDir('auto-22ac'), 'go');
+        let asked = false;
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+                        else if (prompt.includes('Review one')) {
+                            yield { type: 'text', delta: 'old review', done: true };
+                            yield { type: 'done', result: 'old review' };
+                            return;
+                        } else if (prompt.includes('Person asks')) {
+                            asked = true;
+                            await latch().wait(turn.options.signal);
+                            return;
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_22ac',
+            projectId: p1.id,
+            document: {
+                name: 'Thread Paused Queue',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Review one' },
+                    { script: 'w', run: `while [ ! -f "${gate1}" ]; do sleep 0.02; done`, if_fails: 'stop' },
+                    { agent: 'again', continue: 'rev', do: 'Review two' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_22ac')?.steps[2]?.state === 'running',
+            'gate running'
+        );
+        const revId = h1.daemon.services.automations.getRun('atr_22ac')!.steps[1]!.chatId!;
+        h1.ok('chat.send', { chatId: revId, text: 'Person asks' });
+        await waitFor(() => asked, 'person asks running');
+        h1.ok('chat.send', { chatId: revId, text: 'For later', mode: 'queue' });
+        h1.ok('run.cancel', { runId: getChat(h1.store.db, revId)!.orchestratorRunId! });
+        await waitFor(() => getChat(h1.store.db, revId)!.queuePaused === 'stopped', 'rev queue stopped');
+        writeFileSync(gate1, '');
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_22ac')?.state === 'waiting_user',
+            'thread continue waits on paused queue'
+        );
+        expect(h1.daemon.services.automations.getRun('atr_22ac')!.waitingReason).toContain('paused');
+        await h1.daemon.services.automations.cancel('atr_22ac', 'cancel');
+        const leftQueue = getChat(h1.store.db, revId)!.queue ?? [];
+        expect(leftQueue.map(item => item.text)).toEqual(['For later']);
+        expect(getChat(h1.store.db, revId)!.queuePaused).toBe('stopped');
+
+        // 2. Crash pause (`failed`) sends step retry first and person's message second (`22b`).
+        const order22b: string[] = [];
+        let crashOnce = true;
+        const h2 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('For later')) {
+                            order22b.push('person-later');
+                            yield { type: 'done' };
+                            return;
+                        }
+                        if (crashOnce) {
+                            crashOnce = false;
+                            await Bun.sleep(100);
+                            throw new EngineFailure('boom');
+                        }
+                        order22b.push('step-retry');
+                        yield* turn.call('automation_done', { result: 'recovered' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_22b_reg',
+            projectId: p2.id,
+            document: {
+                name: 'Crash Queue Order',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Crash once' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_22b_reg')?.rootChatId) && !crashOnce,
+            'crash turn started'
+        );
+        const lead2 = h2.daemon.services.automations.getRun('atr_22b_reg')!.rootChatId!;
+        h2.ok('chat.send', { chatId: lead2, text: 'For later', mode: 'queue' });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_22b_reg')?.state === 'succeeded',
+            '22b succeeded'
+        );
+        await waitFor(() => order22b.length === 2, 'person message runs after retry');
+        expect(order22b).toEqual(['step-retry', 'person-later']);
+
+        // 3. Dropped failed-thread report is removed from `reportedFailedThreads` so retry re-runs it (`23c`),
+        //    and retry of an older failed run whose chat was later force-cancelled takes a fresh chat (`23a`).
+        const gate23c = join(tempDir('auto-23c'), 'go');
+        const ok23c = join(tempDir('auto-23c'), 'ok');
+        const holdPerson23c = latch();
+        let breakRev = true;
+        let revRetried = false;
+        let failFirst23a = true;
+        let stuck23a = false;
+        let nowMs = 1_700_000_000_000;
+        const h3 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        const prompt = turn.options.prompt;
+                        if (prompt.includes('Lead23c')) yield* turn.call('automation_done', { result: 'led' });
+                        else if (prompt.includes('Busy person')) {
+                            await holdPerson23c.wait(turn.options.signal);
+                            return;
+                        } else if (prompt.includes('Rev23c') || prompt.includes('"rev" crashed')) {
+                            if (breakRev) throw new EngineFailure('down');
+                            revRetried = true;
+                            yield { type: 'text', delta: 'good review', done: true };
+                            yield { type: 'done', result: 'good review' };
+                            return;
+                        } else if (prompt.includes('Close23c')) {
+                            yield* turn.call('automation_done', { result: 'closed' });
+                        } else if (prompt.includes('Same23a')) {
+                            if (failFirst23a) {
+                                failFirst23a = false;
+                                yield* turn.call('automation_stop', { reason: 'nope', failed: true });
+                                yield { type: 'done' };
+                                return;
+                            }
+                            if (stuck23a) {
+                                stuck23a = false;
+                                await new Promise(() => undefined);
+                            }
+                            yield* turn.call('automation_done', { result: 'ok' });
+                        }
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: { ...FAST_AUTO, now: () => nowMs, forceCancelAfterMs: 300, stoppingPollMs: 20 },
+            }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+
+        // 23c
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23c_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Dropped Failure Report',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead23c' },
+                    { script: 'w', run: 'sleep 0.2', if_fails: 'stop' },
+                    {
+                        parallel: [
+                            { agent: 'rev', thread_of: 'lead', do: 'Rev23c' },
+                            {
+                                script: 'chk',
+                                run: `while [ ! -f "${gate23c}" ]; do sleep 0.02; done; test -f "${ok23c}"`,
+                                if_fails: 'stop',
+                            },
+                        ],
+                    },
+                    { agent: 'close', continue: 'lead', do: 'Close23c' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23c_reg')?.steps[1]?.state === 'running',
+            '23c wait step running'
+        );
+        const lead23c = h3.daemon.services.automations.getRun('atr_23c_reg')!.rootChatId!;
+        h3.ok('chat.send', { chatId: lead23c, text: 'Busy person' });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23c_reg')?.steps[2]?.state === 'failed',
+            '23c rev failed'
+        );
+        await Bun.sleep(100);
+        writeFileSync(gate23c, '');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'failed', '23c failed');
+        expect(getStoredAutomationRun(h3.store.db, 'atr_23c_reg')!.runtimeState.reportedFailedThreads ?? []).toEqual(
+            []
+        );
+        breakRev = false;
+        writeFileSync(ok23c, '');
+        holdPerson23c.release();
+        await h3.daemon.services.automations.retry('atr_23c_reg');
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'succeeded', '23c retried');
+        expect(revRetried).toBe(true);
+
+        // 23a
+        const doc23a: AutomationDocument = {
+            name: 'Abandon Retry',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'Same23a' }],
+        };
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23a_reg0',
+            projectId: p3.id,
+            subject: 'sub-23a',
+            document: doc23a,
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_23a_reg0')?.state === 'failed', '23a0 failed');
+        const abandonedChat = h3.daemon.services.automations.getRun('atr_23a_reg0')!.rootChatId!;
+        stuck23a = true;
+        await h3.daemon.services.automations.start({
+            runId: 'atr_23a_reg1',
+            projectId: p3.id,
+            subject: 'sub-23a',
+            document: doc23a,
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+        await waitFor(() => !stuck23a, '23a1 stuck');
+        const c1 = h3.daemon.services.automations.cancel('atr_23a_reg1', 'stop');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23a_reg1')?.state === 'stopping',
+            '23a1 stopping'
+        );
+        nowMs += 500;
+        await h3.daemon.services.automations.cancel('atr_23a_reg1', 'force');
+        await c1;
+        await h3.daemon.services.automations.retry('atr_23a_reg0');
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_23a_reg0')?.state === 'succeeded',
+            '23a0 retried in fresh chat'
+        );
+        expect(h3.daemon.services.automations.getRun('atr_23a_reg0')!.rootChatId).not.toBe(abandonedChat);
+    });
 });

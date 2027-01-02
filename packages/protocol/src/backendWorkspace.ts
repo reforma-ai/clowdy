@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import { AUTOMATION_READINESS_OPERATION, automationReadinessRequestSchema } from './automationDevices';
+import { AUTOMATION_RUN_ID_PATTERN, MAX_AUTOMATION_YAML_BYTES } from './automations';
 import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
@@ -746,6 +747,26 @@ const OPERATION_SPECS = [
         path: `/v1/automation-runs/${ID_TEXT}/steps/${ID_TEXT}/log`,
         query: { tail: digits(5) },
         ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'project-automations-check',
+        method: 'POST',
+        path: `${P}/automations/check`,
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+        }),
+    }),
+    defineOp({
+        operation: 'project-automations-run',
+        method: 'POST',
+        path: `${P}/automations/run`,
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            yaml: z.string().min(1).max(MAX_AUTOMATION_YAML_BYTES),
+            runId: z.string().regex(AUTOMATION_RUN_ID_PATTERN).optional(),
+            subject: z.string().min(1).max(200).optional(),
+        }),
     }),
     defineOp({
         operation: 'chat-items',

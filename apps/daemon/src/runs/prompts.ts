@@ -692,11 +692,14 @@ export function firstMessage(content: string): string {
     return `${clowdyTagged('instruction', `Follow clowdy:${ENTRY_SKILL}.`)}\n\n${content}`;
 }
 
-/** The first assignment of a thread that has a provider session but has not yet received its own instructions or brief. */
-/** Who wrote, in a chat several people write in. The name is the person's own text, so it is quoted. */
+/**
+ * Who wrote, in a chat several people write in. The name is the person's own text, so it is quoted, and characters nobody sees or that turn the direction of
+ * the text are left out: with them a name could look like something else.
+ */
 export const authorNote = ({ name }: MessageAuthor, what: 'message' | 'answer'): string =>
-    `[This ${what} is from ${JSON.stringify(name)}]`;
+    `[This ${what} is from ${JSON.stringify(name.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu, '').trim() || '?')}]`;
 
+/** The first assignment of a thread that has a provider session but has not yet received its own instructions or brief. */
 export const FORKED_THREAD_ASSIGNMENT =
     '[Your parent forked its conversation as reference. The assignment for this thread starts here.]';
 

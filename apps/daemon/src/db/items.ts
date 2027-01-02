@@ -431,3 +431,11 @@ export function lastUserSeq(db: Database, runId: string): number {
             .get(runId) as { seq: number }
     ).seq;
 }
+
+/** The last `user` item of a run's stream, or `undefined` when it has none. */
+export function lastUserItem(db: Database, runId: string): StreamItem | undefined {
+    const row = db
+        .query(`SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')} ORDER BY seq DESC LIMIT 1`)
+        .get(runId) as ItemRow | null;
+    return row ? toItem(row, false) : undefined;
+}

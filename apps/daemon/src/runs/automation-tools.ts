@@ -1,27 +1,22 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { hostname } from 'node:os';
 import {
     AUTOMATION_RUN_ID_PATTERN,
     AUTOMATION_RUN_STATES,
     AUTOMATION_STEP_ID_PATTERN,
     autopilotPermissionTier,
     folderNames,
-    isValidAutomationRunId,
     isValidAutomationStepId,
     MAX_AUTOMATION_YAML_BYTES,
     validateAutomationYaml,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { getChatOwner, getRunOwner } from '../actor';
+import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner } from '../actor';
 import { getDelegationSnapshot, readThreadLimits } from '../db/appSettings';
-import { getStoredAutomationRun } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { requireChat } from '../domain/chats';
-import { workingFolder } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { conflict, errorMessage, invalid, notFound, unauthorized } from '../errors';
-import { isBelow } from '../fs/paths';
+import { conflict, invalid, unauthorized } from '../errors';
 import { newId } from '../ids';
 import { defineTool } from './tool-kit';
 
@@ -33,15 +28,37 @@ const given = (value: string | undefined): string | undefined =>
     value === undefined || value.trim() === '' ? undefined : value;
 
 /**
- * Builds local device resolvers for Space folders and delegation roles.
- * Ambiguous names list all choices; unknown names explain what is available.
+ * Builds local device resolvers for `where.device`, Space folders, and delegation roles.
+ * In `run` mode, a `where.device` naming another machine is an error. In `check` mode it is a warning,
+ * because the same document is valid for Cloud.
  */
 export function localAutomationResolvers(
     project: Project,
-    roles: readonly { id: string; label: string }[]
+    roles: readonly { id: string; label: string }[],
+    options: { mode?: 'check' | 'run'; deviceName?: string } = {}
 ): AutomationResolvers {
+    const mode = options.mode ?? 'run';
+    const localDevice = (options.deviceName ?? hostname()).trim() || 'this device';
+    const localBase = localDevice.replace(/\.local$/i, '').toLowerCase();
     const names = folderNames(project.folders.map(({ path }) => ({ path })));
     return {
+        device(name): AutomationNameResolution {
+            const needle = name.trim().toLowerCase();
+            if (needle === localDevice.toLowerCase() || needle === localBase) {
+                return { status: 'ok', id: localDevice, label: localDevice };
+            }
+            if (mode === 'check') {
+                return {
+                    status: 'ok',
+                    id: name.trim(),
+                    warning: `Device "${name}" is not this device ("${localDevice}") and will not run locally from a file here`,
+                };
+            }
+            return {
+                status: 'missing',
+                message: `Device "${name}" is not this device ("${localDevice}")`,
+            };
+        },
         folder(name): AutomationNameResolution {
             const needle = name.trim().toLowerCase();
             const matches = project.folders.flatMap((folder, index) => {
@@ -72,96 +89,18 @@ export function localAutomationResolvers(
     };
 }
 
-/**
- * Reads automation YAML from inline `content` (sent by the CLI after reading `--file` with its own rights)
- * or from a direct `file` path inside the caller's working folder (for non-shell tool callers).
- * Resolves the real target path against the folder's real path and opens it with `O_NOFOLLOW | O_NONBLOCK`
- * so symlinks escaping the folder or swapped between check and open are refused.
- */
-function readYamlSource(folder: string, input: { file?: string; content?: string }): string {
-    const content = input.content;
-    const file = given(input.file);
-    if (content !== undefined && file !== undefined) {
-        throw invalid('Give either --file or content, not both');
+function readYamlContent(content: string): string {
+    if (Buffer.byteLength(content, 'utf8') > MAX_AUTOMATION_YAML_BYTES) {
+        throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
     }
-    if (content !== undefined) {
-        if (Buffer.byteLength(content, 'utf8') > MAX_AUTOMATION_YAML_BYTES) {
-            throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
-        }
-        return content;
-    }
-    if (!file) {
-        throw invalid('Give --file <path> (or --file - for stdin)');
-    }
-    if (file.includes('\0')) {
-        throw invalid('Automation file path is invalid');
-    }
-
-    let realRoot: string;
-    try {
-        realRoot = realpathSync(folder);
-    } catch (error) {
-        throw invalid(`Working folder ${folder} is unavailable: ${errorMessage(error)}`);
-    }
-
-    const candidate = isAbsolute(file) ? resolve(file) : resolve(realRoot, file);
-    let realTarget: string;
-    try {
-        realTarget = realpathSync(candidate);
-    } catch (error) {
-        throw invalid(`Cannot read ${file}: ${errorMessage(error)}`);
-    }
-
-    if (!isBelow(realRoot, realTarget, { allowSelf: false })) {
-        throw invalid(`Automation file "${file}" must stay inside your working folder ${folder}`);
-    }
-
-    let fd: number;
-    try {
-        fd = openSync(realTarget, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
-    } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ELOOP') {
-            throw invalid(`Automation file "${file}" must stay inside your working folder ${folder}`);
-        }
-        throw invalid(`Cannot read ${file}: ${errorMessage(error)}`);
-    }
-
-    try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile()) {
-            throw invalid(`Automation file "${file}" must be a regular file`);
-        }
-        if (stat.size > MAX_AUTOMATION_YAML_BYTES) {
-            throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
-        }
-        const chunks: Buffer[] = [];
-        let total = 0;
-        const buf = Buffer.allocUnsafe(64 * 1024);
-        for (;;) {
-            const read = readSync(fd, buf, 0, buf.length, null);
-            if (read === 0) break;
-            total += read;
-            if (total > MAX_AUTOMATION_YAML_BYTES) {
-                throw invalid(`Automation YAML exceeds the ${MAX_AUTOMATION_YAML_BYTES} byte limit`);
-            }
-            chunks.push(Buffer.from(buf.subarray(0, read)));
-        }
-        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total));
-    } catch (error) {
-        if (error instanceof TypeError) {
-            throw invalid(`Automation file "${file}" is not valid UTF-8 text`);
-        }
-        throw error;
-    } finally {
-        closeSync(fd);
-    }
+    return content;
 }
 
 /**
  * Security gate for `automation_run` and `automation_retry`.
  * A Script runs with the daemon user's rights, so a chat that is limited (member on a shared/lent device,
- * sandboxed or asking permission mode, or shell denied by its delegation role) must not gain higher privileges.
+ * sandboxed or asking permission mode, or any tool restriction from its delegation role) must not gain
+ * higher privileges or regain denied tools.
  */
 export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void {
     const chatId = caller.chatId;
@@ -175,10 +114,10 @@ export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void 
         throw unauthorized('Member chats on a shared device cannot start or retry automation runs');
     }
 
-    // 2. Delegation role denying the shell cannot run scripts through automations.
-    const snapshot = getDelegationSnapshot(deps.store.db, chatId);
-    if (snapshot?.deny?.claude?.includes('shell')) {
-        throw unauthorized('Your delegated role denies shell commands and cannot start or retry automation runs');
+    // 2. A delegated role that denies any tool or category cannot regain it by starting or retrying an automation.
+    const deny = getDelegationSnapshot(deps.store.db, chatId)?.deny;
+    if ((deny?.categories?.length ?? 0) > 0 || (deny?.tools?.length ?? 0) > 0 || (deny?.claude?.length ?? 0) > 0) {
+        throw unauthorized('Your delegated role has tool restrictions and cannot start or retry automation runs');
     }
 
     // 3. Permission mode: only full (unsandboxed, never-asking) access may launch scripts with daemon rights.
@@ -213,31 +152,13 @@ export function assertCallerMayRunAutomation(deps: ToolDeps, caller: Run): void 
     deps.runs.assertRunAdmission();
 }
 
-function assertRunVisibleToChat(deps: ToolDeps, chatId: string, projectId: string, runId: string) {
-    if (!isValidAutomationRunId(runId)) {
-        throw invalid(`Invalid automation run ID "${runId}"`);
-    }
-    const stored = getStoredAutomationRun(deps.store.db, runId);
-    if (!stored || stored.run.projectId !== projectId) {
-        throw notFound('Automation run', runId);
-    }
-    const chatOwner = getChatOwner(deps.store.db, chatId);
-    if (chatOwner !== undefined) {
-        const same =
-            stored.actAs !== undefined &&
-            stored.actAs.backendId === chatOwner.backendId &&
-            stored.actAs.userId === chatOwner.userId;
-        if (!same) throw notFound('Automation run', runId);
-    }
-    return stored;
+function actorForChat(deps: ToolDeps, chatId: string, projectId: string): ActorContext {
+    const owner = getChatOwner(deps.store.db, chatId);
+    return actorOfOwner(owner, projectId);
 }
 
 const yamlSourceFields = {
-    file: z.string().optional().describe('Path to the automation YAML file, or - to read from stdin'),
-    content: z
-        .string()
-        .optional()
-        .describe('Raw automation YAML text (populated automatically when using --file in the shell)'),
+    content: z.string().min(1).describe('Automation YAML document text (use --file in the CLI to read from a file)'),
 };
 
 /**
@@ -280,18 +201,15 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
     const chatId = caller.chatId;
     if (!automations || !chatId) return [];
 
-    const workingDir = () => {
+    const callerActor = () => actorForChat(deps, chatId, caller.projectId);
+
+    const validateInput = (content: string, mode: 'check' | 'run') => {
         const chat = requireChat(deps.store, chatId);
         const project = requireProject(deps.store, chat.projectId);
-        return { chat, project, folder: workingFolder(project, chat, undefined) };
-    };
-
-    const validateInput = (input: { file?: string; content?: string }) => {
-        const { project, folder } = workingDir();
-        const yamlText = readYamlSource(folder, input);
+        const yamlText = readYamlContent(content);
         const { maxThreadDepth } = readThreadLimits(deps.store.db, deps.config);
         return validateAutomationYaml(yamlText, {
-            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog()),
+            resolvers: localAutomationResolvers(project, deps.threads.roleCatalog(), { mode }),
             maxThreadDepth,
         });
     };
@@ -300,9 +218,9 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
         defineTool(
             'automation_check',
             'Validates an automation YAML file without running or saving anything, returning every problem with its path and line number, plus warnings.',
-            z.object({ ...yamlSourceFields }),
+            z.object({ ...yamlSourceFields }).strict(),
             input => {
-                const checked = validateInput(input);
+                const checked = validateInput(input.content, 'check');
                 return {
                     ok: checked.ok,
                     errors: checked.errors,
@@ -310,29 +228,31 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     ...(checked.document && { name: checked.document.name }),
                 };
             },
-            { cli: {} }
+            { cli: { file: 'content' } }
         ),
 
         defineTool(
             'automation_run',
             'Validates an automation YAML file and starts a local run on this device. Requires full access permissions and the machine owner; returns runId and initial state.',
-            z.object({
-                ...yamlSourceFields,
-                runId: z
-                    .string()
-                    .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
-                    .optional()
-                    .describe('Optional idempotent run ID; repeating the same ID returns the existing run'),
-                subject: z
-                    .string()
-                    .min(1)
-                    .max(200)
-                    .optional()
-                    .describe('Subject key for same-chat and overlap rules; defaults to the automation name'),
-            }),
+            z
+                .object({
+                    ...yamlSourceFields,
+                    runId: z
+                        .string()
+                        .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
+                        .optional()
+                        .describe('Optional idempotent run ID; repeating the same ID returns the existing run'),
+                    subject: z
+                        .string()
+                        .min(1)
+                        .max(200)
+                        .optional()
+                        .describe('Subject key for same-chat and overlap rules; defaults to the automation name'),
+                })
+                .strict(),
             async input => {
                 assertCallerMayRunAutomation(deps, caller);
-                const checked = validateInput(input);
+                const checked = validateInput(input.content, 'run');
                 if (!checked.ok || !checked.document) {
                     const summary = checked.errors
                         .map(
@@ -361,7 +281,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     warnings: checked.warnings,
                 };
             },
-            { cli: {} }
+            { cli: { file: 'content' } }
         ),
 
         defineTool(
@@ -379,19 +299,15 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .describe('Maximum runs to return (1 to 100, default 20)'),
                 cursor: z.string().optional().describe('The nextCursor from a previous page'),
             }),
-            input => {
-                const owner = getChatOwner(deps.store.db, chatId);
-                if (owner !== undefined) {
-                    return { runs: [], total: 0 };
-                }
-                return automations.listRuns({
+            input =>
+                automations.listRuns({
                     projectId: caller.projectId,
+                    actor: callerActor(),
                     ...(input.state && { states: [input.state as AutomationRunState] }),
                     ...(given(input.name) && { automationName: given(input.name) }),
                     limit: input.limit,
                     cursor: given(input.cursor),
-                });
-            },
+                }),
             { cli: {} }
         ),
 
@@ -404,7 +320,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                     .regex(AUTOMATION_RUN_ID_PATTERN, 'Invalid automation run ID')
                     .describe('The automation run ID'),
             }),
-            input => assertRunVisibleToChat(deps, chatId, caller.projectId, input.run).run,
+            input => automations.requireVisibleRun(input.run, callerActor(), caller.projectId).run,
             { cli: { positional: ['run'] } }
         ),
 
@@ -430,8 +346,9 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             }),
             input => {
                 if (!isValidAutomationStepId(input.step)) throw invalid(`Invalid automation step ID "${input.step}"`);
-                assertRunVisibleToChat(deps, chatId, caller.projectId, input.run);
-                return automations.getStepLog(input.run, input.step, { tailLines: input.tail });
+                const actor = callerActor();
+                automations.requireVisibleRun(input.run, actor, caller.projectId);
+                return automations.getStepLog(input.run, input.step, { tailLines: input.tail, actor });
             },
             { cli: { positional: ['run', 'step'] } }
         ),
@@ -447,7 +364,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
                 reason: z.string().max(500).optional().describe('Optional cancellation reason'),
             }),
             async input => {
-                assertRunVisibleToChat(deps, chatId, caller.projectId, input.run);
+                automations.requireVisibleRun(input.run, callerActor(), caller.projectId);
                 const run = await automations.cancel(input.run, given(input.reason) ?? 'Cancelled');
                 return { runId: run.id, state: run.state };
             },
@@ -465,7 +382,7 @@ export function automationTools(deps: ToolDeps, caller: Run): ToolDefinition[] {
             }),
             async input => {
                 assertCallerMayRunAutomation(deps, caller);
-                assertRunVisibleToChat(deps, chatId, caller.projectId, input.run);
+                automations.requireVisibleRun(input.run, callerActor(), caller.projectId);
                 const run = await automations.retry(input.run);
                 return { runId: run.id, state: run.state };
             },

@@ -1,16 +1,30 @@
 import {
     AUTOMATION_MAX_CRASH_RETRIES,
     AUTOMATION_MAX_REMINDERS,
+    DEFAULT_AUTOMATION_SCRIPT_MINUTES,
+    delegationProfiles,
     isTerminalAutomationRunState,
     isTerminalRunStatus,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
 } from '@clowdy/protocol';
 
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
-import { readBranchPrefix, readThreadLimits } from '../db/appSettings';
+import {
+    type DelegationSnapshot,
+    delegatedSnapshot,
+    deleteDelegationSnapshot,
+    readBranchPrefix,
+    readDelegation,
+    readThreadLimits,
+    setDelegationSnapshot,
+} from '../db/appSettings';
 import {
     type AutomationActiveStepState,
     appendAutomationRunEvent,
     getStoredAutomationRun,
+    isChatAbandonedByForceCancel,
     type StoredAutomationRun,
     updateAutomationRun,
     updateAutomationStep,
@@ -45,6 +59,7 @@ import type {
     Chat,
     MessageSource,
     Project,
+    Run,
 } from '@clowdy/protocol';
 import type { AutomationServiceDeps, LaneContext, LiveAutomationRun, StepRuntime } from './service';
 
@@ -92,6 +107,62 @@ function selectAgent(deps: AutomationServiceDeps, project: Project, roleId: stri
     });
 }
 
+/**
+ * Resolves only a role's label, instructions, and restrictions without selecting a new agent or checking
+ * model pools. Used when continuing an existing chat or reusing a `chat: same` chat whose agent is already chosen.
+ */
+function resolveRoleProfile(
+    deps: AutomationServiceDeps,
+    roleId: string | undefined
+): { delegationRole: NonNullable<Chat['delegationRole']>; profile?: DelegationSnapshot } {
+    const settings = readDelegation(deps.store.db);
+    const profiles = delegationProfiles(settings);
+    const profile = profiles.find(candidate => candidate.id === (roleId ?? 'default'));
+    if (!profile) throw invalid(`Unknown delegation role: ${roleId}`);
+    const hasSaved = settings.profiles?.some(item => item.id === profile.id) === true;
+    const deny = mergeToolDeny(profile.deny);
+    const context = mergeContext(profile.context);
+    const contextPolicy = mergeContextPolicy(profile.contextPolicy);
+    return {
+        delegationRole: { id: profile.id, label: profile.label },
+        ...(hasSaved && {
+            profile: {
+                id: profile.id,
+                ...(profile.instructions && { instructions: profile.instructions }),
+                ...(deny && { deny }),
+                ...(context && { context }),
+                ...(contextPolicy && { contextPolicy }),
+            },
+        }),
+    };
+}
+
+/** Unarchives `chatId` and every archived ancestor chat above it so thread notices can be delivered. */
+export function unarchiveChatChain(
+    store: AutomationServiceDeps['store'],
+    chatId: string,
+    at: number
+): Chat | undefined {
+    const chain: Chat[] = [];
+    let cursor = getChat(store.db, chatId);
+    while (cursor) {
+        chain.push(cursor);
+        cursor = cursor.parentChatId ? getChat(store.db, cursor.parentChatId) : undefined;
+    }
+    let result: Chat | undefined;
+    for (let i = chain.length - 1; i >= 0; i--) {
+        const entry = chain[i]!;
+        if (entry.archivedAt !== undefined) {
+            const { archivedAt: _archived, ...restored } = entry;
+            const saved = saveChat(store, { ...restored, updatedAt: at });
+            if (entry.id === chatId) result = saved;
+        } else if (entry.id === chatId) {
+            result = entry;
+        }
+    }
+    return result;
+}
+
 /** Sends a step, retry, or reminder message into an automation chat inside an open store transaction. */
 export function deliverAutomationMessageInTx(
     deps: AutomationServiceDeps,
@@ -102,8 +173,32 @@ export function deliverAutomationMessageInTx(
     content: string
 ): { afterSeq?: number; queuedMessageId?: string } {
     const chat = requireChat(deps.store, chatId);
-    // Clear any leftover queue pause on this automation chat before sending a step/retry/reminder message.
-    if (chat.queuePaused !== undefined) {
+    const from: MessageSource = {
+        kind: 'automation',
+        runId: run.id,
+        automationName: run.automationName,
+        stepId,
+    };
+
+    // Only a pause by a person (`stopped`) holds the queue and makes the automation step wait behind it.
+    // A pause caused by a crash or restart (`failed`) is lifted so the step's message goes first and any
+    // queued person message follows right after it.
+    if (chat.queuePaused === 'stopped' && queueOf(chat).length > 0 && chat.orchestratorRunId) {
+        const existingRun = getRun(deps.store.db, chat.orchestratorRunId);
+        if (existingRun) {
+            const queued = deps.queue.enqueue(chat, existingRun, {
+                mode: 'queue',
+                text: content,
+                content,
+                files: [],
+                from,
+            });
+            return { queuedMessageId: queued.id };
+        }
+    }
+
+    // Clear a crash/restart pause (`failed`) or any stale empty pause before sending.
+    if (chat.queuePaused === 'failed' || (chat.queuePaused !== undefined && queueOf(chat).length === 0)) {
         const { queuePaused: _paused, ...unpaused } = chat;
         saveChat(deps.store, { ...unpaused, updatedAt: now() });
     }
@@ -114,12 +209,7 @@ export function deliverAutomationMessageInTx(
             setRunWork(deps.store.db, existingRun.id, { nextPrompt: null, nextAttachments: null });
         }
     }
-    const from: MessageSource = {
-        kind: 'automation',
-        runId: run.id,
-        automationName: run.automationName,
-        stepId,
-    };
+
     const sent = sendMessage(
         {
             store: deps.store,
@@ -195,6 +285,7 @@ function sendRetryOrReminder(
         active.phase = active.kind === 'script' ? 'telling_agent' : 'running';
         active.afterSeq = delivery.afterSeq;
         active.queuedMessageId = delivery.queuedMessageId;
+        delete active.waitingReason;
         runtime.recomputeRunStateInTx(current, at);
         updateAutomationRun(runtime.deps.store.db, current);
         const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
@@ -217,7 +308,6 @@ function startAgentChatTurn(
         const project = requireProject(store, current.run.projectId);
         const at = runtime.now();
         const roleId = resolveRoleId(runtime.deps, step.role, current.runtimeState.roleIds?.[step.agent]);
-        const selection = selectAgent(runtime.deps, project, roleId);
 
         let chat: Chat;
         let isContinue = false;
@@ -228,32 +318,30 @@ function startAgentChatTurn(
         if (step.continue !== undefined) {
             const targetRef = current.runtimeState.agentChats[step.continue];
             if (!targetRef) throw invalid(`Cannot continue unknown agent "${step.continue}"`);
-            const targetChat = getChat(store.db, targetRef.chatId);
+            const targetChat = unarchiveChatChain(store, targetRef.chatId, at);
             if (!targetChat) {
                 throw conflict(`Chat of agent "${step.continue}" was deleted`);
             }
-            if (targetChat.archivedAt !== undefined) {
-                const { archivedAt: _archived, ...restored } = targetChat;
-                chat = saveChat(store, { ...restored, updatedAt: at });
-            } else {
-                chat = targetChat;
-            }
+            chat = targetChat;
             isContinue = true;
             parentChatId = chat.parentChatId;
             folderPath = targetRef.folderPath;
             workspaceId = targetRef.workspaceId;
+            // Without a role of its own, a continued step keeps the chat's existing role and never consults Default's model pool.
+            if (step.role !== undefined) {
+                const resolved = resolveRoleProfile(runtime.deps, roleId);
+                const snapshot = delegatedSnapshot(store.db, chat.id, roleId, resolved.profile);
+                if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+                chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
+            }
             setChatAutomation(store.db, chat.id, runId, step.agent);
         } else if (step.thread_of !== undefined) {
             const parentRef = current.runtimeState.agentChats[step.thread_of];
             if (!parentRef) throw invalid(`Cannot start thread of unknown agent "${step.thread_of}"`);
-            const rawParent = getChat(store.db, parentRef.chatId);
-            if (!rawParent) {
+            const parentChat = unarchiveChatChain(store, parentRef.chatId, at);
+            if (!parentChat) {
                 throw conflict(`Parent chat of agent "${step.thread_of}" was deleted`);
             }
-            const parentChat =
-                rawParent.archivedAt !== undefined
-                    ? saveChat(store, { ...(({ archivedAt: _archived, ...rest }) => rest)(rawParent), updatedAt: at })
-                    : rawParent;
             const depth = chatDepth(store, parentChat);
             const { maxThreadDepth } = readThreadLimits(store.db, config);
             if (depth + 1 > maxThreadDepth) {
@@ -261,7 +349,9 @@ function startAgentChatTurn(
                     `Threads nest ${maxThreadDepth} levels deep at most, and "${step.thread_of}" is already level ${depth}`
                 );
             }
+            const selection = selectAgent(runtime.deps, project, roleId);
             parentChatId = parentChat.id;
+            const snapshot = delegatedSnapshot(store.db, parentChat.id, roleId, selection.profile);
             chat = createChat(store, {
                 projectId: project.id,
                 title: step.name ?? step.agent,
@@ -277,6 +367,7 @@ function startAgentChatTurn(
                 automationStepId: step.agent,
                 owner: current.actAs,
             });
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
         } else {
             // Root chat: reuse `rootChatId` on first root step of a `chat: same` run if available.
             const canReuseSameChat =
@@ -291,8 +382,14 @@ function startAgentChatTurn(
                 isContinue = true;
                 folderPath = reused.workspace?.path ?? current.run.worktreePath ?? current.run.folderPath;
                 workspaceId = reused.workspace?.id ?? current.run.workspaceId;
+                // A new `chat: same` run uses the document's role (or Default when omitted) without leftovers from the previous run.
+                const resolved = resolveRoleProfile(runtime.deps, roleId);
+                if (resolved.profile) setDelegationSnapshot(store.db, chat.id, resolved.profile);
+                else deleteDelegationSnapshot(store.db, chat.id);
+                chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
                 setChatAutomation(store.db, chat.id, runId, step.agent);
             } else {
+                const selection = selectAgent(runtime.deps, project, roleId);
                 chat = createChat(store, {
                     projectId: project.id,
                     title: step.name ?? `${current.run.automationName}: ${step.agent}`,
@@ -308,6 +405,7 @@ function startAgentChatTurn(
                     automationStepId: step.agent,
                     owner: current.actAs,
                 });
+                if (selection.profile) setDelegationSnapshot(store.db, chat.id, selection.profile);
                 const prevRoot = current.run.rootChatId ? getChat(store.db, current.run.rootChatId) : undefined;
                 if (!prevRoot || prevRoot.archivedAt !== undefined) {
                     current.run.rootChatId = chat.id;
@@ -366,14 +464,14 @@ function startAgentChatTurn(
     });
 }
 
-export interface ChatRestReport {
-    /** True when the chat and everything under it (excluding ignored subtrees) is completely at rest. */
-    atRest: boolean;
-    /** The chat's own orchestrator run is non-terminal (queued, running, blocked, waiting_user, waiting_background). */
-    ownBusy: boolean;
-    /** The chat's own orchestrator run is terminal, but its session has not finished unwinding. */
+export interface ChatWorkingReport {
+    /** True when the chat or anything under it (excluding ignored subtrees) is actively working or has reports on the way. */
+    working: boolean;
+    /** The chat's own turn is actively working (queued, running, or blocked — NOT waiting_user or waiting_background). */
+    ownWorking: boolean;
+    /** The chat's own terminal turn has not finished unwinding its session. */
     ownUnwinding: boolean;
-    /** Non-ignored, non-workflow descendant threads that are still working or unwinding. */
+    /** Non-ignored, non-workflow descendant threads whose turn is actively working or unwinding. */
     workingThreads: Chat[];
     /** Undelivered rows in `thread_notices` waiting to be flushed to this chat or a non-ignored descendant. */
     pendingNotices: boolean;
@@ -381,12 +479,6 @@ export interface ChatRestReport {
     workingWorkflows: boolean;
     /** Completed workflow runs whose notice has not been delivered yet. */
     pendingWorkflowNotices: boolean;
-    /** Chat or non-ignored descendant is following CI. */
-    waitingCi: boolean;
-    /** Chat has unpaused queued messages waiting to dispatch. */
-    unpausedQueue: boolean;
-    /** Chat has an open question waiting for an answer. */
-    openQuestion: boolean;
     /** First live or unwinding orchestrator run ID found in the inspected tree (for stopping messages). */
     firstLiveRunId?: string;
 }
@@ -403,36 +495,20 @@ export function flowStepChatIds(stored: StoredAutomationRun, excludeChatId?: str
     return ids;
 }
 
-/**
- * Unified rest inspector for a chat and everything under it, used by `done`, thread steps, overlap preparation,
- * reminders, and stop/cancel. Subtrees rooted at `ignoreSubtreeRoots` (e.g. automation flow steps in other lanes)
- * are excluded from rest checks and notice checks.
- */
-export function inspectChatRest(
+const isActiveTurnStatus = (status: string): boolean =>
+    status === 'queued' || status === 'running' || status === 'blocked';
+
+function collectInspectedSubtree(
     deps: AutomationServiceDeps,
     chatId: string,
-    options: { ignoreSubtreeRoots?: ReadonlySet<string> } = {}
-): ChatRestReport {
+    ignoreRoots?: ReadonlySet<string>
+): { chat?: Chat; descendants: Chat[]; ignoredIds: Set<string> } {
     const db = deps.store.db;
-    const ignoreRoots = options.ignoreSubtreeRoots;
     const chat = getChat(db, chatId);
-    if (!chat) {
-        return {
-            atRest: true,
-            ownBusy: false,
-            ownUnwinding: false,
-            workingThreads: [],
-            pendingNotices: false,
-            workingWorkflows: false,
-            pendingWorkflowNotices: false,
-            waitingCi: false,
-            unpausedQueue: false,
-            openQuestion: false,
-        };
-    }
-
     const descendants: Chat[] = [];
     const ignoredIds = new Set<string>();
+    if (!chat) return { descendants, ignoredIds };
+
     const collectIgnored = (rootId: string): void => {
         ignoredIds.add(rootId);
         for (const child of listChildChats(db, rootId)) {
@@ -450,38 +526,58 @@ export function inspectChatRest(
         }
     };
     walk(chatId);
+    return { chat, descendants, ignoredIds };
+}
+
+/**
+ * Question 1 — "Is it working?": the chat's own active or unwinding turn, threads below that are working,
+ * and reports of threads or workflows that are still on their way.
+ * Does NOT treat CI watches, open questions, queued messages, or background commands (dev servers) as working.
+ * Used by `done`, thread-step completion, next run of a subject (`preparing`), and stop/cancel.
+ */
+export function isChatWorking(
+    deps: AutomationServiceDeps,
+    chatId: string,
+    options: { ignoreSubtreeRoots?: ReadonlySet<string> } = {}
+): ChatWorkingReport {
+    const db = deps.store.db;
+    const { chat, descendants, ignoredIds } = collectInspectedSubtree(deps, chatId, options.ignoreSubtreeRoots);
+    if (!chat) {
+        return {
+            working: false,
+            ownWorking: false,
+            ownUnwinding: false,
+            workingThreads: [],
+            pendingNotices: false,
+            workingWorkflows: false,
+            pendingWorkflowNotices: false,
+        };
+    }
 
     let firstLiveRunId: string | undefined;
     const ownRun = chat.orchestratorRunId ? getRun(db, chat.orchestratorRunId) : undefined;
-    const ownBusy = ownRun !== undefined && !isTerminalRunStatus(ownRun.status);
+    const ownWorking = ownRun !== undefined && isActiveTurnStatus(ownRun.status);
     const ownUnwinding =
         ownRun !== undefined && isTerminalRunStatus(ownRun.status) && !deps.driver.canHandOffSession(ownRun.id);
-    if (ownRun && (ownBusy || ownUnwinding)) firstLiveRunId = ownRun.id;
-
-    const openQuestion = ownRun !== undefined && listOpenQuestions(db, ownRun.id).length > 0;
-    const unpausedQueue = queueOf(chat).length > 0 && chat.queuePaused === undefined;
-    let waitingCi = waitsForCi(deps.store, chat);
+    if (ownRun && (ownWorking || ownUnwinding)) firstLiveRunId = ownRun.id;
 
     const workingThreads: Chat[] = [];
     for (const thread of descendants) {
         const threadRun = thread.orchestratorRunId ? getRun(db, thread.orchestratorRunId) : undefined;
-        const threadBusy = !threadRun || !isTerminalRunStatus(threadRun.status);
+        // For threads below a chat, a background command (`waiting_background`) counts as active work.
+        // For the chat itself (`ownWorking` above), a background command does not.
+        const threadWorking =
+            !threadRun || isActiveTurnStatus(threadRun.status) || threadRun.status === 'waiting_background';
         const threadUnwinding =
             threadRun !== undefined &&
             isTerminalRunStatus(threadRun.status) &&
             !deps.driver.canHandOffSession(threadRun.id);
-        if (threadRun && (threadBusy || threadUnwinding)) {
+        if (threadRun && (threadWorking || threadUnwinding)) {
             firstLiveRunId ??= threadRun.id;
         }
-        const threadCi = waitsForCi(deps.store, thread);
-        if (threadCi) waitingCi = true;
-
         // Workflow workers are accounted for via `workingWorkflows` rather than user-spawned threads.
         if (thread.workflowRunId !== undefined) continue;
-
-        const threadQueueActive = queueOf(thread).length > 0 && thread.queuePaused === undefined;
-        const threadOpenQuestion = threadRun !== undefined && listOpenQuestions(db, threadRun.id).length > 0;
-        if (threadBusy || threadUnwinding || threadQueueActive || threadOpenQuestion || threadCi) {
+        if (threadWorking || threadUnwinding) {
             workingThreads.push(thread);
         }
     }
@@ -508,30 +604,165 @@ export function inspectChatRest(
         }
     }
 
-    const atRest =
-        !ownBusy &&
-        !ownUnwinding &&
-        workingThreads.length === 0 &&
-        !pendingNotices &&
-        !workingWorkflows &&
-        !pendingWorkflowNotices &&
-        !waitingCi &&
-        !unpausedQueue &&
-        !openQuestion;
+    const working =
+        ownWorking ||
+        ownUnwinding ||
+        workingThreads.length > 0 ||
+        pendingNotices ||
+        workingWorkflows ||
+        pendingWorkflowNotices;
 
     return {
-        atRest,
-        ownBusy,
+        working,
+        ownWorking,
         ownUnwinding,
         workingThreads,
         pendingNotices,
         workingWorkflows,
         pendingWorkflowNotices,
-        waitingCi,
-        unpausedQueue,
-        openQuestion,
         ...(firstLiveRunId && { firstLiveRunId }),
     };
+}
+
+function backgroundLimitMs(runtime: StepRuntime, run: AutomationRun): number {
+    return (
+        runtime.scriptTimeoutMsOverride ??
+        (run.snapshot.limits?.script_minutes ?? DEFAULT_AUTOMATION_SCRIPT_MINUTES) * 60_000
+    );
+}
+
+function backgroundInfo(run: Run, now: number, trackedSince?: number): { titles: string; since: number } {
+    const items = run.background ?? [];
+    const titles = items
+        .map(item => item.title)
+        .filter(Boolean)
+        .join(', ');
+    const since = trackedSince ?? run.activeSince ?? run.startedAt ?? run.createdAt ?? now;
+    return { titles, since };
+}
+
+/**
+ * Question 2 — "Is its rest explained, and why?": everything in `isChatWorking`, plus CI watches, open questions,
+ * unpaused queued messages, usage limits (`blocked`), and background commands within `bgLimitMs`.
+ * Returns the plain-words reason when explained, or `expiredBackground` when only an over-limit background command remains.
+ * Used ONLY by reminders and waiting-for-person checks.
+ */
+export function explainChatRest(
+    deps: AutomationServiceDeps,
+    chatId: string,
+    options: { ignoreSubtreeRoots?: ReadonlySet<string>; now: number; bgLimitMs: number }
+): { reason?: string; expiredBackground?: string } {
+    const work = isChatWorking(deps, chatId, { ignoreSubtreeRoots: options.ignoreSubtreeRoots });
+    const db = deps.store.db;
+
+    if (work.ownWorking || work.ownUnwinding) {
+        return { reason: 'Waiting for the current turn to finish' };
+    }
+    let expiredBg: string | undefined;
+    if (work.workingThreads.length > 0) {
+        for (const thread of work.workingThreads) {
+            const threadRun = thread.orchestratorRunId ? getRun(db, thread.orchestratorRunId) : undefined;
+            if (threadRun?.status === 'waiting_background') {
+                const { titles, since } = backgroundInfo(threadRun, options.now);
+                if (options.now - since >= options.bgLimitMs) {
+                    expiredBg ??= titles || thread.title;
+                    continue;
+                }
+                return {
+                    reason: titles
+                        ? `Waiting for thread "${thread.title}" (${titles})`
+                        : `Waiting for thread "${thread.title}" background work`,
+                };
+            }
+            return { reason: `Waiting for thread "${thread.title}" to finish` };
+        }
+    }
+    if (work.pendingNotices) return { reason: 'Waiting for thread reports to arrive' };
+    if (work.workingWorkflows || work.pendingWorkflowNotices) return { reason: 'Waiting for workflows to finish' };
+
+    const { chat, descendants } = collectInspectedSubtree(deps, chatId, options.ignoreSubtreeRoots);
+    if (!chat) return {};
+
+    const inspected = [chat, ...descendants];
+    for (const candidate of inspected) {
+        const run = candidate.orchestratorRunId ? getRun(db, candidate.orchestratorRunId) : undefined;
+        if (run) {
+            if (run.status === 'waiting_user' || run.awaitingUser || listOpenQuestions(db, run.id).length > 0) {
+                return { reason: 'Waiting for your answer' };
+            }
+            if (run.status === 'blocked') {
+                return { reason: run.statusReason ?? 'Waiting for provider usage limit' };
+            }
+            if (run.status === 'waiting_background') {
+                const { titles, since } = backgroundInfo(run, options.now);
+                if (options.now - since < options.bgLimitMs) {
+                    return {
+                        reason: titles ? `Waiting for background command: ${titles}` : 'Waiting for background work',
+                    };
+                }
+                expiredBg ??= titles || 'background work';
+            }
+        }
+        if (waitsForCi(deps.store, candidate)) return { reason: 'Waiting for CI checks' };
+        if (queueOf(candidate).length > 0 && candidate.queuePaused === undefined) {
+            return { reason: 'Waiting for queued messages' };
+        }
+    }
+    return expiredBg ? { expiredBackground: expiredBg } : {};
+}
+
+/**
+ * Shared wait helper for both root/continue steps and thread steps whose message is still in `chat.queue`.
+ * Returns `'none'` when no queued message is pending, `'waiting'` after sleeping on wake, or `'dispatched'` once cleared.
+ */
+async function awaitQueuedStepMessage(
+    runtime: StepRuntime,
+    live: LiveAutomationRun,
+    stepId: string,
+    chatId: string,
+    activeStep: AutomationActiveStepState,
+    stepRow: { state: string },
+    chat: Chat,
+    agentRun: Run | undefined,
+    signal: AbortSignal
+): Promise<'none' | 'waiting' | 'dispatched'> {
+    if (!activeStep.queuedMessageId) return 'none';
+    const stillQueued = queueOf(chat).some(item => item.id === activeStep.queuedMessageId);
+    if (stillQueued) {
+        if (agentRun && (agentRun.status === 'waiting_user' || agentRun.awaitingUser)) {
+            runtime.enterWaitingUser(live, stepId, chatId, 'Waiting for your answer');
+        } else if (chat.queuePaused === 'stopped') {
+            runtime.enterWaitingUser(live, stepId, chatId, 'Waiting because the chat queue is paused');
+        } else if (chat.queuePaused === 'failed') {
+            // Queue was paused by a crash/restart, not a person: dispatch this step's message now and let person items follow.
+            try {
+                runtime.deps.queue.sendNow(chatId, activeStep.queuedMessageId);
+                return 'waiting';
+            } catch (error) {
+                if ((error as { code?: string })?.code !== 'conflict') throw error;
+            }
+        } else {
+            if (stepRow.state === 'waiting_user') {
+                runtime.leaveWaitingUser(live, stepId);
+            }
+            runtime.setStepWaitingReason(live, stepId, 'Waiting for queued messages');
+        }
+        await runtime.waitForWake(live, signal);
+        return 'waiting';
+    }
+    runtime.deps.store.tx(() => {
+        const current = getStoredAutomationRun(runtime.deps.store.db, live.runId);
+        const active = current?.runtimeState.activeSteps[stepId];
+        if (!current || !active) return;
+        delete active.queuedMessageId;
+        if (agentRun) active.afterSeq = lastUserSeq(runtime.deps.store.db, agentRun.id);
+        updateAutomationRun(runtime.deps.store.db, current);
+    });
+    if (stepRow.state === 'waiting_user') {
+        runtime.leaveWaitingUser(live, stepId);
+    }
+    runtime.setStepWaitingReason(live, stepId, undefined);
+    return 'dispatched';
 }
 
 /**
@@ -542,36 +773,68 @@ export function inspectChatRest(
 export async function drainPendingReportsForChat(
     runtime: StepRuntime,
     live: LiveAutomationRun,
+    stepId: string,
     chatId: string,
     signal: AbortSignal
 ): Promise<void> {
     const db = runtime.deps.store.db;
-    for (;;) {
-        runtime.checkSignal(live, signal);
-        if (db.query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ? LIMIT 1').get(chatId)) {
-            await runtime.waitForWake(live, signal, 50);
-            continue;
-        }
-        const chat = getChat(db, chatId);
-        if (!chat) return;
-        const noticeItem = queueOf(chat).find(item => item.from?.kind === 'threadNotice');
-        if (!noticeItem) return;
+    let enteredWaiting = false;
+    try {
+        for (;;) {
+            runtime.checkSignal(live, signal);
+            if (db.query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ? LIMIT 1').get(chatId)) {
+                await runtime.waitForWake(live, signal, 50);
+                continue;
+            }
+            const chat = getChat(db, chatId);
+            if (!chat) return;
+            const noticeItem = queueOf(chat).find(item => item.from?.kind === 'threadNotice');
+            if (!noticeItem) return;
 
-        const run = chat.orchestratorRunId ? getRun(db, chat.orchestratorRunId) : undefined;
-        if (!run) return;
-        if (!isAtRest(run)) {
-            await runtime.waitForWake(live, signal, 50);
-            continue;
+            const run = chat.orchestratorRunId ? getRun(db, chat.orchestratorRunId) : undefined;
+            if (!run) return;
+            if (run.status === 'waiting_user' || run.awaitingUser || listOpenQuestions(db, run.id).length > 0) {
+                runtime.enterWaitingUser(live, stepId, chatId, 'Waiting for your answer');
+                enteredWaiting = true;
+                await runtime.waitForWake(live, signal);
+                continue;
+            }
+            if (!isAtRest(run)) {
+                if (enteredWaiting) {
+                    runtime.leaveWaitingUser(live, stepId);
+                    enteredWaiting = false;
+                }
+                await runtime.waitForWake(live, signal, 50);
+                continue;
+            }
+            if (enteredWaiting) {
+                runtime.leaveWaitingUser(live, stepId);
+                enteredWaiting = false;
+            }
+            if (chat.archivedAt !== undefined || chat.parentChatId !== undefined) {
+                runtime.deps.store.tx(() => {
+                    unarchiveChatChain(runtime.deps.store, chatId, runtime.now());
+                });
+            }
+            if (run.status === 'cancelled' && run.sessionId === undefined) {
+                runtime.deps.store.tx(() => {
+                    setRunWork(db, run.id, { nextPrompt: null, nextAttachments: null });
+                });
+            }
+            try {
+                runtime.deps.queue.sendNow(chatId, noticeItem.id);
+            } catch (error) {
+                // Only a passing conflict (e.g. steer in flight) is retried calmly; permanent errors (e.g. provider disabled) fail the step.
+                if ((error as { code?: string })?.code === 'conflict') {
+                    await runtime.waitForWake(live, signal, 250);
+                    continue;
+                }
+                throw error;
+            }
         }
-        if (run.status === 'cancelled' && run.sessionId === undefined) {
-            runtime.deps.store.tx(() => {
-                setRunWork(db, run.id, { nextPrompt: null, nextAttachments: null });
-            });
-        }
-        try {
-            runtime.deps.queue.sendNow(chatId, noticeItem.id);
-        } catch {
-            await runtime.waitForWake(live, signal, 50);
+    } finally {
+        if (enteredWaiting) {
+            runtime.leaveWaitingUser(live, stepId);
         }
     }
 }
@@ -634,13 +897,11 @@ export async function waitForRootOrContinueStep(
         }
         const agentRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
 
-        // If `done` was already called, wait until the calling turn has fully unwound (terminal AND session handoff-ready)
-        // so the next step never starts in the same folder while this turn is still working.
+        // If `done` was already called, wait until the calling turn has finished working/unwinding
+        // (a background command like a dev server does NOT block step completion).
         if (activeStep.acceptedResult !== undefined) {
-            const turnGone =
-                !agentRun ||
-                (isTerminalRunStatus(agentRun.status) && runtime.deps.driver.canHandOffSession(agentRun.id));
-            if (turnGone) {
+            const work = isChatWorking(runtime.deps, chatId);
+            if (!work.ownWorking && !work.ownUnwinding) {
                 runtime.completeStepRow(live, stepId, activeStep.acceptedResult);
                 return;
             }
@@ -648,23 +909,20 @@ export async function waitForRootOrContinueStep(
             continue;
         }
 
-        // If our prompt is still waiting in the chat queue (e.g. behind a threadNotice turn), wait for it to dispatch.
-        if (activeStep.queuedMessageId) {
-            const stillQueued = queueOf(chat).some(item => item.id === activeStep.queuedMessageId);
-            if (stillQueued) {
-                await runtime.waitForWake(live, signal);
-                continue;
-            }
-            runtime.deps.store.tx(() => {
-                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-                const active = current?.runtimeState.activeSteps[stepId];
-                if (!current || !active) return;
-                delete active.queuedMessageId;
-                if (agentRun) active.afterSeq = lastUserSeq(runtime.deps.store.db, agentRun.id);
-                updateAutomationRun(runtime.deps.store.db, current);
-            });
-            continue;
-        }
+        // If our prompt is still waiting in the chat queue (e.g. behind a threadNotice turn or a person's paused queue),
+        // reflect why we are waiting and wait for it to dispatch.
+        const queuedState = await awaitQueuedStepMessage(
+            runtime,
+            live,
+            stepId,
+            chatId,
+            activeStep,
+            stepRow,
+            chat,
+            agentRun,
+            signal
+        );
+        if (queuedState !== 'none') continue;
 
         if (!agentRun) {
             await runtime.waitForWake(live, signal);
@@ -678,16 +936,83 @@ export async function waitForRootOrContinueStep(
             continue;
         }
 
-        // Active work or usage limit wait (`blocked` is NOT a crash!).
-        if (
-            agentRun.status === 'queued' ||
-            agentRun.status === 'running' ||
-            agentRun.status === 'blocked' ||
-            agentRun.status === 'waiting_background'
-        ) {
+        // Usage limit wait (`blocked` is NOT a crash; keep `state: running` and surface why it waits).
+        if (agentRun.status === 'blocked') {
             if (stepRow.state === 'waiting_user') {
                 runtime.leaveWaitingUser(live, stepId);
             }
+            runtime.setStepWaitingReason(live, stepId, agentRun.statusReason ?? 'Waiting for provider usage limit');
+            await runtime.waitForWake(live, signal);
+            continue;
+        }
+
+        // Active turn work: clear only THIS step's waiting reason.
+        if (agentRun.status === 'queued' || agentRun.status === 'running') {
+            if (stepRow.state === 'waiting_user') {
+                runtime.leaveWaitingUser(live, stepId);
+            }
+            if (activeStep.backgroundSince !== undefined) {
+                runtime.deps.store.tx(() => {
+                    const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                    const active = current?.runtimeState.activeSteps[stepId];
+                    if (!current || !active) return;
+                    delete active.backgroundSince;
+                    updateAutomationRun(runtime.deps.store.db, current);
+                });
+            }
+            runtime.setStepWaitingReason(live, stepId, undefined);
+            await runtime.waitForWake(live, signal);
+            continue;
+        }
+
+        // Background command (`waiting_background`) explains a rest only up to `script_minutes` (default 30 min).
+        // Meanwhile the run shows what it waits for; afterwards the agent is reminded naming the command.
+        if (agentRun.status === 'waiting_background') {
+            if (
+                stepRow.state === 'waiting_user' &&
+                (activeStep.waitingReason === STOPPED_WITHOUT_RESULT_REASON || activeStep.phase === 'waiting_user')
+            ) {
+                await runtime.waitForWake(live, signal);
+                continue;
+            }
+            const now = runtime.now();
+            const bg = backgroundInfo(agentRun, now, activeStep.backgroundSince);
+            if (activeStep.backgroundSince === undefined) {
+                runtime.deps.store.tx(() => {
+                    const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                    const active = current?.runtimeState.activeSteps[stepId];
+                    if (!current || !active) return;
+                    active.backgroundSince = bg.since;
+                    updateAutomationRun(runtime.deps.store.db, current);
+                });
+            }
+            const limitMs = backgroundLimitMs(runtime, stored.run);
+            const elapsed = now - bg.since;
+            if (elapsed < limitMs) {
+                if (stepRow.state === 'waiting_user') {
+                    runtime.leaveWaitingUser(live, stepId);
+                }
+                runtime.setStepWaitingReason(
+                    live,
+                    stepId,
+                    bg.titles ? `Waiting for background command: ${bg.titles}` : 'Waiting for background work'
+                );
+                await runtime.waitForWake(live, signal, Math.min(limitMs - elapsed, 5_000));
+                continue;
+            }
+            // Past `script_minutes`: remind up to 3 times naming the command, then wait for a person.
+            if (stepRow.reminders < AUTOMATION_MAX_REMINDERS) {
+                const nextReminder = stepRow.reminders + 1;
+                const prompt = openStepReminderPrompt(
+                    stepId,
+                    nextReminder,
+                    AUTOMATION_MAX_REMINDERS,
+                    bg.titles || 'background work'
+                );
+                sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { reminders: nextReminder });
+                continue;
+            }
+            runtime.enterWaitingUser(live, stepId, chatId, STOPPED_WITHOUT_RESULT_REASON);
             await runtime.waitForWake(live, signal);
             continue;
         }
@@ -753,10 +1078,13 @@ export async function waitForRootOrContinueStep(
             : undefined;
         if (!freshChat || !freshRun || freshRun.status !== 'succeeded') continue;
 
-        const rest = inspectChatRest(runtime.deps, freshChat.id, {
+        const explanation = explainChatRest(runtime.deps, freshChat.id, {
             ignoreSubtreeRoots: flowStepChatIds(freshStored, freshChat.id),
+            now: runtime.now(),
+            bgLimitMs: backgroundLimitMs(runtime, freshStored.run),
         });
-        if (!rest.atRest) {
+        if (explanation.reason) {
+            runtime.setStepWaitingReason(live, stepId, explanation.reason);
             await runtime.waitForWake(live, signal, 250);
             continue;
         }
@@ -764,7 +1092,12 @@ export async function waitForRootOrContinueStep(
         const freshStep = freshStored.run.steps.find(candidate => candidate.stepId === stepId)!;
         if (freshStep.reminders < AUTOMATION_MAX_REMINDERS) {
             const nextReminder = freshStep.reminders + 1;
-            const prompt = openStepReminderPrompt(stepId, nextReminder, AUTOMATION_MAX_REMINDERS);
+            const prompt = openStepReminderPrompt(
+                stepId,
+                nextReminder,
+                AUTOMATION_MAX_REMINDERS,
+                explanation.expiredBackground
+            );
             sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { reminders: nextReminder });
             continue;
         }
@@ -804,6 +1137,10 @@ async function waitForThreadStep(
                 runtime.deps.store.tx(() => {
                     const current = getStoredAutomationRun(runtime.deps.store.db, runId);
                     if (!current) return;
+                    const reported = current.runtimeState.reportedFailedThreads ?? [];
+                    if (!reported.includes(stepId)) {
+                        current.runtimeState.reportedFailedThreads = [...reported, stepId];
+                    }
                     delete current.runtimeState.activeSteps[stepId];
                     updateAutomationRun(runtime.deps.store.db, current);
                 });
@@ -818,37 +1155,124 @@ async function waitForThreadStep(
             throw new Error(`Thread chat ${chatId} was deleted or archived while step "${stepId}" was running`);
         }
         const threadRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
+
+        // Share queued-message waiting with root/continue steps so continuing a paused/busy thread never reads a stale turn.
+        const queuedState = await awaitQueuedStepMessage(
+            runtime,
+            live,
+            stepId,
+            chatId,
+            activeStep,
+            stepRow,
+            chat,
+            threadRun,
+            signal
+        );
+        if (queuedState !== 'none') continue;
+
         if (!threadRun) {
             await runtime.waitForWake(live, signal);
             continue;
         }
 
-        if (
-            threadRun.status === 'queued' ||
-            threadRun.status === 'running' ||
-            threadRun.status === 'blocked' ||
-            threadRun.status === 'waiting_background' ||
-            threadRun.status === 'waiting_user'
-        ) {
+        if (threadRun.status === 'waiting_user' || threadRun.awaitingUser) {
+            runtime.enterWaitingUser(live, stepId, chatId, 'Waiting for your answer');
             await runtime.waitForWake(live, signal);
             continue;
         }
 
-        if (threadRun.status === 'succeeded') {
-            // A thread is not over while anything under it (e.g. its own spawned threads, pending notices,
-            // workflows, CI, open questions, or queued messages) explains its rest.
-            const rest = inspectChatRest(runtime.deps, chatId);
-            if (!rest.atRest) {
-                await runtime.waitForWake(live, signal, 100);
+        if (threadRun.status === 'blocked') {
+            if (stepRow.state === 'waiting_user') {
+                runtime.leaveWaitingUser(live, stepId);
+            }
+            runtime.setStepWaitingReason(live, stepId, threadRun.statusReason ?? 'Waiting for provider usage limit');
+            await runtime.waitForWake(live, signal);
+            continue;
+        }
+
+        if (threadRun.status === 'queued' || threadRun.status === 'running') {
+            if (stepRow.state === 'waiting_user') {
+                runtime.leaveWaitingUser(live, stepId);
+            }
+            if (activeStep.backgroundSince !== undefined) {
+                runtime.deps.store.tx(() => {
+                    const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                    const active = current?.runtimeState.activeSteps[stepId];
+                    if (!current || !active) return;
+                    delete active.backgroundSince;
+                    updateAutomationRun(runtime.deps.store.db, current);
+                });
+            }
+            runtime.setStepWaitingReason(live, stepId, undefined);
+            await runtime.waitForWake(live, signal);
+            continue;
+        }
+
+        // Thread left a background command running: wait up to `script_minutes` showing why, then finish with its report.
+        if (threadRun.status === 'waiting_background') {
+            const now = runtime.now();
+            const bg = backgroundInfo(threadRun, now, activeStep.backgroundSince);
+            if (activeStep.backgroundSince === undefined) {
+                runtime.deps.store.tx(() => {
+                    const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                    const active = current?.runtimeState.activeSteps[stepId];
+                    if (!current || !active) return;
+                    active.backgroundSince = bg.since;
+                    updateAutomationRun(runtime.deps.store.db, current);
+                });
+            }
+            const limitMs = backgroundLimitMs(runtime, stored.run);
+            const elapsed = now - bg.since;
+            if (elapsed < limitMs) {
+                if (stepRow.state === 'waiting_user') {
+                    runtime.leaveWaitingUser(live, stepId);
+                }
+                runtime.setStepWaitingReason(
+                    live,
+                    stepId,
+                    bg.titles ? `Waiting for background command: ${bg.titles}` : 'Waiting for background work'
+                );
+                await runtime.waitForWake(live, signal, Math.min(limitMs - elapsed, 5_000));
                 continue;
             }
             const text = threadRun.result?.trim() || lastTurnText(runtime.deps.store.db, threadRun.id) || '';
+            runtime.setStepWaitingReason(live, stepId, undefined);
             runtime.deps.store.tx(() => {
                 const current = getStoredAutomationRun(runtime.deps.store.db, runId);
                 const active = current?.runtimeState.activeSteps[stepId];
                 if (!current || !active) return;
                 active.phase = 'awaiting_notice';
                 active.acceptedResult = text;
+                delete active.waitingReason;
+                updateAutomationRun(runtime.deps.store.db, current);
+            });
+            continue;
+        }
+
+        if (threadRun.status === 'succeeded') {
+            // A thread is not over while anything under it is actively working (including a child thread's background work)
+            // or has reports on the way, up to `script_minutes` for background commands.
+            const work = isChatWorking(runtime.deps, chatId);
+            if (work.working) {
+                const explanation = explainChatRest(runtime.deps, chatId, {
+                    now: runtime.now(),
+                    bgLimitMs: backgroundLimitMs(runtime, stored.run),
+                });
+                if (explanation.reason) {
+                    runtime.setStepWaitingReason(live, stepId, explanation.reason);
+                    await runtime.waitForWake(live, signal, 100);
+                    continue;
+                }
+            }
+            const text = threadRun.result?.trim() || lastTurnText(runtime.deps.store.db, threadRun.id) || '';
+            runtime.setStepWaitingReason(live, stepId, undefined);
+            runtime.deps.store.tx(() => {
+                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                const active = current?.runtimeState.activeSteps[stepId];
+                if (!current || !active) return;
+                active.phase = 'awaiting_notice';
+                active.acceptedResult = text;
+                delete active.waitingReason;
                 updateAutomationRun(runtime.deps.store.db, current);
             });
             continue;
@@ -932,8 +1356,12 @@ export async function executeAgentStep(
         };
     }
 
-    // Thread that already failed before restart/retry without failing the run.
-    if (stepRow.state === 'failed' && step.thread_of !== undefined) {
+    // Thread whose failure was already delivered to its parent before restart/retry.
+    if (
+        stepRow.state === 'failed' &&
+        step.thread_of !== undefined &&
+        stored.runtimeState.reportedFailedThreads?.includes(step.agent)
+    ) {
         return { ...lane, recentAgents: [...lane.recentAgents, step.agent] };
     }
 
@@ -958,7 +1386,8 @@ export async function executeAgentStep(
         }
 
         const freshActive = freshStored.runtimeState.activeSteps[step.agent];
-        let chatId = freshActive?.chatId ?? freshRow.chatId;
+        let chatId =
+            (freshActive && freshActive.phase !== 'starting' ? freshActive.chatId : undefined) ?? freshRow.chatId;
         let stepFolderPath = freshActive?.folderPath ?? freshRow.folderPath ?? lane.folderPath;
         let stepWorkspaceId = freshActive?.workspaceId ?? freshRow.workspaceId ?? lane.workspaceId;
         const isThread = step.thread_of !== undefined;
@@ -966,7 +1395,7 @@ export async function executeAgentStep(
 
         if (!chatId) {
             if (step.continue !== undefined && continueChatId) {
-                await drainPendingReportsForChat(runtime, live, continueChatId, signal);
+                await drainPendingReportsForChat(runtime, live, step.agent, continueChatId, signal);
             }
             if (step.folder === 'own copy') {
                 const project = requireProject(runtime.deps.store, freshStored.run.projectId);
@@ -1004,15 +1433,19 @@ export async function executeAgentStep(
             parentChatId = started.parentChatId;
             stepFolderPath = started.folderPath;
             stepWorkspaceId = started.workspaceId;
-        } else if (freshActive) {
+        } else if (freshActive && freshActive.phase !== 'starting') {
             resumeInterruptedChatIfNeeded(runtime, runId, step.agent, chatId, freshActive);
         } else {
             // Retry of a previously failed step that still has an existing chat: continue in that chat.
             if (step.continue !== undefined) {
-                await drainPendingReportsForChat(runtime, live, chatId, signal);
+                await drainPendingReportsForChat(runtime, live, step.agent, chatId, signal);
             }
             const existingChat = getChat(runtime.deps.store.db, chatId);
-            if (existingChat && (existingChat.archivedAt === undefined || step.continue !== undefined)) {
+            if (
+                existingChat &&
+                !isChatAbandonedByForceCancel(runtime.deps.store.db, existingChat.id) &&
+                (existingChat.archivedAt === undefined || step.continue !== undefined)
+            ) {
                 const prompt = agentStepPrompt(freshStored.run, step, {
                     isThread: existingChat.parentChatId !== undefined,
                     isContinue: true,
@@ -1021,10 +1454,7 @@ export async function executeAgentStep(
                     const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
                     const row = current.run.steps.find(candidate => candidate.stepId === step.agent)!;
                     const at = runtime.now();
-                    if (existingChat.archivedAt !== undefined) {
-                        const { archivedAt: _archived, ...restored } = existingChat;
-                        saveChat(runtime.deps.store, { ...restored, updatedAt: at });
-                    }
+                    unarchiveChatChain(runtime.deps.store, existingChat.id, at);
                     setChatAutomation(runtime.deps.store.db, existingChat.id, runId, step.agent);
                     const resumed = deliverAutomationMessageInTx(
                         runtime.deps,
@@ -1092,7 +1522,7 @@ export async function executeAgentStep(
     };
 
     if (lockChatId) {
-        return runtime.withChatLock(live, lockChatId, runStep);
+        return runtime.withChatLock(live, lockChatId, signal, runStep);
     }
     return runStep();
 }

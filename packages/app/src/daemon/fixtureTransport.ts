@@ -5451,7 +5451,7 @@ export class FixtureTransport implements Transport {
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode === 'handoff' ? 'queue' : (command.mode ?? 'queue'),
+                    command.mode === 'handoff' || command.mode === 'idle' ? 'queue' : (command.mode ?? 'queue'),
                     command.reply,
                     command.annotations,
                     command.annotationRevision,
@@ -5972,6 +5972,9 @@ export class FixtureTransport implements Transport {
 
                 return ok();
             }
+            case 'automation.cancel':
+            case 'automation.retry':
+                return fail('unavailable', 'The demo data does not run automations');
         }
     }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ciLine, workflowLine, worstOutcome } from './threadMessages';
+import { automationLine, ciLine, workflowLine, worstOutcome } from './threadMessages';
 
 describe('worstOutcome', () => {
     it('is the one outcome when the threads share it', () => {
@@ -42,5 +42,18 @@ describe('workflowLine', () => {
         expect(line('failed')).toBe('Workflow review-change failed');
         expect(line('cancelled')).toBe('Workflow review-change was cancelled');
         expect(line('interrupted')).toBe('Workflow review-change was interrupted');
+    });
+});
+
+describe('automationLine', () => {
+    it('names the automation and the step as one plain line', () => {
+        expect(
+            automationLine({
+                kind: 'automation',
+                runId: 'atr_1',
+                automationName: 'Deploy',
+                stepId: 'test',
+            })
+        ).toBe('Automation Deploy, step test');
     });
 });

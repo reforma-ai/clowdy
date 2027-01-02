@@ -11,8 +11,9 @@ import {
 
 import { readScriptLog, scriptLogPath } from '../src/automations/scripts';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
-import { setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
+import { getDelegationSnapshot, setDelegationSnapshot, writeAutopilotProfiles } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
+import { saveCiRun } from '../src/db/ciRuns';
 import { listItems, listOpenQuestions } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { getRun } from '../src/db/runs';
@@ -26,6 +27,7 @@ import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
     latch,
+    makeRepo,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -1824,17 +1826,1091 @@ flow:
         expect(readFileSync(join(outsideLogs, 's1.log'), 'utf8')).toBe('external-secret');
         expect(existsSync(join(outsideLogs, 's1.context.json'))).toBe(false);
 
-        // 3. Direct tool `--file` symlink escaping the working folder is refused.
-        const outsideDir = tempDir('outside-yaml');
-        const secretYaml = join(outsideDir, 'external.yaml');
-        writeFileSync(secretYaml, validYaml, 'utf8');
-        symlinkSync(secretYaml, join(project.path, 'escape-link.yaml'));
+        // 3. Tool form drops `file` completely: CLI reads `--file` and sends `content`, so direct tool `{ file }` is rejected.
+        const checkTool = toolsFor(toolDeps(h.daemon.services), caller, runs.modeOf(caller)).find(
+            t => t.name === 'automation_check'
+        )!;
+        const runTool = toolsFor(toolDeps(h.daemon.services), caller, runs.modeOf(caller)).find(
+            t => t.name === 'automation_run'
+        )!;
+        expect(Object.hasOwn((checkTool.inputSchema.properties ?? {}) as Record<string, unknown>, 'file')).toBe(false);
+        expect(Object.hasOwn((runTool.inputSchema.properties ?? {}) as Record<string, unknown>, 'file')).toBe(false);
+        await expect(execTool('automation_check', { file: 'escape-link.yaml' })).rejects.toThrow();
+        await expect(execTool('automation_run', { file: 'escape-link.yaml' })).rejects.toThrow();
+    });
 
-        await expect(execTool('automation_check', { file: 'escape-link.yaml' })).rejects.toMatchObject({
+    test('applies delegation role snapshots and instructions to root, thread, and continued agents, and blocks restricted callers from run/retry', async () => {
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('ROOT-REVIEW') || turn.options.prompt.includes('CONT-REVIEW')) {
+                yield* turn.call('automation_done', { result: 'reviewed' });
+            }
+            yield { type: 'text', delta: 'ok', done: true };
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness(
+            { engine: 'claude', timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['claude', engine],
+                ]) as unknown as ReturnType<typeof scriptEngines>,
+                automations: { retryDelayMs: 10, reminderSettleMs: 10 },
+            }
+        );
+        harnesses.push(h);
+        const project = h.openRepo();
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'review',
+                        label: 'Review',
+                        description: 'Read-only review',
+                        instructions: 'REVIEW-ONLY-INSTRUCTIONS',
+                        deny: { claude: ['edits', 'shell'], categories: ['git', 'threads', 'automations'] },
+                        contextPolicy: { mcpServers: false },
+                    },
+                ],
+            },
+        });
+
+        await h.daemon.services.automations.start({
+            runId: 'atr_role_snap',
+            projectId: project.id,
+            document: {
+                name: 'Role Enforcement',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'root', role: 'Review', do: 'ROOT-REVIEW' },
+                    { agent: 'rev', role: 'Review', thread_of: 'root', do: 'THREAD-REVIEW' },
+                    { agent: 'cont', role: 'Review', continue: 'root', do: 'CONT-REVIEW' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h.daemon.services.automations.getRun('atr_role_snap')?.state === 'succeeded',
+            'role-restricted run to finish'
+        );
+
+        const run = h.daemon.services.automations.getRun('atr_role_snap')!;
+        for (const step of run.steps) {
+            const snap = getDelegationSnapshot(h.store.db, step.chatId!);
+            expect(snap?.id).toBe('review');
+            expect(snap?.instructions).toBe('REVIEW-ONLY-INSTRUCTIONS');
+            expect(snap?.deny?.claude).toEqual(['edits', 'shell']);
+        }
+        const rootTurn = engine.turns.find(t => t.prompt.includes('ROOT-REVIEW'))!;
+        const threadTurn = engine.turns.find(t => t.prompt.includes('THREAD-REVIEW'))!;
+        expect(rootTurn.systemPrompt).toContain('REVIEW-ONLY-INSTRUCTIONS');
+        expect(threadTurn.systemPrompt).toContain('REVIEW-ONLY-INSTRUCTIONS');
+        expect(rootTurn.nativeToolDeny?.tools).toContain('Edit');
+        expect(rootTurn.nativeToolDeny?.tools).toContain('Bash');
+        expect(rootTurn.tools.some(t => t.name === 'git_pr_create')).toBe(false);
+        expect(rootTurn.tools.some(t => t.name === 'automation_run')).toBe(false);
+        expect(rootTurn.tools.some(t => t.name === 'automation_done')).toBe(true);
+
+        // Caller whose role denies ANY tool (even leaving shell allowed) is refused `automation_run` and `automation_retry`.
+        const entity = getProject(h.store.db, project.id)!;
+        const limitedChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot', engine: 'claude' }).chat;
+        setChatAutopilot(h.store, limitedChat.id, defaultAutopilotPolicy('full'));
+        setDelegationSnapshot(h.store.db, limitedChat.id, {
+            id: 'limited',
+            deny: { categories: ['git', 'threads'] },
+        });
+        const caller = h.daemon.services.runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: limitedChat.id,
+            summary: 'Restricted role caller',
+            engine: 'claude',
+        });
+        const yaml = formatAutomationYaml({
+            name: 'Blocked',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        const tools = toolsFor(toolDeps(h.daemon.services), caller, 'autopilot');
+        await expect(
+            tools.find(t => t.name === 'automation_run')!.execute({ content: yaml }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'unauthorized' });
+        await expect(
+            tools
+                .find(t => t.name === 'automation_retry')!
+                .execute({ run: 'atr_role_snap' }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'unauthorized' });
+    });
+
+    test('enforces where.device (warning on check, error on run), cross-Space runId isolation, and actAs isolation on chat: same and reads', async () => {
+        const { h, project } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('WORK')) yield* turn.call('automation_done', { result: 'done' });
+            yield { type: 'text', delta: 'private reply', done: true };
+            yield { type: 'done', result: 'done' };
+        });
+
+        const otherProject = h.ok('project.add', { folders: [makeRepo(tempDir('other-space'), 'other')] }).project;
+        const { runs, automations } = h.daemon.services;
+        const entity = getProject(h.store.db, project.id)!;
+
+        // 1. `where.device` naming another machine: warning on `check`, error on `run`.
+        const remoteDeviceYaml = formatAutomationYaml({
+            name: 'Remote Device Flow',
+            triggers: [{ type: 'manual' }],
+            where: { device: 'other-build-server-never-local', checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        const ownerChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat;
+        setChatAutopilot(h.store, ownerChat.id, defaultAutopilotPolicy('full'));
+        const ownerCaller = runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: ownerChat.id,
+            summary: 'Owner',
+        });
+        const ownerTools = toolsFor(toolDeps(h.daemon.services), ownerCaller, 'autopilot');
+        const execOwner = (name: string, input: Record<string, unknown>) =>
+            ownerTools.find(t => t.name === name)!.execute(input, new AbortController().signal);
+
+        const checkRes = (await execOwner('automation_check', { content: remoteDeviceYaml })) as {
+            ok: boolean;
+            warnings: { path: string; message: string }[];
+        };
+        expect(checkRes.ok).toBe(true);
+        expect(checkRes.warnings.some(w => w.path === 'where.device')).toBe(true);
+        await expect(execOwner('automation_run', { content: remoteDeviceYaml })).rejects.toMatchObject({
             code: 'invalid',
         });
-        await expect(execTool('automation_run', { file: 'escape-link.yaml' })).rejects.toMatchObject({
-            code: 'invalid',
+
+        // 2. `run --run-id` of another Space returns not_found instead of leaking the foreign run.
+        await automations.start({
+            runId: 'atr_other_space',
+            projectId: otherProject.id,
+            document: {
+                name: 'Foreign Secret',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
         });
+        await waitFor(() => automations.getRun('atr_other_space')?.state === 'succeeded', 'other space run');
+        const localYaml = formatAutomationYaml({
+            name: 'Mine',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing' },
+            flow: [{ script: 's1', run: 'true', if_fails: 'stop' }],
+        });
+        await expect(
+            execOwner('automation_run', { content: localYaml, runId: 'atr_other_space' })
+        ).rejects.toMatchObject({ code: 'not_found' });
+
+        // 3. `actAs` isolation: `chat: same` never continues another actor's chat, and visibility matches chat-read (`isOwnerVisible`).
+        const bob = { backendId: 'b_1', userId: 'usr_bob' };
+        const sameDoc: AutomationDocument = {
+            name: 'Shared Subject',
+            triggers: [{ type: 'manual' }],
+            where: { checkout: 'existing', chat: 'same' },
+            flow: [{ agent: 'lead', do: 'WORK' }],
+        };
+        await automations.start({
+            runId: 'atr_act_owner',
+            projectId: project.id,
+            document: sameDoc,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_act_owner')?.state === 'succeeded', 'owner run');
+        await automations.start({
+            runId: 'atr_act_bob',
+            projectId: project.id,
+            document: sameDoc,
+            actAs: bob,
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_act_bob')?.state === 'succeeded', 'bob run');
+
+        expect(automations.getRun('atr_act_bob')!.rootChatId).not.toBe(automations.getRun('atr_act_owner')!.rootChatId);
+
+        // Owner cannot see Bob's run, list it, read its log, or start with its runId.
+        const ownerList = (await execOwner('automation_runs', {})) as { runs: { id: string }[] };
+        expect(ownerList.runs.map(r => r.id)).toContain('atr_act_owner');
+        expect(ownerList.runs.map(r => r.id)).not.toContain('atr_act_bob');
+        await expect(execOwner('automation_run_get', { run: 'atr_act_bob' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+        await expect(execOwner('automation_log', { run: 'atr_act_bob', step: 'lead' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+        await expect(execOwner('automation_run', { content: localYaml, runId: 'atr_act_bob' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+
+        // Bob sees only his own run and can read its log, not the owner's.
+        const bobChat = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat;
+        h.store.db
+            .query('UPDATE chats SET owner_backend_id = ?, owner_user_id = ? WHERE id = ?')
+            .run(bob.backendId, bob.userId, bobChat.id);
+        const bobCaller = runs.createRun({
+            project: entity,
+            role: 'orchestrator',
+            chatId: bobChat.id,
+            summary: 'Bob',
+        });
+        const bobTools = toolsFor(toolDeps(h.daemon.services), bobCaller, 'autopilot');
+        const execBob = (name: string, input: Record<string, unknown>) =>
+            bobTools.find(t => t.name === name)!.execute(input, new AbortController().signal);
+
+        const bobList = (await execBob('automation_runs', {})) as { runs: { id: string }[] };
+        expect(bobList.runs.map(r => r.id)).toEqual(['atr_act_bob']);
+        const bobLog = (await execBob('automation_log', { run: 'atr_act_bob', step: 'lead' })) as { content: string };
+        expect(bobLog.content).toContain('private reply');
+        await expect(execBob('automation_run_get', { run: 'atr_act_owner' })).rejects.toMatchObject({
+            code: 'not_found',
+        });
+    });
+
+    test('distinguishes active work from explained rest: CI and waiting_background allow done/thread completion, pending reports block done', async () => {
+        const followPr = (h: Harness, projectId: string, chatId: string) =>
+            saveCiRun(h.store.db, {
+                id: `cci_${chatId}`,
+                projectId,
+                chatId,
+                target: 'https://github.com/o/r/pull/1',
+                createdAt: Date.now(),
+                watch: { changedAt: Date.now() },
+                snapshot: {
+                    title: 'PR',
+                    url: 'https://github.com/o/r/pull/1',
+                    state: 'running',
+                    startedAt: Date.now(),
+                    runIds: [7],
+                    failedRunIds: [],
+                    jobs: [{ id: '1', name: 'build', state: 'running' } as never],
+                },
+            });
+
+        // 1. Active CI watch on the chat does not block done or thread-step completion.
+        let h1!: Harness;
+        let p1Id = '';
+        const setup1 = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Open PR')) {
+                followPr(h1, p1Id, h1.daemon.services.automations.getRun('atr_ci_ok')!.rootChatId!);
+                yield* turn.call('automation_done', { result: 'PR open' });
+            } else if (prompt.includes('Review PR')) {
+                yield { type: 'text', delta: 'looks good', done: true };
+                yield { type: 'done', result: 'looks good' };
+                return;
+            }
+            yield { type: 'done' };
+        });
+        h1 = setup1.h;
+        p1Id = setup1.project.id;
+        await h1.daemon.services.automations.start({
+            runId: 'atr_ci_ok',
+            projectId: p1Id,
+            document: {
+                name: 'CI Does Not Block',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Open PR' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Review PR' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h1.daemon.services.automations.getRun('atr_ci_ok')?.state === 'succeeded', 'CI run');
+        expect(h1.daemon.services.automations.getRun('atr_ci_ok')!.steps[0]!.result).toBe('PR open');
+        expect(h1.daemon.services.automations.getRun('atr_ci_ok')!.steps[1]!.result).toBe('looks good');
+
+        // 2. Pending thread report still in thread_notices refuses done until read by the parent.
+        const order: string[] = [];
+        const eng2 = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Helper work')) {
+                yield { type: 'text', delta: 'helper result', done: true };
+                yield { type: 'done', result: 'helper result' };
+                return;
+            }
+            if (prompt.includes('Step one')) {
+                yield* turn.call('thread_spawn', { title: 'Helper', prompt: 'Helper work' });
+                await waitFor(
+                    () => Boolean(h2.store.db.query('SELECT 1 FROM thread_notices LIMIT 1').get()),
+                    'helper notice queued in thread_notices'
+                );
+                try {
+                    yield* turn.call('automation_done', { result: 'too early' });
+                    order.push('early-accepted');
+                } catch (err) {
+                    order.push(`refused:${(err as Error).message}`);
+                }
+            } else if (prompt.includes('helper result')) {
+                order.push('read-report');
+                yield* turn.call('automation_done', { result: 'after report' });
+            } else if (prompt.includes('Step two')) {
+                order.push('step-two');
+                yield* turn.call('automation_done', { result: 'two' });
+            }
+            yield { type: 'done' };
+        });
+        const h2 = await startHarness(
+            { timings: { ...testConfig().timings, noticeWindowMs: 200 } },
+            { engines: scriptEngines(eng2), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_pending_report',
+            projectId: p2.id,
+            document: {
+                name: 'Pending Report Gate',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Step one' },
+                    { agent: 'two', do: 'Step two' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_pending_report')?.state === 'succeeded',
+            'pending report gate run'
+        );
+        expect(order[0]).toContain('refused:');
+        expect(order.slice(1)).toEqual(['read-report', 'step-two']);
+
+        // 3. Background command (waiting_background) does not block accepted done from advancing the flow.
+        const eng3 = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            if (turn.options.prompt.includes('Start dev')) {
+                yield* turn.call('automation_done', { result: 'started' });
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-1', kind: 'command', title: 'dev server', startedAt: Date.now() }],
+                };
+                yield { type: 'text', delta: 'running', done: true };
+                yield { type: 'done', result: 'running' };
+                await turn.hold(latch());
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'done-two' });
+            yield { type: 'done' };
+        });
+        eng3.sendAnswer = () => true;
+        const h3 = await startHarness(
+            {},
+            { engines: scriptEngines(eng3), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+        await h3.daemon.services.automations.start({
+            runId: 'atr_bg_done',
+            projectId: p3.id,
+            document: {
+                name: 'Background Done',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Start dev' },
+                    { agent: 'two', do: 'Next step' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_bg_done')?.state === 'succeeded',
+            'background done run'
+        );
+        expect(h3.daemon.services.automations.getRun('atr_bg_done')!.result).toBe('done-two');
+    });
+
+    test('preserves a person-paused queue with waiting_user, fails on disabled provider, enters waiting_user on report question, and leaves person-started threads alone on cancel', async () => {
+        // 1. Paused queue stays paused with automation step queued behind person message; resuming runs in order.
+        const gate = join(tempDir('auto-paused-q'), 'go');
+        const holdAsk = latch();
+        const order: string[] = [];
+        const { h: h1, project: p1 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+            else if (prompt.includes('Person asks')) await holdAsk.wait(turn.options.signal);
+            else if (prompt.includes('For later')) order.push('person-queued');
+            else if (prompt.includes('Close it')) {
+                order.push('close');
+                yield* turn.call('automation_done', { result: 'closed' });
+            }
+            yield { type: 'done' };
+        });
+        await h1.daemon.services.automations.start({
+            runId: 'atr_paused_q',
+            projectId: p1.id,
+            document: {
+                name: 'Paused Queue',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { script: 'wait', run: `while [ ! -f "${gate}" ]; do sleep 0.05; done`, if_fails: 'stop' },
+                    { agent: 'close', continue: 'lead', do: 'Close it' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_paused_q')?.steps[1]?.state === 'running',
+            'script gate running'
+        );
+        const leadChatId = h1.daemon.services.automations.getRun('atr_paused_q')!.rootChatId!;
+        h1.ok('chat.send', { chatId: leadChatId, text: 'Person asks' });
+        await waitFor(
+            () => getRun(h1.store.db, getChat(h1.store.db, leadChatId)!.orchestratorRunId!)?.status === 'running',
+            'person turn running'
+        );
+        h1.ok('chat.send', { chatId: leadChatId, text: 'For later', mode: 'queue' });
+        h1.ok('run.cancel', { runId: getChat(h1.store.db, leadChatId)!.orchestratorRunId! });
+        await waitFor(() => getChat(h1.store.db, leadChatId)!.queuePaused === 'stopped', 'queue paused by stop');
+        writeFileSync(gate, '');
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_paused_q')?.state === 'waiting_user',
+            'run to wait for paused queue'
+        );
+        const waitingRun = h1.daemon.services.automations.getRun('atr_paused_q')!;
+        expect(waitingRun.waitingReason).toContain('queue is paused');
+        const pausedChat = getChat(h1.store.db, leadChatId)!;
+        expect(pausedChat.queuePaused).toBe('stopped');
+        expect(pausedChat.queue?.length).toBe(2);
+        expect(pausedChat.queue?.[0]?.text).toBe('For later');
+        // Person explicitly resumes the first queued message -> runs in order and finishes the automation.
+        h1.daemon.services.queue.sendNow(leadChatId, pausedChat.queue![0]!.id);
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_paused_q')?.state === 'succeeded',
+            'run to finish after person resumes paused queue'
+        );
+        expect(order).toEqual(['person-queued', 'close']);
+
+        // 2. Disabled provider while draining pending thread reports fails immediately instead of spinning.
+        const { h: h2, project: p2 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+            else if (prompt.includes('Thread work')) {
+                yield { type: 'text', delta: 'thread report', done: true };
+                yield { type: 'done', result: 'thread report' };
+                return;
+            } else if (prompt.includes('thread report')) {
+                throw new EngineFailure('transient crash');
+            }
+            yield { type: 'done' };
+        });
+        await h2.daemon.services.automations.start({
+            runId: 'atr_disabled_prov',
+            projectId: p2.id,
+            document: {
+                name: 'Disabled Provider',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { agent: 't1', thread_of: 'lead', do: 'Thread work' },
+                    { agent: 't2', thread_of: 'lead', do: 'Thread work two' },
+                    { agent: 'close', continue: 'lead', do: 'Close' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        // Disable provider as soon as t1 finishes and report hits the queue.
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_disabled_prov')?.steps[1]?.state === 'succeeded',
+            't1 finished'
+        );
+        h2.daemon.services.agents.isEnabled = () => false;
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_disabled_prov')?.state === 'failed',
+            'disabled provider to fail run'
+        );
+        expect(h2.daemon.services.automations.getRun('atr_disabled_prov')!.error).toContain('switched off');
+
+        // 3. Question asked while reading a thread report puts the automation run into waiting_user.
+        const { h: h3, project: p3 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+            else if (prompt.includes('Report one')) {
+                yield { type: 'text', delta: 'report one', done: true };
+                yield { type: 'done', result: 'report one' };
+                return;
+            } else if (prompt.includes('Report two')) {
+                yield { type: 'text', delta: 'report two', done: true };
+                yield { type: 'done', result: 'report two' };
+                return;
+            } else if (prompt.includes('report one')) {
+                const ask = turn.options.tools.find(tool => tool.name === 'ask_user')!;
+                await ask.execute(
+                    { questions: [{ id: 'q', prompt: 'Approve?', options: [{ id: 'y', label: 'Yes' }] }] },
+                    turn.options.signal,
+                    true
+                );
+            } else if (prompt.includes('Close it')) {
+                yield* turn.call('automation_done', { result: 'closed' });
+            }
+            yield { type: 'done' };
+        });
+        await h3.daemon.services.automations.start({
+            runId: 'atr_report_q',
+            projectId: p3.id,
+            document: {
+                name: 'Report Question',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { agent: 't1', thread_of: 'lead', do: 'Report one' },
+                    { agent: 't2', thread_of: 'lead', do: 'Report two' },
+                    { agent: 'close', continue: 'lead', do: 'Close it' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_report_q')?.state === 'waiting_user',
+            'run to enter waiting_user on report question'
+        );
+        expect(h3.daemon.services.automations.getRun('atr_report_q')!.waitingStepId).toBe('close');
+
+        // 4. Cancel stops automation threads but leaves a person-started thread running and its report deliverable.
+        const holdPersonThread = latch();
+        const { h: h4, project: p4 } = await setupEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
+            else if (prompt.includes('Person wants')) {
+                yield* turn.call('thread_spawn', { title: 'Person Thread', prompt: 'Look into it' });
+            } else if (prompt.includes('Look into it')) {
+                await holdPersonThread.wait(turn.options.signal);
+                yield { type: 'text', delta: 'person findings', done: true };
+                yield { type: 'done', result: 'person findings' };
+                return;
+            }
+            yield { type: 'done' };
+        });
+        await h4.daemon.services.automations.start({
+            runId: 'atr_person_thread',
+            projectId: p4.id,
+            document: {
+                name: 'Person Thread Isolation',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead goes' },
+                    { script: 'slow', run: 'sleep 30', if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h4.daemon.services.automations.getRun('atr_person_thread')?.steps[1]?.state === 'running',
+            'slow script running'
+        );
+        const lead4 = h4.daemon.services.automations.getRun('atr_person_thread')!.rootChatId!;
+        h4.ok('chat.send', { chatId: lead4, text: 'Person wants a look' });
+        await waitFor(() => {
+            const row = h4.store.db.query("SELECT id FROM chats WHERE title = 'Person Thread'").get() as {
+                id: string;
+            } | null;
+            return Boolean(
+                row && getRun(h4.store.db, getChat(h4.store.db, row.id)!.orchestratorRunId!)?.status === 'running'
+            );
+        }, 'person thread running');
+        const personThreadId = (
+            h4.store.db.query("SELECT id FROM chats WHERE title = 'Person Thread'").get() as { id: string }
+        ).id;
+        await h4.daemon.services.automations.cancel('atr_person_thread', 'stop');
+        expect(getRun(h4.store.db, getChat(h4.store.db, personThreadId)!.orchestratorRunId!)?.status).toBe('running');
+        holdPersonThread.release();
+        await waitFor(
+            () => getRun(h4.store.db, getChat(h4.store.db, personThreadId)!.orchestratorRunId!)?.status === 'succeeded',
+            'person thread finishes after cancel'
+        );
+    });
+
+    test('drops automation.run.upserted for chatsOnly actors, keeps chat role on continue without touching Default pool, and resets role on chat: same', async () => {
+        const seen: { word: string; alpha: boolean; beta: boolean; def: boolean; git: boolean }[] = [];
+        const engine = new ScriptEngine(async function* (turn: Turn) {
+            const prompt = turn.options.prompt;
+            const word = /STEP-([A-Z0-9]+)/.exec(prompt)?.[1] ?? 'other';
+            seen.push({
+                word,
+                alpha: turn.options.systemPrompt?.includes('ALPHA-ONLY') ?? false,
+                beta: turn.options.systemPrompt?.includes('BETA-ONLY') ?? false,
+                def: turn.options.systemPrompt?.includes('DEFAULT-ONLY') ?? false,
+                git: turn.options.tools.some(tool => tool.name === 'git_pr_create'),
+            });
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done', result: 'ok' };
+        });
+        const h = await startHarness(
+            { engine: 'claude', timings: { ...testConfig().timings, noticeWindowMs: 10 } },
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['claude', engine],
+                ]),
+                automations: { retryDelayMs: 10, reminderSettleMs: 10 },
+            }
+        );
+        harnesses.push(h);
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'default',
+                        label: 'Default',
+                        description: 'd',
+                        instructions: 'DEFAULT-ONLY',
+                        // Unavailable model in Default's pool: continue must not consult it.
+                        models: [{ kind: 'model', engine: 'opencode', model: 'missing-model' }],
+                    },
+                    {
+                        id: 'alpha',
+                        label: 'Alpha',
+                        description: 'a',
+                        instructions: 'ALPHA-ONLY',
+                        deny: { categories: ['git'] },
+                        models: [{ kind: 'model', engine: 'claude', model: 'c1' }],
+                    },
+                    {
+                        id: 'beta',
+                        label: 'Beta',
+                        description: 'b',
+                        instructions: 'BETA-ONLY',
+                        models: [{ kind: 'model', engine: 'claude', model: 'c1' }],
+                    },
+                ],
+            },
+        });
+        const project = h.openRepo();
+        const { automations, store } = h.daemon.services;
+        const accountOwner = { backendId: 'b_1', userId: 'usr_auto', spaceId: 'spc_1' };
+
+        // 1. Run with Alpha then continue without a role: keeps Alpha and succeeds despite unavailable Default pool.
+        await automations.start({
+            runId: 'atr_role_1',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            roleIds: { lead: 'alpha' },
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [
+                    { agent: 'lead', role: 'Alpha', do: 'STEP-FIRST' },
+                    { agent: 'follow', continue: 'lead', do: 'STEP-CONT' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_1')?.state === 'succeeded', 'atr_role_1');
+        expect(seen).toEqual([
+            { word: 'FIRST', alpha: true, beta: false, def: false, git: false },
+            { word: 'CONT', alpha: true, beta: false, def: false, git: false },
+        ]);
+
+        // 2. `chatsOnly` actor for the same Automations account sees chat events, never `automation.run.upserted`.
+        const chatsOnlyActor = {
+            owner: false,
+            backendId: accountOwner.backendId,
+            userId: accountOwner.userId,
+            spaceId: accountOwner.spaceId,
+            visibleProjectIds: new Set([project.id]),
+            chatsOnly: true as const,
+        };
+        const memberEvents = store
+            .eventBatchAfter(0, project.id, 200, chatsOnlyActor)
+            .rows.map(row => (JSON.parse(row.data) as { type: string }).type);
+        expect(memberEvents).toContain('chat.upserted');
+        expect(memberEvents).not.toContain('automation.run.upserted');
+
+        // 3. New `chat: same` run without a role resets role to Default with no Alpha leftovers, then Beta replaces it.
+        seen.length = 0;
+        await automations.start({
+            runId: 'atr_role_2',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', do: 'STEP-SECOND' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_2')?.state === 'succeeded', 'atr_role_2');
+        expect(seen).toEqual([{ word: 'SECOND', alpha: false, beta: false, def: true, git: true }]);
+        const sameChatId = automations.getRun('atr_role_2')!.rootChatId!;
+        expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('default');
+
+        seen.length = 0;
+        await automations.start({
+            runId: 'atr_role_3',
+            projectId: project.id,
+            subject: 'RoleSubj',
+            actAs: accountOwner,
+            roleIds: { lead: 'beta' },
+            document: {
+                name: 'Role Flow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing', chat: 'same' },
+                flow: [{ agent: 'lead', role: 'Beta', do: 'STEP-THIRD' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => automations.getRun('atr_role_3')?.state === 'succeeded', 'atr_role_3');
+        expect(seen).toEqual([{ word: 'THIRD', alpha: false, beta: true, def: false, git: true }]);
+        expect(getChat(store.db, sameChatId)?.delegationRole?.id).toBe('beta');
+    });
+
+    test('enforces background command limits with named reminders and thread completion, counts child background as work, isolates per-lane waiting reasons, preserves post-run live sessions, and applies unified thread/workflow ownership', async () => {
+        // 1. Root step in waiting_background sets waitingReason, then reminds naming the command past scriptTimeoutMs;
+        //    thread step in waiting_background finishes with its report past scriptTimeoutMs.
+        const remindersGot: string[] = [];
+        const bgEng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Root bg')) {
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-1', kind: 'command', title: 'dev server' }],
+                };
+                yield { type: 'text', delta: 'server started', done: true };
+                yield { type: 'done', result: 'server started' };
+                for (;;) {
+                    const next = await turn.received();
+                    if (next === undefined) return;
+                    remindersGot.push(next);
+                    if (next.includes('dev server')) {
+                        yield* turn.call('automation_done', { result: 'closed after reminder' });
+                        yield { type: 'background', items: [] };
+                        yield { type: 'done', result: 'closed after reminder' };
+                        return;
+                    }
+                    yield { type: 'done', result: 'ack' };
+                }
+            }
+            if (prompt.includes('Thread bg')) {
+                yield {
+                    type: 'background',
+                    items: [{ id: 'cmd-2', kind: 'command', title: 'bg watcher' }],
+                };
+                yield { type: 'text', delta: 'thread partial report', done: true };
+                yield { type: 'done', result: 'thread partial report' };
+                await turn.hold(latch());
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        bgEng.sendAnswer = () => true;
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(bgEng),
+                automations: { retryDelayMs: 10, reminderSettleMs: 10, scriptTimeoutMs: 150 },
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+        await h1.daemon.services.automations.start({
+            runId: 'atr_bg_expiry',
+            projectId: p1.id,
+            document: {
+                name: 'Background Expiry',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Root bg' },
+                    { agent: 'rev', thread_of: 'lead', do: 'Thread bg' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h1.daemon.services.automations.getRun('atr_bg_expiry')?.state === 'succeeded',
+            'background expiry run to succeed'
+        );
+        expect(remindersGot.some(text => text.includes('dev server'))).toBe(true);
+        expect(h1.daemon.services.automations.getRun('atr_bg_expiry')!.steps[1]!.result).toBe('thread partial report');
+
+        // 2. Child thread in waiting_background counts as work blocking done; parallel lane never clobbers another lane's waitingReason.
+        const wakeChild = latch();
+        const holdLaneB = latch();
+        let earlyDoneError = '';
+        const h2Eng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Child tests')) {
+                yield { type: 'background', items: [{ id: 'c1', kind: 'command', title: 'tests' }] };
+                yield { type: 'text', delta: 'running tests', done: true };
+                yield { type: 'done', result: 'running tests' };
+                await wakeChild.wait(turn.options.signal);
+                yield { type: 'background', items: [] };
+                yield { type: 'text', delta: 'tests passed', done: true };
+                yield { type: 'done', result: 'tests passed' };
+                return;
+            }
+            if (prompt.includes('Parent spawns')) {
+                yield* turn.call('thread_spawn', { title: 'Child', prompt: 'Child tests' });
+                await waitFor(() => {
+                    const row = h2.store.db.query("SELECT id FROM chats WHERE title = 'Child'").get() as {
+                        id: string;
+                    } | null;
+                    return Boolean(
+                        row &&
+                            getRun(h2.store.db, getChat(h2.store.db, row.id)!.orchestratorRunId!)?.status ===
+                                'waiting_background'
+                    );
+                }, 'child waiting_background');
+                try {
+                    yield* turn.call('automation_done', { result: 'early' });
+                } catch (err) {
+                    earlyDoneError = (err as Error).message;
+                }
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('tests passed')) {
+                yield* turn.call('automation_done', { result: 'after child' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Lane limit')) {
+                yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+                return;
+            }
+            if (prompt.includes('Lane work')) {
+                await holdLaneB.wait(turn.options.signal);
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h2Eng.sendAnswer = () => true;
+        const h2 = await startHarness(
+            {},
+            { engines: scriptEngines(h2Eng), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h2);
+        const p2 = h2.openRepo();
+        await h2.daemon.services.automations.start({
+            runId: 'atr_child_bg',
+            projectId: p2.id,
+            document: {
+                name: 'Child Bg Work',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Parent spawns' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => earlyDoneError.includes('Child'), 'done refused while child in waiting_background');
+        wakeChild.release();
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_child_bg')?.state === 'succeeded',
+            'child bg run finishes'
+        );
+
+        await h2.daemon.services.automations.start({
+            runId: 'atr_lane_reason',
+            projectId: p2.id,
+            document: {
+                name: 'Lane Reason Isolation',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    {
+                        parallel: [
+                            { agent: 'b', do: 'Lane work' },
+                            { agent: 'a', do: 'Lane limit' },
+                        ],
+                    },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => Boolean(h2.daemon.services.automations.getRun('atr_lane_reason')?.waitingReason),
+            'lane a usage limit reason visible'
+        );
+        await Bun.sleep(100);
+        expect(h2.daemon.services.automations.getRun('atr_lane_reason')!.waitingReason).toContain('usage limit');
+        await h2.daemon.services.automations.cancel('atr_lane_reason', 'done');
+
+        // 3. Person message after run ends keeps live background session; thread_tell adopts thread; person workflow survives cancel.
+        let liveServers = 0;
+        const liveGot: string[] = [];
+        const h3Eng = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s-${turn.number}` };
+            const prompt = turn.options.prompt;
+            if (prompt.includes('Serve and finish')) {
+                liveServers++;
+                yield* turn.call('automation_done', { result: 'served' });
+                yield { type: 'background', items: [{ id: 's1', kind: 'command', title: 'dev server' }] };
+                yield { type: 'text', delta: 'up', done: true };
+                yield { type: 'done', result: 'up' };
+                for (;;) {
+                    const msg = await turn.received();
+                    if (msg === undefined) {
+                        liveServers--;
+                        return;
+                    }
+                    liveGot.push(msg);
+                    yield { type: 'text', delta: 'answered', done: true };
+                    yield { type: 'done', result: 'answered' };
+                }
+            }
+            if (prompt.includes('Adopt helper 1')) {
+                yield* turn.call('thread_spawn', { title: 'Adopted', prompt: 'Helper init' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Helper init')) {
+                yield { type: 'text', delta: 'helper ready', done: true };
+                yield { type: 'done', result: 'helper ready' };
+                return;
+            }
+            if (prompt.includes('helper ready')) {
+                yield* turn.call('automation_done', { result: 'r1' });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Adopt helper 2')) {
+                const helperId = (
+                    h3.store.db.query("SELECT id FROM chats WHERE title = 'Adopted'").get() as { id: string }
+                ).id;
+                yield* turn.call('thread_tell', { thread: helperId, message: 'More work' });
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            if (prompt.includes('More work')) {
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            if (prompt.includes('Person workflow')) {
+                yield* turn.call('workflow_run', {
+                    script: "export const meta = { name: 'solo', description: 'solo' };\nreturn await agent('Hold wf');",
+                });
+                yield { type: 'done' };
+                return;
+            }
+            if (prompt.includes('Hold wf')) {
+                await latch().wait(turn.options.signal);
+                return;
+            }
+            yield* turn.call('automation_done', { result: 'ok' });
+            yield { type: 'done' };
+        });
+        h3Eng.sendAnswer = () => true;
+        const h3 = await startHarness(
+            {},
+            { engines: scriptEngines(h3Eng), automations: { retryDelayMs: 10, reminderSettleMs: 10 } }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+
+        // 20c: person message after run ends keeps live session.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_20c_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Keep Live Server',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'lead', do: 'Serve and finish' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_20c_reg')?.state === 'succeeded', '20c done');
+        const srvChat = h3.daemon.services.automations.getRun('atr_20c_reg')!.rootChatId!;
+        h3.ok('chat.send', { chatId: srvChat, text: 'Person checks server' });
+        await waitFor(() => liveGot.length === 1, 'live session received person message');
+        expect(liveServers).toBe(1);
+
+        // 21a: thread_tell from run 2 adopts run 1's thread so cancel stops it.
+        const sameAdopt = { checkout: 'existing' as const, chat: 'same' as const };
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21a_reg1',
+            projectId: p3.id,
+            subject: 'adopt-sub',
+            document: {
+                name: 'Adopt',
+                triggers: [{ type: 'manual' }],
+                where: sameAdopt,
+                flow: [{ agent: 'lead', do: 'Adopt helper 1' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(() => h3.daemon.services.automations.getRun('atr_21a_reg1')?.state === 'succeeded', '21a1');
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21a_reg2',
+            projectId: p3.id,
+            subject: 'adopt-sub',
+            document: {
+                name: 'Adopt',
+                triggers: [{ type: 'manual' }],
+                where: sameAdopt,
+                flow: [{ agent: 'lead', do: 'Adopt helper 2' }],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        const adoptedId = (h3.store.db.query("SELECT id FROM chats WHERE title = 'Adopted'").get() as { id: string })
+            .id;
+        await waitFor(
+            () => getRun(h3.store.db, getChat(h3.store.db, adoptedId)!.orchestratorRunId!)?.status === 'running',
+            'adopted thread running'
+        );
+        await h3.daemon.services.automations.cancel('atr_21a_reg2', 'stop');
+        expect(getRun(h3.store.db, getChat(h3.store.db, adoptedId)!.orchestratorRunId!)?.status).toBe('cancelled');
+
+        // 21f: person-started workflow between two steps stays running on cancel.
+        await h3.daemon.services.automations.start({
+            runId: 'atr_21f_reg',
+            projectId: p3.id,
+            document: {
+                name: 'Person Workflow',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [
+                    { agent: 'lead', do: 'Lead ok' },
+                    { script: 'slow', run: 'sleep 20', if_fails: 'stop' },
+                ],
+            },
+            trigger: { type: 'manual', firedAt: Date.now() },
+        });
+        await waitFor(
+            () => h3.daemon.services.automations.getRun('atr_21f_reg')?.steps[1]?.state === 'running',
+            'slow script running'
+        );
+        h3.ok('chat.send', {
+            chatId: h3.daemon.services.automations.getRun('atr_21f_reg')!.rootChatId!,
+            text: 'Person workflow',
+        });
+        await waitFor(
+            () =>
+                (h3.store.db.query('SELECT state FROM workflow_runs').get() as { state: string } | null)?.state ===
+                'running',
+            'person workflow running'
+        );
+        await h3.daemon.services.automations.cancel('atr_21f_reg', 'stop');
+        expect((h3.store.db.query('SELECT state FROM workflow_runs').get() as { state: string } | null)?.state).toBe(
+            'running'
+        );
     });
 });

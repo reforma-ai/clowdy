@@ -1,13 +1,15 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyBackendWorkspaceHttpRoute, turnScope } from '@clowdy/protocol';
 
 import { memberActor } from '../src/actor';
 import { guardAutomationRequest } from '../src/backend/worker/automationAccess';
+import { executeCommandAsync } from '../src/commands';
+import { getProject } from '../src/db/projects';
 import { automationDevice, repository } from './automation-devices-fixture';
 import { cleanup, closeFixtures, frames } from './backend-workspace-fixture';
-import { cleanTempDirs, git, waitFor } from './helpers';
+import { cleanTempDirs, command, git, tempDir, waitFor } from './helpers';
 import { json } from './shared-device-fixture';
 
 import type { AutomationDeviceFixture } from './automation-devices-fixture';
@@ -122,6 +124,66 @@ describe('who opens an automation chat', () => {
         expect((await d.open(bob, `chats/${thread}/items`)).status).toBe(200);
         expect((await chatIds(await d.open(bob, `${d.P}/snapshot`))).sort()).toEqual([chatId, thread].sort());
         expect((await d.open(d.dan.credential.token, `chats/${thread}/items`)).status).toBe(404);
+    });
+});
+
+describe('a Space that takes over the project of a deleted one', () => {
+    test('gets none of its automation chats, their threads, files or events', async () => {
+        const spawning: Script = async function* (turn) {
+            if (turn.options.prompt.includes('Do the work'))
+                yield* turn.call('thread_spawn', { title: 'Part one', prompt: 'Only a part' });
+            yield { type: 'done' };
+        };
+        const d = await automationDevice(spawning);
+        const bob = d.bob.credential.token;
+        const { chatId } = await d.start();
+        const { db } = d.h.store;
+        const thread = await waitFor(
+            () => (db.query('SELECT id FROM chats WHERE parent_chat_id=?').get(chatId) as { id: string } | null)?.id,
+            'the thread'
+        );
+        const upload = await d.open(bob, `${d.P}/attachments?name=secret.txt`, {
+            method: 'POST',
+            headers: { 'content-type': 'text/plain' },
+            body: 'of the first Space',
+        });
+        expect(upload.status).toBeLessThan(300);
+        const file = ((await upload.json()) as { id: string }).id;
+        expect((await d.open(bob, `${d.P}/attachments/${file}`)).status).toBe(200);
+
+        const second = await d.f.store.db.write(tx =>
+            d.f.store.createSpace(tx, d.f.client.principal, d.org.id, 'Second')
+        );
+        d.worker.releaseSpace(d.f.backendId, d.space.id);
+        expect(d.worker.assignProject(d.projectId, d.f.backendId, second.id)).toBe(true);
+        const open = (target: string) => d.open(bob, target, {}, second.id);
+
+        const own = await d.start({ spaceId: second.id });
+        expect(own.projectId).toBe(d.projectId);
+        expect((await open(`chats/${own.chatId}/items`)).status).toBe(200);
+        const ownThread = (
+            await waitFor(
+                () => db.query('SELECT id FROM chats WHERE parent_chat_id=?').get(own.chatId) as { id: string } | null,
+                'the thread of the second Space'
+            )
+        ).id;
+        expect((await open(`chats/${ownThread}/items`)).status).toBe(200);
+        for (const id of [chatId, thread]) {
+            expect((await open(`chats/${id}/items`)).status).toBe(404);
+            expect((await d.run(bob, { type: 'chat.send', chatId: id, text: 'Hello' }, second.id)).status).toBe(404);
+        }
+        expect((await open(`${d.P}/attachments/${file}`)).status).toBe(404);
+        expect((await chatIds(await open(`${d.P}/snapshot`))).sort()).toEqual([own.chatId, ownThread].sort());
+
+        const reading = frames((await open('events?cursor=0')).body!);
+        cleanup.push(() => reading.cancel());
+        await reading.until(frame => frame.includes(ownThread));
+        expect(reading.seen.join('\n')).not.toContain(chatId);
+        expect(reading.seen.join('\n')).not.toContain(thread);
+
+        // A chat from before chats said their Space is nobody's to open.
+        db.query('UPDATE chats SET owner_space_id=NULL WHERE id=?').run(own.chatId);
+        expect((await open(`chats/${own.chatId}/items`)).status).toBe(404);
     });
 });
 
@@ -261,7 +323,11 @@ describe('what an automation chat gives', () => {
     test('the device refuses by itself what Cloud should not have let through', async () => {
         const d = await automationDevice();
         const { chatId } = await d.start();
-        const actor = { ...memberActor(d.f.backendId, d.account, new Set([d.projectId])), chatsOnly: true as const };
+        const actor = {
+            ...memberActor(d.f.backendId, d.account, new Set([d.projectId])),
+            spaceId: d.space.id,
+            chatsOnly: true as const,
+        };
         const guard = (method: string, target: string, body?: unknown, caller: 'member' | 'cloud' = 'member') =>
             guardAutomationRequest(
                 d.h.store,
@@ -351,7 +417,11 @@ describe('what an automation chat gives', () => {
             expect([target, (await d.open(bob, target)).status]).toEqual([target, status]);
 
         // The start of the list is the worktree's own, whatever commit the request names.
-        const actor = { ...memberActor(d.f.backendId, d.account, new Set([d.projectId])), chatsOnly: true as const };
+        const actor = {
+            ...memberActor(d.f.backendId, d.account, new Set([d.projectId])),
+            spaceId: d.space.id,
+            chatsOnly: true as const,
+        };
         const route = classifyBackendWorkspaceHttpRoute(
             'GET',
             `/v1/${at(workspace.id, 'file', `&path=a&from=${head}`)}`
@@ -370,6 +440,60 @@ describe('what an automation chat gives', () => {
             workspace.id
         );
         expect((await d.open(bob, at(workspace.id, 'changes'))).status).toBe(409);
+    });
+
+    test('work of somebody else in the same worktree hides it, whichever project they work from', async () => {
+        const d = await automationDevice();
+        await repository(d);
+        const { chatId } = await d.start();
+        await idle(d, chatId);
+        const { id, path } = d.h.store.db
+            .query('SELECT w.id, w.path FROM chats c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=?')
+            .get(chatId) as { id: string; path: string };
+        const see = async () =>
+            (await d.open(d.bob.credential.token, `${d.P}/git/changes?folderId=${d.folderId}&workspaceId=${id}`))
+                .status;
+        expect(await see()).toBe(200);
+
+        // Another project of the owner with the same repository has a row of its own for the same folder.
+        const { project } = d.h.ok('project.add', { name: 'Also mine', folders: [d.path, tempDir('beside')] });
+        const made = await executeCommandAsync(
+            d.h.daemon.services,
+            command('chat.create', {
+                projectId: project.id,
+                folderId: project.folders[0].id,
+                workspace: { mode: 'existing', path },
+            })
+        );
+        const { chat } = (made as { data: { chat: { id: string; workspace: { id: string } } } }).data;
+        expect(chat.workspace.id).not.toBe(id);
+        expect(await see()).toBe(409);
+        d.h.store.db.query('UPDATE chats SET workspace_id=NULL WHERE id=?').run(chat.id);
+        expect(await see()).toBe(200);
+        // And a project can have the worktree itself as its folder, which has no row at all.
+        d.h.ok('project.add', { name: 'The worktree', folders: [path] });
+        expect(await see()).toBe(409);
+    });
+
+    test('a repository without a commit is worked on in its folder, and its changes stay hidden', async () => {
+        const d = await automationDevice();
+        const folderId = await repository(d, undefined, false);
+        const empty = realpathSync(tempDir('empty-repo'));
+        git(empty, 'init', '-q');
+        git(empty, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+        d.worker.mapFolder(d.f.backendId, d.space.id, folderId, empty);
+        const { chatId } = await d.start();
+        const chat = d.h.store.db
+            .query('SELECT folder_id AS folder, workspace_id AS workspace FROM chats WHERE id=?')
+            .get(chatId) as {
+            folder: string;
+            workspace: string | null;
+        };
+        expect(chat.workspace).toBeNull();
+        expect(getProject(d.h.store.db, d.projectId)!.folders.find(({ id }) => id === chat.folder)!.path).toBe(empty);
+        const changes = await d.open(d.bob.credential.token, `${d.P}/git/changes?folderId=${chat.folder}`);
+        expect(changes.status).toBe(409);
+        expect(await changes.json()).toMatchObject({ error: { details: { reason: 'shared_folder' } } });
     });
 
     test('a turn in a folder people share shows nothing of what changed there, and says why', async () => {

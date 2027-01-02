@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
+import { authorNote } from '../src/runs/prompts';
 import { automationDevice, repository } from './automation-devices-fixture';
 import { cleanup, closeFixtures, confirmFixtureClient, frames } from './backend-workspace-fixture';
 import { cleanTempDirs, waitFor } from './helpers';
@@ -161,6 +162,13 @@ describe('the person who writes', () => {
         expect(JSON.stringify(items.find(body => body.kind === 'assistant'))).toContain('This answer is from');
         // What Cloud itself sent is from nobody.
         expect(items.find(body => body.kind === 'user')).not.toHaveProperty('author');
+    });
+
+    test('has a name that reads as it looks', () => {
+        expect(authorNote({ userId: 'u', name: 'Ann\u202Egnp\u200B\u2066 \u3164Lee"' }, 'message')).toBe(
+            '[This message is from "Anngnp Lee\\""]'
+        );
+        expect(authorNote({ userId: 'u', name: '\u200B\u202E' }, 'answer')).toBe('[This answer is from "?"]');
     });
 
     test('has a picture for people of the Space, and never the digest of an email', async () => {

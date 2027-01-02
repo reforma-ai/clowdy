@@ -1,6 +1,6 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorOfOwner, getChatOwner } from '../actor';
 import { getChatLastRun, setChatLastRun, setForkPoint } from '../db/chats';
 import { canReusePendingSession, firstUserItem, itemBefore, listItems, nextSeq } from '../db/items';
 import { firstWords, isFirstWords, requireChat, saveChat } from '../domain/chats';
@@ -110,9 +110,7 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
 
     // The agent is asked before anything changes, so a request that the rewrite would refuse anyway must not cost a fork: the files are checked as the send will.
     const chatOwner = getChatOwner(store.db, chat.id);
-    const chatActor =
-        services.actor ??
-        (chatOwner ? memberActor(chatOwner.backendId, chatOwner.userId, new Set([chat.projectId])) : LOCAL_OWNER_ACTOR);
+    const chatActor = services.actor ?? actorOfOwner(chatOwner, chat.projectId);
     attachments.claim(
         chat.projectId,
         attachmentIds,

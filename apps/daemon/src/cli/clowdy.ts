@@ -609,15 +609,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
-        if (
-            (tool.name === 'automation_check' || tool.name === 'automation_run') &&
-            typeof input.file === 'string' &&
-            input.content === undefined
-        ) {
-            input.content = await io.readText(input.file);
-            delete input.file;
-        }
-
         for (const [name, source] of Object.entries(parsed.files)) {
             const text = await io.readText(source);
             const property = tool.inputSchema.properties?.[name];

@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { delegatedSnapshot, readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
+import { automationRunOfWorkflow } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { hasWorkflowMessage } from '../db/items';
 import { getProject } from '../db/projects';
@@ -476,6 +477,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             }
 
             const { engine, model, effort } = request.selection;
+            const autoRunId = automationRunOfWorkflow(store.db, request.runId);
             const chat = threads.createThreadChat(
                 origin,
                 project,
@@ -492,6 +494,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     folderId: origin.folderId,
                     workflowRunId: request.runId,
                     workflowCall: request.index,
+                    ...(autoRunId && { automationRunId: autoRunId }),
                 },
                 'worker'
             );
