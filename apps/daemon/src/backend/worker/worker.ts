@@ -36,7 +36,8 @@ function validMessage(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
     const m = value as Record<string, unknown>;
     const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 300;
-    if (m.type === 'welcome') return text(m.backendId) && text(m.machineId);
+    if (m.type === 'welcome')
+        return text(m.backendId) && text(m.machineId) && (m.machineName === undefined || text(m.machineName));
     if (m.type === 'result-ack' || m.type === 'chat-activity-ack') return text(m.id);
     if (m.type === 'push-state') return typeof m.active === 'boolean';
     // The ephemeral receiver validates its own scope and credentials before execution
@@ -233,8 +234,11 @@ class BackendConnection {
                 this.socket?.close(4003, 'Unexpected backend');
                 return;
             }
+            if (message.machineName) this.store.setMachineName(backendId, machineId, message.machineName);
+            const wasConnected = this.connected;
             this.connected = true;
             this.delay.reset();
+            if (wasConnected) return;
             for (const result of this.store.outbox(backendId)) this.send(result);
             workerBackendConnected(this.store, backendId);
             void flushWorkerOutbox(this.store, backendId).catch(() => undefined);

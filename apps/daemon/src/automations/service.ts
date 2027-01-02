@@ -34,7 +34,7 @@ import {
     getStoredAutomationRun,
     insertAutomationRun,
     isChatAbandonedByForceCancel,
-    lastAutomationRunEventAt,
+    lastAutomationActivityAt,
     latestSubjectRootChat,
     latestSubjectRunWithChat,
     listActiveAutomationRuns,
@@ -1096,10 +1096,28 @@ export class AutomationService implements AutomationRunController {
             } else {
                 if (stored.run.state === 'running' || stored.run.state === 'retrying') {
                     const at = this.now();
+                    const allChats = this.allChatIdsOfRun(stored);
+                    const lastActivity = lastAutomationActivityAt(this.deps.store.db, stored.run.id, allChats);
+                    let downtimeMs = 0;
                     if (stored.run.workStartedAt !== undefined) {
                         const baseAt = Math.max(stored.run.workStartedAt, stored.run.startedAt ?? stored.run.createdAt);
-                        const lastAt = lastAutomationRunEventAt(this.deps.store.db, stored.run.id) ?? baseAt;
-                        stored.run.workMs += Math.max(0, Math.min(lastAt, at) - baseAt);
+                        const lastAt = Math.max(baseAt, Math.min(lastActivity ?? baseAt, at));
+                        stored.run.workMs += Math.max(0, lastAt - baseAt);
+                        downtimeMs = Math.max(0, at - lastAt);
+                    } else if (stored.runtimeState.pausedAt !== undefined) {
+                        downtimeMs = Math.max(0, at - stored.runtimeState.pausedAt);
+                    } else if (lastActivity !== undefined && lastActivity < at) {
+                        downtimeMs = Math.max(0, at - lastActivity);
+                    }
+                    delete stored.runtimeState.pausedAt;
+                    if (downtimeMs > 0) {
+                        for (const activeStep of Object.values(stored.runtimeState.activeSteps)) {
+                            const stepRow = stored.run.steps.find(candidate => candidate.stepId === activeStep.stepId);
+                            if (stepRow?.startedAt !== undefined && stepRow.finishedAt === undefined) {
+                                stepRow.startedAt = Math.min(at, stepRow.startedAt + downtimeMs);
+                                updateAutomationStep(this.deps.store.db, stored.run.id, stepRow);
+                            }
+                        }
                     }
                     stored.run.workStartedAt = at;
                     updateAutomationRun(this.deps.store.db, stored);
@@ -1333,9 +1351,9 @@ export class AutomationService implements AutomationRunController {
             }).filter(other => other.run.id !== runId && other.createdOrder < myOrder);
             for (const other of older) {
                 this.checkSignal(live);
-                this.setWaitingReason(runId, `Waiting for automation run ${other.run.id} to stop`);
+                this.setWaitingReason(runId, 'Waiting for the previous run to stop');
                 await this.raceAbort(
-                    this.cancel(other.run.id, `Replaced by automation run ${runId}`, { allowForce: false }),
+                    this.cancel(other.run.id, 'A newer run replaced this one', { allowForce: false }),
                     live.controller.signal
                 );
             }
@@ -1356,7 +1374,13 @@ export class AutomationService implements AutomationRunController {
                     this.checkSignal(live);
                     const workingChatId = [...prevRoots].find(chatId => isChatWorking(this.deps, chatId).working);
                     if (!workingChatId) break;
-                    this.setWaitingReason(runId, `Waiting for chat ${workingChatId} to finish its current turn`);
+                    const workingChat = getChat(this.deps.store.db, workingChatId);
+                    this.setWaitingReason(
+                        runId,
+                        workingChat?.title
+                            ? `Waiting for "${workingChat.title}" to finish its current turn`
+                            : 'Waiting for the previous chat to finish its current turn'
+                    );
                     await this.waitForWake(live, live.controller.signal, 100);
                 }
             }
@@ -1795,6 +1819,7 @@ export class AutomationService implements AutomationRunController {
                 const at = this.now();
                 current.run.workMs += Math.max(0, at - current.run.workStartedAt);
                 delete current.run.workStartedAt;
+                current.runtimeState.pausedAt = at;
                 updateAutomationRun(this.deps.store.db, current);
             });
         } catch {
@@ -2243,10 +2268,16 @@ export class AutomationService implements AutomationRunController {
             }
             if (!waitingReported && Date.now() >= fastUntil) {
                 waitingReported = true;
-                this.setWaitingReason(live.runId, `Waiting for the session ${liveRunId} to end`);
+                this.setWaitingReason(live.runId, this.waitingSessionReason(liveRunId));
             }
             await this.sleepDuringStop(waitingReported ? this.stoppingPollMs : 25, live);
         }
+    }
+
+    private waitingSessionReason(liveRunId: string): string {
+        const chatId = getRun(this.deps.store.db, liveRunId)?.chatId;
+        const title = chatId ? getChat(this.deps.store.db, chatId)?.title : undefined;
+        return title ? `Waiting for "${title}" to stop` : 'Waiting for the active session to end';
     }
 
     private async stopChatsOfRun(
@@ -2273,7 +2304,7 @@ export class AutomationService implements AutomationRunController {
             }
             if (!waitingReported && Date.now() >= fastUntil) {
                 waitingReported = true;
-                this.setWaitingReason(runId, `Waiting for the session ${liveRunId} to end`);
+                this.setWaitingReason(runId, this.waitingSessionReason(liveRunId));
             }
             await this.sleepDuringStop(waitingReported ? this.stoppingPollMs : 25, live);
         }

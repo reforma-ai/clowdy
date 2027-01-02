@@ -85,6 +85,7 @@ export async function pairWithBackend(
         backendId: body.backendId,
         url,
         machineId: body.machine.id,
+        machineName: body.machine.name,
         token: body.credential.token,
         ca: input.ca ?? null,
     });

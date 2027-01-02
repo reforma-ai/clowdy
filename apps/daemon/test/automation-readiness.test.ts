@@ -245,7 +245,19 @@ test('clowdy automation devices says in words what is missing, and refuses in th
             },
         ],
     });
-    await expect(runIn('member')).rejects.toThrow();
+    await expect(runIn('member')).rejects.toThrow('Only an agent on your own device can list automation devices');
+
+    // A non-admin on their own device gets the administrator refusal, and an outsider without Space access gets 404.
+    const outsider = await d.f.call(d.dan.credential.token, `/v1/spaces/${d.space.id}/automation-devices`);
+    expect(outsider.status).toBe(404);
+    expect(await outsider.json()).toMatchObject({ error: 'not_found', message: 'Space not found' });
+
+    const memberDirect = await d.f.call(d.bob.credential.token, `/v1/spaces/${d.space.id}/automation-devices`);
+    expect(memberDirect.status).toBe(403);
+    expect(await memberDirect.json()).toMatchObject({
+        error: 'forbidden',
+        message: 'Only administrators of the Organization can list automation devices',
+    });
 });
 
 test('a field of a report that nobody knows is dropped', () => {

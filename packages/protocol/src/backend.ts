@@ -396,7 +396,7 @@ export type BackendWorkerMessage =
     | { type: 'push-sync'; id: string; event: BackendPushSync };
 /** Backend → worker. */
 export type BackendServerMessage =
-    | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
+    | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId; machineName?: string }
     | BackendRequestEnvelope
     | { type: 'result-ack'; id: string }
     | { type: 'chat-activity-ack'; id: string }

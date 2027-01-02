@@ -235,19 +235,25 @@ export class WorkerHub {
             if (!this.current(socket)) return;
         }
         if (message.type === 'hello') {
-            const committed = await this.store.db.write(async tx => {
-                if (!(await this.authorized(tx, socket))) return false;
+            const machineName = await this.store.db.write(async tx => {
+                if (!(await this.authorized(tx, socket))) return null;
                 await this.machines.hello(tx, machineId, message);
-                return true;
+                const row = await tx.one<{ name: string }>('SELECT name FROM machines WHERE id=$1', [machineId]);
+                return row?.name ?? '';
             });
-            if (!committed || !this.current(socket)) return;
+            if (machineName === null || !this.current(socket)) return;
             socket.data.ready = true;
             socket.data.git?.disconnect();
             socket.data.git = new EphemeralGitChannel(
                 { backendId, machineId },
                 msg => socket.send(JSON.stringify(msg)) !== 0
             );
-            this.send(socket, { type: 'welcome', backendId, machineId });
+            this.send(socket, {
+                type: 'welcome',
+                backendId,
+                machineId,
+                ...(machineName && { machineName }),
+            });
             socket.data.push = message.capabilities?.push === true ? {} : undefined;
             if (socket.data.push) this.syncPush();
             await this.flushSocket(socket);
@@ -295,6 +301,13 @@ export class WorkerHub {
             }
         });
         if (reply && this.current(socket)) this.send(socket, reply);
+    }
+
+    /** Tells a connected worker its updated machine name after a rename. */
+    notifyMachineName(machineId: string, machineName: string): void {
+        const socket = this.sockets.get(machineId);
+        if (!socket?.data.ready || !machineName) return;
+        this.send(socket, { type: 'welcome', backendId: this.store.backendId, machineId, machineName });
     }
 
     private async writeChats(socket: ServerWebSocket<WorkerSocketData>, entries: BackendChatActivityEntry[]) {

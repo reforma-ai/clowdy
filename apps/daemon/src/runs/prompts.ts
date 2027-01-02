@@ -198,6 +198,7 @@ export interface PromptAutomation {
         tests: boolean;
         review: { code: boolean; visual: boolean };
         result: string;
+        resultInstruction?: string;
     };
 }
 
@@ -287,7 +288,13 @@ export function automationIntro(automation: PromptAutomation): string {
                   .filter(Boolean)
                   .join(', ')
             : 'off';
-    const workLine = `Automation work settings: ask=${automation.work.ask ? 'on' : 'off'}, tests=${automation.work.tests ? 'on' : 'off'}, review=${reviewSummary}, result=${automation.work.result}. Check the work the way people use it, and list what you checked, how, and what you did not.`;
+    const workLine = [
+        `Automation work settings: ask=${automation.work.ask ? 'on' : 'off'}, tests=${automation.work.tests ? 'on' : 'off'}, review=${reviewSummary}, result=${automation.work.result}.`,
+        automation.work.resultInstruction,
+        'Check the work the way people use it, and list what you checked, how, and what you did not.',
+    ]
+        .filter(Boolean)
+        .join(' ');
 
     return [
         `Automation run: you are executing step ${label} of "${automation.automationName}" (${automation.runId}). Nobody is watching this chat unless you ask.`,

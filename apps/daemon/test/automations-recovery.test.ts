@@ -564,13 +564,16 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         }
     });
 
-    test('recovers across daemon restart while a thread report is on its way in thread_notices', async () => {
-        // Long notice window so the thread finishes and its notice sits in `thread_notices` when daemon restarts!
+    test('recovers across daemon restart while an agent-spawned thread report is on its way in thread_notices', async () => {
+        // Long notice window so the agent-spawned thread finishes and its notice sits in `thread_notices` when daemon restarts!
         const engine1 = new ScriptEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s1-${turn.number}` };
             if (turn.options.prompt.includes('Start lead')) {
-                yield* turn.call('automation_done', { result: 'Lead done' });
-            } else if (turn.options.prompt.includes('Quick review')) {
+                yield* turn.call('thread_spawn', { title: 'Own Reviewer', prompt: 'Quick review' });
+                yield { type: 'done', result: 'spawned' };
+                return;
+            }
+            if (turn.options.prompt.includes('Quick review')) {
                 yield { type: 'text', delta: 'Thread report payload', done: true };
                 yield { type: 'done', result: 'Thread report payload' };
                 return;
@@ -594,32 +597,28 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                 where: { checkout: 'existing' },
                 flow: [
                     { agent: 'lead', do: 'Start lead' },
-                    { agent: 'rev', thread_of: 'lead', do: 'Quick review' },
                     { agent: 'close', continue: 'lead', do: 'Close after notice' },
                 ],
             },
             trigger: { type: 'manual', firedAt: Date.now() },
         });
 
-        // Wait until thread has finished and its notice sits pending in `thread_notices`, BEFORE close starts!
+        // Wait until the agent-spawned thread finishes and its notice sits pending in `thread_notices`!
         await waitFor(() => {
             const run = h1.daemon.services.automations.getRun('atr_rst_notice');
             const leadChatId = run?.steps[0]?.chatId;
-            const revChatId = run?.steps[1]?.chatId;
-            if (!leadChatId || !revChatId) return false;
-            return Boolean(
-                h1.store.db
-                    .query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ? AND thread_id = ?')
-                    .get(leadChatId, revChatId)
-            );
+            if (!leadChatId) return false;
+            return Boolean(h1.store.db.query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ?').get(leadChatId));
         }, 'thread notice to be pending in DB');
-        expect(h1.daemon.services.automations.getRun('atr_rst_notice')!.steps[2]!.state).toBe('pending');
+        expect(h1.daemon.services.automations.getRun('atr_rst_notice')!.steps[1]!.state).toBe('pending');
 
-        // Restart daemon! notices.recover() flushes immediately, then close runs after notice!
+        // Restart daemon! notices.recover() flushes immediately, waking lead to close step 0, then close runs!
         await h1.stop();
         const engine2 = new ScriptEngine(async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s2-${turn.number}` };
-            if (turn.options.prompt.includes('Close after notice')) {
+            if (turn.options.prompt.includes('Own Reviewer')) {
+                yield* turn.call('automation_done', { result: 'Handled recovered notice' });
+            } else if (turn.options.prompt.includes('Close after notice')) {
                 yield* turn.call('automation_done', { result: 'Closed after recovered notice' });
             }
             yield { type: 'text', delta: 'ok', done: true };
@@ -1105,14 +1104,15 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             );
 
             const firstCancel = h.daemon.services.automations.cancel('atr_stuck_sess', 'First cancel');
-            await waitFor(
-                () =>
-                    h.daemon.services.automations.getRun('atr_stuck_sess')?.state === 'stopping' &&
-                    /^Waiting for the session run_\S+ to end$/.test(
-                        h.daemon.services.automations.getRun('atr_stuck_sess')?.waitingReason ?? ''
-                    ),
-                'run to report plain waiting wording for stuck session'
-            );
+            await waitFor(() => {
+                const current = h.daemon.services.automations.getRun('atr_stuck_sess');
+                return (
+                    current?.state === 'stopping' &&
+                    current.waitingReason !== undefined &&
+                    current.waitingReason.startsWith('Waiting for ') &&
+                    !/\b(?:run|cht|atr)_/.test(current.waitingReason)
+                );
+            }, 'run to report plain waiting wording for stuck session without raw IDs');
 
             // Advance past 1 minute: stays in `stopping` until explicit second cancel.
             clock += 65_000;
@@ -1381,12 +1381,18 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         const script: Script = async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
             const prompt = turn.options.prompt;
-            if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
-            else if (prompt.includes('Quick thread')) {
+            if (prompt.includes('Lead goes')) {
+                yield* turn.call('thread_spawn', { title: 'Quick Helper', prompt: 'Quick thread' });
+                yield* turn.call('thread_spawn', { title: 'Slow Helper', prompt: 'Slow thread' });
+                yield { type: 'done', result: 'spawned' };
+                return;
+            }
+            if (prompt.includes('Quick thread')) {
                 yield { type: 'text', delta: 'quick report', done: true };
                 yield { type: 'done', result: 'quick report' };
                 return;
-            } else if (prompt.includes('Slow thread')) await holdSlow.wait(turn.options.signal);
+            }
+            if (prompt.includes('Slow thread')) await holdSlow.wait(turn.options.signal);
             yield { type: 'done' };
         };
 
@@ -1405,15 +1411,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                 name: 'Cancel Notice Live',
                 triggers: [{ type: 'manual' }],
                 where: { checkout: 'existing' },
-                flow: [
-                    { agent: 'lead', do: 'Lead goes' },
-                    {
-                        parallel: [
-                            { agent: 'q', thread_of: 'lead', do: 'Quick thread' },
-                            { agent: 's', thread_of: 'lead', do: 'Slow thread' },
-                        ],
-                    },
-                ],
+                flow: [{ agent: 'lead', do: 'Lead goes' }],
             },
             trigger: { type: 'manual', firedAt: Date.now() },
         });
@@ -1437,15 +1435,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                 name: 'Cancel Notice Restart',
                 triggers: [{ type: 'manual' }],
                 where: { checkout: 'existing' },
-                flow: [
-                    { agent: 'lead', do: 'Lead goes' },
-                    {
-                        parallel: [
-                            { agent: 'q', thread_of: 'lead', do: 'Quick thread' },
-                            { agent: 's', thread_of: 'lead', do: 'Slow thread' },
-                        ],
-                    },
-                ],
+                flow: [{ agent: 'lead', do: 'Lead goes' }],
             },
             trigger: { type: 'manual', firedAt: Date.now() },
         });
@@ -1479,7 +1469,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         expect(eng2b.turns.length).toBe(0);
     });
 
-    test('delivers queued thread reports before a continue step even after parent crash or restart interruption', async () => {
+    test('delivers queued agent-spawned thread reports before a continue step even after parent crash', async () => {
         const gates = { t1: latch(), t2: latch() };
         const order: string[] = [];
         const h = await startHarness(
@@ -1490,7 +1480,12 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                         yield { type: 'session', sessionId: `s-${turn.number}` };
                         const prompt = turn.options.prompt;
                         if (prompt.includes('Lead goes')) yield* turn.call('automation_done', { result: 'led' });
-                        else if (prompt.includes('Close it')) {
+                        else if (prompt.includes('Spawn both')) {
+                            yield* turn.call('thread_spawn', { title: 'Helper 1', prompt: 'Thread t1' });
+                            yield* turn.call('thread_spawn', { title: 'Helper 2', prompt: 'Thread t2' });
+                            yield { type: 'done', result: 'spawned both' };
+                            return;
+                        } else if (prompt.includes('Close it')) {
                             order.push('close');
                             yield* turn.call('automation_done', { result: 'closed' });
                         } else if (prompt.includes('Thread t1')) {
@@ -1517,6 +1512,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         );
         harnesses.push(h);
         const project = h.openRepo();
+        const gateScript = join(tempDir('auto-qorder'), 'go');
 
         await h.daemon.services.automations.start({
             runId: 'atr_report_order',
@@ -1527,12 +1523,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                 where: { checkout: 'existing' },
                 flow: [
                     { agent: 'lead', do: 'Lead goes' },
-                    {
-                        parallel: [
-                            { agent: 't1', thread_of: 'lead', do: 'Thread t1' },
-                            { agent: 't2', thread_of: 'lead', do: 'Thread t2' },
-                        ],
-                    },
+                    { script: 'pause', run: `while [ ! -f "${gateScript}" ]; do sleep 0.02; done`, if_fails: 'stop' },
                     { agent: 'close', continue: 'lead', do: 'Close it' },
                 ],
             },
@@ -1540,18 +1531,28 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         });
 
         await waitFor(
+            () => h.daemon.services.automations.getRun('atr_report_order')?.steps[1]?.state === 'running',
+            'pause script running'
+        );
+        const leadChatId = h.daemon.services.automations.getRun('atr_report_order')!.steps[0]!.chatId!;
+        h.ok('chat.send', { chatId: leadChatId, text: 'Spawn both' });
+        await waitFor(
             () =>
-                h.daemon.services.automations.getRun('atr_report_order')?.steps.filter(s => s.state === 'running')
-                    .length === 2,
-            'both threads running'
+                Boolean(h.store.db.query("SELECT id FROM chats WHERE title = 'Helper 1'").get()) &&
+                Boolean(h.store.db.query("SELECT id FROM chats WHERE title = 'Helper 2'").get()),
+            'both helper threads spawned'
         );
         gates.t1.release();
-        const leadChatId = h.daemon.services.automations.getRun('atr_report_order')!.steps[0]!.chatId!;
         await waitFor(() => {
             const rid = getChat(h.store.db, leadChatId)?.orchestratorRunId;
             return rid !== undefined && getRun(h.store.db, rid)?.status === 'failed';
         }, 'parent to crash on t1 report');
         gates.t2.release();
+        await waitFor(
+            () => (getChat(h.store.db, leadChatId)?.queue?.length ?? 0) > 0,
+            't2 notice sitting in lead queue'
+        );
+        writeFileSync(gateScript, '');
 
         await waitFor(
             () => h.daemon.services.automations.getRun('atr_report_order')?.state === 'succeeded',
@@ -2044,7 +2045,10 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             () => Boolean(h2.daemon.services.automations.getRun('atr_prep_3')?.waitingReason),
             'prep_3 waitingReason'
         );
-        expect(h2.daemon.services.automations.getRun('atr_prep_3')!.waitingReason).toContain(prepChat);
+        expect(h2.daemon.services.automations.getRun('atr_prep_3')!.waitingReason).toContain(
+            'to finish its current turn'
+        );
+        expect(h2.daemon.services.automations.getRun('atr_prep_3')!.waitingReason).not.toContain(prepChat);
         holdPerson.release();
         await waitFor(() => h2.daemon.services.automations.getRun('atr_prep_3')?.state === 'succeeded', 'prep_3');
         expect(h2.daemon.services.automations.getRun('atr_prep_3')!.rootChatId).toBe(prepChat);
@@ -2115,7 +2119,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         await waitFor(() => h3.daemon.services.automations.getRun('atr_fc_2')?.state === 'succeeded', 'fc_2');
         expect(h3.daemon.services.automations.getRun('atr_fc_2')!.rootChatId).not.toBe(abandonedChat);
 
-        // 4. Queued thread notice of a cancelled run is dropped and never reaches the next same-chat run.
+        // 4. Queued thread notice of a cancelled run (agent-spawned helper) is dropped and never reaches the next same-chat run.
         const allowT1 = latch();
         const holdSlow = latch();
         const seenNext: string[] = [];
@@ -2126,16 +2130,16 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                     new ScriptEngine(async function* (turn: Turn) {
                         yield { type: 'session', sessionId: `s-${turn.number}` };
                         const prompt = turn.options.prompt;
-                        if (prompt.includes('Lead one')) yield* turn.call('automation_done', { result: 'l1' });
-                        else if (prompt.includes('Hold lead')) {
+                        if (prompt.includes('Lead one')) {
+                            yield* turn.call('thread_spawn', { title: 'Fast Helper', prompt: 'Fast report' });
                             await holdSlow.wait(turn.options.signal);
-                        } else if (prompt.includes('Fast report')) {
+                            return;
+                        }
+                        if (prompt.includes('Fast report')) {
                             await allowT1.wait(turn.options.signal);
                             yield { type: 'text', delta: 'stale-thread-report', done: true };
                             yield { type: 'done', result: 'stale-thread-report' };
                             return;
-                        } else if (prompt.includes('Slow thread')) {
-                            await holdSlow.wait(turn.options.signal);
                         } else if (prompt.includes('stale-thread-report')) {
                             seenNext.push('leaked-notice');
                         } else if (prompt.includes('Lead two')) {
@@ -2158,38 +2162,20 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                 name: 'Drop Queue',
                 triggers: [{ type: 'manual' }],
                 where: { checkout: 'existing', chat: 'same' },
-                flow: [
-                    { agent: 'lead', do: 'Lead one' },
-                    {
-                        parallel: [
-                            { agent: 't1', thread_of: 'lead', do: 'Fast report' },
-                            { agent: 't2', thread_of: 'lead', do: 'Slow thread' },
-                        ],
-                    },
-                ],
+                flow: [{ agent: 'lead', do: 'Lead one' }],
             },
             trigger: { type: 'manual', firedAt: Date.now() },
         });
         await waitFor(
-            () => h4.daemon.services.automations.getRun('atr_dropq_1')?.steps[1]?.state === 'running',
-            'dropq_1 t1 running'
+            () => Boolean(h4.store.db.query("SELECT id FROM chats WHERE title = 'Fast Helper'").get()),
+            'dropq_1 helper spawned'
         );
         const dropqChat = h4.daemon.services.automations.getRun('atr_dropq_1')!.rootChatId!;
-        // Stop a turn on lead so its status is cancelled and t1's incoming report is held in lead's paused queue.
-        h4.ok('chat.send', { chatId: dropqChat, text: 'Hold lead' });
-        await waitFor(
-            () => getRun(h4.store.db, getChat(h4.store.db, dropqChat)!.orchestratorRunId!)?.status === 'running',
-            'hold lead running'
-        );
-        h4.ok('run.cancel', { runId: getChat(h4.store.db, dropqChat)!.orchestratorRunId! });
-        await waitFor(
-            () => getRun(h4.store.db, getChat(h4.store.db, dropqChat)!.orchestratorRunId!)?.status === 'cancelled',
-            'hold lead cancelled'
-        );
+        // Lead one is still running, so Fast Helper's completed report waits in dropqChat's queue.
         allowT1.release();
         await waitFor(
             () => (getChat(h4.store.db, dropqChat)?.queue?.length ?? 0) > 0,
-            't1 notice sitting in paused queue'
+            'helper notice sitting in queue'
         );
         await h4.daemon.services.automations.cancel('atr_dropq_1', 'cancel');
         expect(getChat(h4.store.db, dropqChat)?.queue?.length ?? 0).toBe(0);
@@ -2874,6 +2860,176 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
             expect(finalStep.finishedAt! - finalStep.startedAt!).toBe(80);
             // Total active work is 50+60+70 (first run) + 40+80 (retry) = 300ms, excluding the 120s pause.
             expect(finalRun.workMs).toBe(300);
+        } finally {
+            unsub();
+        }
+    });
+
+    test('mid-turn kill recovery keeps header workMs and step duration aligned, preserves costBefore baseline, and uses plain replacement reasons without raw IDs', async () => {
+        // 1. Mid-turn kill recovery: pre-kill stream activity is preserved, downtime is excluded from BOTH run.workMs and step duration,
+        //    and driver passes `costBefore: 0` on resume so ACP cost reporting is not lost across restart.
+        let nowMs = 1_700_200_000_000;
+        const holdMidTurn = latch();
+        const engine1 = new ScriptEngine(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: 'sess_kill_cost' };
+            yield { type: 'text', delta: 'working before kill', done: true };
+            await holdMidTurn.wait(turn.options.signal);
+            yield { type: 'done' };
+        });
+        const h1 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(engine1),
+                automations: { ...FAST_AUTO, now: () => nowMs },
+            }
+        );
+        harnesses.push(h1);
+        const p1 = h1.openRepo();
+
+        await h1.daemon.services.automations.start({
+            runId: 'atr_kill_align',
+            projectId: p1.id,
+            document: {
+                name: 'Kill Alignment',
+                triggers: [{ type: 'manual' }],
+                where: { checkout: 'existing' },
+                flow: [{ agent: 'work', name: 'Work', do: 'Do mid-turn work' }],
+            },
+            trigger: { type: 'manual', firedAt: nowMs },
+        });
+
+        await waitFor(() => {
+            const run = h1.daemon.services.automations.getRun('atr_kill_align');
+            const chatId = run?.rootChatId;
+            const agentRunId = chatId ? getChat(h1.store.db, chatId)?.orchestratorRunId : undefined;
+            return (
+                agentRunId !== undefined &&
+                listItems(h1.store.db, agentRunId, 0).some(
+                    item => item.body.kind === 'assistant' && item.body.text.includes('working before kill')
+                )
+            );
+        }, 'stream item written before kill');
+
+        const rootChat1 = h1.daemon.services.automations.getRun('atr_kill_align')!.rootChatId!;
+        const agentRunId1 = getChat(h1.store.db, rootChat1)!.orchestratorRunId!;
+        await h1.stop();
+
+        // Simulate a hard kill (no flushActiveWorkMs: workStartedAt still set, last stream item at t0 + 22s),
+        // followed by a 3s restart gap (t0 + 25s).
+        const db = openDatabase(join(h1.config.dataDir, 'clowdy.db'));
+        try {
+            const stored = getStoredAutomationRun(db, 'atr_kill_align')!;
+            stored.run.workMs = 0;
+            stored.run.workStartedAt = nowMs;
+            delete stored.runtimeState.pausedAt;
+            updateAutomationRun(db, stored);
+            db.query('UPDATE stream_items SET at = ? WHERE run_id = ?').run(nowMs + 22_000, agentRunId1);
+            db.query('UPDATE runs SET created_at = ?, started_at = ?, finished_at = NULL WHERE id = ?').run(
+                nowMs,
+                nowMs,
+                agentRunId1
+            );
+        } finally {
+            db.close();
+        }
+
+        nowMs += 25_000; // Restart 3s after last activity (22s pre-kill work, 3s downtime).
+        let seenCostBefore: number | undefined = -1;
+        let seenResumePrompt = '';
+        const engine2 = new ScriptEngine(async function* (turn: Turn) {
+            seenCostBefore = turn.options.costBefore;
+            seenResumePrompt = turn.options.prompt;
+            yield { type: 'session', sessionId: turn.options.resumeSessionId ?? 'sess_kill_cost' };
+            nowMs += 19_000; // 19s of resumed work.
+            yield { type: 'usage', inputTokens: 158_000, outputTokens: 500, costUsd: 0.42 };
+            yield* turn.call('automation_done', { result: 'finished after kill' });
+            yield { type: 'done', result: 'finished after kill' };
+        });
+        const h2 = await restartHarness(h1, {
+            engines: scriptEngines(engine2),
+            automations: { ...FAST_AUTO, now: () => nowMs },
+        });
+        harnesses.push(h2);
+
+        await waitFor(
+            () => h2.daemon.services.automations.getRun('atr_kill_align')?.state === 'succeeded',
+            'run to succeed after kill recovery'
+        );
+        const finalRun = h2.daemon.services.automations.getRun('atr_kill_align')!;
+        const finalStep = finalRun.steps[0]!;
+        expect(seenCostBefore).toBe(0);
+        expect(seenResumePrompt).toContain('repeat what was not finished');
+        expect(finalRun.workMs).toBe(41_000);
+        expect(finalStep.finishedAt! - finalStep.startedAt!).toBe(41_000);
+        expect(finalStep.usage).toEqual({
+            inputTokens: 158_000,
+            cacheReadTokens: 0,
+            outputTokens: 500,
+            costUsd: 0.42,
+        });
+
+        // 2. Overlap replacement reason and preparing waitingReason never expose raw atr_/cht_/run_ IDs.
+        const holdOlder = latch();
+        const h3 = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* (turn: Turn) {
+                        yield { type: 'session', sessionId: `s-${turn.number}` };
+                        if (turn.options.prompt.includes('First overlap')) {
+                            await holdOlder.wait(turn.options.signal);
+                            return;
+                        }
+                        yield* turn.call('automation_done', { result: 'second done' });
+                        yield { type: 'done' };
+                    })
+                ),
+                automations: FAST_AUTO,
+            }
+        );
+        harnesses.push(h3);
+        const p3 = h3.openRepo();
+        const seenWaiting: string[] = [];
+        const unsub = h3.daemon.services.automations.subscribe(ev => {
+            if (ev.run.id === 'atr_overlap_new' && ev.run.waitingReason) seenWaiting.push(ev.run.waitingReason);
+        });
+        try {
+            await h3.daemon.services.automations.start({
+                runId: 'atr_overlap_old',
+                projectId: p3.id,
+                subject: 'sub-plain-reason',
+                document: {
+                    name: 'Plain Reasons',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing', chat: 'same' },
+                    flow: [{ agent: 'lead', do: 'First overlap' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+            await waitFor(
+                () => h3.daemon.services.automations.getRun('atr_overlap_old')?.steps[0]?.state === 'running',
+                'old run running'
+            );
+            await h3.daemon.services.automations.start({
+                runId: 'atr_overlap_new',
+                projectId: p3.id,
+                subject: 'sub-plain-reason',
+                document: {
+                    name: 'Plain Reasons',
+                    triggers: [{ type: 'manual' }],
+                    where: { checkout: 'existing', chat: 'same' },
+                    flow: [{ agent: 'lead', do: 'Second overlap' }],
+                },
+                trigger: { type: 'manual', firedAt: Date.now() },
+            });
+            await waitFor(
+                () => h3.daemon.services.automations.getRun('atr_overlap_new')?.state === 'succeeded',
+                'new run succeeded'
+            );
+            const replaced = h3.daemon.services.automations.getRun('atr_overlap_old')!;
+            expect(replaced.state).toBe('cancelled');
+            expect(replaced.error).toBe('A newer run replaced this one');
+            expect(seenWaiting.every(reason => !/\b(?:atr|cht|run)_/.test(reason))).toBe(true);
         } finally {
             unsub();
         }

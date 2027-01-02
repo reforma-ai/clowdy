@@ -1,5 +1,6 @@
 import { getWorkspaceOwner } from '../actor';
 import { readGitAutoSync, readGitAutoUpdateInterval, readGitSmartMode } from '../db/appSettings';
+import { placeHasLocalOnlyAutomation } from '../db/automationRuns';
 import { getChat } from '../db/chats';
 import { listProjects } from '../db/projects';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
@@ -522,7 +523,13 @@ export class WorktreeAutoUpdate {
 
     async #push(checkout: Checkout, upstream: MergeTarget): Promise<boolean> {
         const { place, branch, commit } = checkout;
-        if (commit === upstream.commit || !readGitAutoSync(this.services.store.db)) return false;
+        if (
+            commit === upstream.commit ||
+            !readGitAutoSync(this.services.store.db) ||
+            placeHasLocalOnlyAutomation(this.services.store.db, place.workspace?.id, place.path)
+        ) {
+            return false;
+        }
 
         const cwd = place.path;
         const [sameTarget, ancestor] = await Promise.all([
@@ -556,7 +563,8 @@ export class WorktreeAutoUpdate {
                 (await this.#tracksOwnOrigin(cwd, branch)) &&
                 (await this.#canWrite(checkout)) &&
                 this.#idle(place) &&
-                readGitAutoSync(this.services.store.db)
+                readGitAutoSync(this.services.store.db) &&
+                !placeHasLocalOnlyAutomation(this.services.store.db, place.workspace?.id, place.path)
         );
         return pushed.code === 0 && !pushed.timedOut && pushed.error === undefined;
     }

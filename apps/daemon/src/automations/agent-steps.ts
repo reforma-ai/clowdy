@@ -341,6 +341,18 @@ function startAgentChatTurn(
                 chat = saveChat(store, { ...chat, delegationRole: resolved.delegationRole, updatedAt: at });
             }
             setChatAutomation(store.db, chat.id, runId, step.agent);
+            // Any failed flow-declared thread steps whose results are now handed to this continued chat count as reported.
+            const failedHere = current.run.steps.filter(
+                candidate =>
+                    candidate.state === 'failed' &&
+                    candidate.chatId !== undefined &&
+                    getChat(store.db, candidate.chatId)?.parentChatId === chat.id
+            );
+            if (failedHere.length > 0) {
+                const reported = new Set(current.runtimeState.reportedFailedThreads ?? []);
+                for (const candidate of failedHere) reported.add(candidate.stepId);
+                current.runtimeState.reportedFailedThreads = [...reported];
+            }
         } else if (step.thread_of !== undefined) {
             const parentRef = current.runtimeState.agentChats[step.thread_of];
             if (!parentRef) throw invalid(`Cannot start thread of unknown agent "${step.thread_of}"`);
@@ -903,7 +915,7 @@ export async function waitForRootOrContinueStep(
 
         const chat = getChat(runtime.deps.store.db, chatId);
         if (!chat || chat.archivedAt !== undefined) {
-            throw new Error(`Chat ${chatId} was deleted or archived while step "${stepDisplayName(stepRow)}" was open`);
+            throw new Error(`The chat was deleted or archived while step "${stepDisplayName(stepRow)}" was open`);
         }
         const agentRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
 
@@ -1168,7 +1180,7 @@ async function waitForThreadStep(
         const chat = getChat(runtime.deps.store.db, chatId);
         if (!chat || chat.archivedAt !== undefined) {
             throw new Error(
-                `Thread chat ${chatId} was deleted or archived while step "${stepDisplayName(stepRow)}" was running`
+                `The thread chat was deleted or archived while step "${stepDisplayName(stepRow)}" was running`
             );
         }
         const threadRun = chat.orchestratorRunId ? getRun(runtime.deps.store.db, chat.orchestratorRunId) : undefined;
@@ -1254,16 +1266,8 @@ async function waitForThreadStep(
             }
             const text = threadRun.result?.trim() || lastTurnText(runtime.deps.store.db, threadRun.id) || '';
             runtime.setStepWaitingReason(live, stepId, undefined);
-            runtime.deps.store.tx(() => {
-                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-                const active = current?.runtimeState.activeSteps[stepId];
-                if (!current || !active) return;
-                active.phase = 'awaiting_notice';
-                active.acceptedResult = text;
-                delete active.waitingReason;
-                updateAutomationRun(runtime.deps.store.db, current);
-            });
-            continue;
+            runtime.completeStepRow(live, stepId, text);
+            return;
         }
 
         if (threadRun.status === 'succeeded') {
@@ -1283,16 +1287,8 @@ async function waitForThreadStep(
             }
             const text = threadRun.result?.trim() || lastTurnText(runtime.deps.store.db, threadRun.id) || '';
             runtime.setStepWaitingReason(live, stepId, undefined);
-            runtime.deps.store.tx(() => {
-                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-                const active = current?.runtimeState.activeSteps[stepId];
-                if (!current || !active) return;
-                active.phase = 'awaiting_notice';
-                active.acceptedResult = text;
-                delete active.waitingReason;
-                updateAutomationRun(runtime.deps.store.db, current);
-            });
-            continue;
+            runtime.completeStepRow(live, stepId, text);
+            return;
         }
 
         if (threadRun.status === 'failed') {
@@ -1311,30 +1307,10 @@ async function waitForThreadStep(
                 sendRetryOrReminder(runtime, live, stepId, chatId, prompt, { incrementAttempt: true });
                 continue;
             }
-            // Retries exhausted: failure notice was NOT suppressed and is on its way to parent.
-            runtime.deps.store.tx(() => {
-                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
-                const row = current?.run.steps.find(candidate => candidate.stepId === stepId);
-                const active = current?.runtimeState.activeSteps[stepId];
-                if (!current || !row || !active) return;
-                const at = runtime.now();
-                row.state = 'failed';
-                row.error = error;
-                row.finishedAt = at;
-                updateAutomationStep(runtime.deps.store.db, runId, row);
-                active.phase = 'awaiting_notice';
-                updateAutomationRun(runtime.deps.store.db, current);
-                const event = appendAutomationRunEvent(
-                    runtime.deps.store.db,
-                    runId,
-                    'step.updated',
-                    current.run,
-                    at,
-                    row
-                );
-                runtime.publishEvent(current, event);
-            });
-            continue;
+            // Retries exhausted: record failure on the step so the next `continue` step receives it in its prompt
+            // (without waking the parent with a separate ThreadNotices turn).
+            runtime.failStepRow(live, stepId, error);
+            return;
         }
 
         if (threadRun.status === 'interrupted') {

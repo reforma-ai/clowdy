@@ -97,6 +97,8 @@ export interface AutomationRuntimeState {
     reportedFailedThreads?: string[];
     /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
     ownedWorkflowRunIds?: string[];
+    /** Epoch ms when active work was flushed during clean daemon shutdown (so restart excludes shutdown downtime from active steps). */
+    pausedAt?: number;
 }
 
 export interface StoredAutomationRun {
@@ -518,6 +520,42 @@ export function lastAutomationRunEventAt(db: Database, runId: AutomationRunId): 
     return row?.at ?? undefined;
 }
 
+/**
+ * Latest recorded activity timestamp for an automation run across its own events and the chats/runs/stream items
+ * belonging to it, so crash recovery preserves work done before a kill while still excluding downtime.
+ */
+export function lastAutomationActivityAt(
+    db: Database,
+    runId: AutomationRunId,
+    chatIds: ReadonlySet<string>
+): number | undefined {
+    let latest = lastAutomationRunEventAt(db, runId);
+    if (chatIds.size === 0) return latest;
+    const ids = [...chatIds];
+    const placeholders = ids.map(() => '?').join(', ');
+    const itemRow = db
+        .query(
+            `SELECT MAX(si.at) AS at
+             FROM stream_items si
+             JOIN runs r ON r.id = si.run_id
+             WHERE r.chat_id IN (${placeholders})`
+        )
+        .get(...ids) as { at: number | null } | null;
+    if (itemRow?.at != null && (latest === undefined || itemRow.at > latest)) latest = itemRow.at;
+    const runRow = db
+        .query(
+            `SELECT MAX(
+                CASE WHEN status = 'interrupted' THEN COALESCE(started_at, created_at)
+                ELSE COALESCE(finished_at, started_at, created_at) END
+             ) AS at
+             FROM runs
+             WHERE chat_id IN (${placeholders})`
+        )
+        .get(...ids) as { at: number | null } | null;
+    if (runRow?.at != null && (latest === undefined || runRow.at > latest)) latest = runRow.at;
+    return latest;
+}
+
 export interface AutomationRunQuery {
     projectId?: string;
     subject?: string;
@@ -823,4 +861,49 @@ export function isChatAbandonedByForceCancel(db: Database, chatId: string): bool
         if (hasStep) return true;
     }
     return false;
+}
+
+/** Walks `chatId` and its parent chain to find the nearest owning automation run (including threads of a run). */
+export function automationRunForChatChain(db: Database, chatId: string | undefined): AutomationRun | undefined {
+    const seen = new Set<string>();
+    for (let id = chatId; id !== undefined && !seen.has(id); ) {
+        seen.add(id);
+        const chat = getChat(db, id);
+        if (!chat) return undefined;
+        if (chat.automationRunId) {
+            const run = getAutomationRun(db, chat.automationRunId);
+            if (run) return run;
+        }
+        id = chat.parentChatId;
+    }
+    return undefined;
+}
+
+const isLocalOnlyResult = (result: AutomationDocument['work']): boolean => {
+    const kind = result?.result ?? 'nothing';
+    return kind === 'nothing' || kind === 'commit';
+};
+
+/**
+ * True when `chatId` (or an ancestor chat) belongs to an automation run whose `work.result` keeps branches local
+ * (`commit` or `nothing`). Automatic push/Sync must stay off for these runs and their threads.
+ */
+export function automationBlocksAutoPush(db: Database, chatId: string | undefined): boolean {
+    const run = automationRunForChatChain(db, chatId);
+    return run !== undefined && isLocalOnlyResult(run.snapshot.work);
+}
+
+/**
+ * True while a run whose `work.result` keeps branches local (`commit` or `nothing`) works in this place, so Sync on the timer does not push its
+ * commits. A finished run blocks nothing: the place may belong to an ordinary chat, and the timer pushes only a branch that is on origin already.
+ */
+export function placeHasLocalOnlyAutomation(db: Database, workspaceId: string | undefined, path: string): boolean {
+    const rows = db
+        .query(
+            `SELECT snapshot FROM automation_runs
+             WHERE state NOT IN ('succeeded', 'failed', 'cancelled')
+               AND (workspace_id = ?1 OR worktree_path = ?2 OR (folder_path = ?2 AND worktree_path IS NULL))`
+        )
+        .all(workspaceId ?? null, path) as { snapshot: string }[];
+    return rows.some(row => isLocalOnlyResult(parseJson<AutomationDocument>(row.snapshot)?.work));
 }
