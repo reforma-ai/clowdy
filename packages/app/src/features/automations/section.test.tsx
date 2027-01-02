@@ -16,6 +16,7 @@ import { fixtureBackends } from '../backends/fixtureBackends';
 import { AutomationsButton } from './AutomationsButton';
 import { AutomationsScreen } from './AutomationsScreen';
 import { AutomationsStore } from './AutomationsStore';
+import { TaskRuns } from './TaskRuns';
 
 import type { AutomationsPlace } from './place';
 
@@ -30,6 +31,7 @@ let reactRoot: Root;
 let store: AutomationsStore;
 let place: AutomationsPlace | 'elsewhere';
 let leave: () => void;
+let openedTasks: string[];
 
 const settle = (ms = 0) => act(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
 
@@ -76,6 +78,7 @@ const Section = observer(function Section({ start }: { start: AutomationsPlace }
                     onComeBack={setCurrent}
                     onOpenChat={() => {}}
                     onDescribe={() => {}}
+                    onOpenTask={id => openedTasks.push(id)}
                 />
             )}
         </>
@@ -92,6 +95,7 @@ async function open(mode: string, start: AutomationsPlace) {
 }
 
 beforeEach(() => {
+    openedTasks = [];
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -532,5 +536,166 @@ describe('a question in a chat that cannot be read', () => {
         const sheet = container.querySelector('[data-side-sheet]')!.textContent;
         expect(sheet).toContain(m.automation_chat_failed());
         expect(sheet).toContain('Redirect them');
+    });
+});
+
+describe('starting from a task', () => {
+    const FROM_TASKS = 'auto_from_tasks';
+    const condition = (name: string) => container.querySelector<HTMLElement>(`[data-condition="${name}"]`)!;
+    const values = (name: string) => [...condition(name).querySelectorAll('[role="row"]')].map(row => row.textContent);
+    const option = (text: string) =>
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(row => row.textContent?.includes(text))!;
+    const when = () => {
+        const [trigger] = store.drafts.get(FROM_TASKS)!.document.triggers;
+        return trigger?.type === 'task' ? trigger.when : undefined;
+    };
+
+    it('should mark what is gone where it stands, and take it off', async () => {
+        await open('full', { page: 'automation', automationId: FROM_TASKS });
+        await press(node('@triggers'));
+        await settle(50);
+        const gone = [...condition('labels').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
+            row.textContent?.includes('Old site')
+        )!;
+        const warning = m.automation_conditions_gone({ names: 'Old site' });
+        const isWarned = container.textContent!.includes(warning);
+
+        await press(gone.querySelector('button')!);
+
+        expect({ isWarned, values: values('labels'), labels: when()?.labels }).toEqual({
+            isWarned: true,
+            values: ['Design'],
+            labels: ['Design'],
+        });
+        expect(container.textContent).not.toContain(warning);
+    });
+
+    it('should add values with the picker, people and roles in one list, and drop a field that has none left', async () => {
+        await open('full', { page: 'automation', automationId: FROM_TASKS });
+        await press(node('@triggers'));
+        await settle(50);
+
+        await press(button(m.automation_condition_add({ name: m.desktop_workspace_assignee() })));
+        await settle(50);
+        await press(option('Security check'));
+        await press(option('Ana'));
+        await press(option('Review'));
+        const assignees = when()?.assignees;
+        await press(option('Security check'));
+
+        expect({ assignees, after: when()?.assignees, hasField: 'assignees' in when()! }).toEqual({
+            assignees: ['Security check'],
+            after: undefined,
+            hasField: false,
+        });
+    });
+
+    it('should ask for a condition only when the person saves', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+        await press(node('@triggers'));
+        await press(button(m.automation_trigger_add()));
+        await settle(50);
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                row => row.textContent === m.automation_trigger_task()
+            )!
+        );
+        await settle(50);
+        const before = container.textContent!.includes(m.automation_issue_conditions());
+
+        await press(button(m.automation_save()));
+
+        expect([before, container.textContent!.includes(m.automation_issue_conditions())]).toEqual([false, true]);
+    });
+
+    it('should ask for a task to run one that only tasks start', async () => {
+        await open('full', { page: 'automation', automationId: FROM_TASKS });
+
+        await press(button(m.automation_run()));
+        await settle(50);
+        const stayed = place;
+        await press(option('WEB-2'));
+        await settle(50);
+
+        const { runs } = await store.api.runs({ task: 'task_2' });
+        expect([stayed, place]).toEqual([
+            { page: 'automation', automationId: FROM_TASKS },
+            { page: 'run', runId: runs[0]?.id },
+        ]);
+    });
+
+    it('should run one with other starts without a task, or with one from its menu', async () => {
+        await open('full', { page: 'automation', automationId: UPKEEP });
+
+        await press(button(m.automation_actions({ name: 'Nightly upkeep' })));
+        await settle(50);
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                row => row.textContent === m.automation_run_with_task()
+            )!
+        );
+        await settle(50);
+        await press(option('WEB-3'));
+        await settle(50);
+
+        expect((await store.api.runs({ task: 'task_3' })).runs).toHaveLength(1);
+    });
+
+    it('should open the task of a run from its page and its row, and keep the words of one that is deleted', async () => {
+        const named = m.automation_run_open_task({ task: 'WEB-1 Redesign the landing page' });
+        await open('full', { page: 'run', runId: 'run_failed' });
+        await press(button(named));
+        act(() => reactRoot.render(<Section key="runs" start={{ page: 'runs' }} />));
+        await settle(50);
+        await press(button(named));
+        act(() => reactRoot.render(<Section key="gone" start={{ page: 'run', runId: 'run_chain' }} />));
+        await settle(50);
+
+        expect({ openedTasks, stays: place }).toEqual({
+            openedTasks: ['task_1', 'task_1'],
+            stays: { page: 'run', runId: 'run_chain' },
+        });
+        expect(container.textContent).toContain(m.automation_run_task_deleted({ task: 'WEB-9 Move the old pages' }));
+        expect(container.textContent).toContain(m.automation_failure_chain_limit());
+        expect(container.textContent).not.toContain('The chain of runs is too long');
+        expect(isOff(button(m.automation_run_again()))).toBe(true);
+    });
+
+    it('should show the newest runs on the page of the task, and the rest when asked', async () => {
+        const transport = new FixtureTransport({ data: createFixtureData() });
+        const backends = new Backends();
+        const root = new RootStore(transport, { backends });
+        await root.load();
+        await backends.start(fixtureBackends('?automations=full'), transport).loaded;
+        await transport.linkProjectToBackend(FIXTURE_PROJECT_ID, { backendId: 'backend_team', spaceId: 'space_site' });
+        await backends.refreshWorker();
+        const ui = root.projectUi(FIXTURE_PROJECT_ID);
+        const openAutomations = vi.spyOn(ui, 'openAutomations');
+        const draw = (taskId: string) =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectProvider value={root.projectState(FIXTURE_PROJECT_ID)!}>
+                            <ProjectUiProvider value={ui}>
+                                <TaskRuns taskId={taskId} />
+                            </ProjectUiProvider>
+                        </ProjectProvider>
+                    </RootStoreProvider>
+                )
+            );
+        const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        await draw('task_1');
+        await settle(50);
+        const first = rows().length;
+        await press(button(m.automation_show_more()));
+        await settle(50);
+        const all = rows().length;
+        await press(rows()[0]!);
+        await draw('task_2');
+        await settle(50);
+
+        expect([first, all, container.textContent]).toEqual([3, 4, '']);
+        expect(openAutomations).toHaveBeenCalledWith({ page: 'run', runId: 'run_working' });
+        root.dispose();
     });
 });
