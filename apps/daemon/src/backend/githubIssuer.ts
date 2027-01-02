@@ -148,9 +148,11 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
             if (token) {
                 try {
                     await this.call('DELETE', '/installation/token', token);
-                } catch {
-                    // biome-ignore lint/correctness/noUnsafeFinally: A failed revocation must override success; never report clean credential disposal
-                    throw new BackendError('forbidden', 'Team GitHub token revocation failed');
+                } catch (error) {
+                    // `not_configured` is a 401: GitHub does not know the token any more, so there is nothing left to take back.
+                    if (!(error instanceof GitHubRefused && error.reason === 'not_configured'))
+                        // biome-ignore lint/correctness/noUnsafeFinally: A failed revocation must override success; never report clean credential disposal
+                        throw new BackendError('forbidden', 'Team GitHub token revocation failed');
                 }
             }
         }

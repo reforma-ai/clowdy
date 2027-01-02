@@ -7,6 +7,7 @@ import { BackendGitHub } from '../src/backend/github';
 import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { toolsFor } from '../src/runs/tools';
+import { QUICK_RUNS } from './automation-cloud-fixture';
 import { automationDevice, repository } from './automation-devices-fixture';
 import { cleanup } from './backend-workspace-fixture';
 import { startGitHubGit } from './gitHubGitServer';
@@ -15,6 +16,9 @@ import { git, tempDir, toolDeps, waitFor } from './helpers';
 import type { BackendGitHubOperation } from '@clowdy/protocol';
 import type { TeamGitHubIssuer } from '../src/backend/github';
 import type { Script } from './helpers';
+
+/** What every token of the connection begins with. */
+export const SECRET = 'ghs_organization_secret_';
 
 const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
 
@@ -73,13 +77,13 @@ export class OrganizationGitHubFake {
     readonly pulls: Pull[] = [];
     readonly calls: string[] = [];
     /** Looks at each request of Git before it is answered. */
-    onGit?: (request: { repository: string; write: boolean; path: string }, token: Token) => void;
+    onGit?: (request: { repository: string; write: boolean; path: string }, token: Token) => unknown;
     readonly git = startGitHubGit({
         tls: this.certificate,
-        lets: (given, request) => {
+        lets: async (given, request) => {
             const token = this.tokens.get(given ?? '');
             if (!token) return false;
-            this.onGit?.(request, token);
+            await this.onGit?.(request, token);
             const needed = request.write ? ['write'] : ['read', 'write'];
             return (
                 !token.isOver &&
@@ -120,7 +124,7 @@ export class OrganizationGitHubFake {
             const has = this.installation.permissions;
             if (wanted.some(([key, level]) => has[key] !== 'write' && has[key] !== level))
                 return no(422, 'The permissions requested are not granted to this installation.');
-            const token = `ghs_organization_secret_${++this.made}`;
+            const token = `${SECRET}${++this.made}`;
             this.tokens.set(token, { repository: name, permissions: body.permissions, isOver: false });
             return Response.json({
                 token,
@@ -188,6 +192,9 @@ export class OrganizationGitHubFake {
     }) as typeof fetch;
 }
 
+/** A port that nothing listens on: git of the device that turns to GitHub.com says that it did not reach this. */
+export const NOWHERE = 'http://127.0.0.1:9';
+
 export const EVERYTHING: BackendGitHubOperation[] = [
     'clone',
     'fetch',
@@ -228,7 +235,11 @@ export async function organizationDevice({
             check: input => issuer!.check(input),
         } satisfies TeamGitHubIssuer,
     };
-    const d = await automationDevice(script, 'native', { backend, gitServer: github.git });
+    const d = await automationDevice(script, 'native', {
+        backend,
+        gitServer: github.git,
+        automations: QUICK_RUNS,
+    });
     d.github.signedIn = false;
     issuer = new GitHubInstallationIssuer(d.f.store, '7', pem.toString(), github.fetch);
     github.root = join(d.bare, '..', '..');
@@ -281,6 +292,9 @@ export async function organizationDevice({
             CLOWDY_CLI_URL: access.cli!.url,
             CLOWDY_CLI_AUTH: access.cli!.auth,
             GIT_TERMINAL_PROMPT: '0',
+            // What the agent's own git asks of GitHub.com goes nowhere.
+            https_proxy: NOWHERE,
+            no_proxy: '127.0.0.1',
         };
         const sh = async (command: string) => {
             const child = Bun.spawn(['sh', '-c', command], { cwd: path, env, stdout: 'pipe', stderr: 'pipe' });

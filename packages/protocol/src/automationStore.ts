@@ -1,3 +1,4 @@
+import type { AutomationGitAccess } from './automationDelivery';
 import type {
     AutomationDocument,
     AutomationRunId,
@@ -373,6 +374,8 @@ export interface AutomationRunDetail extends AutomationRunListItem {
     document: AutomationDocument;
     /** In the order of the document. Before the device took the run, each is `pending`. */
     steps: AutomationRunStepCopy[];
+    /** Whose access its Git uses: the GitHub connection of the Organization, or the Git of the device. Absent until the device took the run. */
+    git?: AutomationGitAccess;
     /** The project of the Space on the device, for the chats and logs. Absent until the device took the run. */
     projectId?: string;
     /** Who answered which question, the newest first. At most 20. */

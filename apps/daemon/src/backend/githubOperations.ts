@@ -48,6 +48,8 @@ export async function runTeamGit(
         mapping: MappedTeamGit;
         credentialDirectory: string;
         signal?: AbortSignal;
+        /** Tests only, as in `GitHubGitTransport`. */
+        server?: string;
     },
     program = runProgram
 ): Promise<void> {
@@ -59,6 +61,7 @@ export async function runTeamGit(
         throw new BackendError('invalid');
     const transport = new GitHubGitTransport({
         directory: input.credentialDirectory,
+        ...(input.server && { server: input.server }),
         team: true,
         tokens: {
             ...tokensFor(repository, input.token),
@@ -210,6 +213,7 @@ export async function runTeamGit(
                     maxChars: 1024,
                     untilGone: true,
                 });
+            if (input.server) await local(['remote', 'set-url', 'origin', `https://github.com/${repository}.git`]);
             // A repository with no commit has no files to check out.
             const head = await local(['rev-parse', '--verify', '--quiet', 'HEAD']);
             if (head.code !== 1) {

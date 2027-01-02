@@ -1,5 +1,6 @@
 import { isAlias, isMap, isPair, isSeq, LineCounter, parseDocument, stringify } from 'yaml';
 
+import type { AutomationGitAccess } from './automationDelivery';
 import type { AutomationUsage } from './automationStore';
 import type { TaskPriority } from './domain';
 
@@ -253,6 +254,8 @@ export interface AutomationRun {
     trigger: AutomationTriggerData;
     folderId: string;
     folderPath: string;
+    /** Whose access the Git of the folder uses, as Cloud said at the start. */
+    git?: AutomationGitAccess;
     workspaceId?: string;
     worktreePath?: string;
     rootChatId?: string;

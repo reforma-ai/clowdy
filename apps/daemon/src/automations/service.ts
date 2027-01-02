@@ -69,6 +69,7 @@ import { countStepUsage } from './usage';
 import type {
     AutomationDocument,
     AutomationFlowItem,
+    AutomationGitAccess,
     AutomationProgressEvent,
     AutomationProgressEventType,
     AutomationRun,
@@ -127,6 +128,8 @@ export interface StartAutomationRunInput {
     actAs?: ChatOwner;
     /** Optional pre-resolved role IDs keyed by agent step ID (from `validateAutomationDocument`). */
     roleIds?: Record<string, string>;
+    /** Whose access the Git of the folder uses, as Cloud decided. */
+    git?: AutomationGitAccess;
 }
 
 /** Small run-lifecycle interface consumed by Part 3 (Cloud), HTTP routes, commands, and UI screens. */
@@ -634,6 +637,7 @@ export class AutomationService implements AutomationRunController {
                 trigger: input.trigger,
                 folderId: folder.id,
                 folderPath: folder.path,
+                ...(input.git && { git: input.git }),
                 workMs: 0,
                 seq: 0,
                 steps,
@@ -649,6 +653,7 @@ export class AutomationService implements AutomationRunController {
                     agentChats: {},
                     activeSteps: {},
                     ...(input.roleIds && { roleIds: { ...input.roleIds } }),
+                    ...(input.git && { git: input.git }),
                 },
             };
 

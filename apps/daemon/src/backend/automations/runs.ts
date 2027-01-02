@@ -604,7 +604,7 @@ export class BackendAutomationRuns {
                     attempts: 0,
                 })),
             answers: await answersOf(tx, run.id),
-            ...(report && { projectId: report.projectId }),
+            ...(report && { projectId: report.projectId, ...(report.git && { git: report.git }) }),
         };
     }
 

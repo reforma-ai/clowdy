@@ -9,6 +9,7 @@ import {
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
 import { BackendAutomationDevices } from './automationDevices';
+import { OrganizationGit } from './automationDevices/organizationGit';
 import { BackendAutomationStore } from './automations/automations';
 import { DeviceRuns } from './automations/deviceRuns';
 import { type AutomationRunnerTimes, BackendAutomationRunner } from './automations/runner';
@@ -177,6 +178,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         machineId => deviceRuns.isOnline(machineId),
         automations?.now
     );
+    const organizationGit = new OrganizationGit({ store, github, hub, ...(githubIssuer && { githubIssuer }) });
     const automationRunner = new BackendAutomationRunner(
         {
             store,
@@ -186,6 +188,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             runs: automationRuns,
             waiting: automationWaiting,
             device: deviceRuns,
+            organizationGit,
             push,
         },
         automations?.times,
@@ -198,7 +201,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         automationRuns,
         automationWaiting,
         automationRunner,
-        automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock }),
+        automationDevices: new BackendAutomationDevices({ store, tunnel, withEnsureLock, organizationGit }),
         auth,
         limiter: browserAuth.limiter,
         accountLimits,

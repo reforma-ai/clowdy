@@ -18,6 +18,7 @@ import {
 import { AttachmentsService } from './attachments/service';
 import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { runTeamGit } from './backend/githubOperations';
 import { automationReadiness } from './backend/worker/automationReadiness';
 import { automationRuns } from './backend/worker/automationRuns';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
@@ -1020,7 +1021,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     services,
                     workerStore,
                     join(config.dataDir, 'team-github-credentials'),
-                    options.backendWorker?.githubExecute,
+                    options.backendWorker?.githubExecute ??
+                        (input => runTeamGit({ ...input, server: options.githubGitServer })),
                     undefined,
                     originRendezvous,
                     gitNetwork

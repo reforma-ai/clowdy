@@ -145,6 +145,8 @@ export const AUTOMATION_REASONS = [
     'pull_requests_signed_out',
     'pull_requests_unknown',
     'pull_requests_unsupported',
+    'organization_git',
+    'connection_broken',
 ] as const;
 export type AutomationReason = (typeof AUTOMATION_REASONS)[number];
 
@@ -193,6 +195,18 @@ const folder$ = z.strictObject({
     id: z.string().min(1).max(200),
     name: z.string().max(200),
     git: z.strictObject({ url: z.string().min(1).max(2048) }).nullable(),
+    /** What goes through the GitHub connection of the Organization here, and not through the Git of the device. */
+    organization: z
+        .strictObject({
+            clone: z.boolean(),
+            push: z.boolean(),
+            pullRequests: z.boolean(),
+            /** GitHub refuses it. Nothing else is tried in its place. */
+            broken: z.literal(true).optional(),
+            /** The name its pull requests carry. */
+            login: name$.optional(),
+        })
+        .optional(),
 });
 export const automationReadinessRequestSchema = z.strictObject({
     /** The Space the work is for. Without it the device answers for no project. */
@@ -246,4 +260,6 @@ export const AUTOMATION_REASON_TEXT: Record<AutomationReason, string> = {
     pull_requests_signed_out: 'No GitHub or GitLab account can open pull requests',
     pull_requests_unknown: 'Access to open pull requests could not be checked',
     pull_requests_unsupported: 'Pull requests will not be opened on this Git host',
+    organization_git: 'Git works through the GitHub connection of the Organization',
+    connection_broken: 'The Clowdy GitHub App has no access to the repository or lacks a permission',
 };

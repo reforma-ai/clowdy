@@ -51,6 +51,7 @@ export function automationRunReport(db: Database, stored: StoredAutomationRun, n
         ...(answered.length > 0 && { answered: answered }),
         ...(run.result !== undefined && { result: short(run.result) }),
         ...(run.error !== undefined && { error: short(runReason(stored, run.error)) }),
+        ...(run.git && { git: run.git }),
         pullRequests,
         ...(usage && { usage }),
         workMs: Math.round(run.workMs),

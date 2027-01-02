@@ -6,9 +6,10 @@ import { readSpaceFolders } from '../tasks/folders';
 import { type AutomationActor, type AutomationConnection, automationActor } from './access';
 import { readAnswer } from './answer';
 
-import type { AutopilotPolicy, ChatMode, Command } from '@clowdy/protocol';
+import type { AutomationGitAccess, AutopilotPolicy, ChatMode, Command } from '@clowdy/protocol';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { OrganizationGit } from './organizationGit';
 
 type ChatCreate = Extract<Command, { type: 'chat.create' }>;
 
@@ -45,12 +46,13 @@ export async function prepareSpace(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
+    organizationGit: OrganizationGit,
     machineId: string,
     spaceId: string,
     folderId?: string
-): Promise<{ projectId: string; folder?: string; git: boolean }> {
+): Promise<{ projectId: string; folder?: string; git?: AutomationGitAccess }> {
     const connection: AutomationConnection = { spaceId };
-    const { ensured, spaceFolder } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
+    const { ensured, spaceFolder, git } = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
         const { space, folders, personal } = await store.db.read(async tx => {
             const actor = await automationActor(tx, store, machineId, spaceId);
             const space = await queryOne<{ name: string }>(tx, 'SELECT name FROM spaces WHERE id=$1', [spaceId]);
@@ -66,20 +68,36 @@ export async function prepareSpace(
         });
         const spaceFolder = folderId === undefined ? folders[0] : folders.find(({ id }) => id === folderId);
         if (folderId !== undefined && !spaceFolder) throw new BackendError('not_found', 'Space folder not found');
-        const ensured = await tunnel.ensureSpace(connection, machineId, {
-            spaceId,
-            spaceName: space.name,
-            folders,
-            personal,
+        const ensure = async () => {
+            const through = await organizationGit.prepare(machineId, spaceId, folders, spaceFolder?.id);
+            try {
+                const ensured = await tunnel.ensureSpace(connection, machineId, {
+                    spaceId,
+                    spaceName: space.name,
+                    folders,
+                    personal,
+                    ...(through.folders.length > 0 && {
+                        gitIdentities: Object.fromEntries(through.folders.map(id => [id, 'team' as const])),
+                    }),
+                });
+                return { ensured, git: through.git };
+            } catch (error) {
+                throw through.refused ?? error;
+            }
+        };
+        const { ensured, git } = await ensure().catch(error => {
+            // A clone that was there may have been deleted since.
+            if (!organizationGit.forget(machineId)) throw error;
+            return ensure();
         });
-        return { ensured, spaceFolder };
+        return { ensured, spaceFolder, git };
     });
     const folder = ensured.folders.find(({ backendFolderId }) => backendFolderId === spaceFolder?.id);
     if (spaceFolder && !folder) throw new BackendError('conflict', 'The device has no such folder');
     return {
         projectId: ensured.projectId,
         ...(folder && { folder: folder.id }),
-        git: Boolean(spaceFolder?.git),
+        ...(git && { git }),
     };
 }
 
@@ -92,6 +110,7 @@ export async function startAutomationChat(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
+    organizationGit: OrganizationGit,
     input: AutomationStartInput
 ): Promise<AutomationStarted> {
     const { machineId, spaceId, startId, prompt, ...chat } = input;
@@ -100,6 +119,7 @@ export async function startAutomationChat(
         store,
         tunnel,
         withEnsureLock,
+        organizationGit,
         machineId,
         spaceId,
         chat.folderId

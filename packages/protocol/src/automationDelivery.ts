@@ -71,6 +71,11 @@ export const messageAuthorSchema = z.object({
         .pipe(z.string().min(1)),
 }) satisfies z.ZodType<MessageAuthor>;
 
+/** `organization`: the GitHub connection of the Organization. `device`: the Git of the device, with its own sign-in. */
+export const AUTOMATION_GIT_ACCESS = ['organization', 'device'] as const;
+export type AutomationGitAccess = (typeof AUTOMATION_GIT_ACCESS)[number];
+const git$ = z.enum(AUTOMATION_GIT_ACCESS);
+
 export const automationRunStartSchema = z.strictObject({
     /** Cloud's ID of the run. The same one starts nothing twice. */
     runId: runId$,
@@ -78,6 +83,8 @@ export const automationRunStartSchema = z.strictObject({
     projectId: id$,
     folderId: id$.optional(),
     document: z.unknown(),
+    /** Whose access the Git of the folder uses. Absent for a folder without a repository. */
+    git: git$.optional(),
     roleIds: z.record(stepId$, id$),
     /** What is "the same" for `chat: same` and `overlap: cancel`. */
     subject: id$,
@@ -186,6 +193,7 @@ export const automationRunReportSchema = z.object({
         .optional(),
     result: text$.optional(),
     error: text$.optional(),
+    git: git$.optional().catch(undefined),
     pullRequests: z
         .array(
             z.object({

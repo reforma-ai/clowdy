@@ -11,6 +11,7 @@ import { closeFixtures } from './backend-workspace-fixture';
 import { waitFor } from './helpers';
 
 import type { AutomationRunReport } from '@clowdy/protocol';
+import type { OrganizationGit } from '../src/backend/automationDevices/organizationGit';
 import type { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
 
 afterEach(closeFixtures);
@@ -158,12 +159,12 @@ describe('an answer without an end is read up to its limit', () => {
             floods.push(sent);
             return response;
         });
-        const { tunnel } = (
+        const { tunnel, organizationGit } = (
             c.server.automationRunner as unknown as {
-                services: { tunnel: BackendDaemonTunnel };
+                services: { tunnel: BackendDaemonTunnel; organizationGit: OrganizationGit };
             }
         ).services;
-        const device = await readinessOfDevice(c.store, tunnel, {
+        const device = await readinessOfDevice(c.store, tunnel, organizationGit, {
             teamId: c.org.id,
             machineId: c.laptop.id,
             spaceId: c.space.id,
@@ -171,7 +172,7 @@ describe('an answer without an end is read up to its limit', () => {
         expect(device.readiness.checks.find(({ id }) => id === 'online')).toMatchObject({ reason: 'no_answer' });
         expect(floods[0]!.bytes).toBeLessThanOrEqual(MAX_AUTOMATION_ANSWER_BYTES.readiness + SLACK);
         await expect(
-            startAutomationChat(c.store, tunnel, (_, work) => work(), {
+            startAutomationChat(c.store, tunnel, (_, work) => work(), organizationGit, {
                 machineId: c.laptop.id,
                 spaceId: c.space.id,
                 startId: 'one',

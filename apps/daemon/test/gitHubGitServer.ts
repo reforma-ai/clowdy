@@ -21,7 +21,10 @@ export function startGitHubGit({
     /** Serves HTTPS with this certificate. */
     tls?: { cert: string; key: string };
     /** Decides by the token alone who is let in, in place of `token` and `other`. */
-    lets?: (token: string | undefined, request: { repository: string; write: boolean; path: string }) => boolean;
+    lets?: (
+        token: string | undefined,
+        request: { repository: string; write: boolean; path: string }
+    ) => boolean | Promise<boolean>;
 } = {}) {
     const root = tempDir('github-git-server');
     const basic = `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
@@ -40,7 +43,7 @@ export function startGitHubGit({
                 .toString()
                 .split(':')[1];
             const repository = /^\/(.+?)\.git\//.exec(url.pathname)?.[1] ?? '';
-            const isLet = lets?.(given, { repository, write: !isRead, path: `${url.pathname}${url.search}` });
+            const isLet = await lets?.(given, { repository, write: !isRead, path: `${url.pathname}${url.search}` });
             if (
                 isLet === false ||
                 (isLet === undefined &&

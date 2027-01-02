@@ -22,6 +22,7 @@ import type { AutomationReadinessRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { OrganizationGit } from './organizationGit';
 
 export interface AutomationReadinessInput {
     teamId: string;
@@ -64,13 +65,16 @@ export async function automationMachineIds(tx: BackendTransaction, store: Backen
 export async function readinessOfDevices(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
+    organizationGit: OrganizationGit,
     inputs: AutomationReadinessInput[]
 ): Promise<AutomationDevice[]> {
     const devices: AutomationDevice[] = [];
     for (let at = 0; at < inputs.length; at += PARALLEL_DEVICES)
         devices.push(
             ...(await Promise.all(
-                inputs.slice(at, at + PARALLEL_DEVICES).map(input => readinessOfDevice(store, tunnel, input))
+                inputs
+                    .slice(at, at + PARALLEL_DEVICES)
+                    .map(input => readinessOfDevice(store, tunnel, organizationGit, input))
             ))
         );
     return devices;
@@ -83,6 +87,7 @@ export async function readinessOfDevices(
 export async function readinessOfDevice(
     store: BackendStore,
     tunnel: BackendDaemonTunnel,
+    organizationGit: OrganizationGit,
     input: AutomationReadinessInput
 ): Promise<AutomationDevice> {
     const { teamId, machineId, spaceId, agents } = input;
@@ -107,7 +112,8 @@ export async function readinessOfDevice(
                 })),
             };
         }
-        return { machine, ownerName: owner?.name ?? '', organization, space, kept: await readKept(tx, input) };
+        const grants = spaceId === undefined ? [] : await organizationGit.grants(tx, machineId, spaceId);
+        return { machine, ownerName: owner?.name ?? '', organization, space, grants, kept: await readKept(tx, input) };
     });
     const { machine, organization, space } = known;
 
@@ -120,6 +126,11 @@ export async function readinessOfDevice(
 
     let kept = organization.answer === 'yes' ? known.kept : undefined;
     if (organization.answer === 'yes' && online.answer === 'yes') {
+        // Where the connection of the Organization works, the device has nothing of its own to check.
+        for (const folder of space?.folders ?? []) {
+            const access = await organizationGit.accessTo(known.grants, folder);
+            if (access) folder.organization = access;
+        }
         const report = await ask(tunnel, input, space);
         // It was not asked at all, which says nothing about the device.
         if (report === 'no_place') online = unknown('not_checked', 'nobody');

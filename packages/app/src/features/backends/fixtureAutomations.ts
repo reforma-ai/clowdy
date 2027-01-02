@@ -382,6 +382,7 @@ export function fixtureAutomations({
             currentSteps: working,
             pullRequests: [],
             ...(total > 0 && { usage: usage(total) }),
+            git: 'organization',
             workMs: Math.min(startedAgo, steps.filter(step => step.attempts > 0).length * 4 * MINUTE),
             createdAt,
             startedAt: createdAt + 9_000,
