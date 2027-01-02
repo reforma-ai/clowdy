@@ -142,6 +142,26 @@ describe('a fork of an ACP session over v2', () => {
         } finally {
             unmeasured.stop();
         }
+
+        // After a daemon restart, passing the persisted `costBefore` baseline restores cost accounting on resume.
+        const restarted = rig({ protocol: 'v2', agentEnv: { FAKE_ACP_FORK: '1', FAKE_ACP_STORE: store() } });
+
+        try {
+            const session = restarted.engine.start({
+                cwd: process.cwd(),
+                prompt: 'say delta\nusage 158000 500 0.42',
+                resumeSessionId: first.sessionId,
+                costBefore: 0,
+                tools: [],
+                signal: new AbortController().signal,
+            });
+            const events = await collect(session);
+            await session.close();
+
+            expect(usageOf(events).map(event => event.costUsd)).toEqual([0.42]);
+        } finally {
+            restarted.stop();
+        }
     });
 
     test("sends the fork point in the vendor extension, with the agent's own options, and closes the new session", async () => {

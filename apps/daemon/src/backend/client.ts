@@ -42,6 +42,8 @@ import type {
 export interface BackendTaskLink {
     projectId: string;
     backendId?: string;
+    machineId?: string;
+    machineName?: string | null;
     store?: WorkerStore;
     /** `https://…`, or `http://` to a backend on this machine. */
     url: string;
@@ -80,7 +82,7 @@ export function backendLinkOf(dataDir: string, projectId: string): BackendTaskLi
         });
     }
     if (!link) return undefined;
-    const { url, token, ca } = link.membership;
+    const { url, token, ca, machineId, machineName } = link.membership;
     return {
         projectId,
         spaceId: link.spaceId,
@@ -88,6 +90,8 @@ export function backendLinkOf(dataDir: string, projectId: string): BackendTaskLi
         token,
         ca,
         backendId: link.membership.backendId,
+        machineId,
+        ...(machineName && { machineName }),
         store: workerStoreFor(dataDir),
     };
 }

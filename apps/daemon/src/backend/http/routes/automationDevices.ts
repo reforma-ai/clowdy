@@ -32,7 +32,8 @@ export async function handleAutomationDevices(
 ): Promise<Response | undefined> {
     const tunneled = AUTOMATION_TUNNEL_ROUTE.exec(url.pathname);
     if (tunneled) {
-        if (actor.kind !== 'client') throw new BackendError('forbidden');
+        if (actor.kind !== 'client')
+            throw new BackendError('forbidden', 'Only a signed-in user can open automation chats');
         if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method) || request.headers.has('upgrade'))
             throw new BackendError('invalid');
         return services.tunnel.request(

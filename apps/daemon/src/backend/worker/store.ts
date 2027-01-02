@@ -24,6 +24,8 @@ export interface WorkerMembership {
     /** `http://` on loopback only, `https://` otherwise. */
     url: string;
     machineId: BackendMachineId;
+    /** The machine's name in this Cloud, learned from pairing or `welcome`. */
+    machineName?: string | null;
     token: string;
     /** PEM to trust for a backend with its own certificate; none means the system's roots. */
     ca: string | null;
@@ -167,6 +169,9 @@ export class WorkerStore {
                 method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, execution TEXT NOT NULL, optimistic TEXT NOT NULL,
                 state TEXT NOT NULL DEFAULT 'pending', error TEXT, UNIQUE(backendId, scope, actor, idempotencyKey));
         `);
+        const membershipColumns = this.db.query('PRAGMA table_info(memberships)').all() as { name: string }[];
+        if (!membershipColumns.some(({ name }) => name === 'machineName'))
+            this.db.run('ALTER TABLE memberships ADD COLUMN machineName TEXT');
         const linkColumns = this.db.query('PRAGMA table_info(folder_links)').all() as { name: string }[];
         for (const column of ['origin', 'gitUrl'])
             if (!linkColumns.some(({ name }) => name === column))
@@ -393,8 +398,9 @@ export class WorkerStore {
                     }
                 }
                 this.db.run(
-                    `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,
-            machineId=excluded.machineId, token=excluded.token, ca=excluded.ca`,
+                    `INSERT INTO memberships (backendId, url, machineId, token, ca, createdAt, machineName) VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(backendId) DO UPDATE SET url=excluded.url, machineId=excluded.machineId, token=excluded.token,
+            ca=excluded.ca, machineName=COALESCE(excluded.machineName, memberships.machineName)`,
                     [
                         membership.backendId,
                         membership.url,
@@ -402,6 +408,7 @@ export class WorkerStore {
                         membership.token,
                         membership.ca,
                         Date.now(),
+                        membership.machineName ?? null,
                     ]
                 );
                 if (changed || !this.membershipGeneration(membership.backendId))
@@ -413,6 +420,16 @@ export class WorkerStore {
             })
             .immediate();
         if (changed) this.notifyMembership(membership.backendId);
+    }
+
+    setMachineName(backendId: string, machineId: string, machineName: string): void {
+        const trimmed = machineName.trim();
+        if (!trimmed) return;
+        this.db.run('UPDATE memberships SET machineName=? WHERE backendId=? AND machineId=?', [
+            trimmed,
+            backendId,
+            machineId,
+        ]);
     }
 
     removeMembership(backendId: string): void {
