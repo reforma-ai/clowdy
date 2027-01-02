@@ -57,6 +57,7 @@ import {
     SCRIPT_RESTART_INTERRUPTED_REASON,
     type ScriptProcessLiveness,
 } from './scripts';
+import { countStepUsage } from './usage';
 
 import type {
     AutomationDocument,
@@ -318,6 +319,7 @@ export class AutomationService implements AutomationRunController {
     private readonly unsubscribeStore: () => void;
     private readonly previousNoticeFlushed: (parentChatId: string) => void;
     private readonly previousSuppressFailure: (chatId: string) => boolean;
+    private readonly previousUsage: RunService['onUsage'];
     private stopped = false;
 
     constructor(
@@ -359,6 +361,12 @@ export class AutomationService implements AutomationRunController {
             cancelledError: message => new CancelledError(message),
             stopRequestedError: (reason, failed, chatId, stepId) =>
                 new StopRequestedError(reason, failed, chatId, stepId),
+        };
+
+        this.previousUsage = deps.runs.onUsage;
+        deps.runs.onUsage = (run, usage) => {
+            this.previousUsage(run, usage);
+            countStepUsage(deps.store, run.chatId, usage);
         };
 
         this.unsubscribeStore = deps.store.subscribe(events => {
@@ -1063,6 +1071,7 @@ export class AutomationService implements AutomationRunController {
     async shutdown(): Promise<void> {
         this.stopped = true;
         this.unsubscribeStore();
+        this.deps.runs.onUsage = this.previousUsage;
         this.deps.notices.onFlushed = this.previousNoticeFlushed;
         this.deps.notices.shouldSuppressFailureNotice = this.previousSuppressFailure;
 

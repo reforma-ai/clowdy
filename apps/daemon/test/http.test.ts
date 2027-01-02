@@ -158,6 +158,10 @@ describe('auth', () => {
             ALTER TABLE events DROP COLUMN owner_scoped;
             ALTER TABLE events DROP COLUMN owner_backend_id;
             ALTER TABLE events DROP COLUMN owner_user_id;
+            ALTER TABLE chats DROP COLUMN owner_space_id;
+            ALTER TABLE events DROP COLUMN owner_space_id;
+            ALTER TABLE workspaces DROP COLUMN owner_space_id;
+            ALTER TABLE attachments DROP COLUMN owner_space_id;
             ALTER TABLE workspaces DROP COLUMN owner_backend_id;
             ALTER TABLE workspaces DROP COLUMN owner_user_id;
             ALTER TABLE attachments DROP COLUMN owner_backend_id;
@@ -197,6 +201,7 @@ describe('auth', () => {
             DROP TABLE agent_models_cache;
             DROP TABLE project_worktree_names;
             DROP TABLE member_profiles;
+            DROP TABLE automation_cloud_runs;
             DROP INDEX chats_automation_run;
             ALTER TABLE chats DROP COLUMN automation_run_id;
             ALTER TABLE chats DROP COLUMN automation_step_id;

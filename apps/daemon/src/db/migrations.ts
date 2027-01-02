@@ -1661,4 +1661,20 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE automation_runs ADD COLUMN actor_space_id TEXT;');
         },
     },
+    {
+        // Tokens and cost of the steps of automations, and the runs Cloud started here: whose they are, and which it took back.
+        version: 91,
+        up(db) {
+            db.run('ALTER TABLE automation_steps ADD COLUMN usage TEXT;');
+            db.run(`
+                CREATE TABLE automation_cloud_runs (
+                    run_id TEXT PRIMARY KEY,
+                    backend_id TEXT NOT NULL,
+                    space_id TEXT,
+                    stopped_at INTEGER,
+                    created_at INTEGER NOT NULL
+                );
+            `);
+        },
+    },
 ];
