@@ -418,9 +418,8 @@ function sendStep(
             prompt
         );
         // The prompt has the results of all other steps in it.
-        const earlier = stored.run.steps.slice(0, stored.run.steps.indexOf(row)).map(({ stepId }) => stepId);
-        const told = stored.runtimeState.failedThreads?.filter(id => earlier.includes(id)) ?? [];
-        stored.runtimeState.toldFailures = [...new Set([...(stored.runtimeState.toldFailures ?? []), ...told])];
+        const { toldFailures = [], failedThreads = [] } = stored.runtimeState;
+        stored.runtimeState.toldFailures = [...new Set([...toldFailures, ...failedThreads])];
         row.state = 'running';
         row.chatId = chat.id;
         row.folderPath = folderPath;
@@ -961,8 +960,15 @@ export async function waitForStep(
                 await runtime.waitForWake(live, signal, 250);
                 continue;
             }
-            runtime.completeStepRow(live, stepId, threadResult(db, agentRun, activeStep));
-            return;
+            // A report from below it is still to come, and the thread goes on to hear it.
+            const isReportComing =
+                work.pendingNotices ||
+                work.pendingWorkflowNotices ||
+                queueOf(chat).some(({ from }) => from?.kind === 'threadNotice' || from?.kind === 'workflow');
+            if (!isReportComing) {
+                runtime.completeStepRow(live, stepId, threadResult(db, agentRun, activeStep));
+                return;
+            }
         }
 
         // Crashed: retry up to 2 times in the same chat.
@@ -1121,11 +1127,7 @@ export async function executeAgentStep(
     }
 
     // The flow went on past this failure before a restart, or a later step was told of it before a retry.
-    if (
-        stepRow.state === 'failed' &&
-        step.thread_of !== undefined &&
-        stored.runtimeState.failedThreads?.includes(step.agent)
-    ) {
+    if (stepRow.state === 'failed' && stored.runtimeState.failedThreads?.includes(step.agent)) {
         return { ...lane, recentAgents: [...lane.recentAgents, step.agent] };
     }
     // It failed the run, which waited for its other lanes when the daemon ended.

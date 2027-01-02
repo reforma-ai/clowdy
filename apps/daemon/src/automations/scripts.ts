@@ -327,19 +327,14 @@ export async function terminateProcessTree(
         checkGroupAlive(pid) || checkAlive(pid) || anyBelowAlive(below, checkAlive, checkGroupAlive);
 
     const graceDeadline = Date.now() + Math.max(50, graceMs);
-    while (!options.signal?.aborted && Date.now() < graceDeadline && treeAlive()) {
-        await sleepUntilOrAbort(25, options.signal);
-    }
-
-    if (options.signal?.aborted) {
-        return { stopped: !treeAlive() };
-    }
+    // The daemon ends the script also while it stops itself, so the signal shortens only the wait after SIGKILL.
+    while (Date.now() < graceDeadline && treeAlive()) await sleepUntilOrAbort(25);
 
     if (treeAlive()) {
         killTree(pid, 'SIGKILL');
         signalBelow(below, pid, 'SIGKILL');
         // Brief check for immediate kernel reap before reporting a lingering process.
-        await sleepUntilOrAbort(25, options.signal);
+        await sleepUntilOrAbort(25);
 
         if (treeAlive()) {
             options.onWaiting?.(pid);

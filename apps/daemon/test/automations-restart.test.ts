@@ -351,3 +351,164 @@ test('usage is incomplete after a turn that a restart cut off', async () => {
     expect(report.steps[0]!).toMatchObject({ attempts: 1, usage: { inputTokens: 10, incomplete: true } });
     expect(report.usage).toMatchObject({ incomplete: true });
 });
+
+describe('a handled failure of a step that goes on in a thread', () => {
+    const flow = (gate: string): AutomationFlowItem[] => [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'part', thread_of: 'lead', do: 'Look' },
+        { agent: 'more', continue: 'part', do: 'Look again' },
+        { agent: 'close', continue: 'lead', do: 'Close' },
+        { script: 'last', run: `[ -f "${gate}" ]`, if_fails: 'stop' },
+    ];
+    const script: Script = async function* (turn: Turn) {
+        yield session(turn);
+        if (turn.options.prompt.includes('"more"')) throw new EngineFailure('broken');
+        if (turn.options.prompt.includes('"part"')) return yield* say('Looked');
+        yield* close(turn);
+    };
+
+    test('does not fail the run again by Retry', async () => {
+        const gate = join(tempDir('restart-more'), 'go');
+        const h = await harness(script);
+        await start(h, flow(gate));
+        await ends(h, 'failed');
+        expect(runOf(h).error).toContain('"last"');
+        writeFileSync(gate, '');
+        await h.daemon.services.automations.retry(RUN);
+        await ends(h, 'succeeded');
+        expect(stepOf(h, 'more')).toMatchObject({ state: 'failed', attempts: 3 });
+    });
+});
+
+test('an answer that breaks off does not close a thread that waits for its helper', async () => {
+    const [isHelped, isBroken] = [latch(), latch()];
+    let reviewer = '';
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        const { prompt, signal } = turn.options;
+        if (prompt.includes('How far')) {
+            isHelped.release();
+            await isBroken.wait(signal);
+            throw new EngineFailure('broken');
+        }
+        if (prompt.includes('Search')) {
+            await isHelped.wait(signal);
+            return yield* say('GOLD');
+        }
+        if (prompt.includes('GOLD')) return yield* say('FOUND GOLD');
+        if (prompt.includes('step "review"') && !prompt.includes('again')) {
+            yield* turn.call('thread_spawn', { prompt: 'Search', title: 'Helper' });
+            return yield* say('I wait for my helper');
+        }
+        if (reviewer && !prompt.includes('step "lead"')) return yield* say('I still wait');
+        yield* close(turn);
+    });
+    h.daemon.services.automations.subscribe(({ run }) => {
+        reviewer = run.steps.find(({ stepId }) => stepId === 'review')?.chatId ?? reviewer;
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'review', thread_of: 'lead', do: 'Look' },
+    ]);
+    const statusOf = (chatId: string) => getRun(h.store.db, getChat(h.store.db, chatId)!.orchestratorRunId!)!.status;
+    await waitFor(() => reviewer !== '' && statusOf(reviewer) === 'succeeded', 'the thread to wait for its helper');
+    h.ok('chat.send', { chatId: reviewer, text: 'How far?' });
+    await waitFor(() => {
+        const [helper] = listChildChats(h.store.db, reviewer);
+        return helper !== undefined && statusOf(helper.id) === 'succeeded';
+    }, 'the helper to end');
+    isBroken.release();
+    await ends(h, 'succeeded');
+    expect(stepOf(h, 'review').result).toContain('FOUND GOLD');
+});
+
+test('a thread that failed for good leaves the step of another lane and the thread of a person at work', async () => {
+    const [isOver, isGone] = [latch(), latch()];
+    let isPersonal = false;
+    let isOther = false;
+    const gate = join(tempDir('restart-others'), 'go');
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        const { prompt, signal } = turn.options;
+        if (prompt.includes('Please dig')) {
+            yield* turn.call('thread_spawn', { prompt: 'Dig for me', title: 'Digger' });
+            return yield* say('It digs');
+        }
+        if (prompt.includes('Dig for me')) {
+            isPersonal = true;
+            await isGone.wait(signal);
+            return yield* say('Dug');
+        }
+        if (prompt.includes('"other"')) {
+            isOther = true;
+            await isOver.wait(signal);
+            return yield* say('Other is done');
+        }
+        if (prompt.includes('"more"')) {
+            await waitFor(() => isOther, 'the other lane');
+            throw new EngineFailure('broken');
+        }
+        if (prompt.includes('"part"')) return yield* say('Looked');
+        yield* close(turn);
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'part', thread_of: 'lead', do: 'Look' },
+        { script: 'gate', run: waitsFor(gate) },
+        {
+            parallel: [
+                { agent: 'other', thread_of: 'part', do: 'Other' },
+                { agent: 'more', continue: 'part', do: 'More' },
+            ],
+        },
+        { agent: 'close', continue: 'lead', do: 'Close' },
+    ]);
+    await waitFor(() => stepOf(h, 'gate').state === 'running', 'the script');
+    const part = stepOf(h, 'part').chatId!;
+    h.ok('chat.send', { chatId: part, text: 'Please dig' });
+    await waitFor(() => isPersonal, 'the thread of the person');
+    writeFileSync(gate, '');
+    await waitFor(() => stepOf(h, 'more').state === 'failed', 'the failure');
+    const digger = listChildChats(h.store.db, part).find(({ title }) => title === 'Digger')!;
+    expect(getRun(h.store.db, digger.orchestratorRunId!)!.status).toBe('running');
+    isGone.release();
+    isOver.release();
+    await ends(h, 'succeeded');
+    expect(stepOf(h, 'other').result).toBe('Other is done');
+});
+
+test('a failure counts as told when the told step stands before it in the document', async () => {
+    const gate = join(tempDir('restart-order'), 'go');
+    const h = await harness(async function* (turn: Turn) {
+        yield session(turn);
+        if (turn.options.prompt.includes('"review"')) throw new EngineFailure('broken');
+        yield* close(turn);
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        {
+            parallel: [
+                [
+                    { script: 'gate', run: waitsFor(gate) },
+                    { agent: 'close', continue: 'lead', do: 'Close' },
+                ],
+                { agent: 'review', thread_of: 'lead', do: 'Look' },
+            ],
+        },
+    ]);
+    await waitFor(() => stepOf(h, 'review').state === 'failed', 'the thread to fail');
+    writeFileSync(gate, '');
+    await ends(h, 'succeeded');
+});
+
+test('a clean stop of the daemon ends a script that ignores SIGTERM', async () => {
+    const ready = join(tempDir('restart-stubborn'), 'ready');
+    const h = await harness(say.bind(undefined, 'unused'));
+    await start(h, [
+        { script: 'stubborn', run: `trap '' TERM; : > "${ready}"; for i in $(seq 80); do sleep 0.1; done` },
+    ]);
+    await waitFor(() => existsSync(ready), 'the script');
+    const began = Date.now();
+    await h.stop();
+    expect(Date.now() - began).toBeLessThan(5_000);
+});

@@ -44,8 +44,8 @@ import {
     updateAutomationRun,
     updateAutomationStep,
 } from '../db/automationRuns';
-import { getChat, listChatDescendants } from '../db/chats';
-import { listItems } from '../db/items';
+import { getChat, listChatDescendants, listChildChats } from '../db/chats';
+import { lastUserItemOfChat, listItems } from '../db/items';
 import { getRun } from '../db/runs';
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { requireProject } from '../domain/projects';
@@ -2192,14 +2192,29 @@ export class AutomationService implements AutomationRunController {
         return firstLiveRunId;
     }
 
+    /** The threads of the run below a chat, without those another open step works in or a person asked for, and without all below these. */
+    private ownThreadsBelow(runId: AutomationRunId, chatId: string): string[] {
+        const { db } = this.deps.store;
+        const open = Object.values(getStoredAutomationRun(db, runId)?.runtimeState.activeSteps ?? {});
+        const own: string[] = [];
+        const walk = (parentId: string) => {
+            for (const thread of listChildChats(db, parentId)) {
+                if (thread.automationRunId !== runId || open.some(step => step.chatId === thread.id)) continue;
+                const asked = lastUserItemOfChat(db, parentId, thread.createdAt)?.body;
+                if (asked?.kind === 'user' && asked.from === undefined) continue;
+                own.push(thread.id);
+                walk(thread.id);
+            }
+        };
+        walk(chatId);
+        return own;
+    }
+
     private async stopThreadsBelow(live: LiveAutomationRun, chatId: string, signal: AbortSignal): Promise<void> {
         const reason = 'The thread above it failed';
         for (;;) {
             this.checkSignal(live, signal);
-            const below = listChatDescendants(this.deps.store.db, chatId)
-                .filter(({ chat }) => chat.automationRunId === live.runId)
-                .map(({ chat }) => chat.id);
-            const working = this.cancelAndFindLiveSession(live.runId, below, reason);
+            const working = this.cancelAndFindLiveSession(live.runId, this.ownThreadsBelow(live.runId, chatId), reason);
             // A report of theirs would set the failed thread to work again.
             this.purgePendingNoticesAndWorkflows(live.runId, [chatId], reason);
             if (!working) return;
