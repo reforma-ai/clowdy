@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { installDispatcher } from '../hotkeys/dispatcher';
 import { createRegistry } from '../hotkeys/registry';
-import { type PickerOption, PickerPopover } from './PickerPopover';
+import { PickerList, type PickerOption, PickerPopover } from './PickerPopover';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -208,6 +208,12 @@ describe('PickerPopover', () => {
         expect(note?.previousElementSibling?.contains(search())).toBe(true);
     });
 
+    it('tells a screen reader which options are chosen', async () => {
+        await open({ selectedIds: ['active', 'done'] });
+
+        expect(rows().map(row => row.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'true']);
+    });
+
     it('marks the current options', async () => {
         await open({ selectedIds: ['active'] });
 
@@ -403,5 +409,90 @@ describe('PickerPopover and the hotkey dispatcher', () => {
         await press('x', opener);
 
         expect(handler).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('PickerList that toggles and stays open', () => {
+    let chosen: string[];
+
+    function Toggles({ options = OPTIONS }: { options?: PickerOption[] }) {
+        const [selected, setSelected] = useState<string[]>([]);
+        chosen = selected;
+
+        return (
+            <PickerList
+                options={options}
+                selectedIds={selected}
+                toggles
+                aria-label="Labels"
+                onPick={id => {
+                    picks.push(id);
+                    setSelected(now => (now.includes(id) ? now.filter(item => item !== id) : [...now, id]));
+                }}
+            />
+        );
+    }
+
+    const draw = (options?: PickerOption[]) => act(async () => root.render(<Toggles options={options} />));
+    /** A key as a keyboard sends it: down and up, with nothing waited for in between. */
+    const hit = (key: string, init: KeyboardEventInit = {}) =>
+        act(async () => {
+            for (const type of ['keydown', 'keyup'])
+                search().dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init }));
+        });
+    /** Typing as a browser reports it, which is what highlights the first row that is left. */
+    const typeKeys = (text: string) =>
+        act(async () => {
+            search().dispatchEvent(
+                new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true })
+            );
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search(), text);
+            search().dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }));
+        });
+
+    it('picks once for one Enter, the row that is highlighted, and again for the next', async () => {
+        await draw();
+        await hit('ArrowDown');
+        await hit('ArrowDown');
+        await hit('Enter');
+        expect(chosen).toEqual(['active']);
+        await hit('ArrowDown');
+        await hit('Enter');
+        expect(chosen).toEqual(['active', 'review']);
+        await hit('Enter');
+        expect(chosen).toEqual(['active']);
+        expect(picks).toEqual(['active', 'review', 'review']);
+    });
+
+    it('picks the row the arrows reached right after typing, not the first', async () => {
+        await draw();
+        await typeKeys('in');
+        await hit('ArrowDown');
+        await hit('Enter');
+        expect(picks).toEqual(['review']);
+    });
+
+    it('does nothing on Enter with nothing highlighted and no text, nor while Enter is held', async () => {
+        await draw();
+        await hit('Enter');
+        expect(picks).toEqual([]);
+        await hit('ArrowDown');
+        await hit('Enter', { repeat: true });
+        expect(picks).toEqual([]);
+    });
+
+    it('picks the first row that is left and not off when there is text', async () => {
+        await draw([{ id: 'off', label: 'Done before', isDisabled: true }, ...OPTIONS]);
+        await type('done');
+        await hit('Enter');
+        expect(picks).toEqual(['done']);
+    });
+
+    it('picks once when a row is pressed, and says that several can be chosen', async () => {
+        await draw();
+        expect(document.querySelector('[role="listbox"]')!.getAttribute('aria-multiselectable')).toBe('true');
+        await act(async () => rows()[1].click());
+        expect(picks).toEqual(['active']);
+        expect(rows().map(row => row.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false']);
     });
 });

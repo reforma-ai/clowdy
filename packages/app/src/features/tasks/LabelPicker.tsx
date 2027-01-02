@@ -124,6 +124,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
                     <PickerList
                         options={options}
                         selectedIds={labelIds}
+                        toggles
                         empty={canAdminister ? m.desktop_label_type_create() : m.desktop_labels_not_found()}
                         aria-label={m.desktop_workspace_labels()}
                         placeholder={canAdminister ? m.desktop_label_find_create() : m.desktop_label_find()}

@@ -1,11 +1,20 @@
-import { Autocomplete, useAutocompleteEnterAction } from '@clowdy/components/Autocomplete';
+import { Autocomplete } from '@clowdy/components/Autocomplete';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection, listBoxItemDataShow } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Check } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+    type ComponentProps,
+    type KeyboardEvent,
+    type ReactNode,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { Collection } from 'react-aria-components';
 
 import styles from './PickerPopover.module.css';
@@ -41,6 +50,8 @@ export interface PickerListProps {
     options: readonly PickerOption[];
     /** The options that hold the current value; each gets a check. Picking one is still a pick, so a list that toggles can take a link off. */
     selectedIds?: readonly string[];
+    /** Several options can be chosen, and a pick puts one on or takes it off. `Enter` then needs a highlighted row or some text, so it never changes what nobody pointed at. */
+    toggles?: boolean;
     /** Highlight current options without moving keyboard focus to them. */
     highlightSelected?: boolean;
     /** Names the list for a screen reader. */
@@ -121,13 +132,14 @@ const matches = (label: string, query: string) =>
 
 /**
  * The searchable list of a picker, with no popover of its own, for an owner that draws more around it (a title, a reason, a button). Typing filters, the arrows move, `Enter` picks the
- * highlighted row or else the first that is not disabled, a press picks a row; a disabled row is never picked, whatever reaches the list. The search field takes focus when the list is
- * drawn (inside a popover, a layer of the hotkey dispatcher). It closes nothing and picks as often as it is told to: `PickerPopover` closes after a pick, a caller that keeps its popover
- * open (a switch that may be refused) says what happened itself.
+ * highlighted row or else the first that is not disabled (see `toggles`), a press picks a row; a disabled row is never picked, whatever reaches the list. The search field takes focus when
+ * the list is drawn (inside a popover, a layer of the hotkey dispatcher). One `Enter` or press is one pick, and it closes nothing: `PickerPopover` closes after a pick, a caller that keeps
+ * its popover open (a switch that may be refused) says what happened itself.
  */
 export function PickerList({
     options,
     selectedIds = [],
+    toggles = false,
     highlightSelected = false,
     'aria-label': ariaLabel,
     placeholder,
@@ -183,11 +195,34 @@ export function PickerList({
         if (!disabled.has(id)) onPick(id);
     };
 
-    const pickOnEnter = useAutocompleteEnterAction({ onAction: key => pick(String(key)) });
-
     // The Enter that ends an IME composition (Japanese, Chinese, Korean) confirms the text typed. It is not a pick.
+    const isComposing = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
+
+    /**
+     * The Enter of the search field is taken here, before react-aria gives it to the row as well, which would pick twice. The row is the one drawn as highlighted:
+     * `aria-activedescendant` of the field comes half a second late after typing.
+     */
+    const onEnter = (event: KeyboardEvent) => {
+        if (event.key !== 'Enter' || (event.target as Element).tagName !== 'INPUT') return;
+
+        event.stopPropagation();
+        if (isComposing(event)) return;
+
+        event.preventDefault();
+        // Held down, it is still one Enter.
+        if (event.repeat) return;
+
+        const row =
+            list.current?.querySelector<HTMLElement>('[role="option"][data-focused]') ??
+            (toggles && query.trim() === ''
+                ? null
+                : list.current?.querySelector<HTMLElement>('[role="option"][data-key]:not([aria-disabled="true"])'));
+
+        if (row?.dataset.key !== undefined) pick(row.dataset.key);
+    };
+
     const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (isComposing(event)) return;
 
         const shortcut =
             !event.metaKey && !event.ctrlKey && !event.altKey
@@ -197,11 +232,7 @@ export function PickerList({
         if (shortcut) {
             event.preventDefault();
             pick(shortcut.id);
-
-            return;
         }
-
-        pickOnEnter(event);
     };
 
     // The search field focuses itself after 50 ms, and keys typed before that would land on the popover. A picker is opened by a key, so the next one is already on its way.
@@ -228,6 +259,7 @@ export function PickerList({
             placeholder={placeholder}
             aria-label={ariaLabel}
             onKeyDown={onKeyDown}
+            onKeyDownCapture={onEnter}
         >
             <ListBox
                 aria-label={ariaLabel}
@@ -235,6 +267,8 @@ export function PickerList({
                 size="sm"
                 className={cn(styles.list, listClassName)}
                 autoFocus={false}
+                // The list acts on a row and selects nothing itself, so react-aria does not say what is chosen.
+                render={props => <div {...props} aria-multiselectable={toggles || undefined} />}
                 items={groups}
                 dependencies={dependencies}
                 onAction={key => pick(String(key))}
@@ -255,11 +289,12 @@ export function PickerList({
                                     stacked={option.stacked}
                                     isDisabled={option.isDisabled}
                                     data-highlighted={(highlightSelected && current.has(option.id)) || undefined}
-                                    aria-label={
-                                        highlightSelected && current.has(option.id)
-                                            ? `${option.label}, current`
-                                            : undefined
-                                    }
+                                    render={props => (
+                                        <div
+                                            {...(props as ComponentProps<'div'>)}
+                                            aria-selected={current.has(option.id)}
+                                        />
+                                    )}
                                     endAffix={
                                         option.trailing ||
                                         option.action ||
@@ -349,7 +384,7 @@ export function PickerPopover({
 }: PickerPopoverProps) {
     const fallback = useRef<HTMLSpanElement>(null);
     const anchorRef = useMemo(() => (anchor ? { current: anchor } : fallback), [anchor]);
-    // A pick can arrive twice, from the key and from the list's own action.
+    // The popover closes on the first pick, and another that is on its way finds it closed.
     const picked = useRef(false);
 
     const pick = (id: string) => {

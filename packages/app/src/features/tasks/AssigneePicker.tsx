@@ -82,6 +82,7 @@ export const AssigneePicker = observer(function AssigneePicker({
         >
             <PickerList
                 options={options}
+                toggles
                 selectedIds={selected.length > 0 ? selected : [UNASSIGNED_ID]}
                 aria-label={m.desktop_workspace_assignee()}
                 placeholder={m.desktop_workspace_find_a_member()}

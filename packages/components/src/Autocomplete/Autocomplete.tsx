@@ -25,6 +25,8 @@ export interface AutocompleteProps extends Omit<RACAutocompleteProps, 'children'
     /** The list is still being read: a spinner without words stands at the search field's end, so the list below does not move for it. */
     isPending?: boolean;
     onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+    /** Sees a key before react-aria passes it on to the highlighted row. Stop its propagation to keep it from the row. */
+    onKeyDownCapture?: (event: KeyboardEvent<HTMLDivElement>) => void;
     inputClassName?: string;
     className?: string;
     /** Scroll viewport of the list area (infinite load, etc.). */
@@ -50,6 +52,7 @@ export function Autocomplete({
     isDisabled,
     isPending = false,
     onKeyDown,
+    onKeyDownCapture,
     inputClassName,
     className,
     scrollContainerRef,
@@ -59,7 +62,7 @@ export function Autocomplete({
     ...autocompleteProps
 }: AutocompleteProps) {
     return (
-        <div className={cn(styles.root, className)}>
+        <div className={cn(styles.root, className)} onKeyDownCapture={onKeyDownCapture}>
             <RACAutocomplete {...autocompleteProps}>
                 <Show when={showSearch}>
                     <Input
