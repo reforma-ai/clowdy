@@ -77,6 +77,7 @@ const AUTOMATION_COMMANDS = new Set([
     'run-get',
     'log',
     'cancel',
+    'reply',
     'retry',
     'done',
     'stop',
