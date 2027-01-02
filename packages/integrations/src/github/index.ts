@@ -111,7 +111,7 @@ export function gitHubIntegration(app: GitHubApp): IntegrationModule {
             const isLacking = Object.entries(NEEDED).some(
                 ([name, levels]) => !(levels as readonly unknown[]).includes(found.permissions[name])
             );
-            return isLacking ? no(LACKING) : { ok: true };
+            return { ...(isLacking ? no(LACKING) : { ok: true as const }), account: found.account };
         },
 
         read: request => readGitHubEvent(request, app),

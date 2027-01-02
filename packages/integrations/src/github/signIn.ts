@@ -6,13 +6,21 @@ const TOKEN = 'https://github.com/login/oauth/access_token';
 const PER_PAGE = 100;
 /** Nobody has more, and an answer that never ends must not hold Cloud. */
 const MAX_PAGES = 5;
+/** Organizations asked about at the same time, since somebody can be in very many. */
+const AT_ONCE = 10;
+const REVOKE_MS = 5_000;
+
+interface Account {
+    id: number;
+    login: string;
+}
 
 interface Installation {
     id: number;
     app_id: number;
     target_type: string;
     suspended_at: string | null;
-    account: { id: number; login: string } | null;
+    account: Account | null;
 }
 
 /**
@@ -65,34 +73,42 @@ export const gitHubSignIn = (app: Pick<GitHubApp, 'id' | 'slug' | 'clientId' | '
                 found.push(...installations);
                 if (installations.length < PER_PAGE) break;
             }
+            const isTheirs = async ({ target_type, account }: Installation & { account: Account }) => {
+                if (target_type !== 'Organization') return target_type === 'User' && account.id === me!.id;
+                const { status, body } = await get(`/user/memberships/orgs/${encodeURIComponent(account.login)}`);
+                if (status >= 500 || status === 429) throw new Error(`membership ${status}`);
+                const { role, state, organization } = (body ?? {}) as {
+                    role?: unknown;
+                    state?: unknown;
+                    organization?: { id?: unknown };
+                };
+                return role === 'admin' && state === 'active' && organization?.id === account.id;
+            };
+            const usable = found.filter(
+                (each): each is Installation & { account: Account } =>
+                    each.app_id === app.id &&
+                    !each.suspended_at &&
+                    each.account !== null &&
+                    Number.isSafeInteger(each.id)
+            );
             const accounts = [];
-            for (const { id, app_id, target_type, suspended_at, account } of found) {
-                if (app_id !== app.id || suspended_at || !account || !Number.isSafeInteger(id)) continue;
-                let isTheirs = target_type === 'User' && account.id === me!.id;
-                if (target_type === 'Organization') {
-                    const { status, body } = await get(`/user/memberships/orgs/${encodeURIComponent(account.login)}`);
-                    if (status >= 500 || status === 429) throw new Error(`membership ${status}`);
-                    const { role, state, organization } = (body ?? {}) as {
-                        role?: unknown;
-                        state?: unknown;
-                        organization?: { id?: unknown };
-                    };
-                    isTheirs = role === 'admin' && state === 'active' && organization?.id === account.id;
-                }
-                if (isTheirs)
-                    accounts.push({
-                        key: String(id),
-                        name: account.login,
-                        values: { installation: String(id), account: account.login },
-                    });
+            for (let at = 0; at < usable.length; at += AT_ONCE) {
+                const some = usable.slice(at, at + AT_ONCE);
+                const answers = await Promise.all(some.map(isTheirs));
+                accounts.push(...some.filter((_, index) => answers[index]));
             }
-            return accounts;
+            return accounts.map(({ id, account: { login } }) => ({
+                key: String(id),
+                name: login,
+                values: { installation: String(id), account: login },
+            }));
         } finally {
             // It would end by itself within hours. What was found holds without it.
             await fetch(`${GITHUB_API}/applications/${encodeURIComponent(app.clientId)}/token`, {
                 method: 'DELETE',
                 redirect: 'manual',
-                signal,
+                // Of its own, since the other one ends when GitHub was slow, and that is when the token has to go too.
+                signal: AbortSignal.timeout(REVOKE_MS),
                 headers: {
                     ...apiHeaders(`Basic ${Buffer.from(`${app.clientId}:${app.clientSecret}`).toString('base64')}`),
                     'content-type': 'application/json',

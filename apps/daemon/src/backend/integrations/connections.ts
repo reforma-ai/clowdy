@@ -281,7 +281,7 @@ export class BackendIntegrations {
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
             [id, teamId, service, name, keyOf(name), account, address, values, createdAt, accountKey]
         );
-        await this.changed(tx, teamId);
+        await changed(tx, teamId);
         await recordAuditEvent(tx, actor, 'integration.connected', teamId, null, { connectionId: id, service, name });
     }
 
@@ -299,6 +299,8 @@ export class BackendIntegrations {
             const secret = Object.values(connection.values);
             try {
                 const answer = await this.call(context => connection.module.check(connectedOf(connection), context));
+                const account = plain(answer.account ?? '', MAX_NAME);
+                if (account !== '' && account !== row.account) await this.rename(row, account);
                 if (answer.ok) return { ok: true };
                 const words = answer.words && Object.values(answer.words).join('\n');
                 return {
@@ -311,6 +313,14 @@ export class BackendIntegrations {
                 return { ok: false, message: this.wordsOf(error, secret) };
             }
         };
+    }
+
+    /** The account is called something else now. Automations follow repositories by it, and people keep their own name of the connection. */
+    private async rename({ id, teamId }: ConnectionRow, account: string): Promise<void> {
+        await this.store.db.write(async tx => {
+            await tx.execute('UPDATE integration_connections SET account=$2 WHERE id=$1', [id, account]);
+            await changed(tx, teamId);
+        });
     }
 
     async find(
@@ -356,15 +366,8 @@ export class BackendIntegrations {
         await this.requireAdmin(tx, actor, teamId);
         const row = await this.require(tx, teamId, id);
         const connection = this.open(row);
-        await tx.execute('DELETE FROM integration_events WHERE "connectionId"=$1', [id]);
-        await tx.execute('DELETE FROM integration_connections WHERE id=$1', [id]);
         if (row.accountKey !== null) await this.owners[row.service]?.release(tx, row.accountKey);
-        await this.changed(tx, teamId);
-        await recordAuditEvent(tx, actor, 'integration.disconnected', teamId, null, {
-            connectionId: id,
-            service: row.service,
-            name: row.name,
-        });
+        await endConnection(tx, actor, row);
         return async () => ({
             id,
             told: typeof connection !== 'string' && (await this.tell(connection.module, connectedOf(connection))),
@@ -470,16 +473,28 @@ export class BackendIntegrations {
         if (name !== undefined && names.includes(keyOf(name)))
             throw refusal('name_taken', `Another connection is called "${name}", so give this one its own name`);
     }
+}
 
-    /** Automations can name a connection, so what they say of themselves changes with it. */
-    private async changed(tx: BackendTransaction, teamId: string): Promise<void> {
-        for (const { id } of await queryAll<{ id: string }>(
-            tx,
-            'SELECT DISTINCT s.id FROM spaces s JOIN automations a ON a."spaceId"=s.id WHERE s."teamId"=$1 ORDER BY s.id',
-            [teamId]
-        ))
-            await grow(tx, id, 'automations');
-    }
+/** Automations can name a connection, so what they say of themselves changes with it. */
+async function changed(tx: BackendTransaction, teamId: string): Promise<void> {
+    for (const { id } of await queryAll<{ id: string }>(
+        tx,
+        'SELECT DISTINCT s.id FROM spaces s JOIN automations a ON a."spaceId"=s.id WHERE s."teamId"=$1 ORDER BY s.id',
+        [teamId]
+    ))
+        await grow(tx, id, 'automations');
+}
+
+/** Its events stop with it. */
+export async function endConnection(
+    tx: BackendTransaction,
+    actor: BackendPrincipal,
+    { id, teamId, service, name }: ConnectionRow
+): Promise<void> {
+    await tx.execute('DELETE FROM integration_events WHERE "connectionId"=$1', [id]);
+    await tx.execute('DELETE FROM integration_connections WHERE id=$1', [id]);
+    await changed(tx, teamId);
+    await recordAuditEvent(tx, actor, 'integration.disconnected', teamId, null, { connectionId: id, service, name });
 }
 
 export const connectionById = (tx: BackendTransaction, id: string) =>

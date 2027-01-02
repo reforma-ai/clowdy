@@ -17,8 +17,11 @@ export interface IntegrationModule {
     connect?(setup: IntegrationSetup, context: IntegrationContext): Promise<IntegrationAccount>;
     /** The walk through the service and back that proves whose an account is. It is there in place of `connect`, and always with `shared`. */
     signIn?: IntegrationSignIn;
-    /** Whether the connection still works, asked when an administrator wants to know. */
-    check(connection: ConnectedIntegration, context: IntegrationContext): Promise<IntegrationCheck>;
+    /** Whether the connection still works, asked when an administrator wants to know. `account` is the name that the account has now, since it can be renamed. */
+    check(
+        connection: ConnectedIntegration,
+        context: IntegrationContext
+    ): Promise<IntegrationCheck & { account?: string }>;
     /** Takes back what `connect` set up in the service. Cloud has forgotten the connection by then. */
     disconnect?(connection: ConnectedIntegration, context: IntegrationContext): Promise<void>;
 

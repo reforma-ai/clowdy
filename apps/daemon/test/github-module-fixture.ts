@@ -48,6 +48,8 @@ export class GitHubServiceFake {
     rightsStatus = 200;
     readonly comments: { number: number; body: string }[] = [];
     readonly calls: string[] = [];
+    /** How long GitHub takes to say what somebody is in an organization. */
+    membershipMs = 0;
     /** Codes of the sign-in, with the person and what the code was made for. */
     readonly codes = new Map<string, { person: Person; challenge: string; returnTo: string }>();
     private readonly userTokens = new Map<string, Person>();
@@ -106,6 +108,8 @@ export class GitHubServiceFake {
         const method = init.method ?? 'GET';
         const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
         this.calls.push(`${method} ${url.pathname}`);
+        // As `fetch` does with a signal that has ended already.
+        init.signal?.throwIfAborted();
         const no = (status: number) => Response.json({ message: 'No' }, { status });
         const [kind, given] = (new Headers(init.headers).get('authorization') ?? '').split(' ');
 
@@ -149,6 +153,11 @@ export class GitHubServiceFake {
                 const from = (Number(url.searchParams.get('page')) - 1) * size;
                 return Response.json({ total_count: all.length, installations: all.slice(from, from + size) });
             }
+            if (this.membershipMs > 0)
+                await new Promise((resolve, reject) => {
+                    setTimeout(resolve, this.membershipMs);
+                    init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+                });
             const organization = /^\/user\/memberships\/orgs\/([^/]+)$/.exec(url.pathname)?.[1];
             const membership = organization && person.organizations?.[organization];
             if (!membership) return no(404);
@@ -189,12 +198,12 @@ export class GitHubServiceFake {
 }
 
 /** Cloud with the GitHub module. An installation is connected in the database alone: how a person connects one has its own test. */
-export async function withGitHub(dialect: Dialect) {
+export async function withGitHub(dialect: Dialect, { callMs }: { callMs?: number } = {}) {
     const github = new GitHubServiceFake();
     const c = await automationStore(
         dialect,
         undefined,
-        { modules: [gitHubIntegration(github.app)], fetch: github.fetch },
+        { modules: [gitHubIntegration(github.app)], fetch: github.fetch, ...(callMs && { callMs }) },
         { web: { respond: () => undefined } }
     );
     /** A browser where the person is signed in to Cloud. */

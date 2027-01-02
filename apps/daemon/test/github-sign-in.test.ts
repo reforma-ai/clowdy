@@ -14,8 +14,8 @@ afterEach(closeFixtures);
 type Fixture = Awaited<ReturnType<typeof withGitHub>>;
 type Browser = Awaited<ReturnType<Fixture['browser']>>;
 
-async function fixture(dialect: Dialect) {
-    const d = await withGitHub(dialect);
+async function fixture(dialect: Dialect, options: { callMs?: number } = {}) {
+    const d = await withGitHub(dialect, options);
     const page = await d.browser(d.user.id);
     const begin = async (browser: Browser = page, organization = d.org.id) =>
         d.ok(await browser<{ url: string }>('/begin', { service: 'github', organization })).url;
@@ -36,7 +36,16 @@ async function fixture(dialect: Dialect) {
         );
     const list = async (teamId = d.org.id) =>
         d.ok(await d.api<IntegrationsList>(d.people.alice.token, 'GET', '', teamId)).connections;
-    return { ...d, page, asked, chosen, begin, back, walk, choose, bound, list };
+    /** How often what the app shows of automations changed. */
+    const revision = async () =>
+        Number(
+            (
+                await d.rows<{ n: number }>('SELECT automations AS n FROM automation_spaces WHERE "spaceId"=$1', [
+                    d.space.id,
+                ])
+            )[0]?.n ?? 0
+        );
+    return { ...d, revision, page, asked, chosen, begin, back, walk, choose, bound, list };
 }
 
 describe.each(DIALECTS)('connecting GitHub in the browser on %s', dialect => {
@@ -89,6 +98,52 @@ describe.each(DIALECTS)('connecting GitHub in the browser on %s', dialect => {
         ann.sees = [13];
         expect((await d.walk('ann')).accounts).toEqual([{ key: '13', name: 'ann' }]);
         expect(d.github.alive()).toEqual([]);
+    });
+
+    test('somebody in many organizations gets through, and a GitHub that is too slow leaves no token', async () => {
+        const d = await fixture(dialect, { callMs: 1000 });
+        const ann = d.github.people[0]!;
+        ann.sees = Array.from({ length: 30 }, (_, at) => 100 + at);
+        for (const id of ann.sees) {
+            d.github.accounts[`org-${id}`] = { id, type: 'Organization' };
+            d.github.installations.set(id, { account: `org-${id}` });
+            ann.organizations![`org-${id}`] = { role: id % 2 ? 'member' : 'admin' };
+        }
+        d.github.membershipMs = 60;
+        expect((await d.walk('ann')).accounts.map(({ key }) => Number(key))).toEqual(
+            ann.sees.filter(id => id % 2 === 0)
+        );
+        d.github.membershipMs = 3000;
+        expect(await d.asked('/finish', d.back(await d.begin(), 'ann'))).toEqual({ problem: 'refused' });
+        await Bun.sleep(50);
+        expect(d.github.alive()).toEqual([]);
+    });
+
+    test('a check finds the new name of an account, and automations follow it', async () => {
+        const d = await fixture(dialect);
+        await d.chosen((await d.walk('ann')).state, '11');
+        const [connection] = await d.list();
+        await d.automate();
+        d.github.accounts.initech = d.github.accounts.acme!;
+        d.github.installations.set(11, { account: 'initech' });
+        d.ok(await d.alice('POST', 'folders', { name: 'renamed', gitUrl: 'https://github.com/initech/app.git' }));
+        const save = () =>
+            d.alice('POST', 'automations', {
+                document: d.document({
+                    name: 'Try',
+                    triggers: [{ type: 'event', connection: 'acme', on: 'opened' }],
+                    where: { device: 'Laptop', folder: 'renamed' },
+                }),
+            });
+        expect((await save()).status).toBe(400);
+        const before = await d.revision();
+        expect(d.ok(await d.api(d.people.alice.token, 'POST', `/${connection!.id}/check`)) as unknown).toEqual({
+            ok: true,
+        });
+        // What people call it stays, since automations name it so.
+        expect(await d.list()).toMatchObject([{ name: 'acme', account: 'initech' }]);
+        expect(await d.revision()).toBeGreaterThan(before);
+        expect((await save()).status).toBe(200);
     });
 
     test('an ID that GitHub did not list for this walk connects nothing', async () => {
@@ -212,8 +267,13 @@ describe.each(DIALECTS)('connecting GitHub in the browser on %s', dialect => {
         await d.chosen((await d.walk('ann')).state, '11');
         await d.automate();
         await d.deliver(pullRequestEvent('opened'));
+        const before = await d.revision();
         await d.store.db.write(tx => gitHub.bindInstallation(tx, d.admin.principal, 11, other.id));
         expect(await d.list()).toEqual([]);
+        expect(
+            await d.rows(`SELECT "teamId" FROM audit_events WHERE action='integration.disconnected' ORDER BY at`)
+        ).toEqual([{ teamId: d.org.id }, { teamId: d.org.id }]);
+        expect(await d.revision()).toBeGreaterThan(before);
         expect(await d.rows('SELECT 1 FROM integration_events')).toEqual([]);
         expect(await d.bound()).toEqual([{ id: '11', team: other.id }] as never);
     });

@@ -5,6 +5,7 @@ import { databaseNumber, queryOne } from './database';
 import { BackendError } from './errors';
 import { OPERATION_PERMISSIONS, REQUIRED_GRANT } from './githubPermissions';
 import { type GitHubRefusalReason, GitHubRefused } from './githubRefusal';
+import { connectionOfAccount, endConnection } from './integrations/connections';
 import { BackendMachines } from './machines';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } from '@clowdy/protocol';
@@ -103,11 +104,8 @@ export class BackendGitHub {
         if (teamId !== null && !(await tx.one('SELECT id FROM teams WHERE id=$1', [teamId])))
             throw new BackendError('not_found');
         // A connection of another Organization would go on hearing of the account.
-        for (const sql of [
-            `DELETE FROM integration_events WHERE "connectionId" IN (SELECT id FROM integration_connections WHERE service='github' AND "accountKey"=$1 AND "teamId"<>$2)`,
-            `DELETE FROM integration_connections WHERE service='github' AND "accountKey"=$1 AND "teamId"<>$2`,
-        ])
-            await tx.execute(sql, [String(installationId), teamId ?? '']);
+        const connection = await connectionOfAccount(tx, 'github', String(installationId));
+        if (connection && connection.teamId !== teamId) await endConnection(tx, actor, connection);
         await this.releaseInstallation(tx, installationId);
         if (teamId !== null)
             await tx.execute(`INSERT INTO github_installations VALUES ($1,$2)`, [installationId, teamId]);
