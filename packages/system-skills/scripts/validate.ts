@@ -109,6 +109,8 @@ const COMMANDS: Record<string, ReadonlySet<string>> = {
 /** A snake_case word that looks like a tool name but is not one of ours. */
 const TOOL_LIKE =
     /^(task|run|ask|report|thread|chat|workflow|automation|spawn|wait|create|update|list|cancel|get|merge|git|worktree)_[a-z_]+$/;
+/** Fields of an automation's document that only look like a tool. */
+const DOCUMENT_FIELDS = new Set(['thread_of', 'run_minutes']);
 const FORBIDDEN: Array<[RegExp, string]> = [
     [/mcp__/, 'name tools by their bare name, not `mcp__...`'],
     [/\$ARGUMENTS|\$\{CLAUDE_|!`/, 'Claude-only substitution syntax (Codex leaves it literal)'],
@@ -164,7 +166,7 @@ function lintText(label: string, text: string) {
     }
 
     for (const match of text.matchAll(/`([a-z]+(?:_[a-z]+)+)(?:\(|`)/g)) {
-        if (TOOL_LIKE.test(match[1]) && !TOOLS.has(match[1]))
+        if (TOOL_LIKE.test(match[1]) && !TOOLS.has(match[1]) && !DOCUMENT_FIELDS.has(match[1]))
             problems.push(
                 `${label}: \`${match[1]}\` is not a Clowdy tool (use shell commands: \`clowdy task get\`, \`clowdy thread spawn\`, ` +
                     `\`clowdy chat read\`, \`clowdy workflow run\`, \`clowdy git pr-attribution\`)`

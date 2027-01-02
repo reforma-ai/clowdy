@@ -1,4 +1,5 @@
 import { resolveChannelConfig } from './channelConfig';
+import { withFixtureAutomationSaves } from './fixtureAutomationSaves';
 import {
     createFixtureData,
     FIXTURE_SETUP_SCRIPTS,
@@ -48,6 +49,7 @@ export interface FixtureOptions {
     worktrees?: true;
     browser?: true;
     images?: true;
+    automations?: true;
     clean?: true;
     base?: true;
     commit?: FixtureCommitScript;
@@ -150,6 +152,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(params.has('worktrees') && { worktrees: true as const }),
         ...(params.has('browser') && { browser: true as const }),
         ...(params.has('images') && { images: true as const }),
+        ...(params.has('automations') && { automations: true as const }),
         ...(params.has('clean') && { clean: true as const }),
         ...(params.has('base') && { base: true as const }),
         ...(commit && { commit }),
@@ -206,7 +209,8 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
             ? withFixtureSetup(withFixtureWorkspace(createFixtureData()), options.setup)
             : createFixtureData();
     const withBrowser = options.browser ? withFixtureBrowser(fixtures) : fixtures;
-    const data = options.images ? withFixtureImages(withBrowser) : withBrowser;
+    const withImages = options.images ? withFixtureImages(withBrowser) : withBrowser;
+    const data = options.automations ? withFixtureAutomationSaves(withImages) : withImages;
 
     // The worktree's branch is the branch the work is compared with, which is where a commit goes straight to the base.
     if (base) for (const chat of data.chats) if (chat.workspace) chat.workspace.branch = 'main';

@@ -51,6 +51,7 @@ describe('GET /v1/skills', () => {
 
         expect(entries.map(entry => entry.name)).toEqual(
             [
+                'automations',
                 'chat-widgets',
                 'computer-use',
                 'document',

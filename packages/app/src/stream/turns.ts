@@ -2,6 +2,7 @@ import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 
+import { lastAutomationSaves } from './automationSaves';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { isImageGenerateCommand, isShareImageCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
@@ -30,7 +31,9 @@ export type StreamBlock =
     | { kind: 'worked'; key: string; label: string; items: StreamItem[] }
     | ToolRun
     | { kind: 'imageViews'; key: string; items: StreamItem[] }
-    | { kind: 'sharedImages'; key: string; items: StreamItem[] };
+    | { kind: 'sharedImages'; key: string; items: StreamItem[] }
+    /** The card of an automation the turn saved, under everything else of the turn. */
+    | { kind: 'automation'; key: string; id: string; name: string; items: StreamItem[] };
 
 /** "Worked for 25s", "Worked for 2m 5s", "Worked for 1h 10m". */
 export function workedForLabel(startedAt: number, endedAt: number): string {
@@ -253,9 +256,18 @@ export function streamBlocks(
     childCalls: ReadonlySet<string> = new Set()
 ): StreamBlock[] {
     const turns = splitTurns(items);
+    const saves = lastAutomationSaves(items);
+    const withCards = (turn: StreamItem[], blocks: StreamBlock[]): StreamBlock[] => {
+        const cards = turn.flatMap((item): StreamBlock[] => {
+            const saved = saves.get(item);
+            return saved ? [{ kind: 'automation', key: `automation-${saved.id}`, ...saved, items: [item] }] : [];
+        });
+        return cards.length > 0 ? [...blocks, ...cards] : blocks;
+    };
 
     return turns.flatMap((turn, index) => {
-        if (index === turns.length - 1) return groupToolRuns(active ? plain(turn) : foldTurn(turn, false), childCalls);
+        if (index === turns.length - 1)
+            return withCards(turn, groupToolRuns(active ? plain(turn) : foldTurn(turn, false), childCalls));
 
         const kept = finishedTurns.get(turn[0]);
         const linked = turn.flatMap(item => {
@@ -271,13 +283,13 @@ export function streamBlocks(
             kept.childCalls.length === linked.length &&
             kept.childCalls.every((key, at) => key === linked[at])
         )
-            return kept.blocks;
+            return withCards(turn, kept.blocks);
 
         const blocks = groupToolRuns(foldTurn(turn, true), childCalls);
 
         finishedTurns.set(turn[0], { items: turn, childCalls: linked, blocks, locale: getLocale() });
 
-        return blocks;
+        return withCards(turn, blocks);
     });
 }
 

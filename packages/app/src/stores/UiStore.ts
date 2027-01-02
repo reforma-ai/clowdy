@@ -37,6 +37,7 @@ import type {
     Task,
     TaskId,
 } from '@clowdy/protocol';
+import type { AutomationsPlace } from '../features/automations/place';
 import type { CheckoutSelection, Place } from '../features/sidePanel/currentPlace';
 
 /** The pages of the desktop Settings window, in the order they appear in its sidebar. */
@@ -103,6 +104,8 @@ export interface ProjectView {
     draftWorkspace: ChatWorkspaceChoice | null;
     /** Agents: the agent the new chat starts on when the page was opened for one (a hand-off to another agent), `null` for the one the project and the last pick say. Meaningful only with `draft`. */
     draftEngine: string | null;
+    /** The Automations section in place of the chat, which stays selected under it. */
+    automations?: AutomationsPlace;
 }
 
 function migrateDeviceView<T extends Partial<ProjectView>>(view: T, computerId?: string): T {
@@ -462,6 +465,10 @@ export class ProjectUi {
     compactPanelPlace: PanelPlace | null = null;
     sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
+    /** The Automations section over the chat and the side panel. Not kept between sessions. */
+    automations: AutomationsPlace | null = null;
+    /** The chat that was last opened beside each automation, while the window lives. */
+    readonly #automationChats = new Map<string, { draftId: string } | { chatId: ChatId }>();
     taskId: TaskId | null = null;
     runId: RunId | null = null;
     /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
@@ -1215,6 +1222,7 @@ export class ProjectUi {
             draftFolderId: this.draftFolderId,
             draftWorkspace: this.draftWorkspace,
             draftEngine: this.draftEngine,
+            ...(this.automations && { automations: this.automations }),
         };
     }
 
@@ -1228,7 +1236,8 @@ export class ProjectUi {
             chatId !== this.chatId ||
             runId !== this.runId ||
             draft !== this.draft ||
-            (checkout ?? null) !== this.checkout;
+            (checkout ?? null) !== this.checkout ||
+            (view.automations ?? null) !== this.automations;
 
         this.chatId = chatId;
         this.runId = runId;
@@ -1254,6 +1263,35 @@ export class ProjectUi {
         this.draftWorkspaceRow = null;
         this.#window.renameSavedDevices(this);
         if (changed) this.showChat();
+        this.automations = view.automations ?? null;
+    }
+
+    /** Opens the Automations section, or another page of it, over the chat. `null` goes back to the chat. */
+    openAutomations(place: AutomationsPlace | null): void {
+        this.navigationVersion++;
+        this.showChat();
+        this.automations = place;
+    }
+
+    /** Opens a chat beside an automation to change it there: the one that did so before, or a new one that starts with `doc`. */
+    openAutomationChat(automationId: string, doc: ComposerDoc, hasChat: (chatId: ChatId) => boolean): void {
+        const known = this.#automationChats.get(automationId);
+        if (known && 'draftId' in known && this.newChatDrafts.get(known.draftId)) this.openDraftId(known.draftId);
+        else if (known && 'chatId' in known && hasChat(known.chatId)) this.openChat(known.chatId);
+        else {
+            this.openNewDraftWithDoc(doc);
+            if (this.draftId) this.#automationChats.set(automationId, { draftId: this.draftId });
+        }
+        this.automations = { page: 'automation', automationId, withChat: true };
+    }
+
+    /** The chat a new-chat page has made takes the place of the page, also beside an automation. */
+    openMadeChat(chatId: ChatId): void {
+        const beside = this.automations?.page === 'automation' && this.automations.withChat ? this.automations : null;
+        this.openChat(chatId);
+        if (!beside) return;
+        this.#automationChats.set(beside.automationId, { chatId });
+        this.automations = beside;
     }
 
     /** Shows the chat; `null` leaves none selected. */
@@ -1976,6 +2014,7 @@ export class ProjectUi {
      */
     showChat(): void {
         this.#window.setChatListOpen(false);
+        this.automations = null;
         if (this.sidePanelCoversChat) this.sidePanelOpen = false;
     }
 
@@ -2019,6 +2058,8 @@ export class ProjectUi {
 
         this.beginSidePanelNavigation();
         this.#window.setChatListOpen(false);
+        // The section stands over the panel, so the tab would open unseen.
+        this.automations = null;
         this.sidePanelOpen = true;
         this.sidePanelTab = tab;
     }
@@ -2028,9 +2069,10 @@ export class ProjectUi {
         if (!this.#window.hasPanelTab(tab)) return;
 
         this.beginSidePanelNavigation();
-        if (this.sidePanelOpen && this.sidePanelTab === tab) {
+        if (!this.automations && this.sidePanelOpen && this.sidePanelTab === tab) {
             this.sidePanelOpen = false;
         } else {
+            this.automations = null;
             this.sidePanelOpen = true;
             this.sidePanelTab = tab;
         }

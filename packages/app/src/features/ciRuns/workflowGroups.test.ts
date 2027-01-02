@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { fixtureReleaseWorkflows } from '../../daemon/fixtureData';
-import { layoutGraph } from './graphLayout';
+import { layoutGraph } from '../../shared/graph/graphLayout';
 import { ciGroups, findJob, graphLevel, stateOfNode } from './workflowGroups';
 
 import type { CiGraphNode, CiRun } from '@clowdy/protocol';

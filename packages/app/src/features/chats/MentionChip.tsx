@@ -1,6 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { FileIcon } from '@clowdy/components/FileIcon';
-import { Message, Page, Terminal } from '@clowdy/icons/14';
+import { Message, Page, Terminal, Workflow } from '@clowdy/icons/14';
 
 import { taskChipIcon } from '../../shared/TaskChip';
 import { TaskPreview } from '../../shared/TaskPreview';
@@ -21,6 +21,8 @@ export function mentionIcon({ kind, data }: Pick<ComposerMentionAttrs, 'kind' | 
         case 'annotation':
         case 'chat':
             return <Message width={size} height={size} />;
+        case 'automation':
+            return <Workflow width={size} height={size} />;
         case 'doc':
             return <Page width={size} height={size} />;
         case 'file': {

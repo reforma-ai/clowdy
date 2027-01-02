@@ -124,11 +124,11 @@ export interface BackendRequest {
 /**
  * The backend's answer. A transport failure (unreachable, TLS, timeout) is `{ ok: false, status: 0, error: 'unreachable' }`.
  * Error bodies of the backend come through as `error` and `message` (`unauthorized`, `forbidden`, `invalid`, `not_found`,
- * `conflict`).
+ * `conflict`), and whatever else the body says as `details`. An older shell leaves `details` out.
  */
 export type BackendResponse<T = unknown> =
     | { ok: true; status: number; body: T }
-    | { ok: false; status: number; error: string; message?: string };
+    | { ok: false; status: number; error: string; message?: string; details?: Record<string, unknown> };
 
 export type BackendBinaryResponse =
     | { ok: true; status: number; mediaType: string; bytes: ArrayBuffer }
@@ -182,6 +182,14 @@ export interface BackendsBridge {
     retry: (id: string) => Promise<BackendConnection>;
     request: <T = unknown>(request: BackendRequest) => Promise<BackendResponse<T>>;
     readBinary?: (request: Omit<BackendRequest, 'body' | 'binary'>) => Promise<BackendBinaryResponse>;
+    /**
+     * Follows an event stream of a route with the connection's credential: the text as it comes, and the end once, however it came. Returns the way to stop. Absent in an
+     * app that cannot follow one, where the page asks again every few seconds.
+     */
+    stream?: (
+        request: { connectionId: string; path: string },
+        listener: { onText: (text: string) => void; onEnd: () => void }
+    ) => () => void;
     /**
      * Signs in with the browser and saves the credential (`BackendSignInInput`). Resolves with the connection once the person
      * approved in the browser; rejects when it is cancelled, expires (five minutes), or the backend's answer does not match the

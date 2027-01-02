@@ -42,6 +42,8 @@ const shape = (blocks: StreamBlock[]) =>
     blocks.map(block => {
         if (block.kind === 'worked') return `worked(${block.items.length}): ${block.label}`;
 
+        if (block.kind === 'automation') return `automation(${block.name})`;
+
         return block.kind === 'tools' || block.kind === 'imageViews' || block.kind === 'sharedImages'
             ? `${block.kind}(${block.items.length})`
             : block.item.body.kind;
@@ -908,5 +910,46 @@ describe('shared image gallery grouping', () => {
         );
 
         expect(shape(failed)).toEqual(['user', 'tools(2)', 'sharedImages(1)', 'assistant', 'sharedImages(1)']);
+    });
+});
+
+describe('the card of an automation an agent saved', () => {
+    const answer = (id: string, name: string) => JSON.stringify({ id, name, enabled: false, version: 2 }, null, 2);
+    const shell = (at: number, command: string, output: string, state: 'done' | 'error' = 'done') =>
+        item({ kind: 'tool', toolCallId: `s-${at}`, name: 'Bash', input: { command }, output, state }, at);
+    const save = (at: number, name: string) =>
+        shell(at, `clowdy automation save "${name}" --base 1 --file a.yaml`, answer(`auto_${name}`, name));
+
+    it('should show one card for an automation, under the answer of the turn that saved it last', () => {
+        const items = [user(0), save(1000, 'Notes'), said(2000), user(3000), save(4000, 'Notes'), said(5000)];
+
+        expect(shape(streamBlocks(items, false))).toEqual([
+            'user',
+            'worked(1): Worked for 2s',
+            'assistant',
+            'user',
+            'worked(1): Worked for 2s',
+            'assistant',
+            'automation(Notes)',
+        ]);
+    });
+
+    it('should show a card for each automation, also of a new one written in the same command', () => {
+        const command = "cat > a.yaml <<'EOF'\nname: Triage\nEOF\nclowdy automation new --file a.yaml";
+        const items = [user(0), save(1000, 'Notes'), shell(2000, command, answer('auto_t', 'Triage')), said(3000)];
+
+        expect(shape(streamBlocks(items, false)).slice(-2)).toEqual(['automation(Notes)', 'automation(Triage)']);
+    });
+
+    it.each([
+        ['a refused save', shell(1000, 'clowdy automation save Notes --base 1', 'conflict: newer version', 'error')],
+        ['a read', shell(1000, 'clowdy automation get Notes', answer('auto_n', 'Notes'))],
+        ['a switch', shell(1000, 'clowdy automation on Notes', answer('auto_n', 'Notes'))],
+        [
+            'another command with the same words in its output',
+            shell(1000, 'cat answer.json', answer('auto_n', 'Notes')),
+        ],
+    ])('should show none after %s', (_what, call) => {
+        expect(streamBlocks([user(0), call, said(2000)], false).map(({ kind }) => kind)).not.toContain('automation');
     });
 });

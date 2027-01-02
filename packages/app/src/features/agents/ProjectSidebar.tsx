@@ -10,6 +10,7 @@ import { swipeDecision } from '../../gestures/swipeTracker';
 import { MobileListActions, MobileUpdateButton } from '../../shell/mobile/MobileListActions';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { AutomationsButton } from '../automations/AutomationsButton';
 import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
 import { HiddenFoldersButton } from './HiddenFoldersPopover';
@@ -320,13 +321,16 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
             <div className={styles.footer} data-sidebar-footer>
                 <div className={styles.footerStart}>
                     {compact && <MobileUpdateButton />}
-                    <ArchivedChatsButton size={compact ? 'md' : 'sm'} />
-                    {compact && <HiddenFoldersButton size="md" />}
+                    <AutomationsButton size={compact ? 'md' : 'sm'} />
                 </div>
                 <div className={styles.footerCenter}>
                     {spaceSwitcher.modeIn(root.ui) === 'selector' && <ProjectDots />}
                 </div>
-                <div className={styles.footerEnd}>{compact ? <MobileListActions /> : <HiddenFoldersButton />}</div>
+                <div className={styles.footerEnd}>
+                    <HiddenFoldersButton size={compact ? 'md' : 'sm'} />
+                    <ArchivedChatsButton size={compact ? 'md' : 'sm'} />
+                    {compact && <MobileListActions />}
+                </div>
             </div>
         </Panel>
     );
@@ -362,7 +366,7 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton({ size }: { si
                 triggerRef={archiveButton}
                 isOpen={archiveOpen}
                 onOpenChange={setArchiveOpen}
-                placement="top start"
+                placement="top end"
             />
         </>
     );

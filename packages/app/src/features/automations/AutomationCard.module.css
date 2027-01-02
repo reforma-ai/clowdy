@@ -1,0 +1,66 @@
+.head {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.icon {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}
+
+.icon[data-tone='waiting'] {
+    color: var(--color-warning-text);
+}
+
+.icon[data-tone='confirmed'] {
+    color: var(--color-success-text);
+}
+
+.words {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.open {
+    flex-shrink: 0;
+}
+
+/* On the line of the name, as the facts of a new one. */
+.changes {
+    padding-inline-start: calc(var(--spacing-14) + var(--spacing-md));
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-xs) var(--spacing-lg);
+    margin: 0;
+    padding-inline-start: calc(var(--spacing-14) + var(--spacing-md));
+}
+
+.fact {
+    display: contents;
+}
+
+.facts dd {
+    margin: 0;
+}
+
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+    padding-inline-start: calc(var(--spacing-14) + var(--spacing-md));
+}
+
+.note {
+    flex: 1 1 10rem;
+}

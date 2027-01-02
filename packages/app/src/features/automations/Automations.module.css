@@ -1,0 +1,760 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The whole section stands where the chat and the side panel were. */
+.section {
+    container: automations-section / inline-size;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* The chat that changes an automation, beside its graph. */
+.beside {
+    --automations-chat-start: var(--page-header-inset, var(--spacing-xxl));
+    --automations-chat-end: var(--page-header-end-inset, var(--spacing-md));
+
+    position: relative;
+    display: flex;
+    flex: 0 0 min(27rem, 45%);
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--color-surface-border);
+}
+
+/* The line of the chat's own header leaves room for the button that closes it. */
+.besideChat {
+    --page-header-end-inset: calc(var(--automations-chat-end) + 1.875rem + var(--spacing-xs));
+
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.besideClose,
+.besideBack {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset-block-start: var(--spacing-md);
+}
+
+.besideClose {
+    inset-inline-end: var(--automations-chat-end);
+}
+
+.besideBack {
+    display: none;
+    inset-inline-start: calc(var(--automations-chat-start) - var(--spacing-md));
+}
+
+/* No room for both: the chat is a page with a way back to the graph. */
+@container automations-section (max-width: 799px) {
+    .section[data-with-chat] > .screen {
+        display: none;
+    }
+
+    .beside {
+        flex: 1;
+        border: none;
+    }
+
+    .besideClose {
+        display: none;
+    }
+
+    .besideBack {
+        display: inline-flex;
+    }
+
+    .besideChat {
+        --page-header-inset: calc(var(--automations-chat-start) + 1.875rem);
+        --page-header-end-inset: var(--automations-chat-end);
+    }
+}
+
+.screen {
+    --automations-gutter: var(--spacing-xxl);
+    /* What stands after the cells of a row: a gap, the switch and the inset of the row. */
+    --automations-row-end: calc(var(--spacing-xl) + 1.75rem + var(--spacing-10));
+
+    position: relative;
+    container: automations / inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    outline: none;
+}
+
+/* --------------------------------- Header --------------------------------- */
+
+.head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-height: calc(1.875rem + var(--spacing-md) * 2);
+    padding-block: var(--spacing-md);
+    padding-inline: var(--page-header-inset, var(--automations-gutter)) var(--page-header-end-inset, var(--spacing-lg));
+}
+
+.back {
+    /* The arrow, and not the plate around it, stands on the line of the page. */
+    margin-inline-start: calc(var(--spacing-md) * -1);
+}
+
+.headTitle {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.headActions,
+.filters {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-md);
+    margin-inline-start: auto;
+}
+
+.filters {
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.filter {
+    width: 11rem;
+    min-width: 0;
+}
+
+.still {
+    flex-shrink: 0;
+}
+
+.narrowButton {
+    display: none;
+}
+
+.stateIcon {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}
+
+.stateIcon[data-state='succeeded'] {
+    color: var(--color-success-text);
+}
+
+.stateIcon[data-state='failed'] {
+    color: var(--color-danger-text);
+}
+
+.stateIcon[data-state='waiting_user'] {
+    color: var(--color-accent-text);
+}
+
+/* ------------------------------ Notes and bars ----------------------------- */
+
+.note {
+    flex-shrink: 0;
+    padding: 0 var(--spacing-lg) var(--spacing-md);
+}
+
+.bar {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    max-height: 50%;
+    margin: 0 var(--spacing-lg) var(--spacing-md);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-warning-muted-light);
+    overflow: hidden auto;
+}
+
+.barHead {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) var(--spacing-lg);
+}
+
+.barIcon {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-warning-text);
+}
+
+.barActions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.changes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.bar .changes {
+    padding: 0 var(--spacing-lg) var(--spacing-lg) calc(var(--spacing-lg) + var(--spacing-14) + var(--spacing-md));
+}
+
+.change {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.changeHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-xxs) var(--spacing-md);
+    min-width: 0;
+}
+
+/* A name that opens its step reads as the names that do not. */
+.changeStep {
+    max-width: 100%;
+    margin-inline: calc(var(--spacing-8) * -1);
+}
+
+.values {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+    padding-inline-start: var(--spacing-md);
+    border-inline-start: 1px solid var(--color-secondary-muted-border);
+}
+
+.values ins {
+    text-decoration: none;
+}
+
+.emptyActions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--spacing-md);
+}
+
+/* ---------------------------------- Lists ---------------------------------- */
+
+.scroll {
+    flex: 1;
+    min-height: 0;
+}
+
+.column {
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--spacing-md) var(--spacing-xxl);
+}
+
+.rows {
+    width: 100%;
+    max-height: none;
+}
+
+.row {
+    min-height: 3.25rem;
+}
+
+.words {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.runRow {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.runMeta {
+    display: flex;
+    flex: 0 0 9rem;
+    flex-direction: column;
+    align-items: flex-end;
+    min-width: 0;
+    text-align: end;
+}
+
+.more {
+    align-self: center;
+    margin-top: var(--spacing-md);
+}
+
+.columns,
+.automationRow {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr);
+    align-items: center;
+    column-gap: var(--spacing-xl);
+    min-width: 0;
+}
+
+.columns {
+    flex: none;
+    /* The room of the switch at the end of each row. */
+    /* The inset of a row, and at the end its switch too. */
+    padding: 0 var(--automations-row-end) var(--spacing-xs) var(--spacing-xl);
+}
+
+.automationRow[data-off] .cell {
+    opacity: 0.6;
+}
+
+.cell {
+    min-width: 0;
+}
+
+.problem,
+.last {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.problem > svg {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-warning-text);
+}
+
+.narrowOnly,
+.narrowHidden {
+    display: none;
+}
+
+/* ----------------------------- Graph and its side ---------------------------- */
+
+.body {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    min-width: 0;
+    min-height: 0;
+    padding: 0 var(--spacing-lg) var(--spacing-lg);
+}
+
+.graph {
+    --graph-grow: 1;
+
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.sheet {
+    display: flex;
+    flex: 0 0 min(26rem, 42%);
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--color-surface-border);
+    border-top: 1px solid var(--color-surface-border);
+    border-start-start-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    outline: none;
+}
+
+.sheetHead {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    min-height: calc(1.875rem + var(--spacing-md) * 2);
+    padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) var(--spacing-xl);
+}
+
+.narrowClose {
+    display: none;
+}
+
+.drawer:global([data-modal-window]) {
+    overflow: hidden;
+}
+
+.drawerBody {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+/* The bar under a question is drawn in the color of the page, and here the page is this plate. */
+.drawerBody {
+    --color-surface: var(--color-surface-float);
+}
+
+/* ----------------------------------- Run ----------------------------------- */
+
+.facts {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+    padding-inline: var(--spacing-md);
+}
+
+.factsText {
+    max-height: 7.5rem;
+    overflow: auto;
+}
+
+.factsLine {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-xxs) var(--spacing-lg);
+}
+
+.links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-top: var(--spacing-xs);
+}
+
+.stepFacts {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding: 0 var(--spacing-xl) var(--spacing-md);
+}
+
+.offline {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+    padding: var(--spacing-xs) var(--spacing-xl) var(--spacing-xl);
+}
+
+.copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.options {
+    margin: 0;
+    padding-inline-start: var(--spacing-xl);
+}
+
+.chat {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.waiting {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: var(--spacing-md);
+    margin: 0;
+    padding: var(--spacing-md) var(--spacing-xl) 0;
+    list-style: none;
+}
+
+.waiting li {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.box {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-end;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-xl) var(--spacing-lg);
+}
+
+.boxField {
+    flex: 1;
+    min-width: 0;
+    max-height: 10rem;
+}
+
+.log {
+    flex: 1;
+    min-height: 0;
+    margin: 0 var(--spacing-xl) var(--spacing-lg);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted-light);
+}
+
+.logText {
+    @ruleset typography-text-code-xs;
+
+    width: max-content;
+    min-width: 100%;
+    margin: 0;
+    padding: var(--spacing-md) var(--spacing-lg);
+    outline: none;
+}
+
+/* ---------------------------------- Forms ---------------------------------- */
+
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxl);
+    padding: var(--spacing-xs) var(--spacing-xl) var(--spacing-xxl);
+}
+
+.readOnly {
+    padding: 0 var(--spacing-xl) var(--spacing-lg);
+}
+
+.formSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+}
+
+.field,
+.select {
+    width: 100%;
+}
+
+/* A problem stands as far from the next field as a hint does. */
+.field[data-has-error] {
+    margin-bottom: var(--spacing-xs);
+}
+
+/* The words have all the room the switch leaves. */
+.switchField > :last-child {
+    width: auto;
+}
+
+/* Starts on the line of the other fields. */
+.area {
+    --clowdy-textarea-padding-inline: var(--spacing-10);
+}
+
+.device {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.readiness {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.check {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.check > svg {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    /* On the centre of the first line of the words. */
+    margin-top: 0.1875rem;
+    color: var(--color-secondary-muted-text);
+}
+
+.check[data-answer='yes'] > svg {
+    color: var(--color-success-text);
+}
+
+.check[data-answer='no'] > svg {
+    color: var(--color-danger-text);
+}
+
+.line {
+    display: block;
+}
+
+.trigger {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.trigger + .trigger {
+    padding-top: var(--spacing-xl);
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+.triggerHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    min-height: var(--spacing-30);
+}
+
+.days {
+    width: 100%;
+}
+
+.command {
+    @ruleset typography-text-code-sm;
+}
+
+/* ---------------------------------- Cards ---------------------------------- */
+
+.cardIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.cardProblem {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--color-danger-text);
+}
+
+.add {
+    position: absolute;
+    display: grid;
+    place-items: center;
+}
+
+.addButton {
+    background: var(--color-surface-float);
+}
+
+/* ------------------------------ Less room ----------------------------- */
+
+@container automations (max-width: 899px) {
+    /* No room for both: the chosen part stands over the graph, and with nothing chosen there is no column. */
+    .sheet {
+        --color-surface: var(--color-surface-float);
+
+        position: absolute;
+        z-index: var(--z-raised);
+        inset-block: 0;
+        inset-inline-end: 0;
+        width: min(26rem, 100%);
+        background: var(--color-surface-float);
+        box-shadow: var(--shadow-float);
+    }
+
+    .sheet:not([data-open]) {
+        display: none;
+    }
+
+    .narrowButton,
+    .narrowClose {
+        display: inline-flex;
+    }
+}
+
+@container automations (max-width: 719px) {
+    .chatButtonText {
+        display: none;
+    }
+
+    .columns {
+        display: none;
+    }
+
+    .automationRow {
+        display: flex;
+    }
+
+    .cell {
+        display: none;
+    }
+
+    .narrowOnly {
+        display: block;
+    }
+}
+
+@container automations (max-width: 559px) {
+    .head {
+        flex-wrap: wrap;
+    }
+
+    /* The second line of the header is free of the buttons of a phone, and stands on the edges of what is below it. */
+    .filters,
+    .headActions {
+        flex: 1 0 100%;
+        justify-content: flex-end;
+        margin-inline: calc(var(--spacing-lg) - var(--page-header-inset, var(--automations-gutter)))
+            calc(var(--spacing-lg) - var(--page-header-end-inset, var(--spacing-lg)));
+    }
+
+    .filter {
+        flex: 1;
+        width: auto;
+    }
+
+    .barHead {
+        flex-wrap: wrap;
+    }
+
+    .barHead .words {
+        flex-basis: 12rem;
+    }
+
+    .barActions {
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    .runMeta {
+        flex-basis: auto;
+    }
+
+    .runMeta > :last-child {
+        display: none;
+    }
+}

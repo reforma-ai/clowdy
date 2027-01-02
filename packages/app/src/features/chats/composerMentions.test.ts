@@ -32,6 +32,10 @@ describe('serializeMention', () => {
         expect(serializeMention(mention('file', { path: 'notes/my plan.md' }))).toBe('@"notes/my plan.md"');
     });
 
+    it('writes an automation as its name, which an agent asks for with `clowdy automation get`', () => {
+        expect(serializeMention(mention('automation', { name: 'Nightly upkeep' }))).toBe('automation "Nightly upkeep"');
+    });
+
     it('writes a skill as the command itself, `$name` for Codex and `/name` for every other agent', () => {
         expect(serializeMention(mention('command', { name: 'deploy' }))).toBe('/deploy');
         expect(serializeMention(mention('command', { name: 'deploy' }), 'claude')).toBe('/deploy');

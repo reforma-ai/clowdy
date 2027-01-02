@@ -146,6 +146,13 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         sshKeysBridge = (await import('./features/sshKeys/fixtureSshKeys')).fixtureSshKeys(location.search);
     const stopSshKeys = sshKeySharing.start(sshKeysBridge);
 
+    // `?automations`: the first Space is one of Cloud, as the section shows only there.
+    if (import.meta.env.DEV && config.kind === 'fixtures' && new URLSearchParams(location.search).has('automations')) {
+        const project = (await transport.getRootSnapshot()).projects.find(({ personal }) => !personal);
+        if (project)
+            await transport.linkProjectToBackend?.(project.id, { backendId: 'backend_team', spaceId: 'space_site' });
+    }
+
     const backendsStarted = backends.start(
         bridge ?? fixtureBackendsBridge,
         isLocalWorkOff ? undefined : transport,

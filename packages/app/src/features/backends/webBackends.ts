@@ -79,12 +79,14 @@ export interface WebBackendsController {
     onToken: (listener: (token: string) => void) => () => void;
 }
 
-function errorBodyInfo(parsed: unknown): { error?: string; message?: string } {
+function errorBodyInfo(parsed: unknown): { error?: string; message?: string; details?: Record<string, unknown> } {
     if (typeof parsed !== 'object' || parsed === null) return {};
     const record = parsed as Record<string, unknown>;
+    const { error: _error, message: _message, ...details } = record;
     return {
         ...(typeof record.error === 'string' && { error: record.error }),
         ...(typeof record.message === 'string' && { message: record.message }),
+        ...(Object.keys(details).length > 0 && { details }),
     };
 }
 
@@ -201,7 +203,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
 
     const fetchWithAuth = async (
         path: string,
-        init: { method: string; headers?: Record<string, string>; body?: BodyInit }
+        init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal?: AbortSignal }
     ): Promise<Response> => {
         let token = await resolveToken();
         if (!token) {
@@ -216,6 +218,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     ...init.headers,
                 },
                 ...(init.body !== undefined && { body: init.body }),
+                ...(init.signal && { signal: init.signal }),
                 redirect: 'error',
             });
 
@@ -353,6 +356,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     status: response.status,
                     error: info.error ?? `http_${response.status}`,
                     ...(info.message && { message: info.message }),
+                    ...(info.details && { details: info.details }),
                 };
             } catch (error) {
                 notifyTunnelFailure(req.path, 0);
@@ -367,6 +371,25 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     ...(error instanceof Error && error.message && { message: error.message }),
                 };
             }
+        },
+        stream: ({ connectionId: id, path }, { onText, onEnd }) => {
+            const stop = new AbortController();
+            void (async () => {
+                if (validateClientRoute(id, path)) return;
+                const response = await fetchWithAuth(path, {
+                    method: 'GET',
+                    headers: { accept: 'text/event-stream' },
+                    signal: stop.signal,
+                });
+                if (!response.ok || !response.body) return;
+                const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+                for (let part = await reader.read(); !part.done; part = await reader.read()) onText(part.value);
+            })()
+                .catch(() => undefined)
+                .finally(() => {
+                    if (!stop.signal.aborted) onEnd();
+                });
+            return () => stop.abort();
         },
         readBinary: async (req): Promise<BackendBinaryResponse> => {
             const invalid = validateClientRoute(req.connectionId, req.path);

@@ -17,6 +17,8 @@ import type {
 export interface StreamLinks {
     /** The transcript belongs to a different machine: do not resolve paths or image references on this computer. */
     machineContentUnavailable?: boolean;
+    /** With `machineContentUnavailable`: the pictures of tool calls still load, as the place's transport can fetch them from that machine. */
+    toolImagesAvailable?: boolean;
     /** Whether a person who wrote is the one here, and their picture. Read while rendering: the picture comes when it is known. */
     personOf?: (userId: string) => { isMe: boolean; avatar?: BackendProfileAvatar };
     /** Working directory of the chat whose stream is displayed. */

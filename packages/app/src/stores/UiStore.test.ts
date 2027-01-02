@@ -1582,6 +1582,54 @@ describe('UiStore', () => {
         expect([ui.draft, ui.draftFolderId]).toEqual([false, null]);
     });
 
+    describe('the chat beside an automation', () => {
+        const DOC = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Notes' }] }] };
+        const beside = { page: 'automation', automationId: 'auto_1', withChat: true };
+        const open = () => {
+            const project = new UiStore().forProject('p');
+            project.openAutomations({ page: 'automation', automationId: 'auto_1' });
+            project.openAutomationChat('auto_1', DOC, () => true);
+            return project;
+        };
+
+        it('keeps the automation on show when the first message makes the chat', () => {
+            const project = open();
+            expect({ isNew: project.draftId !== null, place: project.automations }).toEqual({
+                isNew: true,
+                place: beside,
+            });
+
+            project.openMadeChat('c-1');
+
+            expect({ chatId: project.chatId, place: project.automations }).toEqual({ chatId: 'c-1', place: beside });
+        });
+
+        it('opens the same chat again, and a new one when that one was deleted', () => {
+            const project = open();
+            project.openMadeChat('c-1');
+            project.openChat('c-2');
+            expect(project.automations).toBeNull();
+
+            project.openAutomationChat('auto_1', DOC, chatId => chatId === 'c-1');
+            expect(project.chatId).toBe('c-1');
+
+            project.openAutomationChat('auto_1', DOC, () => false);
+            expect({ isNew: project.draftId !== null, place: project.automations }).toEqual({
+                isNew: true,
+                place: beside,
+            });
+        });
+
+        it('gives another automation a chat of its own', () => {
+            const project = open();
+            project.openMadeChat('c-1');
+
+            project.openAutomationChat('auto_2', DOC, () => true);
+
+            expect(project.draftId).not.toBeNull();
+        });
+    });
+
     describe('where the new chat works in its folder', () => {
         it("starts in the folder's own checkout, whatever the page was before, and is part of the place (`view`)", () => {
             const ui = new UiStore().forProject('p1');

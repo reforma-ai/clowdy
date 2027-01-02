@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { ComposerMentionAttrs } from '@clowdy/components/RichInput';
 
 /** Where a mention is typed: `@` for tasks, chats, documents and files, `/` for skills. */
@@ -26,7 +28,7 @@ export function skillCall(name: string, engine?: string): string {
 /**
  * What a mention says to the agent, over ACP, where a message is plain text. A skill is called the way the `engine` that reads it
  * calls its skills (`skillCall`). A task goes by its key, which the orchestrator resolves with `clowdy task get`; documents and
- * files by their path, and a chat by its stable ID.
+ * files by their path, a chat by its stable ID, and an automation by its name, which is unique in the Space.
  */
 export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs, engine?: string): string {
     switch (kind) {
@@ -45,6 +47,8 @@ export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs
         case 'doc':
         case 'file':
             return pathMention(field(data, 'path'));
+        case 'automation':
+            return m.automation_mention({ name: field(data, 'name') });
         case 'command':
             return skillCall(field(data, 'name'), engine);
         default:

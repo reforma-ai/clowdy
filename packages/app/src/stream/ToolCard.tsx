@@ -466,7 +466,8 @@ export function ToolImage({
     plain?: boolean;
 }) {
     const transport = usePlaceTransport();
-    const { machineContentUnavailable } = use(StreamLinksContext);
+    const { machineContentUnavailable, toolImagesAvailable } = use(StreamLinksContext);
+    const isUnavailable = machineContentUnavailable && !toolImagesAvailable;
     const revokeBlobUrl = useRevokeBlobUrl();
     const [loaded, setLoaded] = useState<{ src: string; entry: ReturnType<typeof cacheToolPreview> }>();
     const [decodedSize, setDecodedSize] = useState<ToolImageRef['dimensions']>();
@@ -484,7 +485,7 @@ export function ToolImage({
         setLoaded(undefined);
         setDecodedSize(undefined);
         setFailed(false);
-        if (machineContentUnavailable || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mimeType)) {
+        if (isUnavailable || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mimeType)) {
             setFailed(true);
             return;
         }
@@ -525,17 +526,7 @@ export function ToolImage({
             opening.current = null;
             if (url) revokeBlobUrl(url);
         };
-    }, [
-        transport,
-        machineContentUnavailable,
-        item.runId,
-        item.id,
-        image.id,
-        mimeType,
-        attempt,
-        revokeBlobUrl,
-        requestKey,
-    ]);
+    }, [transport, isUnavailable, item.runId, item.id, image.id, mimeType, attempt, revokeBlobUrl, requestKey]);
 
     const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
     useEffect(() => {
@@ -560,8 +551,7 @@ export function ToolImage({
         } as CSSProperties);
     const shimmer = <ShimmerBlock className={styles.previewShimmer} />;
 
-    if (machineContentUnavailable)
-        return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
+    if (isUnavailable) return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
 
     if (failed && plain)
         return (

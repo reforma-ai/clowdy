@@ -525,14 +525,14 @@ export const DraftChat = observer(function DraftChat({
                                             chosenFolderId,
                                             chosenWorkspace
                                         );
-                                        if (selected) ui.openChat(chatId);
+                                        if (selected) ui.openMadeChat(chatId);
                                         return true;
                                     };
                                     return ui.draft && ui.draftId === id && root.selectedProjectId === draftScopeId
                                         ? moveComposerToChat(open)
                                         : open();
                                 },
-                                onOpenBoundChat: chatId => ui.openChat(chatId),
+                                onOpenBoundChat: chatId => ui.openMadeChat(chatId),
                                 onRekeyBoundDraft: boundKey => {
                                     const id = boundKey.slice(keyFor('').length);
                                     const next = id ? ui.rekeyNewChatDraft(id) : undefined;

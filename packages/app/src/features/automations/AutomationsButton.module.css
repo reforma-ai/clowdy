@@ -1,0 +1,60 @@
+@reference '@clowdy/styles/rulesets';
+
+.button {
+    position: relative;
+    flex-shrink: 0;
+    gap: 0;
+    /* The icon stands where it is in a button of the icon alone, so the words only add to it. */
+    padding-inline: calc((var(--clowdy-button-size) - var(--spacing-14)) / 2 - var(--clowdy-button-border-width));
+}
+
+.button[data-narrow] {
+    width: var(--clowdy-button-size);
+    padding-inline: 0;
+    justify-content: center;
+}
+
+.inside {
+    display: inline-flex;
+    align-items: center;
+}
+
+.icon {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.dot {
+    position: absolute;
+    top: calc(var(--spacing-xxs) * -1);
+    right: calc(var(--spacing-xxs) * -1);
+    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
+}
+
+.words {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-inline-start: var(--spacing-sm);
+    white-space: nowrap;
+}
+
+.button[data-narrow] .words {
+    position: absolute;
+    visibility: hidden;
+}
+
+.count {
+    @ruleset typography-text-xs;
+
+    display: inline-grid;
+    place-items: center;
+    min-width: var(--spacing-16);
+    height: var(--spacing-16);
+    padding-inline: var(--spacing-xs);
+    border-radius: var(--radius-full);
+    background: var(--color-accent-muted);
+    color: var(--color-accent-muted-content);
+    font-weight: 500;
+}
