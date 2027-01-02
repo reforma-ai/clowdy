@@ -231,9 +231,13 @@ lookup_passwd() {
     fi
 }
 
+home_owner_uid() {
+    stat -L -c '%u' "$1" 2>/dev/null || stat -L -f '%u' "$1" 2>/dev/null || true
+}
+
 user_entry_usable() {
     local entry="$1"
-    local _name _pass uid _gid _gecos home shell
+    local _name _pass uid _gid _gecos home shell owner_uid
     IFS=: read -r _name _pass uid _gid _gecos home shell <<< "$entry"
     [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -gt 0 ] || return 1
     case "$home" in
@@ -241,10 +245,43 @@ user_entry_usable() {
         /*) [ -d "$home" ] || return 1 ;;
         *) return 1 ;;
     esac
+    owner_uid="$(home_owner_uid "$home")"
+    if [ -n "$owner_uid" ] && [ "$owner_uid" != "$uid" ]; then
+        return 1
+    fi
     case "$shell" in
         ''|nologin|*/nologin|false|*/false) return 1 ;;
     esac
     return 0
+}
+
+read_root_wrapper_user() {
+    ROOT_WRAPPER_USER=""
+    local root_home="${HOME:-/root}" wrapper raw entry _name _pass _uid _gid _gecos target_home _shell
+    [ "$root_home" = "/" ] || root_home="${root_home%/}"
+    wrapper="$root_home/.local/bin/clowdy-server"
+    [ -f "$wrapper" ] && [ ! -L "$wrapper" ] || return 0
+    grep -q '^# clowdy-root-wrapper$' "$wrapper" 2>/dev/null || return 0
+
+    raw="$(awk -F= '/^TARGET_USER=/ { print $2; exit }' "$wrapper" 2>/dev/null || true)"
+    raw="${raw#\'}"
+    raw="${raw%\'}"
+    if [[ "$raw" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$raw" != "root" ]; then
+        entry="$(lookup_passwd "$raw")"
+        if [ -n "$entry" ]; then
+            IFS=: read -r _name _pass _uid _gid _gecos target_home _shell <<< "$entry"
+            if [ -n "$target_home" ] && [ -e "$target_home/.local/share/clowdy/server/current" ]; then
+                if user_entry_usable "$entry"; then
+                    ROOT_WRAPPER_USER="$raw"
+                    return 0
+                fi
+                fail "An existing Clowdy installation is present for user '$raw', but that account cannot run a Clowdy user session. Fix the account or remove its installation before reinstalling."
+            fi
+        fi
+    fi
+
+    # Stale wrapper left behind after the user uninstalled Clowdy from their own shell.
+    rm -f "$wrapper"
 }
 
 has_tty() {
@@ -271,12 +308,17 @@ prompt_yes_no() {
 
 resolve_linux_install_user() {
     INSTALL_USER=""
-    local uid explicit_user allow_root target_user existing_root_server entry
+    local uid explicit_user allow_root target_user existing_root_server wrapped_user entry
     uid="$(id -u)"
     explicit_user="${CLOWDY_INSTALL_USER:-}"
     allow_root="${CLOWDY_ALLOW_ROOT:-}"
 
-    if [ -n "$explicit_user" ] && [ -n "$allow_root" ] && [ "$allow_root" != "0" ] && [ "$allow_root" != "false" ]; then
+    local allow_root_enabled=0
+    if [ -n "$allow_root" ] && [ "$allow_root" != "0" ] && [ "$allow_root" != "false" ]; then
+        allow_root_enabled=1
+    fi
+
+    if [ -n "$explicit_user" ] && [ "$allow_root_enabled" = 1 ]; then
         fail "CLOWDY_INSTALL_USER and CLOWDY_ALLOW_ROOT cannot be used together."
     fi
 
@@ -289,6 +331,33 @@ resolve_linux_install_user() {
 
     if [ -n "$explicit_user" ]; then
         validate_username "$explicit_user"
+    fi
+
+    existing_root_server="${CLOWDY_SERVER_DIR:-${HOME:-/root}/.local/share/clowdy/server}/current"
+    if [ -e "$existing_root_server" ]; then
+        if [ -n "$explicit_user" ]; then
+            fail "An existing root installation is present. Run 'clowdy-server uninstall' as root before installing under '$explicit_user'."
+        fi
+        say "Existing root installation detected, continuing as root"
+        return 0
+    fi
+
+    ROOT_WRAPPER_USER=""
+    read_root_wrapper_user
+    wrapped_user="$ROOT_WRAPPER_USER"
+    if [ -n "$wrapped_user" ]; then
+        if [ "$allow_root_enabled" = 1 ]; then
+            fail "An existing Clowdy installation is present for user '$wrapped_user'. Run 'clowdy-server uninstall' before installing as root."
+        fi
+        if [ -n "$explicit_user" ] && [ "$explicit_user" != "$wrapped_user" ]; then
+            fail "An existing Clowdy installation is present for user '$wrapped_user'. Run 'clowdy-server uninstall' before installing under '$explicit_user'."
+        fi
+        say "Existing installation for user '$wrapped_user' detected, continuing as '$wrapped_user'"
+        INSTALL_USER="$wrapped_user"
+        return 0
+    fi
+
+    if [ -n "$explicit_user" ]; then
         entry="$(lookup_passwd "$explicit_user")"
         if [ -n "$entry" ] && ! user_entry_usable "$entry"; then
             fail "User '$explicit_user' cannot run a Clowdy user session. Choose another CLOWDY_INSTALL_USER."
@@ -297,13 +366,7 @@ resolve_linux_install_user() {
         return 0
     fi
 
-    if [ -n "$allow_root" ] && [ "$allow_root" != "0" ] && [ "$allow_root" != "false" ]; then
-        return 0
-    fi
-
-    existing_root_server="${CLOWDY_SERVER_DIR:-${HOME:-/root}/.local/share/clowdy/server}/current"
-    if [ -e "$existing_root_server" ]; then
-        say "Existing root installation detected, continuing as root"
+    if [ "$allow_root_enabled" = 1 ]; then
         return 0
     fi
 
@@ -393,9 +456,13 @@ ensure_admin_path() {
 }
 
 ensure_linux_target_user() {
-    local user="$1" shell=""
+    local user="$1" shell="" home_base="${CLOWDY_HOME_BASE:-/home}"
+    local _name _pass target_uid _gid _gecos target_home _shell owner_uid
     TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
     if [ -z "$TARGET_PASSWD_ENTRY" ]; then
+        if [ -e "$home_base/$user" ]; then
+            fail "Directory '$home_base/$user' already exists without a '$user' account. Remove or move it, or set CLOWDY_INSTALL_USER=<name>."
+        fi
         if [ -x /bin/bash ]; then
             shell=/bin/bash
         else
@@ -412,7 +479,15 @@ ensure_linux_target_user() {
         TARGET_PASSWD_ENTRY="$(lookup_passwd "$user")"
     fi
 
-    [ -n "$TARGET_PASSWD_ENTRY" ] && user_entry_usable "$TARGET_PASSWD_ENTRY" ||
+    [ -n "$TARGET_PASSWD_ENTRY" ] || fail "User '$user' is not ready for a Clowdy user session."
+    IFS=: read -r _name _pass target_uid _gid _gecos target_home _shell <<< "$TARGET_PASSWD_ENTRY"
+    if [ -d "$target_home" ]; then
+        owner_uid="$(home_owner_uid "$target_home")"
+        if [ -n "$owner_uid" ] && [ "$owner_uid" != "$target_uid" ]; then
+            fail "Home directory '$target_home' is owned by UID $owner_uid, not '$user' (UID $target_uid). Fix its ownership or choose another CLOWDY_INSTALL_USER."
+        fi
+    fi
+    user_entry_usable "$TARGET_PASSWD_ENTRY" ||
         fail "User '$user' is not ready for a Clowdy user session."
 }
 
@@ -483,6 +558,64 @@ if [ ! -x "\$target_bin" ]; then
     exit 1
 fi
 
+check_inaccessible_root_path() {
+    local arg="\$1" resolved
+    [ -n "\$arg" ] || return 0
+    case "\$arg" in
+        /*) resolved="\$arg" ;;
+        *) resolved="\${PWD:-}/\$arg" ;;
+    esac
+    case "\$resolved" in
+        "\$ROOT_HOME"|"\$ROOT_HOME"/*)
+            printf "Error: '%s' is inside %s, which user '%s' cannot read. Move it to a shared location (such as /tmp) and try again.\n" "\$arg" "\$ROOT_HOME" "\$TARGET_USER" >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [ "\${1:-}" = "upgrade" ]; then
+    shift_seen=0
+    expect_sha=0
+    for arg in "\${@:2}"; do
+        if [ "\$expect_sha" = 1 ]; then
+            expect_sha=0
+            continue
+        fi
+        case "\$arg" in
+            --) shift_seen=1 ;;
+            --sha256)
+                if [ "\$shift_seen" = 0 ]; then
+                    expect_sha=1
+                else
+                    check_inaccessible_root_path "\$arg"
+                    break
+                fi
+                ;;
+            --sha256=*)
+                if [ "\$shift_seen" != 0 ]; then
+                    check_inaccessible_root_path "\$arg"
+                    break
+                fi
+                ;;
+            -*) [ "\$shift_seen" = 0 ] || { check_inaccessible_root_path "\$arg"; break; } ;;
+            *) check_inaccessible_root_path "\$arg"; break ;;
+        esac
+    done
+fi
+
+expect_ca=0
+for arg in "\$@"; do
+    if [ "\$expect_ca" = 1 ]; then
+        check_inaccessible_root_path "\$arg"
+        expect_ca=0
+        continue
+    fi
+    case "\$arg" in
+        --ca) expect_ca=1 ;;
+        --ca=*) check_inaccessible_root_path "\${arg#--ca=}" ;;
+    esac
+done
+
 case "\${PWD:-}" in
     "\$ROOT_HOME"|"\$ROOT_HOME"/*) cd "\$target_home" ;;
 esac
@@ -500,11 +633,31 @@ env_args=(
 [ ! -d "\$runtime_dir" ] || env_args+=("XDG_RUNTIME_DIR=\$runtime_dir")
 [ ! -S "\$runtime_dir/bus" ] || env_args+=("DBUS_SESSION_BUS_ADDRESS=unix:path=\$runtime_dir/bus")
 
+has_terminal() {
+    local tty="\${CLOWDY_TTY:-/dev/tty}"
+    [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || { [ -e "\$tty" ] && (exec <"\$tty") 2>/dev/null; }
+}
+
 run_as_target() {
+    local mode="\$1"
+    shift
+    local pty_args=()
     if command -v runuser >/dev/null 2>&1; then
-        runuser -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
+        if has_terminal && runuser --help 2>&1 | grep -q -- '--pty'; then
+            pty_args=(--pty)
+        fi
+        if [ "\$mode" = "exec" ]; then
+            exec runuser \${pty_args[@]+"\${pty_args[@]}"} -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
+        fi
+        runuser \${pty_args[@]+"\${pty_args[@]}"} -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
     elif command -v su >/dev/null 2>&1; then
-        env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
+        if has_terminal && su --help 2>&1 | grep -q -- '--pty'; then
+            pty_args=(--pty)
+        fi
+        if [ "\$mode" = "exec" ]; then
+            exec env -u POSIXLY_CORRECT su \${pty_args[@]+"\${pty_args[@]}"} -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
+        fi
+        env -u POSIXLY_CORRECT su \${pty_args[@]+"\${pty_args[@]}"} -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
     else
         printf "Error: neither runuser nor su is available to switch to '%s'.\n" "\$TARGET_USER" >&2
         exit 1
@@ -513,21 +666,14 @@ run_as_target() {
 
 if [ "\${1:-}" = "uninstall" ]; then
     status=0
-    run_as_target "\$@" || status=\$?
+    run_as_target call "\$@" || status=\$?
     if [ "\$status" -eq 0 ] && [ ! -e "\$target_bin" ]; then
         rm -f "\$WRAPPER_PATH"
     fi
     exit "\$status"
 fi
 
-if command -v runuser >/dev/null 2>&1; then
-    exec runuser -u "\$TARGET_USER" -- env -i "\${env_args[@]}" "\$target_bin" "\$@"
-elif command -v su >/dev/null 2>&1; then
-    exec env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "\$@"' "\$TARGET_USER" -- sh "\${env_args[@]}" "\$target_bin" "\$@"
-else
-    printf "Error: neither runuser nor su is available to switch to '%s'.\n" "\$TARGET_USER" >&2
-    exit 1
-fi
+run_as_target exec "\$@"
 EOF
     chmod 700 "$tmp_wrapper"
     mv -f "$tmp_wrapper" "$wrapper"
@@ -576,17 +722,38 @@ run_server_installer_as_user() {
     [ -z "${CLOWDY_SERVER_RUNTIME_BASE:-}" ] || env_args+=("CLOWDY_SERVER_RUNTIME_BASE=$CLOWDY_SERVER_RUNTIME_BASE")
     [ -z "${CLOWDY_SERVER_SYSTEMD_RUN_DIR:-}" ] || env_args+=("CLOWDY_SERVER_SYSTEMD_RUN_DIR=$CLOWDY_SERVER_SYSTEMD_RUN_DIR")
 
+    local pty_args=() status=0
     if command -v runuser >/dev/null 2>&1; then
-        (cd "$target_home" && runuser -u "$user" -- env -i "${env_args[@]}" "$package_dir/install.sh" "$@")
+        if { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || has_tty; } && runuser --help 2>&1 | grep -q -- '--pty'; then
+            pty_args=(--pty)
+        fi
+        (cd "$target_home" && runuser ${pty_args[@]+"${pty_args[@]}"} -u "$user" -- env -i "${env_args[@]}" "$package_dir/install.sh" "$@") || status=$?
     elif command -v su >/dev/null 2>&1; then
-        (cd "$target_home" && env -u POSIXLY_CORRECT su -s /bin/sh -c 'exec env -i "$@"' "$user" -- sh "${env_args[@]}" "$package_dir/install.sh" "$@")
+        if { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || has_tty; } && su --help 2>&1 | grep -q -- '--pty'; then
+            pty_args=(--pty)
+        fi
+        (cd "$target_home" && env -u POSIXLY_CORRECT su ${pty_args[@]+"${pty_args[@]}"} -s /bin/sh -c 'exec env -i "$@"' "$user" -- sh "${env_args[@]}" "$package_dir/install.sh" "$@") || status=$?
     else
         fail "Could not switch to user '$user': neither runuser nor su is available."
     fi
 
+    local wrapped=0
+    if [ -x "$target_home/.local/bin/clowdy-server" ]; then
+        if install_root_cli_wrapper "$user"; then
+            wrapped=1
+        fi
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        if [ "$wrapped" = 1 ]; then
+            say "Note: you can inspect the service from here with ~/.local/bin/clowdy-server logs (it runs as '$user')."
+        fi
+        return "$status"
+    fi
+
     say ""
     say "Clowdy server is installed for user '$user'."
-    if install_root_cli_wrapper "$user"; then
+    if [ "$wrapped" = 1 ]; then
         say "You can run ~/.local/bin/clowdy-server commands directly from here (they run as '$user'), or switch with:"
     else
         say "Switch to that user before running clowdy-server commands (such as pair or status):"
