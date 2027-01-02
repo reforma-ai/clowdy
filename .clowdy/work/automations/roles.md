@@ -43,4 +43,5 @@ Threads, workflow workers, steps of automations, the catalog in the prompt and t
 ## Older versions
 
 - An older device ignores `roles` in the answer and works with its own list.
+- The editor saves only what the person changed, over the role as it is now. A field that somebody else changed meanwhile is shown with its current value before it is replaced.
 - An older Cloud answers `404` to the move and sends no `roles`: the device works with its own list, and the section is not shown.

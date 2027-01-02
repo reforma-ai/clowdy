@@ -23,6 +23,7 @@ import { ModelPicker, type PickerProvider } from '../../chats/ModelPicker';
 import { legalEffort, levelLabel, modelRow } from '../../chats/modelSelection';
 import { useModelChoice } from '../../chats/useModelChoice';
 import styles from './RoleList.module.css';
+import { changedRole, type RoleField } from './roleChanges';
 
 import type {
     AgentInfo,
@@ -155,6 +156,18 @@ function denyOf({
     };
 }
 
+const toolLabels = (): Record<DelegationToolCategory, string> => ({
+    tasks: m.desktop_settings_delegation_allow_tasks(),
+    threads: m.desktop_settings_delegation_allow_threads(),
+    workflows: m.desktop_settings_delegation_allow_workflows(),
+    automations: m.desktop_settings_delegation_allow_automations(),
+    chats: m.desktop_settings_delegation_allow_chats(),
+    coordination: m.desktop_settings_delegation_allow_coordination(),
+    images: m.desktop_settings_delegation_allow_images(),
+    browser: m.desktop_settings_delegation_allow_browser(),
+    git: m.desktop_settings_delegation_allow_git(),
+});
+
 function RoleToolDeny({
     deny,
     isReadOnly,
@@ -166,17 +179,7 @@ function RoleToolDeny({
 }) {
     const categories = deny?.categories ?? [];
     const tools = deny?.tools ?? [];
-    const labels: Record<DelegationToolCategory, string> = {
-        tasks: m.desktop_settings_delegation_allow_tasks(),
-        threads: m.desktop_settings_delegation_allow_threads(),
-        workflows: m.desktop_settings_delegation_allow_workflows(),
-        automations: m.desktop_settings_delegation_allow_automations(),
-        chats: m.desktop_settings_delegation_allow_chats(),
-        coordination: m.desktop_settings_delegation_allow_coordination(),
-        images: m.desktop_settings_delegation_allow_images(),
-        browser: m.desktop_settings_delegation_allow_browser(),
-        git: m.desktop_settings_delegation_allow_git(),
-    };
+    const labels = toolLabels();
     // Keep previously configured restrictions visible so they can be cleared.
     const visibleClowdyCategories = DELEGATION_TOOL_CATEGORIES.filter(
         category =>
@@ -343,6 +346,41 @@ function RoleContext({
     );
 }
 
+/** A field that two people changed, and what it is now. The switches are told by the ones that are on. */
+function roleFieldNow(
+    role: DelegationRoleProfile,
+    field: RoleField,
+    providers: readonly PickerProvider[]
+): { name: string; value: string } {
+    const list = (items: string[]) => (items.length ? formatList(items, { type: 'conjunction' }) : '');
+    switch (field) {
+        case 'label':
+            return { name: m.desktop_settings_copy_name(), value: role.label };
+        case 'description':
+            return { name: m.desktop_settings_delegation_role_when(), value: role.description };
+        case 'instructions':
+            return {
+                name: m.desktop_settings_delegation_role_instructions_heading(),
+                value: role.instructions ?? '',
+            };
+        case 'models':
+            return { name: m.desktop_settings_delegation_pool(), value: roleModelSummary(role, providers) };
+        case 'deny': {
+            const labels = toolLabels();
+            const allowed = DELEGATION_TOOL_CATEGORIES.filter(({ id }) => !role.deny?.categories?.includes(id));
+            return { name: m.desktop_settings_delegation_commands(), value: list(allowed.map(({ id }) => labels[id])) };
+        }
+        case 'context':
+        case 'contextPolicy':
+            return {
+                name: m.desktop_settings_delegation_context(),
+                value: list(
+                    CONTEXT_PARTS.filter(({ id }) => role.contextPolicy?.[id] !== false).map(({ label }) => label())
+                ),
+            };
+    }
+}
+
 interface RoleListProps {
     /** Absent while they are read. */
     roles: readonly DelegationRoleProfile[] | undefined;
@@ -444,7 +482,7 @@ export const RoleList = observer(function RoleList({
                     <RoleEditor
                         key={editing.id}
                         role={editing}
-                        isNew={!roles?.some(({ id }) => id === editing.id)}
+                        now={roles?.find(({ id }) => id === editing.id)}
                         providers={providers}
                         modelsNote={modelsNote}
                         onSave={onSave}
@@ -459,7 +497,7 @@ export const RoleList = observer(function RoleList({
 
 const RoleEditor = observer(function RoleEditor({
     role,
-    isNew,
+    now,
     providers,
     modelsNote,
     onSave,
@@ -467,15 +505,20 @@ const RoleEditor = observer(function RoleEditor({
     onClose,
 }: Pick<RoleListProps, 'modelsNote' | 'onSave' | 'onRemove'> & {
     role: DelegationRoleProfile;
-    isNew: boolean;
+    /** The role as the list has it now: others can change it while it is edited. Absent for a new one, and for one that was removed. */
+    now: DelegationRoleProfile | undefined;
     providers: readonly PickerProvider[];
     onClose: () => void;
 }) {
     const { status, agents } = useAgents();
+    const [opened] = useState(role);
+    const [isNew] = useState(now === undefined);
     const [draft, setDraft] = useState(role);
     const [modelsChanged, setModelsChanged] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const isReadOnly = !onSave;
+    const changed = changedRole(opened, { ...draft, label: draft.label.trim() }, now);
+    const conflicts = changed.conflicts.map(field => roleFieldNow(now!, field, providers));
     // A built-in role nobody renamed is read in the language of the person. In the editor it is the text that is saved.
     const messages = isReadOnly ? delegationRoleMessages(draft) : {};
 
@@ -527,9 +570,7 @@ const RoleEditor = observer(function RoleEditor({
                             color="contrast"
                             isDisabled={!draft.label.trim()}
                             isPending={isSaving}
-                            onPress={() =>
-                                void closeWhenDone(onSave({ ...draft, label: draft.label.trim() }, modelsChanged))
-                            }
+                            onPress={() => void closeWhenDone(onSave(changed.role, modelsChanged))}
                         >
                             {m.desktop_settings_delegation_save_role()}
                         </Button>
@@ -537,6 +578,28 @@ const RoleEditor = observer(function RoleEditor({
                 )
             }
         >
+            {!isReadOnly && !isNew && !now && (
+                <Text variant="sm" color="danger" role="alert">
+                    {m.org_roles_conflict_removed()}
+                </Text>
+            )}
+            {!isReadOnly && conflicts.length > 0 && (
+                <Box gap="sm" role="alert">
+                    <Text variant="sm" color="danger">
+                        {m.org_roles_conflict()}
+                    </Text>
+                    {conflicts.map(({ name, value }) => (
+                        <Box key={name} gap="xxs">
+                            <Text variant="xs" color="secondary">
+                                {name}
+                            </Text>
+                            <Text variant="sm" wrap="anywhere" className={styles.theirs}>
+                                {value || m.desktop_workspace_none()}
+                            </Text>
+                        </Box>
+                    ))}
+                </Box>
+            )}
             {!isReadOnly && (
                 <FormField layout="vertical">
                     <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>

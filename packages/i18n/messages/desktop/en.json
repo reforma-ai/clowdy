@@ -4907,6 +4907,8 @@
     "org_roles_copy_same": "{organization} has no roles that differ from these",
     "org_roles_device_note": "For Spaces outside an organization. Spaces of an organization use the roles of that organization.",
     "org_roles_open_organizations": "Organization roles",
+    "org_roles_conflict": "Someone else changed this role meanwhile. Saving replaces these values of theirs:",
+    "org_roles_conflict_removed": "Someone else removed this role meanwhile. Saving brings it back.",
     "desktop_usage": "Usage",
     "desktop_usage_description": "What agents have done on your devices",
     "desktop_usage_period": "Period",

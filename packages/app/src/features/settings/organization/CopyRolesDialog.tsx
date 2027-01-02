@@ -13,6 +13,7 @@ import { delegationRoleMessages, isUntouchedRole } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
 
 import { i18nDaemon } from '../../../shared/i18nDaemon';
+import { contentOf } from '../roles/roleChanges';
 import styles from './CopyRolesDialog.module.css';
 import listStyles from './ResourceAccessDialog.module.css';
 
@@ -23,8 +24,8 @@ interface CopyRolesDialogProps {
     organization: BackendBrowserOrganization;
     /** The Organizations to copy from. Never empty. */
     sources: readonly BackendBrowserOrganization[];
-    /** The roles the Organization has. */
-    roles: readonly DelegationRoleProfile[];
+    /** The roles the Organization has now: a copy that came too late shows what it would replace in the new ones. */
+    roles: () => readonly DelegationRoleProfile[];
     read: (organizationId: string) => Promise<readonly DelegationRoleProfile[]>;
     /** Answers what was wrong, and nothing when the roles are saved. */
     onCopy: (roles: readonly DelegationRoleProfile[]) => Promise<string | undefined>;
@@ -36,14 +37,6 @@ export function openCopyRolesDialog(props: CopyRolesDialogProps): void {
 
 const labelOf = (role: DelegationRoleProfile) => i18nDaemon(role.label, delegationRoleMessages(role).labelMessage);
 
-/** The keys of a saved role come in any order. */
-const contentOf = (role: DelegationRoleProfile) =>
-    JSON.stringify(role, (_key, value) =>
-        value && typeof value === 'object' && !Array.isArray(value)
-            ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
-            : value
-    );
-
 function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRolesDialogProps) {
     const { modal } = useModalContext();
     const [sourceId, setSourceId] = useState(sources[0]!.id);
@@ -52,7 +45,7 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const source = sources.find(({ id }) => id === sourceId)!;
-    const replacedBy = (role: DelegationRoleProfile) => roles.find(({ id }) => id === role.id);
+    const replacedBy = (role: DelegationRoleProfile) => roles().find(({ id }) => id === role.id);
 
     useEffect(() => {
         let isOpen = true;
@@ -63,7 +56,7 @@ function CopyRolesDialog({ organization, sources, roles, read, onCopy }: CopyRol
             found => {
                 if (!isOpen) return;
                 const different = found.filter(role => {
-                    const here = roles.find(({ id }) => id === role.id);
+                    const here = roles().find(({ id }) => id === role.id);
                     return !here || contentOf(here) !== contentOf(role);
                 });
                 setOffered(different);

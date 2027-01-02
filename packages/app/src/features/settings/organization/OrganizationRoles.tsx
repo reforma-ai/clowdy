@@ -22,7 +22,7 @@ export const OrganizationRoles = observer(function OrganizationRoles({
     /** The Organizations of the account. Roles are copied from those the person administers. */
     organizations: readonly BackendBrowserOrganization[];
 }) {
-    const { list, status, load, save, read } = useOrganizationRoles(organization.id);
+    const { list, status, load, save, read, current } = useOrganizationRoles(organization.id);
     const canEdit = list?.canEdit === true;
     const sources = organizations.filter(({ id, role }) => id !== organization.id && role === 'admin');
 
@@ -48,7 +48,7 @@ export const OrganizationRoles = observer(function OrganizationRoles({
         openCopyRolesDialog({
             organization,
             sources,
-            roles: list?.roles ?? [],
+            roles: current,
             read: async id => (await read(id)).roles,
             onCopy: copied =>
                 save(roles => [

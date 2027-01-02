@@ -177,6 +177,75 @@ describe('OrganizationRoles', () => {
         expect(dialog()).toBeNull();
     });
 
+    it('saves over what another administrator changed in the same role only the fields that differ', async () => {
+        await draw();
+        await press(buttonNamed(container, configure('Docs')));
+        await type(field(m.desktop_settings_delegation_role_name()), 'Manuals');
+        const theirs = { ...docs, instructions: 'Keep it short', deny: { categories: ['git' as const] } };
+        kept = { ...kept, roles: [...builtinRoles(), theirs], revision: 4 };
+        const save = () => press(buttonNamed(dialog()!, m.desktop_settings_delegation_save_role()));
+        await save();
+        await settle();
+        expect(dialog()!.textContent).not.toContain(m.org_roles_conflict());
+        await save();
+        await settle();
+        expect(saves.at(-1)).toEqual({ roles: [...builtinRoles(), { ...theirs, label: 'Manuals' }], revision: 4 });
+    });
+
+    it('shows the current value of a field that both changed before it replaces it', async () => {
+        await draw();
+        await press(buttonNamed(container, configure('Docs')));
+        await type(field(m.desktop_settings_delegation_role_instructions()), 'Write a lot');
+        kept = {
+            ...kept,
+            roles: [...builtinRoles(), { ...docs, label: 'Handbook', instructions: 'Keep it short' }],
+            revision: 4,
+        };
+        const save = () => press(buttonNamed(dialog()!, m.desktop_settings_delegation_save_role()));
+        await save();
+        await settle();
+        const alert = [...dialog()!.querySelectorAll('[role="alert"]')].map(item => item.textContent).join();
+        expect(alert).toContain(m.org_roles_conflict());
+        expect(alert).toContain('Keep it short');
+        expect(alert).not.toContain('Handbook');
+        await save();
+        await settle();
+        expect(kept.roles.at(-1)).toEqual({ ...docs, label: 'Handbook', instructions: 'Write a lot' });
+    });
+
+    it('says that a role was removed while it was edited', async () => {
+        await draw();
+        await press(buttonNamed(container, configure('Docs')));
+        await type(field(m.desktop_settings_delegation_role_name()), 'Manuals');
+        kept = { ...kept, roles: builtinRoles(), revision: 4 };
+        await press(buttonNamed(dialog()!, m.desktop_settings_delegation_save_role()));
+        await settle();
+        expect(dialog()!.textContent).toContain(m.org_roles_conflict_removed());
+    });
+
+    it('copies after all when the list had changed, over the list of now', async () => {
+        await draw({
+            organizations: [studio, { ...studio, id: 'agency', name: 'Agency' }],
+            others: {
+                agency: listOf({
+                    teamId: 'agency',
+                    roles: [...builtinRoles(), { id: 'role-art', label: 'Art', description: '' }],
+                }),
+            },
+        });
+        await press(buttonNamed(container, m.org_roles_copy()));
+        await settle();
+        const theirs: DelegationRoleProfile = { id: 'role-qa', label: 'Try', description: '' };
+        kept = { ...kept, roles: [...kept.roles, theirs], revision: 4 };
+        await press(buttonNamed(dialog()!, m.org_roles_copy_action()));
+        await settle();
+        expect(dialog()!.textContent).toContain(m.org_roles_stale());
+        await press(buttonNamed(dialog()!, m.org_roles_copy_action()));
+        await settle();
+        expect(kept.roles.slice(-3).map(({ id }) => id)).toEqual(['role-docs', 'role-qa', 'role-art']);
+        expect(dialog()).toBeNull();
+    });
+
     it('brings back the built-in roles that were removed', async () => {
         kept = listOf({ roles: [...builtinRoles().filter(({ id }) => id !== 'design'), docs] });
         await draw();
