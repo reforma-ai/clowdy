@@ -15,7 +15,7 @@ import {
     isSomeoneElsesWork,
 } from './actor';
 import { AttachmentsService } from './attachments/service';
-import { AutomationService, type AutomationServiceOptions, recoverAutomations } from './automations';
+import { AutomationService, type AutomationServiceOptions } from './automations';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
@@ -895,7 +895,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         mcp.watchFolders(listProjects(store.db));
         // Between `runs.recover()` and `driver.resumeWaiting()`, and before the queues resume: see `recoverWorkflows` for why that order.
         recoverWorkflows({ store, runs, queue, workflows });
-        recoverAutomations(automations);
+        automations.recover();
         driver.resumeWaiting();
         queue.resumePending();
         notices.recover();

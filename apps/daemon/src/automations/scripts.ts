@@ -13,8 +13,15 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { isValidAutomationRunId, isValidAutomationStepId } from '@clowdy/protocol';
+import { DEFAULT_AUTOMATION_SCRIPT_MINUTES, isValidAutomationRunId, isValidAutomationStepId } from '@clowdy/protocol';
 
+import {
+    appendAutomationRunEvent,
+    getStoredAutomationRun,
+    updateAutomationRun,
+    updateAutomationStep,
+} from '../db/automationRuns';
+import { setChatAutomation } from '../db/chats';
 import { type Below, processesBelow, signalBelow } from '../engine/process';
 import { invalid } from '../errors';
 import { isBelow } from '../fs/paths';
@@ -22,9 +29,14 @@ import { inheritedEnv } from '../process/env';
 import { killTree, processGroupAlive } from '../process/kill';
 import { SECRET_NAMES } from '../providers/updater';
 import { describeProcess, isAlive, isSameProcess, signalProcess } from '../runs/processes';
+import { deliverAutomationMessageInTx, resumeInterruptedChatIfNeeded, waitForRootOrContinueStep } from './agent-steps';
+import { scriptFailurePrompt } from './prompts';
 
-import type { AutomationTriggerData } from '@clowdy/protocol';
+import type { AutomationRunId, AutomationScriptStep, AutomationTriggerData } from '@clowdy/protocol';
 import type { RunProcess } from '../db/runs';
+import type { LaneContext, LiveAutomationRun, StepRuntime } from './service';
+
+export const SCRIPT_RESTART_INTERRUPTED_REASON = 'interrupted by a restart, it may have done a part of its work';
 
 /** Maximum UTF-8 bytes kept in memory and persisted as `outputTail` on a step row. */
 export const MAX_SCRIPT_OUTPUT_TAIL_BYTES = 8 * 1024;
@@ -502,4 +514,291 @@ export function readScriptLog(
     } finally {
         closeSync(fd);
     }
+}
+
+function resolveScriptTellTarget(
+    runtime: StepRuntime,
+    step: AutomationScriptStep,
+    lane: LaneContext,
+    runId: AutomationRunId
+): string | undefined {
+    if (step.if_fails === 'stop') return undefined;
+    if (step.if_fails && typeof step.if_fails === 'object') return step.if_fails.tell;
+    // Default: tell the most recent earlier root agent in scope, or most recent earlier agent if any.
+    const stored = getStoredAutomationRun(runtime.deps.store.db, runId);
+    if (!stored) return undefined;
+    for (let i = lane.recentAgents.length - 1; i >= 0; i--) {
+        const id = lane.recentAgents[i]!;
+        const ref = stored.runtimeState.agentChats[id];
+        if (ref && !ref.isThread) return id;
+    }
+    for (let i = lane.recentAgents.length - 1; i >= 0; i--) {
+        const id = lane.recentAgents[i]!;
+        if (stored.runtimeState.agentChats[id]) return id;
+    }
+    return undefined;
+}
+
+async function handleScriptFailure(
+    runtime: StepRuntime,
+    live: LiveAutomationRun,
+    step: AutomationScriptStep,
+    lane: LaneContext,
+    signal: AbortSignal,
+    outcome: {
+        exitCode: number | null;
+        timedOut: boolean;
+        reason?: string;
+        failureMessage: string;
+        outputTail: string;
+        logPath?: string;
+    }
+): Promise<void> {
+    const { runId } = live;
+
+    const tellAgentId = resolveScriptTellTarget(runtime, step, lane, runId);
+    if (!tellAgentId) {
+        runtime.deps.store.tx(() => {
+            const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+            const row = current?.run.steps.find(candidate => candidate.stepId === step.script);
+            if (!current || !row) return;
+            const at = runtime.now();
+            row.state = 'failed';
+            row.exitCode = outcome.exitCode ?? undefined;
+            if (outcome.logPath) row.logPath = outcome.logPath;
+            row.outputTail = outcome.outputTail;
+            row.error = outcome.failureMessage;
+            row.finishedAt = at;
+            updateAutomationStep(runtime.deps.store.db, runId, row);
+            delete current.runtimeState.activeSteps[step.script];
+            updateAutomationRun(runtime.deps.store.db, current);
+            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
+            runtime.publishEvent(current, event);
+        });
+        throw new Error(outcome.failureMessage);
+    }
+
+    const latest = getStoredAutomationRun(runtime.deps.store.db, runId)!;
+    const targetRef = latest.runtimeState.agentChats[tellAgentId];
+    if (!targetRef) {
+        runtime.failStepRow(live, step.script, `${outcome.failureMessage} (agent "${tellAgentId}" has no chat)`);
+        throw new Error(outcome.failureMessage);
+    }
+
+    await runtime.withChatLock(live, targetRef.chatId, async () => {
+        runtime.checkSignal(live, signal);
+        const prompt = scriptFailurePrompt(latest.run, step, {
+            exitCode: outcome.exitCode,
+            timedOut: outcome.timedOut,
+            ...(outcome.reason && { reason: outcome.reason }),
+            outputTail: outcome.outputTail,
+            logPath: outcome.logPath,
+        });
+        runtime.deps.store.tx(() => {
+            const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
+            const row = current.run.steps.find(candidate => candidate.stepId === step.script)!;
+            const at = runtime.now();
+            setChatAutomation(runtime.deps.store.db, targetRef.chatId, runId, step.script);
+            const delivery = deliverAutomationMessageInTx(
+                runtime.deps,
+                runtime.now,
+                current.run,
+                step.script,
+                targetRef.chatId,
+                prompt
+            );
+            row.chatId = targetRef.chatId;
+            row.targetAgentId = tellAgentId;
+            row.exitCode = outcome.exitCode ?? undefined;
+            if (outcome.logPath) row.logPath = outcome.logPath;
+            row.outputTail = outcome.outputTail;
+            row.reminders = 0;
+            row.attempts = 1;
+            updateAutomationStep(runtime.deps.store.db, runId, row);
+            current.runtimeState.activeSteps[step.script] = {
+                stepId: step.script,
+                kind: 'script',
+                phase: 'telling_agent',
+                chatId: targetRef.chatId,
+                targetAgentId: tellAgentId,
+                folderPath: lane.folderPath,
+                ...(lane.workspaceId && { workspaceId: lane.workspaceId }),
+                ...(delivery.afterSeq !== undefined && { afterSeq: delivery.afterSeq }),
+                ...(delivery.queuedMessageId && { queuedMessageId: delivery.queuedMessageId }),
+            };
+            updateAutomationRun(runtime.deps.store.db, current);
+            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
+            runtime.publishEvent(current, event);
+        });
+
+        await waitForRootOrContinueStep(runtime, live, step.script, targetRef.chatId, signal);
+    });
+}
+
+/**
+ * Runs one script step: recovers interrupted scripts without silent rerun (stopping any surviving process first),
+ * executes the shell command in a scrubbed environment, and routes failures through `if_fails`.
+ */
+export async function executeScriptStep(
+    runtime: StepRuntime,
+    live: LiveAutomationRun,
+    step: AutomationScriptStep,
+    lane: LaneContext,
+    signal: AbortSignal
+): Promise<void> {
+    const { runId } = live;
+    const stored = getStoredAutomationRun(runtime.deps.store.db, runId);
+    if (!stored) throw runtime.cancelledError('Automation run removed');
+    const stepRow = stored.run.steps.find(candidate => candidate.stepId === step.script)!;
+
+    if (stepRow.state === 'succeeded') return;
+
+    // Resuming a script failure already handed off to an agent before restart.
+    const existingActive = stored.runtimeState.activeSteps[step.script];
+    if (existingActive?.phase === 'telling_agent' && existingActive.chatId) {
+        resumeInterruptedChatIfNeeded(runtime, runId, step.script, existingActive.chatId, existingActive);
+        await runtime.withChatLock(live, existingActive.chatId, () =>
+            waitForRootOrContinueStep(runtime, live, step.script, existingActive.chatId!, signal)
+        );
+        return;
+    }
+
+    // Script was running when the daemon restarted: NEVER rerun it silently.
+    // Stop any surviving process tree first, then fail with the interrupted reason and apply `if_fails`.
+    if (existingActive?.phase === 'running') {
+        if (existingActive.process) {
+            await killInterruptedScript(existingActive.process, runtime.deps.config.timings.killGraceMs);
+            runtime.deps.store.tx(() => {
+                const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                const active = current?.runtimeState.activeSteps[step.script];
+                if (!current || !active) return;
+                delete active.process;
+                updateAutomationRun(runtime.deps.store.db, current);
+            });
+        }
+        runtime.checkSignal(live, signal);
+
+        const { content: partialTail } = readScriptLog(runtime.deps.config.dataDir, runId, step.script, 200);
+        const logPath = scriptLogPath(runtime.deps.config.dataDir, runId, step.script);
+        const failureMessage = `Script "${step.script}" was ${SCRIPT_RESTART_INTERRUPTED_REASON}`;
+        await handleScriptFailure(runtime, live, step, lane, signal, {
+            exitCode: null,
+            timedOut: false,
+            reason: `was ${SCRIPT_RESTART_INTERRUPTED_REASON}`,
+            failureMessage,
+            outputTail: partialTail,
+            logPath,
+        });
+        return;
+    }
+
+    const priorResults: Record<string, string> = {};
+    for (const candidate of stored.run.steps) {
+        if (candidate.state === 'succeeded' && candidate.result !== undefined) {
+            priorResults[candidate.stepId] = candidate.result;
+        }
+    }
+
+    runtime.deps.store.tx(() => {
+        const current = getStoredAutomationRun(runtime.deps.store.db, runId)!;
+        const row = current.run.steps.find(candidate => candidate.stepId === step.script)!;
+        const at = runtime.now();
+        row.state = 'running';
+        row.folderPath = lane.folderPath;
+        if (lane.workspaceId) row.workspaceId = lane.workspaceId;
+        row.attempts = Math.max(1, row.attempts + 1);
+        row.startedAt = row.startedAt ?? at;
+        delete row.error;
+        delete row.finishedAt;
+        updateAutomationStep(runtime.deps.store.db, runId, row);
+        current.runtimeState.activeSteps[step.script] = {
+            stepId: step.script,
+            kind: 'script',
+            phase: 'running',
+            folderPath: lane.folderPath,
+            ...(lane.workspaceId && { workspaceId: lane.workspaceId }),
+        };
+        updateAutomationRun(runtime.deps.store.db, current);
+        const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
+        runtime.publishEvent(current, event);
+    });
+
+    const timeoutMinutes =
+        step.timeout_minutes ?? stored.run.snapshot.limits?.script_minutes ?? DEFAULT_AUTOMATION_SCRIPT_MINUTES;
+    const timeoutMs = runtime.scriptTimeoutMsOverride ?? timeoutMinutes * 60_000;
+
+    let scriptResult: RunScriptResult;
+    try {
+        scriptResult = await runAutomationScript({
+            dataDir: runtime.deps.config.dataDir,
+            runId,
+            stepId: step.script,
+            command: step.run,
+            cwd: lane.folderPath,
+            timeoutMs,
+            graceMs: runtime.deps.config.timings.killGraceMs,
+            context: {
+                runId,
+                automation: stored.run.automationName,
+                step: step.script,
+                subject: stored.run.subject,
+                folder: lane.folderPath,
+                trigger: stored.run.trigger,
+                results: priorResults,
+            },
+            signal,
+            onSpawn: handle => {
+                live.activeScripts.set(step.script, { kill: handle.kill });
+                if (handle.process) {
+                    runtime.deps.store.tx(() => {
+                        const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+                        const active = current?.runtimeState.activeSteps[step.script];
+                        if (!current || !active) return;
+                        active.process = handle.process;
+                        updateAutomationRun(runtime.deps.store.db, current);
+                    });
+                }
+            },
+        });
+    } finally {
+        live.activeScripts.delete(step.script);
+    }
+
+    if (runtime.isShuttingDown(live)) throw runtime.shutdownError();
+    if (scriptResult.cancelled || signal.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : runtime.cancelledError();
+    }
+
+    if (!scriptResult.timedOut && scriptResult.exitCode === 0) {
+        runtime.deps.store.tx(() => {
+            const current = getStoredAutomationRun(runtime.deps.store.db, runId);
+            const row = current?.run.steps.find(candidate => candidate.stepId === step.script);
+            if (!current || !row) return;
+            const at = runtime.now();
+            row.state = 'succeeded';
+            row.exitCode = 0;
+            row.logPath = scriptResult.logPath;
+            row.outputTail = scriptResult.outputTail;
+            row.result = scriptResult.outputTail || 'Exit code 0';
+            row.finishedAt = at;
+            updateAutomationStep(runtime.deps.store.db, runId, row);
+            delete current.runtimeState.activeSteps[step.script];
+            updateAutomationRun(runtime.deps.store.db, current);
+            const event = appendAutomationRunEvent(runtime.deps.store.db, runId, 'step.updated', current.run, at, row);
+            runtime.publishEvent(current, event);
+        });
+        return;
+    }
+
+    const failureMessage = scriptResult.timedOut
+        ? `Script "${step.script}" timed out after ${timeoutMs} ms`
+        : `Script "${step.script}" exited with code ${scriptResult.exitCode ?? 'unknown'}`;
+
+    await handleScriptFailure(runtime, live, step, lane, signal, {
+        exitCode: scriptResult.exitCode,
+        timedOut: scriptResult.timedOut,
+        failureMessage,
+        outputTail: scriptResult.outputTail,
+        logPath: scriptResult.logPath,
+    });
 }
