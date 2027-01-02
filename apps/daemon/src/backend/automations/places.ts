@@ -155,6 +155,11 @@ export function shown(document: AutomationDocument, places: SpacePlaces, names: 
     };
     return renamed(document, (kind, id) => {
         const today = all[kind].find(each => each.id === id);
+        // A role that may not be assigned any more fits no task, and has its name still.
+        if (!today && kind === 'assignee')
+            return (
+                places.roles.find(role => assigneeKey({ kind: 'role', id: role.id }) === id)?.name ?? names[id] ?? id
+            );
         if (!today) return names[id] ?? id;
         const key = today.name.trim().toLowerCase();
         return all[kind].some(
