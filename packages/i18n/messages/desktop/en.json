@@ -5670,7 +5670,7 @@
     "automation_note_message_lost": "A message from outside was not passed on to the agent",
     "chat_event_message": "{name} wrote in “{title}”",
     "automation_template_review": "Review a PR",
-    "automation_template_review_description": "Reviews each pull request and answers when it is tagged",
+    "automation_template_review_description": "Comments on each new pull request",
     "automation_template_review_step": "Review",
     "automation_template_review_instruction": "Review the pull request this run is about. Read its changes against the base branch and the code around them. Look for mistakes, missed cases, missing tests and security problems.\nMake sure of each finding in the code before you write it down, and leave out matters of taste.\nAnswer once with `clowdy automation reply`: serious things first, each with its file and line and why it matters. When there is nothing to fix, say so in a sentence.\nWhen somebody tagged you, do what they ask and answer there in place of a new review. When a person of the team asks for a fix, make it, run the tests, commit and run `git push`. Change nothing that nobody asked for."
 }

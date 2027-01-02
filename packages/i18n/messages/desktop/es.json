@@ -5673,7 +5673,7 @@
     "automation_note_message_lost": "Un mensaje de fuera no llegó al agente",
     "chat_event_message": "{name} escribió en «{title}»",
     "automation_template_review": "Revisar un PR",
-    "automation_template_review_description": "Revisa cada pull request y responde cuando se le menciona",
+    "automation_template_review_description": "Comenta cada pull request nuevo",
     "automation_template_review_step": "Revisión",
     "automation_template_review_instruction": "Revisa el pull request de esta ejecución. Lee sus cambios respecto a la rama base y el código que los rodea. Busca errores, casos olvidados, pruebas que faltan y problemas de seguridad.\nComprueba cada hallazgo en el código antes de escribirlo y deja fuera las cuestiones de gusto.\nResponde una sola vez con `clowdy automation reply`: primero lo grave, cada punto con su archivo y línea y por qué importa. Si no hay nada que corregir, dilo en una frase.\nSi alguien te mencionó, haz lo que pide y responde allí en lugar de hacer otra revisión. Si una persona del equipo pide una corrección, hazla, ejecuta las pruebas, haz commit y ejecuta `git push`. No cambies nada que nadie haya pedido."
 }
