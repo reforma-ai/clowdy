@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { INTEGRATIONS, integrationRegistry } from './index';
+import { integrationRegistry } from './index';
 
 import type { IntegrationDescription } from '@clowdy/protocol';
 import type { IntegrationModule } from './module';
@@ -28,7 +28,6 @@ const moduleOf = (more: Partial<IntegrationDescription> = {}, parts: Partial<Int
 
 describe('the registry of integrations', () => {
     it('holds the services Cloud is built with', () => {
-        expect([...integrationRegistry(INTEGRATIONS).keys()]).toEqual(INTEGRATIONS.map(each => each.description.id));
         expect([...integrationRegistry([moduleOf(), moduleOf({ id: 'chat' })]).keys()]).toEqual(['tickets', 'chat']);
     });
 

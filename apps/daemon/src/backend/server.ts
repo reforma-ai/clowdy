@@ -1,4 +1,4 @@
-import { gitHubIntegration, INTEGRATIONS } from '@clowdy/integrations';
+import { gitHubIntegration } from '@clowdy/integrations';
 import {
     BACKEND_PROTOCOL_VERSION,
     MAX_ATTACHMENT_BYTES,
@@ -152,7 +152,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const social = publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social);
     const github = new BackendGitHub(store);
     const connected = new BackendIntegrations(store, {
-        modules: integrations?.modules ?? [...INTEGRATIONS, ...(githubApp ? [gitHubIntegration(githubApp)] : [])],
+        modules: integrations?.modules ?? (githubApp ? [gitHubIntegration(githubApp)] : []),
         owners: {
             github: {
                 ownerOf: (tx, key) => github.installationOwner(tx, Number(key)),
