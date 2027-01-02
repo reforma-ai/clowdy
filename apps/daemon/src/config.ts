@@ -83,6 +83,8 @@ export interface Timings {
     setupMs: number;
     /** Duration of one configured minute for `ask_user` auto-answer timeouts (defaults to 60,000 ms). Tests shrink it. */
     questionTimeoutMinuteMs?: number;
+    /** How long a command may be in the background before its agent is asked to check it (defaults to 15 minutes). */
+    backgroundCommandCheckMs?: number;
 }
 
 export const DEFAULT_TIMINGS: Timings = {

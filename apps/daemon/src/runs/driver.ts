@@ -23,7 +23,7 @@ import {
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
-import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
+import { getRun, getRunStatus, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
 import { gitLine } from '../domain/git';
@@ -59,6 +59,7 @@ import {
     CONTINUE_MESSAGE,
     computerUsePrompt,
     FORKED_THREAD_ASSIGNMENT,
+    longBackgroundCommandsMessage,
     lostBackgroundMessage,
     memoryPrompt,
     openWorkPlanMessage,
@@ -172,6 +173,9 @@ interface LiveRun {
     close?: () => Promise<void>;
     /** The latest complete list of what the session has open in the background. */
     background?: BackgroundItem[];
+    /** When each open command went into the background and whether its agent was already asked to check it. */
+    backgroundChecks?: Map<string, { since: number; notified?: boolean }>;
+    backgroundCheckTimer?: ReturnType<typeof setTimeout>;
     /** The tool calls that are still running and stand for some of it (a command's call that outlived the turn): the turn's end does not fail them. */
     calls?: string[];
     /** The items the latest lists lost and nothing has confirmed finished yet: one that comes back with the next list is the same item (`settleFinished`). */
@@ -663,6 +667,7 @@ export class RunDriver {
                     } else {
                         // It ended on its own, or the agent would not: whatever ends it later is not a stop.
                         live.stopped?.delete(itemId);
+                        this.checkBackgroundCommands(runId, live);
                         console.warn(
                             `[clowdy] the agent did not take the request to stop background command ${itemId} of run ${runId}: it has ended, or cannot be stopped alone`
                         );
@@ -670,6 +675,7 @@ export class RunDriver {
                 },
                 error => {
                     live.stopped?.delete(itemId);
+                    this.checkBackgroundCommands(runId, live);
                     console.warn(
                         `[clowdy] stopping background command ${itemId} of run ${runId} failed: ${errorMessage(error)}`
                     );
@@ -683,7 +689,7 @@ export class RunDriver {
      * the person, so nothing is written to the stream for it, and the answer is a turn of its own, written like one the agent started. It counts as a message
      * in flight until the session's `done` answers it, like any `send` (`live.sent`). A session that cannot take it, or that is ending, is left alone.
      */
-    private tell(runId: string, live: LiveRun, text: string): void {
+    private tell(runId: string, live: LiveRun, text: string, onRefused?: () => void): void {
         const { session } = live;
 
         if (!session?.send || live.ended?.aborted) {
@@ -693,7 +699,9 @@ export class RunDriver {
         live.sent = (live.sent ?? 0) + 1;
 
         const refused = () => {
+            if (live.session !== session) return;
             live.sent = Math.max(0, (live.sent ?? 0) - 1);
+            onRefused?.();
         };
 
         session.send(text).then(
@@ -1662,6 +1670,9 @@ export class RunDriver {
         const lost = live.background;
 
         live.background = undefined;
+        clearTimeout(live.backgroundCheckTimer);
+        live.backgroundCheckTimer = undefined;
+        live.backgroundChecks = undefined;
 
         if (lost && lost.length > 0) {
             store.tx(() => {
@@ -2039,11 +2050,68 @@ export class RunDriver {
         }
 
         live.finishing = finishing;
+        const now = performance.now();
+        live.backgroundChecks = new Map(
+            items
+                .filter(item => item.kind === 'command')
+                .map(item => [item.id, live.backgroundChecks?.get(item.id) ?? { since: now }])
+        );
         live.background = items;
         live.calls = calls;
         native.background(items);
         store.tx(() => runs.setBackground(run.id, items));
         this.reportEnd(run, live, writer, native, items);
+        this.checkBackgroundCommands(run.id, live);
+    }
+
+    /** Ask once per command in the live session, after the chat has returned to waiting for background work. */
+    private checkBackgroundCommands(runId: string, live: LiveRun): void {
+        clearTimeout(live.backgroundCheckTimer);
+        live.backgroundCheckTimer = undefined;
+
+        if (
+            !live.lingering ||
+            !live.session?.send ||
+            live.ended?.aborted ||
+            live.sent ||
+            live.delivering ||
+            !live.backgroundChecks?.size ||
+            getRunStatus(this.deps.store.db, runId) !== 'waiting_background'
+        ) {
+            return;
+        }
+
+        const now = performance.now();
+        const threshold = this.deps.config.timings.backgroundCommandCheckMs ?? 15 * 60_000;
+        const due: { item: BackgroundItem; elapsedMs: number }[] = [];
+        let next = Infinity;
+
+        for (const item of live.background ?? []) {
+            if (item.kind !== 'command') continue;
+            const check = live.backgroundChecks.get(item.id);
+            if (!check || check.notified || live.stopped?.has(item.id)) continue;
+
+            const elapsedMs = now - check.since;
+            if (elapsedMs >= threshold) {
+                check.notified = true;
+                due.push({ item, elapsedMs });
+            } else {
+                next = Math.min(next, threshold - elapsedMs);
+            }
+        }
+
+        if (due.length > 0) {
+            this.tell(runId, live, longBackgroundCommandsMessage(due), () => {
+                // The last command may have ended while the agent was deciding whether to take the check-in.
+                const { writer, native, background } = live;
+                const run = getRun(this.deps.store.db, runId);
+                if (writer && native && run && background) this.reportEnd(run, live, writer, native, background);
+                this.checkBackgroundCommands(runId, live);
+            });
+        } else if (Number.isFinite(next)) {
+            live.backgroundCheckTimer = setTimeout(() => this.checkBackgroundCommands(runId, live), Math.ceil(next));
+            live.backgroundCheckTimer.unref();
+        }
     }
 
     /**
@@ -2152,10 +2220,20 @@ export class RunDriver {
         if (!moved) {
             this.markPoint(run, live, writer);
         }
+
+        const pending = live.sent ?? 0;
+        if (pending > 0) {
+            live.sent = pending - 1;
+            // The agent can answer before the hand-over has written down that it has the message: settling comes after.
+            await live.delivery;
+            // A user message can already be on its way while the agent wraps up a runtime check-in.
+            if (live.sent) return true;
+        }
+
         // Before the run's status changes, so the chat has what the turn changed by the time the app sees the run at rest.
         if (!moved && !this.stopping.signal.aborted) await live.trees?.end();
 
-        if (!moved && live.lingering && !live.sent) {
+        if (!moved && live.lingering && pending === 0) {
             writer.finish(undefined, this.openTasks(live));
             native.finish(undefined, true);
 
@@ -2166,13 +2244,9 @@ export class RunDriver {
                 this.deps.store.tx(() => this.turnEnded(current, live, result, awaitingBackgroundReport));
             }
 
-            return true;
-        }
+            this.checkBackgroundCommands(run.id, live);
 
-        if (live.sent) {
-            live.sent--;
-            // The agent can answer before the hand-over has written down that it has the message: settling comes after.
-            await live.delivery;
+            return true;
         }
 
         // Only a chat's orchestrator waits; a run with no chat ends its session here, as does an agent that cannot take another prompt.
@@ -2223,6 +2297,7 @@ export class RunDriver {
         }
 
         writer.finish(undefined, this.openTasks(live));
+        this.checkBackgroundCommands(run.id, live);
 
         return true;
     }

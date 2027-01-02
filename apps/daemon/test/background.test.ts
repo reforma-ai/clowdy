@@ -19,6 +19,7 @@ import {
     command as makeCommand,
     restartHarness,
     ScriptEngine,
+    SHORT_TIMINGS,
     scriptEngines,
     startHarness,
     waitFor,
@@ -2749,6 +2750,84 @@ function commandsScript(plan: Commands): Script {
     };
 }
 
+describe('asking an agent to check a long-running background command', () => {
+    const checkMs = 150;
+    const overrides = { timings: { ...SHORT_TIMINGS, backgroundCommandCheckMs: checkMs } };
+
+    test('waits for the agent to finish its turn and asks once about commands that are still open', async () => {
+        const turn = latch();
+        const items = [cmd(1), cmd(2)];
+        const { h, engine, runId, said, waits } = await setup(commandsScript({ turn, items }), overrides);
+
+        await waitFor(() => h.run(runId).background?.length === 2, 'both commands to go into the background');
+        await Bun.sleep(checkMs + 20);
+        expect(engine.sent).toEqual([]);
+
+        turn.release();
+        await waits();
+        await waitFor(() => engine.sent.length > 0, 'the background check-in');
+        await Bun.sleep(checkMs + 20);
+
+        expect(engine.sent).toEqual([expect.stringMatching(/check-in[\s\S]*"sleep 10"[\s\S]*"sleep 20"/)]);
+        expect(said()).toEqual(['Do the work']);
+        expect(h.run(runId).background).toEqual(items);
+        expect(engine.stopRequests).toEqual([]);
+    });
+
+    test('skips finished commands and background tasks', async () => {
+        const task: BackgroundItem = { id: 'monitor-1', kind: 'task', title: 'Monitor logs' };
+        const { engine, waits } = await setup(async function* (turn) {
+            yield { type: 'background', items: [cmd(1), cmd(2), task] };
+            yield { type: 'background', items: [cmd(2), task] };
+            yield { type: 'done', result: 'Started the checks' };
+            await turn.hold(latch());
+        }, overrides);
+
+        await waits();
+        await waitFor(() => engine.sent.length > 0, 'the background check-in');
+        expect(engine.sent[0]).toContain('"sleep 20"');
+        expect(engine.sent[0]).not.toContain('sleep 10');
+        expect(engine.sent[0]).not.toContain('Monitor logs');
+    });
+
+    test('drops a pending check-in when the run is stopped', async () => {
+        const { h, engine, runId, waits } = await setup(commandsScript({ items: [cmd(1)] }), overrides);
+
+        await waits();
+        h.ok('run.cancel', { runId });
+        await waitFor(() => engine.closed === 1, 'the session to close');
+        await Bun.sleep(checkMs + 20);
+        expect(engine.sent).toEqual([]);
+    });
+
+    test('lets the agent answer a user message sent during the check-in after its last command ends', async () => {
+        const checked = latch();
+        const { engine, send, waits, status, bodies } = await setup(async function* (turn) {
+            yield { type: 'background', items: [cmd(1)] };
+            yield { type: 'done', result: 'Started the check' };
+
+            await turn.received();
+            if (!(await turn.hold(checked))) return;
+            yield { type: 'background', items: [] };
+            yield { type: 'done', result: 'The command finished' };
+
+            if (!(await turn.received())) return;
+            yield { type: 'text', delta: 'Here is the result', done: true };
+            yield { type: 'done', result: 'Here is the result' };
+        }, overrides);
+
+        await waits();
+        await waitFor(() => engine.sent.length === 1, 'the check-in');
+        send('Is it ready?');
+        await waitFor(() => engine.sent.length === 2, 'the user message to reach the same session');
+        checked.release();
+
+        await waitFor(() => status() === 'succeeded', 'the run to finish');
+        expect(bodies()).toContainEqual(expect.objectContaining({ kind: 'assistant', text: 'Here is the result' }));
+        expect(engine.turns).toHaveLength(1);
+    });
+});
+
 describe('stopping one background command of the work that waits', () => {
     const stopsAlone = () => true;
 
@@ -3039,17 +3118,25 @@ describe('stopping one background command of the work that waits', () => {
 
 describe('telling an agent that starts no turn of its own that its background work ended', () => {
     /** A chat whose agent says it never reports finished work (`EngineSession.wakesOnBackgroundEnd`). */
-    async function wakingSetup(plan: Commands, wakes = true, stops?: ScriptEngine['stopAnswer']) {
+    async function wakingSetup(
+        plan: Commands,
+        wakes = true,
+        stops?: ScriptEngine['stopAnswer'],
+        options: { checkMs?: number; answer?: ScriptEngine['sendAnswer'] } = {}
+    ) {
         const engine = new ScriptEngine(commandsScript(plan));
 
-        engine.sendAnswer = () => true;
+        engine.sendAnswer = options.answer ?? (() => true);
         engine.wakes = wakes;
 
         if (stops) {
             engine.stopAnswer = stops;
         }
 
-        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        const h = await startHarness(
+            { timings: { ...SHORT_TIMINGS, backgroundCommandCheckMs: options.checkMs } },
+            { engines: scriptEngines(engine) }
+        );
 
         harnesses.push(h);
 
@@ -3079,6 +3166,32 @@ describe('telling an agent that starts no turn of its own that its background wo
 
         return { h, engine, chat, runId, bodies, notes, status, history };
     }
+
+    test('still reports completion if the last command finishes during a refused check-in', async () => {
+        const refusal = latch();
+        const ends = { 'cmd-1': latch() };
+        const { h, engine, runId, status } = await wakingSetup({ items: [cmd(1)], ends }, true, undefined, {
+            checkMs: 150,
+            answer: async (text, turn) => {
+                if (text.startsWith('Clowdy background command check-in')) {
+                    await turn.hold(refusal);
+                    return false;
+                }
+                return true;
+            },
+        });
+
+        await waitFor(() => engine.sent.length === 1, 'the check-in to be in flight');
+        ends['cmd-1'].release();
+        await waitFor(() => !h.run(runId).background, 'the last command to finish');
+        refusal.release();
+
+        await waitFor(() => status() === 'succeeded', 'the completion note to be answered');
+        expect(engine.sent).toEqual([
+            expect.stringContaining('Clowdy background command check-in'),
+            backgroundEndedMessage([{ item: cmd(1), stopped: false }]),
+        ]);
+    });
 
     test('the last item leaving the list sends the agent one note, and its answer is a turn of its own that ends the run, with no message of the person in the stream', async () => {
         const ends = { 'cmd-1': latch() };
