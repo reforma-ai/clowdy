@@ -405,6 +405,15 @@ export const problemText = (automation: Pick<AutomationListItem, 'problem' | 've
         : automation.problem && PROBLEMS[automation.problem]();
 
 /** A problem of the document in words for a person. What the validator says itself is for whoever writes the file. */
+const WARNINGS: Record<string, () => string> = {
+    result_no_repository: m.automation_warning_no_repository,
+    result_merge_not_allowed: m.automation_warning_merge_not_allowed,
+    result_not_possible: m.automation_warning_not_possible,
+};
+/** A warning a person can do something about. The others are for agents that write the document by hand. */
+export const warningText = ({ code }: Pick<AutomationValidationIssue, 'code'>): string | undefined =>
+    WARNINGS[code]?.();
+
 export function issueText({ code, path, message }: AutomationValidationIssue): string {
     const field = path.split('.').at(-1) ?? '';
     switch (code) {

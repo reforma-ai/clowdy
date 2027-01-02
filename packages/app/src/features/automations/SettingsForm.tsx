@@ -22,7 +22,7 @@ import styles from './Automations.module.css';
 import { useAutomations } from './context';
 import { ChoiceField, Field, NumberField, SwitchField } from './fields';
 import { patched } from './flowEdit';
-import { RESULT_LABELS } from './text';
+import { RESULT_LABELS, warningText } from './text';
 
 import type { AutomationDraft } from './draft';
 import type { SpaceChoices } from './useSpaceChoices';
@@ -40,6 +40,7 @@ export const SettingsForm = observer(function SettingsForm({
     const { document } = draft;
     const { where = {}, work = {}, limits = {} } = document;
     const review = normalizeAutomationReview(work.review);
+    const resultWarning = draft.warningAt('work.result');
     const machine = machines?.find(({ name }) => name === where.device);
 
     const setWhere = (patch: Partial<AutomationWhere>) =>
@@ -189,7 +190,13 @@ export const SettingsForm = observer(function SettingsForm({
                     draft={draft}
                     path="work.result"
                     label={m.automation_field_result()}
-                    hint={work.result === 'merge' ? m.automation_result_merge_hint() : undefined}
+                    hint={
+                        resultWarning
+                            ? warningText(resultWarning)
+                            : work.result === 'merge'
+                              ? m.automation_result_merge_hint()
+                              : undefined
+                    }
                     choices={AUTOMATION_WORK_RESULTS.map(result => ({ id: result, label: RESULT_LABELS[result]() }))}
                     value={work.result ?? 'nothing'}
                     isDisabled={isReadOnly}

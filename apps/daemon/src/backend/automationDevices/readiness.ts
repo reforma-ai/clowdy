@@ -253,6 +253,15 @@ async function ask(
 
 const keyOf = ({ teamId, machineId, spaceId }: AutomationReadinessInput) => [teamId, machineId, spaceId ?? ''];
 
+/** What a device said last of the Git of one folder. */
+export async function keptForFolder(
+    tx: BackendTransaction,
+    input: { teamId: string; machineId: string; spaceId: string },
+    folderId: string
+): Promise<AutomationCheck | undefined> {
+    return (await readKept(tx, input))?.report.folders?.find(({ id }) => id === folderId)?.git;
+}
+
 async function readKept(tx: BackendTransaction, input: AutomationReadinessInput): Promise<Kept | undefined> {
     const row = await queryOne<{ report: string; checkedAt: number | bigint }>(
         tx,

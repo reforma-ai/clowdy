@@ -3,6 +3,7 @@ import { compareStructural, makeAutoObservable, observableRef, runInAction } fro
 
 import { type AutomationError, type AutomationsFailure, failureOf } from './automationsApi';
 import { dependentsOf, itemAt, stepIdOf } from './flowEdit';
+import { warningText } from './text';
 
 import type { AutomationDetail, AutomationDocument, AutomationValidationIssue } from '@clowdy/protocol';
 import type { AutomationsStore } from './AutomationsStore';
@@ -24,7 +25,9 @@ export class AutomationDraft {
     base: AutomationDetail | undefined;
     selection: EditorSelection = null;
     /** What Cloud said about the document on its last check, with the document it was about. */
-    checked: { document: AutomationDocument; problems: AutomationValidationIssue[] } | undefined;
+    checked:
+        | { document: AutomationDocument; problems: AutomationValidationIssue[]; warnings: AutomationValidationIssue[] }
+        | undefined;
     /** Save was pressed while something was not filled in. */
     showsUnfinished = false;
     isSaving = false;
@@ -95,6 +98,17 @@ export class AutomationDraft {
             : this.allProblems.filter(({ code }) => !UNFINISHED.has(code));
     }
 
+    /** What may not work out as the document is, and stops no save. Only Cloud can say. */
+    warningAt(path: string): AutomationValidationIssue | undefined {
+        const warnings =
+            this.checked?.document === this.document
+                ? this.checked.warnings
+                : this.isChanged
+                  ? []
+                  : (this.base?.warnings ?? []);
+        return warnings.find(warning => warning.path === path && warningText(warning) !== undefined);
+    }
+
     /** The problem of one field, by its path in the document. */
     problemAt(path: string): AutomationValidationIssue | undefined {
         return this.problems.find(problem => problem.path === path);
@@ -143,8 +157,8 @@ export class AutomationDraft {
     async check(): Promise<void> {
         const { document } = this;
         try {
-            const { problems } = await this.store.api.check(document, this.base?.id);
-            if (document === this.document) runInAction(() => (this.checked = { document, problems }));
+            const { problems, warnings } = await this.store.api.check(document, this.base?.id);
+            if (document === this.document) runInAction(() => (this.checked = { document, problems, warnings }));
         } catch {
             // Save checks the same and says what went wrong.
         }
@@ -205,7 +219,7 @@ export class AutomationDraft {
             runInAction(() => {
                 if (failureOf(error).kind === 'away') this.#lost ??= this.#attempt;
                 if (refusal.problems.length > 0) {
-                    this.checked = { document, problems: [...refusal.problems] };
+                    this.checked = { document, problems: [...refusal.problems], warnings: [] };
                     this.showsUnfinished = true;
                 } else this.failure = failureOf(error);
             });
