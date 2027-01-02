@@ -203,6 +203,11 @@ export function installPlatformBridge(): () => void {
         // Remote pushes reference these channels while the app is closed, so create them at launch.
         void ensureAndroidNotificationChannels().catch(() => undefined);
         stops.push(
+            mobileBackends.onBeforeSignOut(() => {
+                void ClowdyNative.clearStatusNotifications().catch(() => undefined);
+            })
+        );
+        stops.push(
             reaction(
                 () => getLocale(),
                 () => {

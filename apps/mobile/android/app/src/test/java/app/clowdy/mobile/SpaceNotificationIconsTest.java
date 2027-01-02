@@ -47,4 +47,18 @@ public class SpaceNotificationIconsTest {
         int blue = SpaceNotificationIcons.hslToArgb(240, 1.0f, 0.5f);
         assertEquals(0xFF0000FF, blue);
     }
+
+    @Test public void placesStatusDotInsideUpperRightOfCircularAvatar() {
+        float center = SpaceNotificationIcons.ICON_SIZE / 2f;
+        float dx = SpaceNotificationIcons.STATUS_DOT_CENTER_X - center;
+        float dy = SpaceNotificationIcons.STATUS_DOT_CENTER_Y - center;
+        double distanceFromCenter = Math.hypot(dx, dy);
+
+        // Upper-right quadrant keeps the status dot clear of Android's bottom-right app icon badge.
+        assertTrue(dx > 0f);
+        assertTrue(dy < 0f);
+        // Entire dot stays inside the inscribed circular avatar mask with margin.
+        assertTrue(distanceFromCenter + SpaceNotificationIcons.STATUS_DOT_RADIUS <= center - 2f);
+        assertTrue(SpaceNotificationIcons.STATUS_DOT_HALO_RADIUS > SpaceNotificationIcons.STATUS_DOT_RADIUS);
+    }
 }

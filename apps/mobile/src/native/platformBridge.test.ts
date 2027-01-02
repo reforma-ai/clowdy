@@ -65,6 +65,8 @@ const boundary = vi.hoisted(() => {
         schedule: vi.fn(async (_options: unknown) => undefined),
         showStatusNotification: vi.fn(async (_options: unknown) => undefined),
         removeStatusNotification: vi.fn(async (_options: unknown) => undefined),
+        clearStatusNotifications: vi.fn(async () => undefined),
+        beforeSignOutListeners: new Set<(connectionId: string, deletePush: () => void) => void>(),
         takePushSyncNeeded: vi.fn(async () => ({ needed: false })),
         cacheSpaceIcon: vi.fn(async (_options: unknown) => undefined),
         clearSpaceIcon: vi.fn(async (_options: unknown) => undefined),
@@ -176,6 +178,7 @@ vi.mock('./clowdyNative', () => ({
         isPushConfigured: boundary.isPushConfigured,
         showStatusNotification: boundary.showStatusNotification,
         removeStatusNotification: boundary.removeStatusNotification,
+        clearStatusNotifications: boundary.clearStatusNotifications,
         takePushSyncNeeded: boundary.takePushSyncNeeded,
         cacheSpaceIcon: boundary.cacheSpaceIcon,
         clearSpaceIcon: boundary.clearSpaceIcon,
@@ -184,7 +187,10 @@ vi.mock('./clowdyNative', () => ({
 vi.mock('./mobileBackends', () => ({
     mobileBackends: {
         wakeSignInPoll: boundary.wakePoll,
-        onBeforeSignOut: () => () => undefined,
+        onBeforeSignOut: (listener: (connectionId: string, deletePush: () => void) => void) => {
+            boundary.beforeSignOutListeners.add(listener);
+            return () => boundary.beforeSignOutListeners.delete(listener);
+        },
         bridge: {
             list: async () => boundary.backendConnections,
             request: boundary.backendRequest,
@@ -207,6 +213,7 @@ vi.mock('./mobileSshKeys', () => ({
 let stop: () => void;
 beforeEach(async () => {
     vi.clearAllMocks();
+    boundary.beforeSignOutListeners.clear();
     boundary.getPlatform.mockReturnValue('android');
     boundary.listeners.clear();
     stop = installPlatformBridge();
@@ -558,5 +565,18 @@ describe('native platform integration', () => {
             })
         );
         detach();
+    });
+
+    it('clears Android conversation shortcuts on sign-out and leaves iOS untouched', async () => {
+        for (const listener of boundary.beforeSignOutListeners) listener('cloud', () => undefined);
+        expect(boundary.clearStatusNotifications).toHaveBeenCalledTimes(1);
+
+        stop();
+        boundary.clearStatusNotifications.mockClear();
+        boundary.beforeSignOutListeners.clear();
+        boundary.getPlatform.mockReturnValue('ios');
+        stop = installPlatformBridge();
+        for (const listener of boundary.beforeSignOutListeners) listener('cloud', () => undefined);
+        expect(boundary.clearStatusNotifications).not.toHaveBeenCalled();
     });
 });

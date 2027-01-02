@@ -667,6 +667,15 @@ describe('groupToolRuns', () => {
         expect(
             shape(groupToolRuns(foldFinishedWork([user(0), tool(1000), singleNotice(2000), tool(3000)], true)))
         ).toEqual(['user', 'tools(3)']);
+        // A tool call after a short update shows work continued before the thread notice arrived.
+        expect(
+            shape(
+                foldFinishedWork(
+                    [user(0), said(1000, 'Checking.'), tool(2000), singleNotice(3000), said(4000, 'All done.')],
+                    false
+                )
+            )
+        ).toEqual(['user', 'worked(3): Worked for 4s', 'assistant']);
         // After an assistant answer, a notice opens a new turn and folds into Worked when that turn finishes.
         expect(
             shape(
