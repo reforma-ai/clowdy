@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
     AUTOMATION_REASON_TEXT,
     AUTOMATION_START_WINDOW_MS,
+    type AutomationAnswer,
     type AutomationAuthor,
     type AutomationDevice,
     type AutomationDocument,
@@ -19,6 +20,7 @@ import { prepareSpace } from '../automationDevices/start';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
+import { type AnswerRow, answerById, dropAnswer, settleAnswer } from './answers';
 import { automationOf, type BackendAutomationStore, versionOf } from './automations';
 import { type DeviceRuns, NoAnswer, NoPlace, type Progress, type Taken } from './deviceRuns';
 import { placesOf, roleIdsOf, shown } from './places';
@@ -27,8 +29,10 @@ import { type BackendAutomationRuns, changeRun, failRun, type RunRow, runById, t
 import { Turns } from './turns';
 
 import type { BackendTransaction } from '../database';
+import type { BackendPush } from '../push/service';
 import type { BackendStore } from '../store';
 import type { BackendDaemonTunnel } from '../workspace/tunnel';
+import type { BackendAutomationWaiting } from './waiting';
 
 /** Times of the loop, shorter in tests. */
 export interface AutomationRunnerTimes {
@@ -67,7 +71,9 @@ interface Services {
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;
     automations: BackendAutomationStore;
     runs: BackendAutomationRuns;
+    waiting: BackendAutomationWaiting;
     device: DeviceRuns;
+    push: Pick<BackendPush, 'sendRun' | 'removeRun'>;
 }
 
 interface Watch {
@@ -105,6 +111,11 @@ export class BackendAutomationRunner {
     private readonly stopAgainAt = new Map<string, number>();
     /** How many times in a row a device did not take all of its stops. */
     private readonly stopFailures = new Map<string, number>();
+    /** Runs an answer to which is on its way. */
+    private readonly answering = new Set<string>();
+    /** When an answer that was not taken goes out again, and how many times in a row it was not. */
+    private readonly answerAgain = new Map<string, { at: number; failures: number }>();
+    private isPushing = false;
     private readonly work = new Set<Promise<unknown>>();
 
     constructor(
@@ -146,6 +157,7 @@ export class BackendAutomationRunner {
 
     private deviceReady(machineId: string): void {
         this.stopAgainAt.delete(machineId);
+        this.answerAgain.clear();
         this.keepWorking(
             this.services.store.db
                 .write(tx =>
@@ -187,7 +199,7 @@ export class BackendAutomationRunner {
 
     /** One look at everything. Answers how long nothing more has to happen. */
     private async tick(): Promise<number> {
-        const { store, runs } = this.services;
+        const { store, runs, waiting } = this.services;
         const { db } = store;
         let least = 0;
         await this.watchClock();
@@ -208,7 +220,8 @@ export class BackendAutomationRunner {
             this.cleanedUpAt = now;
             this.keepWorking(this.cleanUp());
         }
-        const { tries, open, stops, nextAt } = await db.read(async tx => ({
+        await this.dropLostAnswers();
+        const { tries, open, stops, answers, nextAt, pushAt, hasPushes } = await db.read(async tx => ({
             tries: await queryAll<Pick<RunRow, 'id' | 'machineId' | 'nextTryAt' | 'startUntil' | 'sentAt'>>(
                 tx,
                 `SELECT id, "machineId", "nextTryAt", "startUntil", "sentAt" FROM automation_runs WHERE "finishedAt" IS NULL AND state='waiting_device' ORDER BY "nextTryAt", position`
@@ -217,11 +230,22 @@ export class BackendAutomationRunner {
                 tx,
                 'SELECT DISTINCT "machineId", "spaceId" FROM automation_runs WHERE "finishedAt" IS NULL AND "takenAt" IS NOT NULL'
             ),
+            answers: await queryAll<Pick<AnswerRow, 'id' | 'runId'> & { machineId: string }>(
+                tx,
+                `SELECT a.id, a."runId", r."machineId" FROM automation_answers a JOIN automation_runs r ON r.id=a."runId"
+                 WHERE a.state='waiting' ORDER BY a."answeredAt"`
+            ),
+            pushAt: await waiting.nextPushAt(tx),
+            hasPushes: await waiting.hasPushes(tx),
             stops: await queryAll<{ machineId: string }>(tx, 'SELECT DISTINCT "machineId" FROM automation_stops'),
             nextAt: await queryOne<{ at: number | null }>(tx, 'SELECT MIN("nextAt") AS at FROM automation_schedules'),
         }));
         if (this.stopped) return 0;
+        const waitingAnswers = new Set(answers.map(({ id }) => id));
+        for (const id of this.answerAgain.keys()) if (!waitingAnswers.has(id)) this.answerAgain.delete(id);
         for (const { machineId } of stops) this.sendStops(machineId);
+        for (const answer of answers) this.sendAnswer(answer);
+        if (hasPushes) this.sendPushes();
         // A start that no device has heard of ends on time, also while others keep its device busy.
         const isOver = (run: (typeof tries)[number]) => run.sentAt === null && (run.startUntil ?? 0) <= now;
         const isFull = (machineId: string) => (this.starting.get(machineId) ?? 0) >= PARALLEL_STARTS;
@@ -240,7 +264,11 @@ export class BackendAutomationRunner {
                     return run.sentAt === null ? [run.startUntil ?? now] : [];
                 }),
             ...(open.length > 0 ? [now + this.times.accessMs] : []),
-            ...this.stopAgainAt.values(),
+            // One whose time has passed waits for its device, which wakes the loop when it is back.
+            ...[...this.stopAgainAt.values(), ...[...this.answerAgain.values()].map(({ at }) => at)].filter(
+                at => at > now
+            ),
+            ...(pushAt === undefined || this.isPushing ? [] : [pushAt]),
             this.cleanedUpAt + CLEAN_UP_MS,
         ];
         return Math.max(least, Math.min(...times) - this.now());
@@ -278,6 +306,7 @@ export class BackendAutomationRunner {
         if (now < this.lookedAt) {
             await this.services.store.db.write(tx => this.services.runs.boundTimes(tx));
             this.stopAgainAt.clear();
+            this.answerAgain.clear();
             this.cleanedUpAt = Math.min(this.cleanedUpAt, now);
         }
         this.lookedAt = now;
@@ -379,7 +408,7 @@ export class BackendAutomationRunner {
             await failRun(tx, waiting, 'automation_changed', why, now);
             return undefined;
         }
-        const run = await takeNewestVersion(tx, waiting, automation);
+        const run = await takeNewestVersion(tx, waiting, automation, now);
         if (!(await this.hasAccess(tx, run.machineId, run.spaceId, run.folderId))) {
             await failRun(tx, run, 'access_lost', NO_ACCESS, now);
             return undefined;
@@ -393,10 +422,13 @@ export class BackendAutomationRunner {
 
     /** Whether the person who started the run, by hand or through an agent, may still see the Space. A schedule has nobody behind it. */
     private async hasStarter(tx: BackendTransaction, run: RunRow): Promise<boolean> {
-        if (run.startedBy === null) return true;
+        return run.startedBy === null || this.canStillUse(tx, run.spaceId, run.startedBy);
+    }
+
+    private async canStillUse(tx: BackendTransaction, spaceId: string, person: string): Promise<boolean> {
         const { store } = this.services;
-        const { userId } = JSON.parse(run.startedBy) as AutomationAuthor;
-        return (await store.isActiveUser(tx, userId)) && (await store.access.canUseSpace(tx, run.spaceId, userId));
+        const { userId } = JSON.parse(person) as Pick<AutomationAuthor, 'userId'>;
+        return (await store.isActiveUser(tx, userId)) && (await store.access.canUseSpace(tx, spaceId, userId));
     }
 
     private async tryStart(id: string): Promise<void> {
@@ -440,7 +472,7 @@ export class BackendAutomationRunner {
             if (!current || validMs <= 0) return undefined;
             // Saved while the device was being asked: that version may need another device, so everything is asked again.
             if (current.version !== run.version) return 'changed' as const;
-            await changeRun(tx, current, { sentAt: current.sentAt ?? this.now() });
+            await changeRun(tx, current, { sentAt: current.sentAt ?? this.now() }, this.now());
             const places = await placesOf(tx, store, spaceId);
             // Says it again in the words the tunnel will ask for, so a start never leaves for an access that is not there.
             await automationActor(tx, store, machineId, spaceId);
@@ -486,15 +518,20 @@ export class BackendAutomationRunner {
             // Cancelled or given up while the start was on its way: its stop is already written down.
             if (!run || run.finishedAt !== null || run.takenAt !== null) return;
             if (!answer.taken) return failRun(tx, run, 'start_refused', REFUSED[answer.reason], this.now());
-            await changeRun(tx, run, {
-                takenAt: this.now(),
-                state: 'preparing',
-                waitSince: null,
-                waitReason: null,
-                waitText: null,
-                startUntil: null,
-                nextTryAt: null,
-            });
+            await changeRun(
+                tx,
+                run,
+                {
+                    takenAt: this.now(),
+                    state: 'preparing',
+                    waitSince: null,
+                    waitReason: null,
+                    waitText: null,
+                    startUntil: null,
+                    nextTryAt: null,
+                },
+                this.now()
+            );
             if (answer.report) await this.services.runs.report(tx, run.machineId, answer.report);
             else await this.services.runs.unreadable(tx, run.machineId, id);
         });
@@ -525,7 +562,7 @@ export class BackendAutomationRunner {
             // The same reason again is no news for anybody who reads the run.
             if (run.waitReason === reason && run.waitText === waitText)
                 await tx.execute('UPDATE automation_runs SET "nextTryAt"=$2 WHERE id=$1', [id, nextTryAt]);
-            else await changeRun(tx, run, { waitReason: reason, waitText, nextTryAt });
+            else await changeRun(tx, run, { waitReason: reason, waitText, nextTryAt }, now);
         });
     }
 
@@ -730,6 +767,105 @@ export class BackendAutomationRunner {
         );
     }
 
+    /* --------------------------------- Answers -------------------------------- */
+
+    /** The answer when it may still go to the device. One whose person lost the access meanwhile is taken back, and the run asks again. */
+    private async sendableAnswer(tx: BackendTransaction, id: string) {
+        const answer = await answerById(tx, id);
+        const run = answer?.state === 'waiting' ? await runById(tx, answer.runId) : null;
+        if (!answer || !run) return undefined;
+        if (await this.canStillUse(tx, run.spaceId, answer.answeredBy!)) return { answer, run };
+        await dropAnswer(tx, answer, this.now());
+        return undefined;
+    }
+
+    /** Also while the device is away: others see at once that the question is open again. */
+    private async dropLostAnswers(): Promise<void> {
+        const { db } = this.services.store;
+        const lost = await db.read(async tx => {
+            const ids: string[] = [];
+            for (const { id, answeredBy, spaceId } of await queryAll<
+                Pick<AnswerRow, 'id' | 'answeredBy'> & { spaceId: string }
+            >(
+                tx,
+                `SELECT a.id, a."answeredBy", r."spaceId" FROM automation_answers a JOIN automation_runs r ON r.id=a."runId" WHERE a.state='waiting'`
+            ))
+                if (!(await this.canStillUse(tx, spaceId, answeredBy!))) ids.push(id);
+            return ids;
+        });
+        for (const id of lost) await db.write(tx => this.sendableAnswer(tx, id));
+    }
+
+    /**
+     * Brings an answer to its device. It is kept until the device has said what became of it, however long that is, and the device knows one it has already taken, so an
+     * answer that is sent again after a lost reply or a restart of either side changes nothing.
+     */
+    private sendAnswer({ id, runId, machineId }: Pick<AnswerRow, 'id' | 'runId'> & { machineId: string }): void {
+        const { store, device, runs } = this.services;
+        if (this.answering.has(runId) || !device.isOnline(machineId)) return;
+        if ((this.answerAgain.get(id)?.at ?? 0) > this.now()) return;
+        const failures = this.answerAgain.get(id)?.failures ?? 0;
+        this.answering.add(runId);
+        this.answerAgain.delete(id);
+        const again = () => {
+            this.answerAgain.set(id, { at: this.now() + this.growing(failures + 1), failures: failures + 1 });
+        };
+        const send = async () => {
+            const sendable = await store.db.write(tx => this.sendableAnswer(tx, id));
+            if (!sendable || this.stopped) return;
+            const { answer, run } = sendable;
+            try {
+                const said = await device.answer(machineId, run.spaceId, {
+                    answerId: id,
+                    runId,
+                    questionId: answer.questionId,
+                    ...(JSON.parse(answer.answer!) as Pick<AutomationAnswer, 'answers' | 'note'>),
+                    by: JSON.parse(answer.answeredBy!) as { userId: string; name: string },
+                });
+                if (!said.taken && said.later) return again();
+                await store.db.write(async tx => {
+                    if (said.report) await runs.report(tx, machineId, said.report);
+                    const outcome = said.taken ? 'delivered' : said.reason === 'invalid' ? 'reopened' : 'not_taken';
+                    await settleAnswer(tx, id, outcome, this.now());
+                });
+            } catch (error) {
+                if (!(error instanceof NoAnswer)) throw error;
+                again();
+            }
+        };
+        this.keepWorking(
+            send()
+                .catch(error => {
+                    again();
+                    throw error;
+                })
+                .finally(() => {
+                    this.answering.delete(runId);
+                    this.wake();
+                })
+        );
+    }
+
+    /* --------------------------------- Pushes --------------------------------- */
+
+    private sendPushes(): void {
+        if (this.isPushing) return;
+        this.isPushing = true;
+        const { store, waiting, push } = this.services;
+        const send = async () => {
+            // One after another, so what is shown and what is taken away stay in order.
+            for (const { userId, run, show } of await store.db.write(tx => waiting.takePushes(tx)))
+                if (show) await push.sendRun(userId, run, show);
+                else await push.removeRun(userId, run);
+        };
+        this.keepWorking(
+            send().finally(() => {
+                this.isPushing = false;
+                this.wake();
+            })
+        );
+    }
+
     /* ---------------------------------- Retry --------------------------------- */
 
     /**
@@ -764,12 +900,17 @@ export class BackendAutomationRunner {
                 ))!;
                 if (n >= MAX_PARALLEL_AUTOMATION_RUNS)
                     throw refusal('run_state', `${MAX_PARALLEL_AUTOMATION_RUNS} runs of this automation already work`);
-                await changeRun(tx, run, {
-                    state: 'retrying',
-                    finishedAt: null,
-                    deviceSeq: Math.max(0, run.deviceSeq - 1),
-                    retryKey: key,
-                });
+                await changeRun(
+                    tx,
+                    run,
+                    {
+                        state: 'retrying',
+                        finishedAt: null,
+                        deviceSeq: Math.max(0, run.deviceSeq - 1),
+                        retryKey: key,
+                    },
+                    this.now()
+                );
                 return run;
             });
             if (!before) return await store.db.read(item);
@@ -785,12 +926,17 @@ export class BackendAutomationRunner {
                     if (answer?.taken && answer.report) await runs.report(tx, run.machineId, answer.report);
                     else if (answer?.taken) await runs.unreadable(tx, run.machineId, id);
                     else if (answer && run.finishedAt === null)
-                        await changeRun(tx, run, {
-                            state: before.state,
-                            finishedAt: before.finishedAt,
-                            deviceSeq: before.deviceSeq,
-                            retryKey: before.retryKey,
-                        });
+                        await changeRun(
+                            tx,
+                            run,
+                            {
+                                state: before.state,
+                                finishedAt: before.finishedAt,
+                                deviceSeq: before.deviceSeq,
+                                retryKey: before.retryKey,
+                            },
+                            this.now()
+                        );
                     if (answer && !answer.taken) return undefined;
                     return item(tx);
                 })

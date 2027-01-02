@@ -1,11 +1,14 @@
 import {
     AUTOMATION_RUN_ID_PATTERN,
+    type AutomationRunAnswer,
+    type AutomationRunAnswered,
     type AutomationRunReport,
     type AutomationRunRetry,
     type AutomationRunStart,
     type AutomationRunsProgress,
     type AutomationRunsStop,
     type AutomationRunTaken,
+    automationRunAnsweredSchema,
     automationRunReportSchema,
     automationRunsStoppedSchema,
     automationRunTakenSchema,
@@ -37,6 +40,12 @@ export interface Progress {
 }
 
 const runId$ = z.string().regex(AUTOMATION_RUN_ID_PATTERN);
+/** What became of an answer. Without a `report` the device said something about the run that cannot be read, or nothing. */
+export type Answered =
+    | { taken: true; report?: AutomationRunReport }
+    | (Extract<AutomationRunAnswered, { taken: false }> & { report?: AutomationRunReport });
+
+const notTaken$ = z.object({ taken: z.literal(false), later: z.boolean(), reason: z.string() });
 const taken$ = z.object({ taken: z.literal(true), report: z.unknown() });
 const progress$ = z.object({
     reports: z.array(z.unknown()).max(MAX_AUTOMATION_RUNS_ASKED),
@@ -61,6 +70,16 @@ export class DeviceRuns {
 
     retry(machineId: string, spaceId: string, retry: AutomationRunRetry): Promise<Taken> {
         return this.take(machineId, spaceId, 'retry', retry);
+    }
+
+    async answer(machineId: string, spaceId: string, answer: AutomationRunAnswer): Promise<Answered> {
+        const said = await this.ask({ spaceId }, machineId, 'answer', answer, MAX_AUTOMATION_ANSWER_BYTES.taken);
+        const whole = automationRunAnsweredSchema.safeParse(said);
+        if (whole.success && (!whole.data.report || whole.data.report.runId === answer.runId)) return whole.data;
+        // What the device decided counts also when its report cannot be read.
+        if (taken$.safeParse(said).success) return { taken: true };
+        const { later } = readable(notTaken$, said);
+        return { taken: false, later, reason: later ? 'busy' : 'closed' };
     }
 
     /** Each report is read by itself: one that makes no sense says nothing about the others. */
@@ -112,7 +131,7 @@ export class DeviceRuns {
     private async ask(
         connection: AutomationConnection,
         machineId: string,
-        what: 'start' | 'retry' | 'progress' | 'stop',
+        what: 'start' | 'retry' | 'answer' | 'progress' | 'stop',
         body: unknown,
         maxBytes: number,
         signal?: AbortSignal

@@ -1,5 +1,6 @@
 import * as messages from '@clowdy/i18n/messages';
 import {
+    automationPushData,
     BACKEND_PUSH_APP_IDS,
     BACKEND_PUSH_KINDS,
     MAX_PUSH_SYNC_CHAT_IDS,
@@ -140,19 +141,27 @@ interface SyncSnapshot {
     timer: ReturnType<typeof setTimeout>;
 }
 
-/** Registrations whose session can still sign in, with the machines of its account. `$1` is the time now. */
-const LIVE = `FROM push_registrations r
+/** Registrations whose session can still sign in. `$1` is the time now. */
+const live = (join = '') => `FROM push_registrations r
     JOIN credential_lifecycle l ON l.id=r."credentialId"
     JOIN credentials c ON c.hash=l.hash
     JOIN users u ON u.id=l."userId" AND u."disabledAt" IS NULL
-    JOIN machines m ON m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL
+    ${join}
     WHERE (l."expiresAt" IS NULL OR l."expiresAt">$1)`;
 
-const WEB_LIVE = `FROM web_push_registrations r
+const webLive = (join = '') => `FROM web_push_registrations r
     JOIN browser_sessions s ON s.id=r."sessionId"
     JOIN users u ON u.id=s."userId" AND u."disabledAt" IS NULL
-    JOIN machines m ON m."ownerUserId"=s."userId" AND m."revokedAt" IS NULL
+    ${join}
     WHERE s."expiresAt">$1`;
+
+/** The same with the machines of the account. */
+const LIVE = live(`JOIN machines m ON m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL`);
+const WEB_LIVE = webLive(`JOIN machines m ON m."ownerUserId"=s."userId" AND m."revokedAt" IS NULL`);
+
+/** A push about a run of an automation stands where the one about a chat does, and comes from this server. No machine may take it away. */
+const RUN_PREFIX = 'atr_';
+const isRun = (chatId: string) => chatId.startsWith(RUN_PREFIX);
 
 const asksForAttention = ({ kind }: BackendPushEvent) =>
     kind === 'attention' || kind === 'failure' || kind === 'ssh-approval';
@@ -368,6 +377,34 @@ export class BackendPush {
         }
     }
 
+    /** Tells one person about a run, on every phone and browser of theirs. The run may work on somebody else's machine. Never throws. */
+    async sendRun(
+        userId: string,
+        run: { id: string; spaceId: string; machineId: string },
+        { kind, title, spaceName }: { kind: 'attention' | 'failure'; title: string; spaceName: string }
+    ): Promise<void> {
+        if (!this.take(`person:${userId}`)) return;
+        const names = eventSchema.pick({ title: true, spaceName: true }).safeParse({
+            title: title.slice(0, MAX_PUSH_TITLE_LENGTH),
+            spaceName: spaceName.slice(0, MAX_PUSH_TITLE_LENGTH),
+        });
+        try {
+            const { machineId, ...data } = automationPushData(run);
+            await this.send(machineId, { ...data, kind, thread: false, title: 'Automation', ...names.data }, userId);
+        } catch (error) {
+            console.warn('A push was not delivered:', error instanceof Error ? error.name : 'unknown');
+        }
+    }
+
+    /** Takes the push about a run away from the phones of one person, where the system allows that. Never throws. */
+    async removeRun(userId: string, { id, machineId }: { id: string; machineId: string }): Promise<void> {
+        try {
+            await this.removeMatching(machineId, chatId => chatId === id, false, userId);
+        } catch (error) {
+            console.warn('A push removal was not delivered:', error instanceof Error ? error.name : 'unknown');
+        }
+    }
+
     close(): void {
         for (const snapshot of this.snapshots.values()) clearTimeout(snapshot.timer);
         this.snapshots.clear();
@@ -385,7 +422,7 @@ export class BackendPush {
         if (!event.success) return;
         try {
             const ids = new Set(event.data.chatIds);
-            await this.removeMatching(machineId, id => ids.has(id));
+            await this.removeMatching(machineId, id => ids.has(id) && !isRun(id));
         } catch (error) {
             console.warn('A push removal was not delivered:', error instanceof Error ? error.name : 'unknown');
         }
@@ -429,7 +466,7 @@ export class BackendPush {
         if (!complete) return;
         this.disconnected(machineId);
         try {
-            await this.removeMatching(machineId, id => !snapshot.keep.has(id), true);
+            await this.removeMatching(machineId, id => !snapshot.keep.has(id) && !isRun(id), true);
         } catch (error) {
             console.warn('A push snapshot was not reconciled:', error instanceof Error ? error.name : 'unknown');
         }
@@ -438,7 +475,9 @@ export class BackendPush {
     private async removeMatching(
         machineId: string,
         remove: (chatId: string) => boolean,
-        snapshot = false
+        snapshot = false,
+        /** Removes what was sent to this person, whoever owns the machine. */
+        userId?: string
     ): Promise<void> {
         if (!this.providers.android?.remove) return;
         const { batches, revision } = await this.prepare(machineId, () =>
@@ -451,10 +490,10 @@ export class BackendPush {
                  JOIN credential_lifecycle l ON l.id=r."credentialId"
                  JOIN credentials c ON c.hash=l.hash
                  JOIN users u ON u.id=l."userId" AND u."disabledAt" IS NULL
-                 JOIN machines m ON m.id=d."machineId" AND m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL
+                 ${userId === undefined ? 'JOIN machines m ON m.id=d."machineId" AND m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL' : ''}
                  WHERE d."machineId"=$1 AND ($4=1 OR d.active=1) AND d.revision<=$2 AND r.platform='android' AND r."drawsStatus"=1
-                 AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
-                    [machineId, revision, Date.now(), Number(snapshot)]
+                 AND (l."expiresAt" IS NULL OR l."expiresAt">$3) ${userId === undefined ? '' : 'AND l."userId"=$5'}`,
+                    [machineId, revision, Date.now(), Number(snapshot), ...(userId === undefined ? [] : [userId])]
                 );
                 const grouped = new Map<string, { target: PushRow; chatIds: string[] }>();
                 for (const row of rows) {
@@ -510,7 +549,8 @@ export class BackendPush {
         this.changed();
     }
 
-    private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
+    /** To the owner of the machine, or to `userId`. */
+    private async send(machineId: BackendMachineId, event: BackendPushEvent, userId?: string): Promise<void> {
         if (!this.platforms.length && !this.providers.web) return;
         if (event.kind === 'ssh-approval') return this.wakeForSsh(machineId, event);
         const { projectId, chatId, kind, title, spaceName, eventId } = event;
@@ -518,10 +558,11 @@ export class BackendPush {
         const { rows, webRows, revision } = await this.prepare(machineId, () =>
             this.store.db.write(async tx => {
                 const revision = await this.nextRevision(tx, machineId);
-                const candidates = await queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [
-                    Date.now(),
-                    machineId,
-                ]);
+                const candidates = await queryAll<PushRow>(
+                    tx,
+                    userId === undefined ? `SELECT r.* ${LIVE} AND m.id=$2` : `SELECT r.* ${live()} AND l."userId"=$2`,
+                    [Date.now(), userId ?? machineId]
+                );
                 const prepared: PushRow[] = [];
                 for (const row of candidates) {
                     if (!wants(row, event)) continue;
@@ -539,7 +580,13 @@ export class BackendPush {
                     prepared.push(row);
                 }
                 const webRows = this.providers.web
-                    ? await queryAll<WebPushRow>(tx, `SELECT r.* ${WEB_LIVE} AND m.id=$2`, [Date.now(), machineId])
+                    ? await queryAll<WebPushRow>(
+                          tx,
+                          userId === undefined
+                              ? `SELECT r.* ${WEB_LIVE} AND m.id=$2`
+                              : `SELECT r.* ${webLive()} AND s."userId"=$2`,
+                          [Date.now(), userId ?? machineId]
+                      )
                     : [];
                 return { rows: prepared, webRows: webRows.filter(row => wants(row, event)), revision };
             })

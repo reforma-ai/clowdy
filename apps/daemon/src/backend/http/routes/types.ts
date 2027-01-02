@@ -4,6 +4,7 @@ import type { BackendAutomationDevices } from '../../automationDevices';
 import type { BackendAutomationStore } from '../../automations/automations';
 import type { BackendAutomationRunner } from '../../automations/runner';
 import type { BackendAutomationRuns } from '../../automations/runs';
+import type { BackendAutomationWaiting } from '../../automations/waiting';
 import type { BackendClientTrust } from '../../clientTrust';
 import type { BackendTransaction } from '../../database';
 import type { BackendGitHub, TeamGitHubIssuer } from '../../github';
@@ -73,6 +74,7 @@ export interface BackendRouteServices {
     automationDevices: BackendAutomationDevices;
     automationStore: BackendAutomationStore;
     automationRuns: BackendAutomationRuns;
+    automationWaiting: BackendAutomationWaiting;
     automationRunner: BackendAutomationRunner;
     hub: WorkerHub;
     push: BackendPush;
