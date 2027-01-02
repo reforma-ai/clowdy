@@ -6,6 +6,14 @@
 
 .scroll {
     --scrollbar-fade: 28px;
+
+    /* Extend the scrollport into the chat gutter so the previews stay aligned with the text. */
+    margin-inline: calc(-1 * var(--spacing-4));
+}
+
+.viewport {
+    padding-inline: var(--spacing-4);
+    scroll-padding-inline: var(--spacing-4);
 }
 
 .row {
