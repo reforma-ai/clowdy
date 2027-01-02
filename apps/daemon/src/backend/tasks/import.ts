@@ -1,5 +1,6 @@
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { assigneeImporter } from './assignees';
 import { eachAsync, invalid, newId, requireMember, text, withSpaceWrite } from './context';
 import { recordTaskEvents } from './events';
 import { importedDependencies, importedParents } from './importGraph';
@@ -9,6 +10,8 @@ import type { BackendActor, BackendPrincipal, BackendSpaceImport, BackendSpaceIm
 import type { BackendTransaction } from '../database';
 import type { TaskContext } from './context';
 import type { NewTaskEvent } from './events';
+
+type ImportAssignees = Awaited<ReturnType<typeof assigneeImporter>>;
 
 /** The creation and archive an imported task went through before it reached this backend, at their original times. */
 function importedEvents(tasks: BackendSpaceImport['tasks'], actor: BackendActor): NewTaskEvent[] {
@@ -79,7 +82,8 @@ async function mergeIntoExistingSpace(
     principal: BackendPrincipal,
     actor: BackendActor,
     spaceId: string,
-    payload: BackendSpaceImport
+    payload: BackendSpaceImport,
+    importAssignees: ImportAssignees
 ): Promise<BackendSpaceImportResult> {
     const existingStatuses = await queryAll<{ id: string; name: string; category: string }>(
         tx,
@@ -132,7 +136,7 @@ async function mergeIntoExistingSpace(
         if (assignedNumber >= nextNumber) nextNumber = assignedNumber + 1;
         const mappedStatusId = statusMap.get(item.statusId) ?? fallbackStatus.id;
         await tx.execute(
-            'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',
+            'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
             [
                 item.id,
                 spaceId,
@@ -140,7 +144,6 @@ async function mergeIntoExistingSpace(
                 item.title,
                 item.description,
                 mappedStatusId,
-                null,
                 null,
                 actorJson,
                 item.createdAt,
@@ -165,6 +168,7 @@ async function mergeIntoExistingSpace(
                 [item.id, mappedLabelId, position]
             );
         });
+        await importAssignees(item.id, item.assignees);
         await eachAsync(parseReferences(item.references ?? []), async (ref, position) => {
             await insertReference(tx, item.id, position, ref);
         });
@@ -232,7 +236,8 @@ async function importIntoEmptySpace(
     principal: BackendPrincipal,
     actor: BackendActor,
     spaceId: string,
-    payload: BackendSpaceImport
+    payload: BackendSpaceImport,
+    importAssignees: ImportAssignees
 ): Promise<BackendSpaceImportResult> {
     if (!Array.isArray(payload.statuses) || payload.statuses.length === 0)
         throw invalid('Imported Space needs at least one status');
@@ -265,7 +270,7 @@ async function importIntoEmptySpace(
     const actorJson = JSON.stringify(actor);
     for (const item of tasks) {
         await tx.execute(
-            'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',
+            'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
             [
                 item.id,
                 spaceId,
@@ -273,7 +278,6 @@ async function importIntoEmptySpace(
                 item.title,
                 item.description,
                 item.statusId,
-                null,
                 null,
                 actorJson,
                 item.createdAt,
@@ -298,6 +302,7 @@ async function importIntoEmptySpace(
                 [item.id, mappedLabelId, position]
             );
         });
+        await importAssignees(item.id, item.assignees);
         await eachAsync(parseReferences(item.references ?? []), async (ref, position) => {
             await insertReference(tx, item.id, position, ref);
         });
@@ -368,13 +373,14 @@ export async function importSpaceTasks(
     const { space, actor } = await requireMember(ctx, tx, principal, spaceId);
     await ctx.store.assertTeamAdmin(tx, principal, space.teamId);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
+        const importAssignees = await assigneeImporter(ctx, tx, space);
         const existingTasks = (await queryOne<{ n: number }>(tx, 'SELECT COUNT(*) AS n FROM tasks WHERE "spaceId"=$1', [
             spaceId,
         ]))!.n;
         if (existingTasks > 0) {
             if (payload.mode !== 'merge') return { imported: 0, skipped: true };
-            return await mergeIntoExistingSpace(tx, principal, actor, spaceId, payload);
+            return await mergeIntoExistingSpace(tx, principal, actor, spaceId, payload, importAssignees);
         }
-        return await importIntoEmptySpace(tx, principal, actor, spaceId, payload);
+        return await importIntoEmptySpace(tx, principal, actor, spaceId, payload, importAssignees);
     });
 }

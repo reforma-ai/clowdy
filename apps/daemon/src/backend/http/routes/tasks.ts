@@ -1,5 +1,6 @@
 import {
     isSafeTaskOutputUrl,
+    MAX_TASK_ASSIGNEES,
     MAX_TASK_OUTPUT_TITLE,
     MAX_TASK_OUTPUT_URL,
     TASK_RETENTION_DAYS,
@@ -60,6 +61,13 @@ const taskReferenceSchema = z.union([
     }),
 ]);
 
+const assigneeRef = z.strictObject({
+    kind: z.enum(['user', 'role']),
+    id: z.string().max(200),
+    name: z.string().max(1000).optional(),
+});
+const assigneeRefs = z.array(assigneeRef).max(MAX_TASK_ASSIGNEES);
+
 const taskBaseFields = {
     priority: taskPriority.nullable().optional(),
     estimate: taskEstimate.nullable().optional(),
@@ -69,6 +77,10 @@ const taskBaseFields = {
     dependsOn: z.array(z.string()).optional(),
     labels: z.array(z.string()).optional(),
     references: z.array(taskReferenceSchema).optional(),
+    assignees: assigneeRefs.optional(),
+    addAssignees: assigneeRefs.optional(),
+    removeAssignees: assigneeRefs.optional(),
+    // From an app that is older than the list.
     assigneeUserId: z.string().nullable().optional(),
 };
 
@@ -191,6 +203,7 @@ const spaceImportSchema = z.strictObject({
                 labelIds: z.array(z.string()).default([]),
                 dependsOn: z.array(z.string()).optional(),
                 references: z.array(taskReferenceSchema).optional(),
+                assignees: z.array(assigneeRef.required()).max(MAX_TASK_ASSIGNEES).optional(),
             })
         )
         .optional(),

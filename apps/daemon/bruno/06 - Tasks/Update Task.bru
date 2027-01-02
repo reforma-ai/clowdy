@@ -29,4 +29,6 @@ body:json {
 
 docs {
 Updates task fields. Pass `expectedRevision` for optimistic compare-and-set locking (returns 409 `conflict` if the task moved on).
+
+Assignees: send `assignees` for the whole list (`[{ "kind": "user", "id": "usr_1" }, { "kind": "role", "id": "review" }]`), or `addAssignees` and `removeAssignees` to keep what others changed meanwhile. Assigning a role starts nothing.
 }

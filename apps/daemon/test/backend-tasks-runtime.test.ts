@@ -669,8 +669,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 for (let n = 1; n <= 1100; n++) {
                     const id = `tsk_scale_${n}`;
                     await tx.execute(
-                        'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
-                        [id, spaceId, n, `Task ${n}`, '', todoId, null, null, actorJson, n, n, null, 1]
+                        'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","createdBy","createdAt","updatedAt","closedAt",revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+                        [id, spaceId, n, `Task ${n}`, '', todoId, null, actorJson, n, n, null, 1]
                     );
                     if (n % 2 === 0) {
                         await tx.execute(

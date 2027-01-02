@@ -1,3 +1,5 @@
+import { assigneeKey } from '@clowdy/protocol';
+
 import { queryAll, queryOne } from '../database';
 import { newId, queryByTaskIds, spacePrefix } from './context';
 
@@ -64,10 +66,8 @@ async function statusName(tx: BackendTransaction, id: string): Promise<string | 
     return (await queryOne<{ name: string }>(tx, 'SELECT name FROM task_statuses WHERE id=$1', [id]))?.name;
 }
 
-async function assigneeName(tx: BackendTransaction, id: string | null): Promise<string | undefined> {
-    if (id === null) return undefined;
-    return (await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [id]))?.name;
-}
+const assigneeNames = ({ assignees }: BackendTask): string | undefined =>
+    assignees.map(({ name }) => name).join(', ') || undefined;
 
 async function taskKeys(tx: BackendTransaction, spaceId: string, ids: readonly string[]): Promise<string | undefined> {
     if (ids.length === 0) return undefined;
@@ -117,8 +117,8 @@ export async function recordTaskEdits(
         edited('status', await statusName(tx, before.statusId), await statusName(tx, after.statusId));
     if (before.priority !== after.priority) edited('priority', before.priority, after.priority);
     if (before.estimate !== after.estimate) edited('estimate', before.estimate, after.estimate);
-    if (before.assigneeUserId !== after.assigneeUserId)
-        edited('assignee', await assigneeName(tx, before.assigneeUserId), await assigneeName(tx, after.assigneeUserId));
+    if (!sameMembers(before.assignees.map(assigneeKey), after.assignees.map(assigneeKey)))
+        edited('assignee', assigneeNames(before), assigneeNames(after));
     if (before.parentId !== after.parentId)
         edited(
             'parent',

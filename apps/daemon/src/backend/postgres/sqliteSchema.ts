@@ -1,4 +1,4 @@
-/** Schema 51 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 55 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -788,9 +788,21 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'task_assignees',
+        tbl_name: 'task_assignees',
+        sql: "CREATE TABLE task_assignees (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('user','role')), assigneeId TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(taskId, kind, assigneeId))",
+    },
+    {
+        type: 'index',
+        name: 'task_assignees_assignee',
+        tbl_name: 'task_assignees',
+        sql: 'CREATE INDEX task_assignees_assignee ON task_assignees(kind, assigneeId)',
+    },
+    {
+        type: 'table',
         name: 'tasks',
         tbl_name: 'tasks',
-        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
+        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
     },
     {
         type: 'table',
@@ -3306,6 +3318,36 @@ export const TABLES: {
         ],
     },
     {
+        name: 'task_assignees',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'assigneeId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'tasks',
         columns: [
             {
@@ -3340,11 +3382,6 @@ export const TABLES: {
             },
             {
                 name: 'parentId',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'assigneeUserId',
                 type: 'TEXT',
                 pk: 0,
             },

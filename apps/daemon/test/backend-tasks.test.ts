@@ -227,15 +227,13 @@ test('an owner worker reads and writes the same rows through the agent task tool
         run('cht_1', 'run_1')
     );
     await expect(tool(foreignTools, 'task_list').execute({}, signal)).rejects.toThrow('refused');
-    const created = (await tool(tools, 'task_create').execute({ title: 'From agent', assignee: 'Bob' }, signal)) as {
+    const created = (await tool(tools, 'task_create').execute({ title: 'From agent', assignees: ['Bob'] }, signal)) as {
         task: {
             key: string;
-            assignee: {
-                id: string;
-            };
+            assignees: { id: string }[];
         };
     };
-    expect(created.task.assignee.id).toBe(bob.user.id);
+    expect(created.task.assignees.map(({ id }) => id)).toEqual([bob.user.id]);
     await tool(tools, 'task_update').execute(
         { taskId: created.task.key, addLabels: ['Blocked'], status: 'review' },
         signal

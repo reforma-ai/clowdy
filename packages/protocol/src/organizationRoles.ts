@@ -16,7 +16,11 @@ export const organizationRolesSchema = z
     .array(delegationRoleProfileSchema)
     .max(MAX_ORGANIZATION_ROLES)
     .refine(roles => new Set(roles.map(({ id }) => id)).size === roles.length, 'Role IDs must be unique')
-    .refine(roles => roles.some(({ id }) => id === 'default'), 'The Default role stays');
+    .refine(roles => roles.some(({ id }) => id === 'default'), 'The Default role stays')
+    .refine(
+        roles => !roles.some(role => role.id === 'default' && role.assignable),
+        'Tasks are not assigned to Default'
+    );
 
 export interface OrganizationRoles {
     teamId: string;
@@ -65,9 +69,14 @@ export function isUntouchedRole(role: DelegationRoleProfile): boolean {
         !role.models?.length &&
         !role.deny &&
         !role.context &&
-        !role.contextPolicy
+        !role.contextPolicy &&
+        !role.assignable
     );
 }
+
+/** The roles a task can be assigned to. */
+export const assignableRoles = (roles: readonly DelegationRoleProfile[]): DelegationRoleProfile[] =>
+    roles.filter(role => role.assignable && role.id !== 'default');
 
 /** The built-in roles an Organization removed. */
 export const removedRoles = (roles: readonly DelegationRoleProfile[]): DelegationRoleProfile[] =>

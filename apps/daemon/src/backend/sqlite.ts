@@ -41,6 +41,7 @@ import { PUSH_DELIVERIES_SCHEMA, PUSH_SCHEMA, PUSH_STATUS_SCHEMA, WEB_PUSH_SCHEM
 import {
     ATTACHMENT_DELETION_SCHEMA,
     FOLDER_ADDRESSES_SCHEMA,
+    TASK_ASSIGNEES_SCHEMA,
     TASK_EVENTS_SCHEMA,
     TASK_INDEX_SCHEMA,
     TASK_REFERENCES_SCHEMA,
@@ -48,7 +49,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 54;
+export const SCHEMA_VERSION = 55;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -1026,6 +1027,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 54) {
+        const backup = join(directory, `backend.v54-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 54) return;
+            moveAssigneesToList(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 54, to: 55, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=55');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -1084,6 +1102,18 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     `);
     db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     return { db, upgradeBackup };
+}
+
+/** The one person a task had becomes the first of its list. */
+function moveAssigneesToList(db: Database): void {
+    const columns = db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
+    if (!columns.some(({ name }) => name === 'assigneeUserId')) return;
+    db.exec(TASK_ASSIGNEES_SCHEMA);
+    db.exec(`
+        INSERT INTO task_assignees (taskId, position, kind, assigneeId, name)
+        SELECT t.id, 0, 'user', u.id, u.name FROM tasks t JOIN users u ON u.id = t.assigneeUserId;
+        ALTER TABLE tasks DROP COLUMN assigneeUserId;
+    `);
 }
 
 function backfillOrganizationAutomationsUsers(db: Database): void {

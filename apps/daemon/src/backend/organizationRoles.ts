@@ -68,6 +68,27 @@ export async function rolesOfOrganization(tx: BackendTransaction, teamId: string
     };
 }
 
+/** Tasks keep the last name of a role, and clients read who can be assigned again when the revision of a Space moves. */
+async function followOnTasks(
+    tx: BackendTransaction,
+    teamId: string,
+    before: readonly DelegationRoleProfile[],
+    after: readonly DelegationRoleProfile[]
+): Promise<void> {
+    const names = new Map(before.map(({ id, label }) => [id, label]));
+    for (const { id, label } of after)
+        if (names.get(id) !== label)
+            await tx.execute(
+                `UPDATE task_assignees SET name=$1 WHERE kind='role' AND "assigneeId"=$2
+                 AND "taskId" IN (SELECT t.id FROM tasks t JOIN spaces s ON s.id=t."spaceId" WHERE s."teamId"=$3)`,
+                [label, id, teamId]
+            );
+    await tx.execute(
+        'UPDATE task_spaces SET revision=revision+1 WHERE "spaceId" IN (SELECT id FROM spaces WHERE "teamId"=$1)',
+        [teamId]
+    );
+}
+
 async function seenBy(tx: BackendTransaction, store: BackendStore, actor: BackendPrincipal, teamId: string) {
     const canEdit =
         actor.kind === 'admin' || (actor.kind === 'client' && (await store.access.isAdmin(tx, teamId, actor.userId)));
@@ -101,6 +122,7 @@ export async function saveOrganizationRoles(
             current: await seenBy(tx, store, actor, teamId),
         } satisfies OrganizationRolesStale);
     await save(tx, teamId, { roles, devices: current?.devices ?? [] }, revision + 1);
+    await followOnTasks(tx, teamId, current?.roles ?? builtinRoles(), roles);
     await recordAuditEvent(tx, actor, 'organization.roles-changed', teamId, null, { revision: revision + 1 });
     return seenBy(tx, store, actor, teamId);
 }

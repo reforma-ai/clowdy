@@ -10,6 +10,12 @@ export const TASK_REFERENCES_SCHEMA = `CREATE TABLE IF NOT EXISTS task_reference
 export const FOLDER_ADDRESSES_SCHEMA =
     'CREATE TABLE IF NOT EXISTS space_folder_addresses (folderId TEXT NOT NULL REFERENCES space_folders(id) ON DELETE CASCADE, gitUrl TEXT NOT NULL, replacedAt INTEGER NOT NULL, PRIMARY KEY(folderId, gitUrl));';
 
+/** People and AI roles a task is assigned to, in order. `name` is the last one known, for a person or a role that is gone. */
+export const TASK_ASSIGNEES_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS task_assignees (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('user','role')), assigneeId TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(taskId, kind, assigneeId));
+    CREATE INDEX IF NOT EXISTS task_assignees_assignee ON task_assignees(kind, assigneeId);
+`;
+
 /** Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks. */
 export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL);
@@ -29,7 +35,7 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_statuses (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, category TEXT NOT NULL CHECK(category IN ('backlog','todo','active','review','done','canceled')), position INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
-        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),
+        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id),
         createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL,
         UNIQUE(spaceId, number));
     CREATE TABLE IF NOT EXISTS machine_chat_tasks (
@@ -40,6 +46,7 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_deps (taskId TEXT NOT NULL REFERENCES tasks(id), dependsOnId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(taskId, dependsOnId));
     CREATE TABLE IF NOT EXISTS task_labels (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL COLLATE NOCASE, color TEXT NOT NULL, UNIQUE(spaceId, name));
     CREATE TABLE IF NOT EXISTS task_label_links (taskId TEXT NOT NULL REFERENCES tasks(id), labelId TEXT NOT NULL REFERENCES task_labels(id), position INTEGER NOT NULL, PRIMARY KEY(taskId, labelId));
+    ${TASK_ASSIGNEES_SCHEMA}
     ${TASK_REFERENCES_SCHEMA}
     CREATE TABLE IF NOT EXISTS task_comments (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), author TEXT NOT NULL, body TEXT NOT NULL, createdAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS task_locations (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), machineId TEXT NOT NULL REFERENCES machines(id), chatId TEXT NOT NULL, runId TEXT, path TEXT NOT NULL, prUrl TEXT);

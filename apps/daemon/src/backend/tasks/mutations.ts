@@ -3,7 +3,7 @@ import { isClosedCategory, MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@c
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { clearTaskRetentionRestores } from '../taskRetention';
-import { resolveTaskAssignee } from './assignees';
+import { applyAssignees } from './assignees';
 import { hydrateTask, hydrateTasks } from './board';
 import {
     actorOf,
@@ -97,7 +97,7 @@ async function resolveParent(
     return parent.id;
 }
 
-/** Applies the given fields inside a write: graph, labels, references and assignee are validated against the Space. */
+/** Applies the given fields inside a write: graph, labels, references and assignees are validated against the Space. */
 async function applyTaskInput(
     ctx: TaskContext,
     tx: BackendTransaction,
@@ -129,15 +129,10 @@ async function applyTaskInput(
         if (!parsed.success) throw invalid('Invalid task estimate');
         row.estimate = parsed.data;
     }
-    // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
-    const assigneeChanged = input.assigneeUserId !== undefined && input.assigneeUserId !== row.assigneeUserId;
-    if (assigneeChanged) {
-        row.assigneeUserId = await resolveTaskAssignee(ctx, tx, space, input.assigneeUserId);
-    }
     await tx.execute(
-        `INSERT INTO tasks (id, "spaceId", number, title, description, "statusId", "parentId", "assigneeUserId", "createdBy", "createdAt", "updatedAt", "closedAt", revision, priority, estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+        `INSERT INTO tasks (id, "spaceId", number, title, description, "statusId", "parentId", "createdBy", "createdAt", "updatedAt", "closedAt", revision, priority, estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
         description=excluded.description, "statusId"=excluded."statusId", "parentId"=excluded."parentId",
-        priority=excluded.priority, estimate=excluded.estimate, "assigneeUserId"=excluded."assigneeUserId", "updatedAt"=excluded."updatedAt", "closedAt"=excluded."closedAt", revision=excluded.revision`,
+        priority=excluded.priority, estimate=excluded.estimate, "updatedAt"=excluded."updatedAt", "closedAt"=excluded."closedAt", revision=excluded.revision`,
         [
             row.id,
             row.spaceId,
@@ -146,7 +141,6 @@ async function applyTaskInput(
             row.description,
             row.statusId,
             row.parentId,
-            row.assigneeUserId,
             row.createdBy,
             row.createdAt,
             now,
@@ -156,6 +150,7 @@ async function applyTaskInput(
             row.estimate ?? null,
         ]
     );
+    await applyAssignees(ctx, tx, space, row.id, input);
     if (input.dependsOn !== undefined) {
         const ids = await resolveDependencies(tx, space.id, row.id, input.dependsOn);
         await tx.execute('DELETE FROM task_deps WHERE "taskId"=$1', [row.id]);
@@ -212,7 +207,6 @@ export async function createTask(
             description: '',
             statusId: (await resolveStatus(tx, spaceId, 'todo')).id,
             parentId: null,
-            assigneeUserId: null,
             priority: null,
             estimate: null,
             createdBy: JSON.stringify(actor),
@@ -308,6 +302,7 @@ export async function removeTaskRow(
             'task_comments',
             'task_events',
             'task_label_links',
+            'task_assignees',
             'task_references',
             'task_locations',
             'task_claims',

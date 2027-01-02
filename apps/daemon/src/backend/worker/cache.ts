@@ -1,6 +1,16 @@
+import { assigneeKey, assigneesOf, changedAssignees } from '@clowdy/protocol';
+
 import { CommandError } from '../../errors';
 
-import type { BackendTask, BackendTaskBoard, BackendTaskDetail, MemoryNote, MemoryNoteSummary } from '@clowdy/protocol';
+import type {
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskDetail,
+    BackendTaskInput,
+    MemoryNote,
+    MemoryNoteSummary,
+    TaskAssignee,
+} from '@clowdy/protocol';
 import type { WorkerStore, WorkerWrite } from './store';
 
 export interface WorkerCacheScope {
@@ -271,6 +281,7 @@ export function optimisticWrite(
             dependsOn: [],
             labelIds: [],
             references: [],
+            assignees: [],
             assigneeUserId: null,
             createdBy: author,
             createdAt: now,
@@ -281,13 +292,29 @@ export function optimisticWrite(
             locations: [],
             ...task,
             ...Object.fromEntries(
-                ['title', 'description', 'priority', 'estimate', 'references', 'assigneeUserId']
+                ['title', 'description', 'priority', 'estimate', 'references']
                     .filter(key => key in body)
                     .map(key => [key, body[key]])
             ),
             updatedAt: now,
         };
         changed.revision++;
+        const { assignees, addAssignees, removeAssignees } = body as BackendTaskInput;
+        if (assignees || addAssignees || removeAssignees) {
+            const now = assigneesOf(changed);
+            const names = new Map(
+                [...(get<TaskAssignee[]>('/assignees') ?? []), ...now].map(item => [assigneeKey(item), item.name])
+            );
+            changed.assignees = changedAssignees(assignees ? [] : now, {
+                add: (assignees ?? addAssignees ?? []).map(({ kind, id }) => ({
+                    kind,
+                    id,
+                    name: names.get(assigneeKey({ kind, id })) ?? id,
+                })),
+                remove: removeAssignees,
+            });
+            changed.assigneeUserId = changed.assignees.find(({ kind }) => kind === 'user')?.id ?? null;
+        }
         if (body.status !== undefined) {
             const status = board.statuses.find(status =>
                 [status.id, status.name.toLowerCase(), status.category].includes(String(body.status).toLowerCase())

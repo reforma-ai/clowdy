@@ -117,7 +117,8 @@ describe.each(DIALECTS)('roles of an Organization on %s', dialect => {
         for (const roles of [
             builtinRoles().filter(({ id }) => id !== 'default'),
             [...builtinRoles(), custom('a'), custom('a')],
-            [...builtinRoles(), { ...custom('a'), assignable: true }],
+            [...builtinRoles(), { ...custom('a'), anything: true }],
+            builtinRoles().map(role => (role.id === 'default' ? { ...role, assignable: true } : role)),
             [...builtinRoles(), ...long],
         ])
             expect((await c.save(c.org.id, roles as DelegationRoleProfile[], 0)).status).toBeGreaterThanOrEqual(400);
