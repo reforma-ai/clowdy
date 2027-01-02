@@ -14,7 +14,7 @@ export const hostOfFolder = (address: string): string | undefined => {
     return host === undefined ? undefined : nameOf(host);
 };
 
-/** An address a person may open: `https` without a login in it, on `host` when Cloud knows the one of the folder. */
+/** An address a person may open: `https` without a login in it, on the Git host of the folder. Without a known host there is none. */
 function addressOf(text: string, host: string | undefined): string | undefined {
     if (!URL.canParse(text)) return undefined;
     const url = new URL(text);
@@ -22,7 +22,8 @@ function addressOf(text: string, host: string | undefined): string | undefined {
         url.protocol === 'https:' &&
         url.username === '' &&
         url.password === '' &&
-        (host === undefined || url.hostname === host);
+        host !== undefined &&
+        url.hostname === host;
     return isOpen ? url.href : undefined;
 }
 

@@ -96,7 +96,7 @@ test('an address of a pull request is a link only when it is safe to open', () =
         link('https://git.example:8443/a/b/pull/1', hostOfFolder('ssh://git@git.example:2222/a/b.git')).url
     ).toBeString();
     expect(hostOfFolder('ssh://git@ssh.github.com:443/a/b.git')).toBe('github.com');
-    expect(link('https://anywhere.example/1').url).toBeString();
+    expect(link('https://anywhere.example/1')).toEqual({ text: 'https://anywhere.example/1', number: 1 });
     for (const url of [
         'http://github.com/a/b/pull/1',
         'https://github.com@evil.example/1',
@@ -105,5 +105,4 @@ test('an address of a pull request is a link only when it is safe to open', () =
         'no address',
     ])
         expect(link(url, 'github.com')).toEqual({ text: url, number: 1 });
-    expect(link('http://anywhere.example/1').url).toBeUndefined();
 });

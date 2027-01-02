@@ -23,7 +23,7 @@ Show these actions by role. Admins edit, confirm, switch and delete. Everyone wi
 - `wait` says what it waits for: its turn, the device with the time Cloud gives up, or a person.
 - Cancel can take a while. Until the device has stopped, the run has `cancelRequestedAt`. From `cancelRequestedAt + AUTOMATION_CLOSE_AFTER_MS` (one minute) a second cancel closes the run in Cloud as `cancelled` with `note: 'may_still_run'`, so offer it then under words that say so.
 - `note` is something to know beside the state, to translate. `report_unreadable`: the device told something Cloud cannot read, and what is shown may be older. `may_still_run`: closed in Cloud, and maybe still at work on the device.
-- A pull request has `url` or `text`. Only `url` is a link. `text` is an address that is not `https` or not on the Git host of the folder: show it as plain text and never make a link of it.
+- A pull request has `url` or `text`. Only `url` is a link. `text` is an address that is not `https` or not on the Git host of the folder, or one where Cloud does not know that host: show it as plain text and never make a link of it.
 - `automation.version` and `automation.name` of a run that waits can still change: it takes the newest verified version when it starts.
 - `failure` is a reason of Cloud's own, to translate. `error` is text of an agent, a script or the check of the device. An error of Git, of the system or of the engine comes in general words, such as `The device could not prepare the folder`, and the whole one stays on the device.
 
