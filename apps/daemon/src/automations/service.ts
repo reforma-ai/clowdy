@@ -311,13 +311,6 @@ function decodeCursor(cursor: string | undefined): { createdAt: number; id: stri
     return undefined;
 }
 
-/** Adds the work since the clock was last looked at. */
-function countWork(run: AutomationRun, at: number): void {
-    if (run.workStartedAt === undefined) return;
-    run.workMs += Math.max(0, at - run.workStartedAt);
-    run.workStartedAt = at;
-}
-
 function slugBranchPart(raw: string, maxLen: number): string {
     const cleaned = raw
         .toLowerCase()
@@ -769,10 +762,11 @@ export class AutomationService implements AutomationRunController {
             }
 
             const at = this.now();
-            // The flow went on past a thread that failed for good, and its failure is told to the next step of its parent.
-            const failedThreads = new Set(stored.runtimeState.failedThreads ?? []);
+            // A later step works with the failure of a thread once it was told of it. A failure nobody was told of is what failed the run, so that thread runs again.
+            const toldFailures = new Set(stored.runtimeState.toldFailures ?? []);
+            stored.runtimeState.failedThreads = stored.runtimeState.failedThreads?.filter(id => toldFailures.has(id));
             const isHandledFailedThread = (step: AutomationStepRun): boolean =>
-                step.state === 'failed' && failedThreads.has(step.stepId);
+                step.state === 'failed' && toldFailures.has(step.stepId);
             const failedIdx = stored.run.steps.findIndex(
                 step => step.state === 'failed' && !isHandledFailedThread(step)
             );
@@ -1113,15 +1107,40 @@ export class AutomationService implements AutomationRunController {
         const { run } = stored;
         if (run.workStartedAt === undefined) return;
         const at = this.now();
-        const downtimeMs = Math.max(0, at - run.workStartedAt);
-        for (const { stepId } of Object.values(stored.runtimeState.activeSteps)) {
-            const step = run.steps.find(candidate => candidate.stepId === stepId);
-            if (step?.startedAt === undefined || step.finishedAt !== undefined) continue;
-            step.startedAt = Math.min(at, step.startedAt + downtimeMs);
-            updateAutomationStep(this.deps.store.db, run.id, step);
-        }
+        this.skipTimeInTx(stored, Math.max(0, at - run.workStartedAt), at);
         run.workStartedAt = at;
         updateAutomationRun(this.deps.store.db, stored);
+    }
+
+    /** Takes time without work out of the open steps, so they are as long as the work in them. */
+    private skipTimeInTx({ run, runtimeState }: StoredAutomationRun, ms: number, at: number): void {
+        for (const active of Object.values(runtimeState.activeSteps)) {
+            if (active.backgroundSince !== undefined)
+                active.backgroundSince = Math.min(at, active.backgroundSince + ms);
+            const step = run.steps.find(candidate => candidate.stepId === active.stepId);
+            if (step?.startedAt === undefined || step.finishedAt !== undefined) continue;
+            step.startedAt = Math.min(at, step.startedAt + ms);
+            updateAutomationStep(this.deps.store.db, run.id, step);
+        }
+    }
+
+    /**
+     * The work since the clock was last saved. It is saved on every tick, so a gap much longer than a tick means the computer slept, and one tick is the most that was work.
+     */
+    private workSinceSaved(run: AutomationRun, at: number): number {
+        const gap = run.workStartedAt === undefined ? 0 : Math.max(0, at - run.workStartedAt);
+        return gap > 2 * this.clockSaveMs ? this.clockSaveMs : gap;
+    }
+
+    /** Adds the work since the clock was last saved. */
+    private countWorkInTx(stored: StoredAutomationRun, at: number): void {
+        const { run } = stored;
+        if (run.workStartedAt === undefined) return;
+        const worked = this.workSinceSaved(run, at);
+        const slept = at - run.workStartedAt - worked;
+        if (slept > 0) this.skipTimeInTx(stored, slept, at);
+        run.workMs += worked;
+        run.workStartedAt = at;
     }
 
     /** Stops live timers and running scripts cleanly on daemon shutdown without failing runs so restart recovers them. */
@@ -1295,10 +1314,7 @@ export class AutomationService implements AutomationRunController {
         }
         const maxMs = this.runLimitMsOf(stored.run);
         const activeMs =
-            stored.run.workMs +
-            (stored.run.workStartedAt !== undefined && stored.run.state !== 'waiting_user'
-                ? Math.max(0, this.now() - stored.run.workStartedAt)
-                : 0);
+            stored.run.workMs + (stored.run.state === 'waiting_user' ? 0 : this.workSinceSaved(stored.run, this.now()));
         if (activeMs >= maxMs) {
             const reason = `Automation run exceeded its work time limit of ${maxMs} ms`;
             this.persistTimeoutIntention(live.runId, reason);
@@ -1663,7 +1679,7 @@ export class AutomationService implements AutomationRunController {
         }
 
         if (nextState === 'waiting_user') {
-            countWork(stored.run, at);
+            this.countWorkInTx(stored, at);
             delete stored.run.workStartedAt;
         } else {
             stored.run.workStartedAt = stored.run.workStartedAt ?? at;
@@ -1673,7 +1689,7 @@ export class AutomationService implements AutomationRunController {
 
     private enterStoppingStateInTx(stored: StoredAutomationRun, at: number): void {
         if (isTerminalAutomationRunState(stored.run.state)) return;
-        countWork(stored.run, at);
+        this.countWorkInTx(stored, at);
         delete stored.run.workStartedAt;
         const changed = stored.run.state !== 'stopping';
         stored.run.state = 'stopping';
@@ -1774,7 +1790,7 @@ export class AutomationService implements AutomationRunController {
             this.deps.store.tx(() => {
                 const current = getStoredAutomationRun(this.deps.store.db, runId);
                 if (current?.run.workStartedAt === undefined) return;
-                countWork(current.run, this.now());
+                this.countWorkInTx(current, this.now());
                 updateAutomationRun(this.deps.store.db, current);
             });
         } catch {
@@ -1793,7 +1809,7 @@ export class AutomationService implements AutomationRunController {
             if (!current || isTerminalAutomationRunState(current.run.state)) return;
 
             const at = this.now();
-            countWork(current.run, at);
+            this.countWorkInTx(current, at);
             delete current.run.workStartedAt;
 
             const pendingStop = current.runtimeState.pendingStop;
@@ -1886,7 +1902,7 @@ export class AutomationService implements AutomationRunController {
         if (stored.run.state === 'waiting_user' || stored.run.workStartedAt === undefined) return;
 
         const maxMs = this.runLimitMsOf(stored.run);
-        const elapsed = stored.run.workMs + Math.max(0, this.now() - stored.run.workStartedAt);
+        const elapsed = stored.run.workMs + this.workSinceSaved(stored.run, this.now());
         const remaining = Math.max(0, maxMs - elapsed);
 
         live.workTimer = setTimeout(() => {
@@ -1899,6 +1915,11 @@ export class AutomationService implements AutomationRunController {
                 latest.run.state === 'waiting_user' ||
                 latest.run.state === 'stopping'
             ) {
+                return;
+            }
+            // On some systems a timer goes on while the computer sleeps, and then it is early.
+            if (latest.run.workMs + this.workSinceSaved(latest.run, this.now()) < maxMs) {
+                this.armWorkTimer(live);
                 return;
             }
             const reason = `Automation run exceeded its work time limit of ${maxMs} ms`;

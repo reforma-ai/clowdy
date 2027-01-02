@@ -242,6 +242,21 @@ function anyBelowAlive(
     return false;
 }
 
+/**
+ * Calls `done` after `ms` in which the computer was awake, and gives back how to call it off. Some systems let a timer go on while the computer sleeps, so the time is waited
+ * for in parts, and a sleep takes one part at most.
+ */
+export function afterAwake(ms: number, done: () => void, partMs = 15_000): () => void {
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = (left: number) => {
+        const part = Math.min(left, partMs);
+        timer = setTimeout(() => (left > part ? wait(left - part) : done()), part);
+        timer.unref?.();
+    };
+    wait(Math.max(1, ms));
+    return () => clearTimeout(timer);
+}
+
 function sleepUntilOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
     if (ms <= 0 || signal?.aborted) return Promise.resolve();
     return new Promise(resolve => {
@@ -488,14 +503,10 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
     };
     input.signal.addEventListener('abort', onAbort, { once: true });
 
-    const timeoutTimer = setTimeout(
-        () => {
-            timedOut = true;
-            terminate();
-        },
-        Math.max(1, input.timeoutMs)
-    );
-    timeoutTimer.unref?.();
+    const stopTimeout = afterAwake(input.timeoutMs, () => {
+        timedOut = true;
+        terminate();
+    });
 
     child.stdout?.on('data', (chunk: Buffer) => appendOutput(chunk));
     child.stderr?.on('data', (chunk: Buffer) => appendOutput(chunk));
@@ -516,7 +527,7 @@ export async function runAutomationScript(input: RunScriptInput): Promise<RunScr
         });
     });
 
-    clearTimeout(timeoutTimer);
+    stopTimeout();
     input.signal.removeEventListener('abort', onAbort);
 
     // Wait for the whole process tree to be confirmed gone whenever cancellation or timeout fired,

@@ -427,6 +427,10 @@ function sendStep(
             chat.id,
             prompt
         );
+        // The prompt has the results of all other steps in it.
+        const earlier = stored.run.steps.slice(0, stored.run.steps.indexOf(row)).map(({ stepId }) => stepId);
+        const told = stored.runtimeState.failedThreads?.filter(id => earlier.includes(id)) ?? [];
+        stored.runtimeState.toldFailures = [...new Set([...(stored.runtimeState.toldFailures ?? []), ...told])];
         row.state = 'running';
         row.chatId = chat.id;
         row.folderPath = folderPath;
@@ -1099,7 +1103,7 @@ export async function executeAgentStep(
         };
     }
 
-    // The flow went on past this failure before a restart or a retry.
+    // The flow went on past this failure before a restart, or a later step was told of it before a retry.
     if (
         stepRow.state === 'failed' &&
         step.thread_of !== undefined &&

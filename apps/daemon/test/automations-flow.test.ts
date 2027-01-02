@@ -1,7 +1,8 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { afterAwake } from '../src/automations/scripts';
 import { getStoredAutomationRun } from '../src/db/automationRuns';
 import { getChat, listChildChats } from '../src/db/chats';
 import { listItems, listOpenQuestions } from '../src/db/items';
@@ -186,15 +187,17 @@ describe('threads of a flow', () => {
         expect(notices[0]).toContain('THE ANSWER');
     });
 
-    test('that failed for good are not run again by a restart or by Retry', async () => {
+    test('that failed for good run again only by a Retry, and only while no later step was told', async () => {
         const gate = join(tempDir('flow-gate'), 'go');
         let attempts = 0;
+        let isCloseBroken = true;
         const script: Script = async function* (turn: Turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
             if (turn.options.prompt.includes('"review"')) {
                 attempts += 1;
                 throw new EngineFailure('broken');
             }
+            if (turn.options.prompt.includes('"close"') && isCloseBroken) throw new EngineFailure('close is broken');
             yield* turn.call('automation_done', { result: 'ok' });
             yield { type: 'done' };
         };
@@ -215,17 +218,88 @@ describe('threads of a flow', () => {
 
         const after = await harness(script, {}, before);
         await ends(after, 'failed');
+        expect(attempts).toBe(3);
         writeFileSync(gate, '');
         await after.daemon.services.automations.retry(RUN);
+        await ends(after, 'failed');
+        expect(attempts).toBe(6);
+        expect(runOf(after).error).toContain('close is broken');
+
+        isCloseBroken = false;
+        await after.daemon.services.automations.retry(RUN);
         await ends(after, 'succeeded');
-        expect(attempts).toBe(3);
+        expect(attempts).toBe(6);
         expect(messagesTo(after, stepOf(after, 'lead').chatId!, 'automation').at(-1)).toContain(
             'review (failed): broken'
         );
     });
 });
 
+test('a thread that is the last step of a flow runs again by Retry', async () => {
+    let isBroken = true;
+    const h = await harness(async function* (turn: Turn) {
+        yield { type: 'session', sessionId: `s-${turn.number}` };
+        if (turn.options.prompt.includes('"review"')) {
+            if (isBroken) throw new EngineFailure('broken');
+            return yield* say('Fine now');
+        }
+        yield* turn.call('automation_done', { result: 'ok' });
+        yield { type: 'done' };
+    });
+    await start(h, [
+        { agent: 'lead', do: 'Lead' },
+        { agent: 'review', thread_of: 'lead', do: 'Look' },
+    ]);
+    await ends(h, 'failed');
+    isBroken = false;
+    await h.daemon.services.automations.retry(RUN);
+    await ends(h, 'succeeded');
+    expect(stepOf(h, 'review').result).toBe('Fine now');
+});
+
+test('a script is not timed out by a sleep of the computer', () => {
+    const timers: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => {
+        timers.push(run);
+        return timers.length;
+    }) as never);
+    try {
+        const done = mock();
+        afterAwake(40_000, done);
+        // However long the computer slept, a timer that is over has counted one part of the time.
+        timers[0]!();
+        timers[1]!();
+        expect(done).not.toHaveBeenCalled();
+        timers[2]!();
+        expect(done).toHaveBeenCalledTimes(1);
+    } finally {
+        spy.mockRestore();
+    }
+});
+
 describe('the work clock of a run', () => {
+    test('counts one tick at most for a sleep of the computer, also against the limit', async () => {
+        let now = 1_700_000_000_000;
+        const gate = join(tempDir('flow-sleep'), 'go');
+        const h = await harness(
+            async function* () {
+                yield { type: 'done' as const };
+            },
+            { now: () => now, clockSaveMs: 1000 }
+        );
+        await start(h, [{ script: 'build', run: `while [ ! -f "${gate}" ]; do sleep 0.02; done` }], {
+            limits: { run_minutes: 60 },
+        });
+        await waitFor(() => stepOf(h, 'build').state === 'running', 'the script');
+        now += 9 * 3_600_000;
+        await waitFor(() => runOf(h).workMs > 0, 'the clock to be saved');
+        writeFileSync(gate, '');
+        await ends(h, 'succeeded');
+        expect(runOf(h).workMs).toBe(1000);
+        const build = stepOf(h, 'build');
+        expect(build.finishedAt! - build.startedAt!).toBe(1000);
+    });
+
     test('stands while only a person is waited for, and goes when another lane works again', async () => {
         const dir = tempDir('flow-clock');
         const [first, second] = [join(dir, 'first'), join(dir, 'second')];
@@ -303,12 +377,14 @@ describe('the work clock of a run', () => {
             yield { type: 'session', sessionId: `s-${turn.number}` };
             yield { type: 'done' };
         };
-        const before = await harness(script, { now: () => now, clockSaveMs: 10 });
+        const before = await harness(script, { now: () => now, clockSaveMs: 20 });
         await start(before, [{ script: 'build', run: `touch "${began}"; sleep 60`, if_fails: 'stop' }]);
         await waitFor(() => existsSync(began), 'the script');
-        now += 10 * 60_000;
+        for (const worked of [30, 60, 90]) {
+            now += 30;
+            await waitFor(() => runOf(before).workMs === worked, 'the clock to be saved');
+        }
         // A kill leaves what is in the database at this moment.
-        await waitFor(() => runOf(before).workMs === 10 * 60_000, 'the clock to be saved');
         expect(getStoredAutomationRun(before.store.db, RUN)!.run.workStartedAt).toBe(now);
         await before.stop();
 
@@ -317,8 +393,8 @@ describe('the work clock of a run', () => {
         await ends(after, 'failed');
         const build = stepOf(after, 'build');
         expect(build.error).toContain('interrupted by a restart');
-        expect(runOf(after).workMs).toBe(10 * 60_000);
-        expect(build.finishedAt! - build.startedAt!).toBe(10 * 60_000);
+        expect(runOf(after).workMs).toBe(90);
+        expect(build.finishedAt! - build.startedAt!).toBe(90);
     });
 });
 

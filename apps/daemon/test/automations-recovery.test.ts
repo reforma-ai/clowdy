@@ -2448,7 +2448,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         expect(getChat(h3.store.db, rev18d)!.archivedAt).toBeUndefined();
     });
 
-    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, keeps threads that failed for good, and retries abandoned chats in fresh chats', async () => {
+    test('shares queued wait for thread continues, runs step first after crash pause, drops own queued messages on end, retries threads whose failure nobody was told of, and retries abandoned chats in fresh chats', async () => {
         // 1. Thread continue respects person-paused queue (`22a`), cancel drops run's queued message keeping person's (`22c`).
         const gate1 = join(tempDir('auto-22ac'), 'go');
         let asked = false;
@@ -2568,14 +2568,13 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         await waitFor(() => order22b.length === 2, 'person message runs after retry');
         expect(order22b).toEqual(['step-retry', 'person-later']);
 
-        // 3. A thread that failed for good stays so on retry, and the next step of its parent is told (`23c`),
+        // 3. A thread that failed for good runs again on retry when no later step was told of it (`23c`),
         //    and retry of an older failed run whose chat was later force-cancelled takes a fresh chat (`23a`).
         const gate23c = join(tempDir('auto-23c'), 'go');
         const ok23c = join(tempDir('auto-23c'), 'ok');
         const holdPerson23c = latch();
         let breakRev = true;
         let revRetried = false;
-        let close23c = '';
         let failFirst23a = true;
         let stuck23a = false;
         let nowMs = 1_700_000_000_000;
@@ -2597,7 +2596,6 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
                             yield { type: 'done', result: 'good review' };
                             return;
                         } else if (prompt.includes('Close23c')) {
-                            close23c = prompt;
                             yield* turn.call('automation_done', { result: 'closed' });
                         } else if (prompt.includes('Same23a')) {
                             if (failFirst23a) {
@@ -2665,8 +2663,7 @@ describe('automation cancel, overlap, idempotency, retry and restart recovery', 
         holdPerson23c.release();
         await h3.daemon.services.automations.retry('atr_23c_reg');
         await waitFor(() => h3.daemon.services.automations.getRun('atr_23c_reg')?.state === 'succeeded', '23c retried');
-        expect(revRetried).toBe(false);
-        expect(close23c).toContain('rev (failed): down');
+        expect(revRetried).toBe(true);
 
         // 23a
         const doc23a: AutomationDocument = {

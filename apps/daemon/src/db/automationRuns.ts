@@ -95,8 +95,10 @@ export interface AutomationRuntimeState {
     abandonedOnForceCancel?: boolean;
     /** What an agent gave as the reason when it stopped the run as failed: words for people, unlike an error of the device. */
     statedFailure?: string;
-    /** Thread steps that failed for good. The flow went on past them, so neither a restart nor a retry runs them again. */
+    /** Thread steps that failed for good. The flow goes on past them, so a restart does not run them again. */
     failedThreads?: string[];
+    /** Those of `failedThreads` that a later step was told of, so a retry of the run does not run them again either. */
+    toldFailures?: string[];
     /** Workflow run IDs started by this automation run's agents (cancels/stops only these, leaving person-started workflows alone). */
     ownedWorkflowRunIds?: string[];
 }
