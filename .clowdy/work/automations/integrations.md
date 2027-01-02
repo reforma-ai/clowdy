@@ -15,6 +15,8 @@ How GitHub, GitLab and Slack would fill each part of `IntegrationModule` (`packa
 | Conditions | Repository (`find`), base branch, label | Project (`find`), target branch, label | Channel (`find`, required), reaction |
 | Before a change | `action` and `label` say what was added | `changes` has both sides | Every event is new |
 | Subject | The pull request | The merge request | The thread: channel and `thread_ts` |
+| Newest code (`checkout`) | `refs/pull/<n>/head`, its commit, the base, and whether it is a fork | `refs/merge-requests/<n>/head`, the same | None |
+| Only for a chat (`reports`) | Checks that failed, with their `commit` | Pipelines that failed | None |
 | On the team | May push: `GET /repos/{o}/{r}/collaborators/{login}/permission` | Developer or higher: `GET /projects/:id/members/all/:user_id` | A full member of this workspace: `users.info` |
 | Reply | A comment of the App | A note of the token's own user | `chat.postMessage` with `thread_ts` |
 

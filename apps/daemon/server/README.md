@@ -396,8 +396,8 @@ Set all four together. They also need `CLOWDY_BACKEND_PUBLIC_URL`, browser accou
 
 - **Callback URL** `https://<server>/connect/github/callback` and **Setup URL** `https://<server>/connect/github`
 - **Webhook** on, `https://<server>/v1/integrations/github/events`, with the same secret
-- **Permissions**: beside those above, **Issues: Read** for the comments and **Members: Read** to see who owns an organization
-- **Events**: Pull request, Issue comment, Pull request review, Pull request review comment
+- **Permissions**: beside those above, **Issues: Read** for the comments, **Checks: Read** for the checks that failed and **Members: Read** to see who owns an organization
+- **Events**: Pull request, Issue comment, Pull request review, Pull request review comment, Check suite
 
 An administrator of an Organization then connects GitHub in Settings → Organization → Connected services and needs no operator.
 

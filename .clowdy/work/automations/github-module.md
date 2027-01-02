@@ -206,8 +206,18 @@ Each is committed alone and leaves everything before it working. All run against
 - GitHub sends the person back to the page itself, `/connect/github/callback`, which posts the code with the session of the browser. The walk is bound to that session, so it needs no cookie of its own.
 - The module offers itself only where Cloud has web pages, a public address and browser accounts, since the proof needs them.
 - When the operator gives an installation to another Organization, the connection of the first one ends with it.
-- `check_suite` and the time a pull request was made are not read before slice 5, which is the first to use them.
-- The commit on the page of a run, and that it comes from a fork, come with slice 4, which is the first to know them. Until then a run stands on the base branch and its agent has the link of the pull request.
+
+**Built: 4 to 6 (2027-01-02).** What came out differently:
+
+- A commit that cannot be fetched ends the run with the reason. Commits of the agent on top of the pull request stay. A folder that is used as it is (`checkout: existing`) is never moved.
+- Where a push goes is kept in the Git settings of the worktree and not in the device's database. Its schema 94 has only the messages a chat took.
+- A chat takes 30 tags in a row without a word of a person in the chat itself. Then the run says in a note that a message was not passed on.
+- A tag for a run that the device has not taken yet waits with it. After an hour it is handled as if there was no such run.
+- A run that opened a pull request answers there by a comment of its own. `clowdy automation reply` goes to where a run came from, and this run did not come from there.
+- The message about failed checks names the pull request and the commit, not the jobs. When a suite names several pull requests, only the first counts.
+- A reply keeps code as it is only where it is plainly code. In a list and after a line that begins with `<`, an invisible character also follows each `@` in code.
+
+The list for the first try with the real GitHub is [github-live-try.md](github-live-try.md).
 
 ## Left out
 
