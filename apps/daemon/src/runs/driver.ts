@@ -53,7 +53,6 @@ import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './lim
 import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
-import { roleCatalog } from './roles';
 import {
     authorNote,
     autopilotPolicyChanged,
@@ -77,6 +76,7 @@ import {
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
+import { roleCatalog } from './roles';
 import { formatAutoAnswerNote } from './service';
 import { MOVED_SESSION_PREFIX, PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from './sessionReconstruction';
 import { lastTurnText } from './threads';
