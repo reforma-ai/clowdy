@@ -11,7 +11,7 @@ import { DeviceRoles } from '../src/backend/worker/roles';
 import { refreshSpaceSettings } from '../src/backend/worker/settings';
 import { getDelegationSnapshot, readDelegation, writeDelegation } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
-import { projectRoles, roleCatalog } from '../src/runs/roles';
+import { projectRoles, roleCatalog, roleSnapshot } from '../src/runs/roles';
 import { cleanTempDirs, GateEngine, startHarness, waitFor } from './helpers';
 
 import type { Chat, DelegationRoleProfile, OrganizationRoles } from '@clowdy/protocol';
@@ -69,8 +69,8 @@ async function setup() {
     };
     const space = async (teamId: string, name: string) =>
         (await store.db.write(tx => store.createSpace(tx, client.principal, teamId, name))).id;
-    const pair = async () => {
-        const { code } = await call<{ code: string }>('POST', 'pairings', {});
+    const pair = async (given?: string) => {
+        const code = given ?? (await call<{ code: string }>('POST', 'pairings', {})).code;
         const paired = await h.fetch('/v1/backend-worker/pair', {
             method: 'POST',
             body: JSON.stringify({ url, code }),
@@ -92,6 +92,7 @@ async function setup() {
         stop,
         call,
         source,
+        client,
         roleIds: () => projectRoles(source, h.personal.id).map(({ id }) => id),
         connect: () =>
             new DeviceRoles(h.store, workerStoreFor(h.config.dataDir), h.config.dataDir).connected(store.backendId),
@@ -227,4 +228,27 @@ test('a thread starts with a role added a moment ago, and keeps it when the role
     await refreshSpaceSettings(d.h.config.dataDir, projectId);
     expect(getDelegationSnapshot(d.h.store.db, thread.threadId)).toEqual(snapshot);
     await expect(threads.spawn(lead, { prompt: 'Again', role: 'writer' })).rejects.toThrow('Unknown delegation role');
+});
+
+test('what a role is denied on a device stays denied there, whatever its Organization says', async () => {
+    const d = await setup();
+    const review = {
+        ...builtinRoles().find(({ id }) => id === 'review')!,
+        instructions: 'READ ONLY',
+        deny: { categories: ['git' as const], claude: ['shell' as const] },
+        contextPolicy: { mcpServers: false as const },
+    };
+    writeDelegation(d.h.store.db, { profiles: [review] });
+    await d.pair();
+    d.link(await d.space(d.team.id, 'Team'));
+    const theirs = { ...review, instructions: 'Name the line', deny: { categories: ['tasks' as const] } };
+    await d.save(d.team.id, withRoles({ ...theirs, contextPolicy: undefined }));
+    await d.connect();
+    const role = projectRoles(d.source, d.h.personal.id).find(({ id }) => id === 'review')!;
+    expect(roleSnapshot(role)).toEqual({
+        id: 'review',
+        instructions: 'Name the line',
+        deny: { categories: ['git', 'tasks'], claude: ['shell'] },
+        contextPolicy: { mcpServers: false },
+    });
 });

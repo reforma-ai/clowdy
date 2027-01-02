@@ -4,6 +4,7 @@ import {
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
+    narrowedRole,
     wholeRoles,
 } from '@clowdy/protocol';
 
@@ -19,10 +20,18 @@ export interface RoleSource {
 
 /**
  * The roles of the chats of a project: those of the Organization its Space belongs to, as this device received them last, else the device's own (no account, a Space that
- * is only here, or a list that never came).
+ * is only here, or a list that never came). A role of the Organization keeps what this device denies or leaves out of the role with the same ID.
  */
 export function projectRoles({ store, config }: RoleSource, projectId: string): DelegationRoleProfile[] {
-    return cachedOrganizationRoles(config.dataDir, projectId) ?? wholeRoles(readDelegation(store.db));
+    const own = wholeRoles(readDelegation(store.db));
+    return (
+        cachedOrganizationRoles(config.dataDir, projectId)?.map(role =>
+            narrowedRole(
+                role,
+                own.find(({ id }) => id === role.id)
+            )
+        ) ?? own
+    );
 }
 
 /** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */

@@ -147,6 +147,21 @@ describe.each(DIALECTS)('roles of an Organization on %s', dialect => {
         expect(await c.read(c.org.id)).toMatchObject({ revision: 0 });
     });
 
+    test('a built-in role changed on a later device replaces one nobody changed', async () => {
+        const c = await cloud();
+        expect((await c.move(await c.device('First'), builtinRoles())).body).toEqual({ moved: true });
+        const strict = custom('review', { instructions: 'READ ONLY', deny: { categories: ['git'] } });
+        // The list is as long as before, and it is another list.
+        await c.move(await c.device('Second'), withRoles(strict));
+        const both = await c.read(c.personal);
+        expect(both.roles.find(({ id }) => id === 'review')).toEqual(strict);
+        expect(both.roles).toHaveLength(builtinRoles().length);
+        expect(both.revision).toBe(2);
+        // Changed in both places: what the Organization has stays.
+        await c.move(await c.device('Third'), withRoles(custom('review', { instructions: 'Be kind' })));
+        expect((await c.read(c.personal)).roles).toEqual(both.roles);
+    });
+
     test('a device is moved once: not again after a restart, nor over what an administrator did', async () => {
         const c = await cloud();
         const device = await c.device('Laptop 2');

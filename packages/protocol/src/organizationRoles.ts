@@ -5,6 +5,9 @@ import {
     type DelegationSettings,
     delegationProfiles,
     delegationRoleProfileSchema,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
 } from './commands';
 
 /** What the saved list of an Organization may weigh as JSON. A device reads it with every turn. */
@@ -74,6 +77,19 @@ export function isUntouchedRole(role: DelegationRoleProfile): boolean {
     );
 }
 
+/** The role with what a device denies it and leaves out of its context added: its own choice only narrows, so it holds wherever the role comes from. */
+export function narrowedRole(
+    role: DelegationRoleProfile,
+    own: Pick<DelegationRoleProfile, 'deny' | 'context' | 'contextPolicy'> | undefined
+): DelegationRoleProfile {
+    if (!own?.deny && !own?.context && !own?.contextPolicy) return role;
+    const { deny: _deny, context: _context, contextPolicy: _policy, ...rest } = role;
+    const deny = mergeToolDeny(role.deny, own.deny) as DelegationRoleProfile['deny'];
+    const context = mergeContext(role.context, own.context) as DelegationRoleProfile['context'];
+    const contextPolicy = mergeContextPolicy(role.contextPolicy, own.contextPolicy);
+    return { ...rest, ...(deny && { deny }), ...(context && { context }), ...(contextPolicy && { contextPolicy }) };
+}
+
 /** The roles a task can be assigned to. */
 export const assignableRoles = (roles: readonly DelegationRoleProfile[]): DelegationRoleProfile[] =>
     roles.filter(role => role.assignable && role.id !== 'default');
@@ -82,11 +98,14 @@ export const assignableRoles = (roles: readonly DelegationRoleProfile[]): Delega
 export const removedRoles = (roles: readonly DelegationRoleProfile[]): DelegationRoleProfile[] =>
     builtinRoles().filter(builtin => !roles.some(({ id }) => id === builtin.id));
 
-/** The list with the roles of a later device that are missing in it. What it has stays as it is, and an untouched built-in role it does not have was removed on purpose. */
+/**
+ * The list with what a later device adds: the roles that are missing in it, and the built-in ones that only the device changed. What somebody wrote stays as it is, and an
+ * untouched built-in role it does not have was removed on purpose.
+ */
 export const withMissingRoles = (
     roles: readonly DelegationRoleProfile[],
     later: readonly DelegationRoleProfile[]
 ): DelegationRoleProfile[] => [
-    ...roles,
+    ...roles.map(role => (isUntouchedRole(role) ? (later.find(({ id }) => id === role.id) ?? role) : role)),
     ...later.filter(role => !isUntouchedRole(role) && !roles.some(({ id }) => id === role.id)),
 ];

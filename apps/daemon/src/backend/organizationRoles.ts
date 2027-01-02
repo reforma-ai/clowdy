@@ -128,7 +128,7 @@ export async function saveOrganizationRoles(
 }
 
 /**
- * Moves the roles of a device to the Personal organization of its owner. The first device fills an empty one, a later one adds what is missing. That a device was
+ * Moves the roles of a device to the Personal organization of its owner. The first device fills an empty one, a later one adds what is missing and the built-in roles that only it changed. That a device was
  * moved is written with the roles, so a repeated request changes nothing and a role removed since does not return.
  */
 export async function importDeviceRoles(
@@ -151,7 +151,7 @@ export async function importDeviceRoles(
     const current = await saved(tx, personal.teamId);
     if (current?.devices.includes(machine.id)) return { moved: false };
     const next = current ? withMissingRoles(current.roles, roles) : roles;
-    const isSame = next.length === current?.roles.length;
+    const isSame = current !== undefined && JSON.stringify(next) === JSON.stringify(current.roles);
     await save(
         tx,
         personal.teamId,
@@ -159,5 +159,6 @@ export async function importDeviceRoles(
         // A list that did not change is no reason to refuse what an administrator is editing.
         (current?.revision ?? 0) + (isSame ? 0 : 1)
     );
+    if (!isSame) await followOnTasks(tx, personal.teamId, current?.roles ?? builtinRoles(), next);
     return { moved: true };
 }
