@@ -6146,7 +6146,7 @@ export class FixtureTransport implements Transport {
         chatId: string,
         rawText: string,
         attachmentIds: string[],
-        mode: QueuedMessageMode,
+        mode: QueuedMessageMode | 'idle',
         reply?: ReplyReference,
         annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
         annotationRevision?: number,
@@ -6161,6 +6161,11 @@ export class FixtureTransport implements Transport {
         if (!chat) return fail('not_found', 'No such chat');
 
         const existing = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+        if (mode === 'idle') {
+            if ((existing && !isTerminalRunStatus(existing.status)) || chat.queue?.length)
+                return fail('conflict', 'Wait for the chat to finish before sending another message');
+            mode = 'queue';
+        }
         const destination = sessionHandoff && data.agents.find(agent => agent.id === sessionHandoff.engine);
         if (sessionHandoff) {
             if (chat.workflowRunId !== undefined) return fail('invalid', 'This chat cannot switch providers');
