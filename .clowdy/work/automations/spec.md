@@ -190,4 +190,4 @@ Three ready automations are offered on the empty screen and when adding a new on
 
 ## Not in the first version
 
-Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, blocks for conditions, loops, approvals and review, placing cards by hand, a check that decides whether a schedule should start at all, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
+Several Cloud processes for one database: the first version supports one, as device connections do today. Webhook and "another automation finished" triggers, answers from outside services, isolation of runs, blocks for waiting, conditions, loops, approvals and review, placing cards by hand, a check that decides whether a schedule should start at all, user-made templates, merge rules by risk, learning from corrections, a statistics dashboard, spending limits, and distribution of secrets to devices.
