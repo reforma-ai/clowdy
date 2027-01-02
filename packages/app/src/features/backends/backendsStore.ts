@@ -57,7 +57,9 @@ const EMPTY_WORKER: WorkerBackendState = { memberships: [], links: [] };
 export class BackendRequestError extends Error {
     constructor(
         message: string,
-        readonly status: number
+        readonly status: number,
+        /** The body of the refusal, for a route that says more than a message. Absent from an older shell. */
+        readonly details?: Record<string, unknown>
     ) {
         super(message);
         this.name = 'BackendRequestError';
@@ -448,7 +450,11 @@ export class Backends {
 
         if (response.ok) return response.body;
 
-        throw new BackendRequestError(response.message || REFUSALS[response.error] || response.error, response.status);
+        throw new BackendRequestError(
+            response.message || REFUSALS[response.error] || response.error,
+            response.status,
+            response.details
+        );
     }
 }
 

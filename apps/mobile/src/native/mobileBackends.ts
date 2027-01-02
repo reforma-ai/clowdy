@@ -551,11 +551,13 @@ export class MobileBackendsBridge {
     }
     async #failure(response: Response): Promise<BackendFailure> {
         const info = record(await response.json().catch(() => null));
+        const { error: _error, message: _message, ...details } = info;
         return {
             ok: false,
             status: response.status,
             error: typeof info.error === 'string' ? info.error : `http_${response.status}`,
             ...(typeof info.message === 'string' && { message: info.message }),
+            ...(Object.keys(details).length > 0 && { details }),
         };
     }
     async #request<T>(req: BackendRequest): Promise<BackendResponse<T>> {

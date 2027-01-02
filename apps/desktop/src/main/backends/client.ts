@@ -213,11 +213,14 @@ function exchange(
                         unknown
                     >;
 
+                    const { error: _error, message: _message, ...details } = record;
+
                     finish({
                         ok: false,
                         status,
                         error: typeof record.error === 'string' ? record.error : 'invalid',
                         ...(typeof record.message === 'string' && { message: record.message }),
+                        ...(Object.keys(details).length > 0 && { details }),
                     });
                 }
             });

@@ -325,6 +325,21 @@ describe('callBackend', () => {
             message: 'Bad credential',
         });
     });
+
+    test('what an error body says beyond its code and message comes through as details', async () => {
+        const fake = await backend();
+
+        fake.answer = { status: 409, body: { error: 'conflict', reason: 'newer_version', currentVersion: 4 } };
+
+        expect(
+            await callBackend({ url: fake.url, token: CLIENT }, { method: 'PUT', path: '/v1/big', body: {} })
+        ).toEqual({
+            ok: false,
+            status: 409,
+            error: 'conflict',
+            details: { reason: 'newer_version', currentVersion: 4 },
+        });
+    });
 });
 
 describe('BackendService', () => {
