@@ -14,18 +14,29 @@ export interface AskingAgent {
     machineId: string;
     chatId?: string;
     ownerUserId: string;
+    automationRunId?: string;
 }
 
 const FIELDS = 'r.id, r."automationId", r."taskId", r.depth';
 
 /**
- * The runs a change can come from, none for an ordinary chat. A chat belongs to the last run that reported it, also after that run ended. One nobody reported yet and that
+ * The runs a change can come from, none for an ordinary chat. The device names the run of the chat, which counts when Cloud sent that run to this device. Otherwise a chat
+ * belongs to the last run that reported it. Both also after that run ended. One nobody reported yet and that
  * is the Automations account's can only be a chat of a run that works there now, so it counts as all of them.
  */
 export async function originOf(
     tx: BackendTransaction,
-    { machineId, chatId, ownerUserId }: AskingAgent
+    { machineId, chatId, ownerUserId, automationRunId }: AskingAgent
 ): Promise<OriginRun[]> {
+    const named =
+        automationRunId === undefined
+            ? null
+            : await queryOne<OriginRun>(
+                  tx,
+                  `SELECT ${FIELDS} FROM automation_runs r WHERE r.id=$1 AND r."machineId"=$2 AND r."sentAt" IS NOT NULL`,
+                  [automationRunId, machineId]
+              );
+    if (named) return [named];
     const known =
         chatId === undefined
             ? null

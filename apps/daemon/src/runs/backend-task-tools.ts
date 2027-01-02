@@ -487,7 +487,7 @@ export function backendTaskTools(
                     .array(z.string())
                     .optional()
                     .describe(
-                        'People and AI roles by id or name (task_assignees lists them). Assigning starts nothing'
+                        'People and AI roles by id or name (task_assignees lists them). An automation of the Space may start from it'
                     ),
                 attach: attachField,
             }),

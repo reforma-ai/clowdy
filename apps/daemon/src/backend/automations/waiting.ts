@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { spaceAccessSql } from '../access';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { IS_FAILED_START, SAME_FAILURES } from './calls';
 import { refusal } from './refusal';
 import { runById } from './runs';
 
@@ -81,17 +82,18 @@ export class BackendAutomationWaiting {
 
     /** Takes a failed run off the list of one person, with the earlier failures its row stands for. */
     async dismiss(tx: BackendTransaction, userId: string, runId: string): Promise<AutomationWaitingRevision> {
-        const row = await queryOne<{ failed: number }>(
+        const row = await queryOne<{ failed: number; since: number; automationId: string; same: string }>(
             tx,
-            `SELECT c.failed ${CALLS} WHERE c."runId"=$1 AND c."userId"=$2 AND c.since IS NOT NULL AND ${MAY_SEE}`,
+            `SELECT c.failed, c.since, r."automationId", ${SAME_FAILURES} AS same ${CALLS} WHERE c."runId"=$1 AND c."userId"=$2 AND c.since IS NOT NULL AND ${MAY_SEE}`,
             [runId, userId]
         );
         if (!row) throw new BackendError('not_found', 'Run not found');
         if (row.failed === 0) throw refusal('run_state', 'The run waits for a person and did not fail');
         await tx.execute(
-            `UPDATE automation_calls SET since=NULL, failures=1, "dismissedKey"=(SELECT "callKey" FROM automation_runs WHERE id=$1)
-             WHERE "runId"=$1 AND "userId"=$2`,
-            [runId, userId]
+            `UPDATE automation_calls SET since=NULL, "pushAt"=NULL, "dismissedKey"=(SELECT "callKey" FROM automation_runs WHERE id="runId")
+             WHERE "userId"=$1 AND failed=1 AND since<=$2
+               AND "runId" IN (SELECT r.id FROM automation_runs r WHERE r."automationId"=$3 AND ${SAME_FAILURES}=$4)`,
+            [userId, row.since, row.automationId, row.same]
         );
         return this.revision(tx, userId);
     }
@@ -136,17 +138,37 @@ export class BackendAutomationWaiting {
                 name: string;
                 spaceName: string;
                 isWanted: number;
+                automationId: string;
+                /** What its row is about, when it is a start that failed. */
+                failedStart: string | null;
             }
         >(
             tx,
             `SELECT c."runId", c."userId", c."pushAt", c."pushedKey", c.failed, r."callKey", r.name, r."spaceId", r."machineId",
-                    s.name AS "spaceName", CASE WHEN c.since IS NOT NULL AND ${MAY_SEE} THEN 1 ELSE 0 END AS "isWanted"
+                    s.name AS "spaceName", CASE WHEN c.since IS NOT NULL AND ${MAY_SEE} THEN 1 ELSE 0 END AS "isWanted",
+                    r."automationId", CASE WHEN c.failed=1 AND ${IS_FAILED_START} THEN ${SAME_FAILURES} END AS "failedStart"
              ${CALLS} WHERE c."pushAt"<=$1 ORDER BY c."pushAt" LIMIT ${PUSH_STEP}`,
             [now]
         );
         const pushes: RunPush[] = [];
         const told = new Set<string>();
+        /** Starts that fail for one reason are one row, and one push as long as it is there. */
+        const isToldOf = async ({ userId, automationId, failedStart }: (typeof due)[number]) =>
+            failedStart !== null &&
+            (await queryOne(
+                tx,
+                `SELECT 1 ${CALLS} WHERE c."userId"=$1 AND c.since IS NOT NULL AND c."pushedKey"=r."callKey"
+                    AND r."automationId"=$2 AND ${IS_FAILED_START} AND ${SAME_FAILURES}=$3 LIMIT 1`,
+                [userId, automationId, failedStart]
+            )) !== null;
         for (const call of due) {
+            if (await isToldOf(call)) {
+                await tx.execute('UPDATE automation_calls SET "pushAt"=NULL WHERE "runId"=$1 AND "userId"=$2', [
+                    call.runId,
+                    call.userId,
+                ]);
+                continue;
+            }
             const isNews =
                 call.isWanted === 1 && call.pushedKey !== call.callKey && now - call.pushAt <= LATEST_PUSH_MS;
             await tx.execute(
@@ -191,16 +213,24 @@ export class BackendAutomationWaiting {
     /* ---------------------------------- Rows --------------------------------- */
 
     private async rowsOf(tx: BackendTransaction, userId: string): Promise<Record<'waits' | 'failures', WaitingRow[]>> {
-        const open = (failed: 0 | 1, order: string) =>
-            queryAll<WaitingRow>(
-                tx,
-                `SELECT c."runId", c.since, c.failed, c.failures, r."questionId", r.revision, r."machineId", s.name AS "spaceName" ${CALLS}
-                 WHERE c."userId"=$1 AND c.failed=${failed} AND c.since IS NOT NULL AND ${MAY_SEE} ORDER BY ${order}`,
-                [userId]
-            );
+        const fields = `c."runId", c.since, c.failed, r."questionId", r.revision, r."machineId", r.position, s.name AS "spaceName"`;
+        const open = `${CALLS} WHERE c."userId"=$1 AND c.since IS NOT NULL AND ${MAY_SEE}`;
+        const same = `PARTITION BY r."automationId", ${SAME_FAILURES}`;
         return {
-            waits: await open(0, 'c.since, c."runId"'),
-            failures: await open(1, `c.since DESC, c."runId" LIMIT ${MAX_FAILURES}`),
+            waits: await queryAll<WaitingRow>(
+                tx,
+                `SELECT ${fields}, 1 AS failures ${open} AND c.failed=0 ORDER BY c.since, c."runId"`,
+                [userId]
+            ),
+            // The newest of the same failures stands for the others, and counts them.
+            failures: await queryAll<WaitingRow>(
+                tx,
+                `SELECT * FROM (
+                    SELECT ${fields}, COUNT(*) OVER (${same}) AS failures,
+                        ROW_NUMBER() OVER (${same} ORDER BY c.since DESC, r.position DESC) AS place ${open} AND c.failed=1
+                 ) AS f WHERE place=1 ORDER BY since DESC, position DESC LIMIT ${MAX_FAILURES}`,
+                [userId]
+            ),
         };
     }
 

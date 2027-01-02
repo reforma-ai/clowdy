@@ -20,6 +20,7 @@ import { memoryRoleOf, memoryTools } from './memory-tools';
 import { planUpdateTool } from './plan-tool';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
+import { taskExecutionOf } from './task-execution';
 import { threadTools } from './thread-tools';
 import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
@@ -71,11 +72,7 @@ export function toolsFor(
 function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
     const workers = workerStoreFor(deps.config.dataDir);
     const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
-    const client = new BackendTaskClient(link, {
-        chatId: run.chatId,
-        runId: run.id,
-        ...(owner && { ownerUserId: owner.userId }),
-    });
+    const client = new BackendTaskClient(link, () => taskExecutionOf(deps, run));
     const onLocationPr = (prUrl: string, path: string) => {
         if (!run.chatId) return;
         const folderId = folderIdForPath(deps.store, run.projectId, path);

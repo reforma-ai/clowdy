@@ -23,6 +23,7 @@ import { BackendError } from '../errors';
 import { findActiveMachine } from '../machines/access';
 import { type AnswerRow, answerById, dropAnswer, settleAnswer } from './answers';
 import { automationOf, type BackendAutomationStore, versionOf } from './automations';
+import { recallRun, runsToRecall } from './calls';
 import { type DeviceRuns, NoAnswer, NoPlace, type Progress, type Taken } from './deviceRuns';
 import { placesOf, roleIdsOf, shown } from './places';
 import { refusal } from './refusal';
@@ -221,6 +222,7 @@ export class BackendAutomationRunner {
                 });
         }
         await this.endLostRuns();
+        await this.recallPeople();
 
         const now = this.now();
         if (now - this.cleanedUpAt >= CLEAN_UP_MS && !this.isCleaning) {
@@ -383,6 +385,12 @@ export class BackendAutomationRunner {
             });
     }
 
+    /** Whoever a run waits for may have lost the access since, and then somebody else has to hear of it. */
+    private async recallPeople(): Promise<void> {
+        const { db } = this.services.store;
+        for (const id of await db.read(runsToRecall)) await db.write(tx => recallRun(tx, id, this.now()));
+    }
+
     /** Whether the Organization's automations may use the device for the Space. A device whose owner only turned remote access off is away, and its access stays. */
     private async hasAccess(
         tx: BackendTransaction,
@@ -431,9 +439,14 @@ export class BackendAutomationRunner {
         return run;
     }
 
-    /** Whether the person who started the run, by hand or through an agent, may still see the Space. A schedule has nobody behind it. */
+    /**
+     * Whether the person who started the run by hand, also through an agent, may still see the Space. A run that a trigger started hangs on nobody: an administrator
+     * confirmed the automation, and who happened to change the task is no part of that.
+     */
     private async hasStarter(tx: BackendTransaction, run: RunRow): Promise<boolean> {
-        return run.startedBy === null || this.canStillUse(tx, run.spaceId, run.startedBy);
+        return (
+            run.triggerType !== 'manual' || run.startedBy === null || this.canStillUse(tx, run.spaceId, run.startedBy)
+        );
     }
 
     private async canStillUse(tx: BackendTransaction, spaceId: string, person: string): Promise<boolean> {

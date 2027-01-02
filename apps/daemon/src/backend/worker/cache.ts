@@ -105,7 +105,8 @@ export function optimisticWrite(
         kind: 'agent' as const,
         machineId: store.membership(backendId)!.machineId,
         ownerUserId: write.execution.ownerUserId ?? '',
-        ...write.execution,
+        ...(write.execution.chatId && { chatId: write.execution.chatId }),
+        ...(write.execution.runId && { runId: write.execution.runId }),
     };
     const relative = write.path.slice(prefix.length);
     const get = <T>(path: string) => cachedRead<T>(cache, `${prefix}${path}`);

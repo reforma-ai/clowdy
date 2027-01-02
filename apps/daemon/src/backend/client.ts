@@ -138,8 +138,13 @@ export async function readBackendResponse(response: Response): Promise<unknown> 
 export class BackendTaskClient {
     constructor(
         private readonly link: BackendTaskLink,
-        private readonly execution: BackendExecution = {}
+        /** As a function it is asked with each request, since what a chat may do can change while it works. */
+        private readonly executionOf: BackendExecution | (() => BackendExecution) = {}
     ) {}
+
+    private get execution(): BackendExecution {
+        return typeof this.executionOf === 'function' ? this.executionOf() : this.executionOf;
+    }
 
     /** The chat this client acts for as the backend knows it (the backend chat of a routed one). */
     get chatId(): string | undefined {
@@ -147,6 +152,7 @@ export class BackendTaskClient {
     }
 
     async request<T>(method: BackendMethod, path: string, body?: unknown): Promise<T> {
+        const { execution } = this;
         const prefix = `/v1/spaces/${encodeURIComponent(this.link.spaceId)}`;
         const cache =
             this.link.store && this.link.backendId
@@ -154,11 +160,11 @@ export class BackendTaskClient {
                       store: this.link.store,
                       backendId: this.link.backendId,
                       scope: this.link.spaceId,
-                      actor: this.execution.ownerUserId ?? '',
+                      actor: execution.ownerUserId ?? '',
                       prefix,
                   }
                 : undefined;
-        return cachedBackendRequest<T>(this.link, cache, this.execution, method, `${prefix}${path}`, body);
+        return cachedBackendRequest<T>(this.link, cache, execution, method, `${prefix}${path}`, body);
     }
 
     async uploadAttachment(
@@ -208,10 +214,14 @@ export class BackendTaskClient {
 type BackendMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** What a request names besides the credential: the execution the worker acts for. */
-interface BackendExecution {
+export interface BackendExecution {
     chatId?: string;
     runId?: string;
     ownerUserId?: string;
+    /** The automation run the chat works in, or worked in. */
+    automationRunId?: string;
+    /** Absent for a chat whose agent has limited permissions. */
+    rights?: 'full';
 }
 
 /** One request to a backend with this machine's membership there; a refusal is a `CommandError` with the backend's code and message. */
@@ -241,6 +251,8 @@ export async function backendFetch<T>(
                 ...(execution.chatId && { 'x-clowdy-chat': execution.chatId }),
                 ...(execution.runId && { 'x-clowdy-run': execution.runId }),
                 ...(execution.ownerUserId && { 'x-clowdy-chat-owner': execution.ownerUserId }),
+                ...(execution.automationRunId && { 'x-clowdy-automation-run': execution.automationRunId }),
+                ...(execution.rights && { 'x-clowdy-chat-rights': execution.rights }),
             },
             body: options.payload as BodyInit | undefined,
             signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
@@ -1113,7 +1125,7 @@ export class BackendAutomationClient {
         return this.ask('PUT', `automations/${encodeURIComponent(id)}`, save);
     }
 
-    enable(id: string, enabled: boolean): Promise<AutomationDetail> {
+    enable(id: string, enabled: boolean): Promise<AutomationDetail & { endedRuns?: number }> {
         return this.ask('PUT', `automations/${encodeURIComponent(id)}/enabled`, { enabled });
     }
 

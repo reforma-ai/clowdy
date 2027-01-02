@@ -226,16 +226,24 @@ export async function nextInLine(tx: BackendTransaction, automationId: string, n
         );
 }
 
-/** Ends the runs of an automation that no device has confirmed yet. */
-export async function endWaitingRuns(tx: BackendTransaction, automationId: string, error: string, now: number) {
+/** Ends the runs of an automation that no device has confirmed yet, and answers how many. Switched off, it keeps those that a person started. */
+export async function endWaitingRuns(
+    tx: BackendTransaction,
+    automationId: string,
+    why: 'deleted' | 'switched_off',
+    now: number
+): Promise<number> {
+    const isOff = why === 'switched_off';
     const waiting = await queryAll<RunRow>(
         tx,
-        `SELECT * FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NULL AND "takenAt" IS NULL ORDER BY position`,
+        `SELECT * FROM automation_runs WHERE "automationId"=$1 AND "finishedAt" IS NULL AND "takenAt" IS NULL ${isOff ? `AND "triggerType"<>'manual'` : ''} ORDER BY position`,
         [automationId]
     );
     // The line goes first, so nobody steps out of it.
     for (const run of waiting.sort((a, b) => Number(b.state === 'queued') - Number(a.state === 'queued')))
-        await failRun(tx, run, 'automation_changed', error, now);
+        if (isOff) await failRun(tx, run, 'switched_off', 'The automation was switched off', now, 'cancelled');
+        else await failRun(tx, run, 'automation_changed', 'The automation was deleted', now);
+    return waiting.length;
 }
 
 /** What a run takes from the version it works by. */

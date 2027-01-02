@@ -38,6 +38,10 @@ export interface BackendExecution {
     chatId?: string;
     runId?: string;
     ownerUserId?: string;
+    /** The automation run the chat works in, in the words of its device. */
+    automationRunId?: string;
+    /** The agent of the chat has full permissions. A device that does not know this word says nothing, and then the agent counts as limited. */
+    rights?: 'full';
 }
 
 export interface TaskRow {
@@ -63,13 +67,18 @@ export interface ClaimRow extends Omit<BackendTaskClaim, 'actor' | 'backendId' |
     runId: string | null;
 }
 
+export interface TaskChange {
+    spaceId: string;
+    /** Without it the task is new. */
+    before?: BackendTask;
+    after: BackendTask;
+    actor: BackendActor;
+    execution?: BackendExecution;
+}
+
 /** Hears of tasks inside the transaction that changes them, and not of an import or the archive: there nobody decided about a single task. */
 export interface TaskWatcher {
-    /** Without `before` the task is new. */
-    changed(
-        tx: BackendTransaction,
-        change: { spaceId: string; before?: BackendTask; after: BackendTask; actor: BackendActor }
-    ): Promise<void>;
+    changed(tx: BackendTransaction, change: TaskChange): Promise<void>;
     /** The task is gone. `row` is its last state. */
     removed(tx: BackendTransaction, row: TaskRow): Promise<void>;
 }

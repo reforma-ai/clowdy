@@ -218,7 +218,7 @@ export async function createTask(
         await applyTaskInput(ctx, tx, space, row, input, now);
         await recordTaskEvents(tx, [{ taskId: row.id, actor, kind: 'created', createdAt: now }]);
         const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
-        await ctx.watcher?.changed(tx, { spaceId, after, actor });
+        await ctx.watcher?.changed(tx, { spaceId, after, actor, execution });
         return after;
     });
 }
@@ -247,7 +247,7 @@ export async function updateTask(
         await applyTaskInput(ctx, tx, space, row, input, now);
         const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
         await recordTaskEdits(tx, actor, before, after, now);
-        await ctx.watcher?.changed(tx, { spaceId, before, after, actor });
+        await ctx.watcher?.changed(tx, { spaceId, before, after, actor, execution });
         return after;
     });
 }

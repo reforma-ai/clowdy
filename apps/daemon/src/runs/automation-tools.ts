@@ -3,7 +3,6 @@ import {
     AUTOMATION_RUN_ID_PATTERN,
     AUTOMATION_RUN_STATES,
     AUTOMATION_STEP_ID_PATTERN,
-    autopilotPermissionTier,
     folderNames,
     isValidAutomationStepId,
     MAX_AUTOMATION_YAML_BYTES,
@@ -11,15 +10,15 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { type ActorContext, actorOfOwner, getChatOwner, getRunOwner } from '../actor';
+import { type ActorContext, actorOfOwner, getChatOwner } from '../actor';
 import { backendLinkOf } from '../backend/client';
-import { getDelegationSnapshot, readThreadLimits } from '../db/appSettings';
-import { getChat } from '../db/chats';
+import { readThreadLimits } from '../db/appSettings';
 import { requireChat } from '../domain/chats';
 import { requireProject } from '../domain/projects';
-import { conflict, invalid, unauthorized } from '../errors';
+import { conflict, invalid } from '../errors';
 import { newId } from '../ids';
 import { automationCloudTools, automationContent, cloudAutomationsOf, cloudRuns } from './automation-cloud-tools';
+import { assertCallerHasFullRights } from './task-execution';
 import { defineTool } from './tool-kit';
 
 import type { AutomationNameResolution, AutomationResolvers, AutomationRunState, Project, Run } from '@clowdy/protocol';
@@ -127,64 +126,14 @@ function readYamlContent(content: string): string {
     return content;
 }
 
-/**
- * Security gate for `automation_run` and `automation_retry`.
- * A Script runs with the daemon user's rights, so a chat that is limited (member on a shared/lent device,
- * sandboxed or asking permission mode, or any tool restriction from its delegation role) must not gain
- * higher privileges or regain denied tools.
- */
+/** Security gate for `automation_run` and `automation_retry`. */
 export function assertCallerMayRunAutomation(
     deps: ToolDeps,
     caller: Run,
     { cloud = false }: { cloud?: boolean } = {}
 ): void {
-    const chatId = caller.chatId;
-    if (!chatId) {
-        throw unauthorized('Automation runs can only be started from a chat');
-    }
-
-    // 1. A member chat on a shared/lent device cannot start or retry local automation runs with daemon rights.
-    // For an automation in Cloud it is Cloud that decides whether the person of the chat may.
-    const owner = getChatOwner(deps.store.db, chatId) ?? getRunOwner(deps.store.db, caller.id);
-    if (owner !== undefined && !cloud) {
-        throw unauthorized('Member chats on a shared device cannot start or retry automation runs');
-    }
-
-    // 2. A delegated role that denies any tool or category cannot regain it by starting or retrying an automation.
-    const deny = getDelegationSnapshot(deps.store.db, chatId)?.deny;
-    if ((deny?.categories?.length ?? 0) > 0 || (deny?.tools?.length ?? 0) > 0 || (deny?.claude?.length ?? 0) > 0) {
-        throw unauthorized('Your delegated role has tool restrictions and cannot start or retry automation runs');
-    }
-
-    // 3. Permission mode: only full (unsandboxed, never-asking) access may launch scripts with daemon rights.
-    const chat = getChat(deps.store.db, chatId);
-    if (chat?.autopilotPolicy?.permissions !== undefined && chat.autopilotPolicy.permissions !== 'full') {
-        throw unauthorized(
-            `This chat runs under "${chat.autopilotPolicy.permissions}" permissions, and full access is required to start or retry automation runs`
-        );
-    }
-    const policy = deps.runs.policyOf(caller);
-    if (policy.permissions !== undefined && policy.permissions !== 'full') {
-        throw unauthorized(
-            `This chat runs under "${policy.permissions}" permissions, and full access is required to start or retry automation runs`
-        );
-    }
-    if (policy.permissions === undefined && policy.level === 'safe') {
-        throw unauthorized(
-            'This chat runs in safe mode, and full access is required to start or retry automation runs'
-        );
-    }
-    if (deps.agents) {
-        const override = policy.level !== 'off' ? autopilotPermissionTier(policy) : undefined;
-        const effective = deps.agents.effectivePermissionPreset(caller.engine, override, policy.permissions);
-        if (effective !== 'full') {
-            throw unauthorized(
-                `This agent runs under "${effective}" permissions, and full access is required to start or retry automation runs`
-            );
-        }
-    }
-
-    // 4. Daemon admission (e.g. local work turned off).
+    assertCallerHasFullRights(deps, caller, { cloud });
+    // Daemon admission (e.g. local work turned off).
     deps.runs.assertRunAdmission();
 }
 

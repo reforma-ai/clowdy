@@ -5,7 +5,7 @@
  * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, `"askedIds"` the last ones it asked with, and `"answerId"` the answer to it that the device has yet to take.
  * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, since when it is on their list (`since`, empty when it is not), whether their
  * phone shows it and what they took off. The list and the pushes read only these open rows, so old failures cost nothing.
- * `automation_task_triggers` has the conditions of the task triggers that work now, so a change of a task reads only these. `automation_runs."taskId"` is the task a run is about,
+ * `automation_task_triggers` has the conditions of the task triggers that work now, so a change of a task reads only these, and `broken` says that one could not do its work. `automation_runs."taskId"` is the task a run is about,
  * with no reference, since the run outlives it: `"taskKey"` and `"taskTitle"` are its last known words. `depth` is the place in a chain of runs that start each other and
  * `"causedBy"` the one before. `automation_chats` says which run a chat of a device belongs to, from its reports.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
@@ -48,6 +48,7 @@ export const AUTOMATIONS_SCHEMA = `
         position INTEGER NOT NULL,
         "spaceId" TEXT NOT NULL REFERENCES spaces(id),
         conditions TEXT NOT NULL,
+        broken INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY("automationId", position)
     );
     CREATE TABLE IF NOT EXISTS automation_runs (
@@ -112,7 +113,6 @@ export const AUTOMATIONS_SCHEMA = `
         "userId" TEXT NOT NULL REFERENCES users(id),
         since INTEGER,
         failed INTEGER NOT NULL,
-        failures INTEGER NOT NULL,
         "pushAt" INTEGER,
         "pushedKey" TEXT,
         "shownAt" INTEGER,
@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS "automation_task_triggers" (
     "position" BIGINT NOT NULL,
     "spaceId" TEXT COLLATE "C" NOT NULL REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE,
     "conditions" TEXT COLLATE "C" NOT NULL,
+    "broken" BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY("automationId", position)
 );
 CREATE TABLE IF NOT EXISTS "automation_runs" (
@@ -255,7 +256,6 @@ CREATE TABLE IF NOT EXISTS "automation_calls" (
     "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
     "since" BIGINT,
     "failed" BIGINT NOT NULL,
-    "failures" BIGINT NOT NULL,
     "pushAt" BIGINT,
     "pushedKey" TEXT COLLATE "C",
     "shownAt" BIGINT,

@@ -20,6 +20,7 @@ import { BackendAutomationClient, backendLinkOf } from '../backend/client';
 import { cloudAutomationRun } from '../db/automationCloudRuns';
 import { CommandError, invalid, notFound } from '../errors';
 import { memoryExecutionOf } from './memory-tools';
+import { taskExecutionOf } from './task-execution';
 import { defineTool } from './tool-kit';
 
 import type { AutomationStepLog, Run } from '@clowdy/protocol';
@@ -40,10 +41,10 @@ export function cloudAutomationsOf(deps: ToolDeps, run: Run) {
     return {
         link,
         client() {
-            const { chatId, runId, ownerUserId, ownerBackendId } = memoryExecutionOf(deps, run);
+            const { ownerBackendId } = memoryExecutionOf(deps, run);
             if (ownerBackendId !== undefined && ownerBackendId !== link.backendId)
                 throw new CommandError('unauthorized', 'This chat belongs to another collaboration backend');
-            return new BackendAutomationClient(link, { chatId, runId, ownerUserId });
+            return new BackendAutomationClient(link, taskExecutionOf(deps, run));
         },
         /** Whether Cloud started this run here. */
         startedHere(runId: string): boolean {
@@ -71,6 +72,7 @@ const PROBLEMS = {
     device_missing: 'The device is gone or not open to automations',
     folder_missing: 'The folder is gone from the Space',
     role_missing: 'A role is gone',
+    trigger_broken: 'A task trigger does not work. Turn the automation off and on, and tell the user if it stays',
     condition_missing: 'A condition of a task trigger names nothing that is still there',
 } satisfies Record<AutomationProblem, string>;
 
@@ -233,7 +235,8 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
     if (!cloud) return [];
     const enable = async (ref: string, enabled: boolean) => {
         const client = cloud.client();
-        return describe(await told(client.enable((await find(client, ref)).id, enabled)));
+        const detail = await told(client.enable((await find(client, ref)).id, enabled));
+        return { ...describe(detail), ...(detail.endedRuns !== undefined && { endedRuns: detail.endedRuns }) };
     };
 
     return [
@@ -336,7 +339,7 @@ export function automationCloudTools(deps: ToolDeps, run: Run, assertMayRun: () 
         ),
         defineTool(
             'automation_off',
-            'Turns an automation off, so only people and agents start it. Runs that work go on. Only for the agent of an admin on their own device.',
+            'Turns an automation off, so only people and agents start it. Runs that its triggers started and no device has yet are cancelled, and `endedRuns` says how many. Runs that work go on. Only for the agent of an admin on their own device.',
             z.strictObject({ automation: automationRef }),
             ({ automation }) => enable(automation, false),
             { cli: { positional: ['automation'] } }

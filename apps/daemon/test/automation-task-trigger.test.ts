@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MAX_TASK_RUNS_IN_LINE } from '@clowdy/protocol';
 
+import { mendEarlier } from '../src/backend/automations/calls';
 import { findOrganizationServiceUserId } from '../src/backend/store/serviceUsers';
 import { playDevice, ready, reportOf } from './automation-played-device';
 import { type AutomationStoreFixture, automationStore, DIALECTS } from './automation-store-fixture';
@@ -18,6 +19,7 @@ import type {
     OrganizationRoles,
     TaskAssignee,
 } from '@clowdy/protocol';
+import type { BackendAutomationWaiting } from '../src/backend/automations/waiting';
 
 afterEach(closeFixtures);
 
@@ -45,8 +47,11 @@ async function withTasks(dialect: (typeof DIALECTS)[number]) {
         return ((await response.json()) as AutomationWaitingList).items;
     };
     /** An agent in a chat of a run, or in any other. */
-    const agentIn = (chatId: string, owner?: string) =>
-        c.as(c.laptop.token, { 'x-clowdy-chat': chatId, ...(owner && { 'x-clowdy-chat-owner': owner }) });
+    const agentIn = (
+        chatId: string,
+        owner?: string,
+        more: Record<string, string> = { 'x-clowdy-chat-rights': 'full' }
+    ) => c.as(c.laptop.token, { 'x-clowdy-chat': chatId, ...(owner && { 'x-clowdy-chat-owner': owner }), ...more });
     return { ...c, c, automate, add, change, started, waiting, agentIn };
 }
 
@@ -313,17 +318,102 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
         expect(await d.started()).toHaveLength(2);
     });
 
-    test('a change that is refused leaves no run, and so does a run that cannot be written', async () => {
+    test('a change that is refused leaves no run', async () => {
         const d = await withTasks(dialect);
         await d.automate({ status: ['To do'] });
         const task = await d.add();
         const refused = await d.alice('PATCH', `tasks/${task.id}`, { status: 'To do', expectedRevision: 99 });
         expect(refused.status).toBe(409);
         expect(await d.started()).toEqual([]);
-        await d.c.store.db.write(tx => tx.execute(`UPDATE automation_versions SET document='broken'`));
-        expect((await d.alice('PATCH', `tasks/${task.id}`, { status: 'To do' })).status).toBeGreaterThanOrEqual(400);
-        const [row] = await d.rows<{ statusId: string }>('SELECT "statusId" FROM tasks WHERE id=$1', [task.id]);
-        expect(row!.statusId).toBe(task.statusId);
+    });
+
+    describe('a fault in an automation', () => {
+        const write = (d: Awaited<ReturnType<typeof withTasks>>, query: string, ...values: string[]) =>
+            d.c.store.db.write(tx => tx.execute(query, values));
+
+        test.each(['broken', 'null', '5', '{}', '{"status":"todo"}', '{"color":["red"]}', '{"status":[]}'])(
+            'conditions that read %s start nothing, stop nobody and are shown',
+            async conditions => {
+                const d = await withTasks(dialect);
+                const id = await d.automate({ status: ['To do'] });
+                const other = await d.automate({ status: ['To do'] }, { name: 'Other' });
+                await write(
+                    d,
+                    'UPDATE automation_task_triggers SET conditions=$1 WHERE "automationId"=$2',
+                    conditions,
+                    id
+                );
+                const task = await d.add({ status: 'To do' });
+                await d.change(task.id, { status: 'Done' });
+                expect((await d.started()).map(({ automation }) => automation.id)).toEqual([other]);
+                expect((await d.get(id)).problem).toBe('trigger_broken');
+                expect((await d.get(other)).problem).toBeUndefined();
+                await d.enable(id, false);
+                await d.enable(id);
+                expect((await d.get(id)).problem).toBeUndefined();
+                await d.change(task.id, { status: 'To do' });
+                expect(await d.started()).toHaveLength(3);
+            }
+        );
+
+        test('a start that cannot be written leaves the change and the starts of the others', async () => {
+            const d = await withTasks(dialect);
+            const ids = [
+                await d.automate({ status: ['To do'] }),
+                await d.automate({ status: ['To do'] }, { name: 'Other' }),
+            ];
+            // The database itself refuses the run of one of them, in the middle of its start.
+            const [refuse, allow] =
+                dialect === 'sqlite'
+                    ? [
+                          `CREATE TRIGGER refuse AFTER INSERT ON automation_runs WHEN NEW."automationId"='${ids[0]}' BEGIN SELECT RAISE(ABORT, 'no'); END`,
+                          'DROP TRIGGER refuse',
+                      ]
+                    : [
+                          `ALTER TABLE automation_runs ADD CONSTRAINT refuse CHECK ("automationId"<>'${ids[0]}')`,
+                          'ALTER TABLE automation_runs DROP CONSTRAINT refuse',
+                      ];
+            await write(d, refuse!);
+            const task = await d.add({ status: 'To do' });
+            expect((await d.started()).map(({ automation }) => automation.id)).toEqual([ids[1]!]);
+            expect((await d.get(ids[0]!)).problem).toBe('trigger_broken');
+            await write(d, allow!);
+            await d.change(task.id, { status: 'Done' });
+            await d.change(task.id, { status: 'To do' });
+            expect(await d.started()).toHaveLength(3);
+            expect((await d.get(ids[0]!)).problem).toBeUndefined();
+        });
+    });
+
+    describe('an agent with limited permissions', () => {
+        test.each<Record<string, string>>([{}, { 'x-clowdy-chat-rights': 'limited' }])(
+            'starts nothing by itself, and a person can (%j)',
+            async headers => {
+                const d = await withTasks(dialect);
+                await d.automate({ status: ['To do'] });
+                const agent = d.agentIn('cht_limited', undefined, headers);
+                const task = await d.add({ status: 'To do' }, agent);
+                const [run] = await d.started();
+                expect(run).toMatchObject({
+                    state: 'failed',
+                    failure: 'limited_agent',
+                    error: 'An agent with limited permissions changed this task',
+                    trigger: { type: 'task', by: { kind: 'agent', chatId: 'cht_limited' } },
+                    task: { id: task.id },
+                });
+                expect(await d.waiting()).toMatchObject([{ kind: 'failed', run: { id: run!.id } }]);
+                const again = d.ok(
+                    await d.alice<AutomationRunListItem>('POST', `automation-runs/${run!.id}/again`, {})
+                );
+                expect(again).toMatchObject({ state: 'waiting_device', task: { id: task.id } });
+            }
+        );
+
+        test('says what it may do with the request only, and not in the task', async () => {
+            const d = await withTasks(dialect);
+            const task = await d.add({}, d.agentIn('cht_full'));
+            expect(JSON.stringify(task.createdBy)).not.toContain('rights');
+        });
     });
 
     describe('about one task', () => {
@@ -444,6 +534,36 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
             expect(last.trigger.causedBy).toBeUndefined();
         });
 
+        test('a thread that opened after its run ended is still part of it', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            const task = await d.add({ status: 'To do' });
+            const run = await work(d, 'cht_run');
+            await d.report(run.id, { seq: 2, state: 'succeeded' });
+            const thread = (runId: string) =>
+                d.agentIn('cht_thread', undefined, {
+                    'x-clowdy-chat-rights': 'full',
+                    'x-clowdy-automation-run': runId,
+                });
+            await d.change(task.id, { status: 'Done' }, thread(run.id));
+            await d.change(task.id, { status: 'To do' }, thread(run.id));
+            expect(await d.started()).toHaveLength(1);
+            await d.add({ status: 'To do' }, thread(run.id));
+            expect((await d.started())[1]!.trigger.causedBy).toBe(run.id);
+
+            // A run that Cloud did not send to this device is only a word.
+            await d.c.store.db.write(tx =>
+                tx.execute('UPDATE automation_runs SET "machineId"=$1 WHERE id=$2', [d.c.bobs.id, run.id])
+            );
+            for (const named of [run.id, 'atr_unknown']) {
+                await d.change(task.id, { status: 'Done' });
+                await d.change(task.id, { status: 'To do' }, thread(named));
+            }
+            const last = (await d.started()).slice(2);
+            expect(last).toHaveLength(2);
+            expect(last.map(({ trigger }) => trigger.causedBy)).toEqual([undefined, undefined]);
+        });
+
         test('two automations that change the task of each other stop at five', async () => {
             const d = await withTasks(dialect);
             await d.automate({ status: ['To do'] }, { name: 'Ping' });
@@ -530,17 +650,111 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
         expect(again).toMatchObject({ state: 'queued', automation: { id }, task: { id: late.id } });
     });
 
-    test('a start without its device is kept as failed', async () => {
+    test('switched off, it cancels what its triggers started and no device has', async () => {
         const d = await withTasks(dialect);
-        await d.automate({ status: ['To do'] });
-        await d.c.store.db.write(tx =>
-            d.c.store.resourceAccess.setAccess(tx, d.people.alice.principal, d.org.id, 'machine', d.laptop.id, {
-                mode: 'selected',
-                userIds: [],
+        const id = await d.automate({ status: ['To do'] });
+        const tasks = [];
+        for (let index = 0; index < 5; index++) tasks.push(await d.add({ status: 'To do' }));
+        const byHand = d.ok(
+            await d.bob<AutomationRunListItem>('POST', `automations/${id}/runs`, { task: tasks[0]!.id })
+        );
+        const [working] = await d.started();
+        await d.take(working!.id);
+        await d.report(working!.id);
+        const off = d.ok(
+            await d.alice<AutomationDetail & { endedRuns: number }>('PUT', `automations/${id}/enabled`, {
+                enabled: false,
             })
         );
-        await d.add({ status: 'To do' });
-        expect(await d.started()).toMatchObject([{ state: 'failed', failure: 'place_missing' }]);
+        expect(off).toMatchObject({ enabled: false, endedRuns: 4 });
+        const runs = await d.started();
+        expect(runs[0]).toMatchObject({ state: 'running' });
+        for (const run of runs.slice(1, 5))
+            expect(run).toMatchObject({
+                state: 'cancelled',
+                failure: 'switched_off',
+                error: 'The automation was switched off',
+            });
+        expect(runs[5]).toMatchObject({ id: byHand.id, state: 'waiting_device' });
+        expect(await d.waiting()).toEqual([]);
+        const on = d.ok(await d.alice<object>('PUT', `automations/${id}/enabled`, { enabled: true }));
+        expect(on).not.toHaveProperty('endedRuns');
+    });
+
+    describe('a start that fails before any work', () => {
+        const close = (d: Awaited<ReturnType<typeof withTasks>>) =>
+            d.c.store.db.write(tx =>
+                d.c.store.resourceAccess.setAccess(tx, d.people.alice.principal, d.org.id, 'machine', d.laptop.id, {
+                    mode: 'selected',
+                    userIds: [],
+                })
+            );
+
+        test('is kept, and many of them are one row and one push', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            await close(d);
+            const tasks: BackendTask[] = [];
+            for (let index = 0; index < 25; index++) tasks.push(await d.add({ status: 'To do' }));
+            expect(new Set((await d.started()).map(({ failure }) => failure))).toEqual(new Set(['place_missing']));
+            const newest = (await d.started()).at(-1)!;
+            expect(await d.waiting()).toMatchObject([{ failures: 25, run: { id: newest.id } }]);
+            const cloudWaiting = (
+                d.server.automationRunner as unknown as { services: { waiting: BackendAutomationWaiting } }
+            ).services.waiting;
+            const push = async () => {
+                d.clock.now += 31_000;
+                const shown = [];
+                for (let more = true; more; ) {
+                    const taken = await d.c.store.db.write(tx => cloudWaiting.takePushes(tx));
+                    shown.push(...taken.pushes.filter(({ show }) => show));
+                    more = taken.hasMore;
+                }
+                return shown.length;
+            };
+            expect(await push()).toBe(1);
+            await d.add({ status: 'To do' });
+            expect(await push()).toBe(0);
+            expect(await d.waiting()).toMatchObject([{ failures: 26 }]);
+
+            // Taken off the list, the row begins anew with the next one.
+            const row = (await d.waiting())[0]!.run.id;
+            await fetch(`http://127.0.0.1:${d.server.port}/v1/automations/waiting/${row}/dismiss`, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${d.people.alice.token}`,
+                    'x-clowdy-backend-protocol': '1',
+                    'content-type': 'application/json',
+                },
+                body: '{}',
+            });
+            expect(await d.waiting()).toEqual([]);
+            await d.add({ status: 'To do' });
+            expect(await d.waiting()).toHaveLength(1);
+            expect((await d.waiting())[0]!.failures).toBeUndefined();
+            expect(await push()).toBe(1);
+        });
+
+        test('stays on the list when the newest of its row leaves', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            await close(d);
+            const tasks = [await d.add({ status: 'To do' }), await d.add({ status: 'To do' })];
+            const newest = await d.add({ status: 'To do' });
+            const [first, second] = await d.started();
+            d.ok(await d.alice('DELETE', `tasks/${newest.id}`));
+            expect(await d.waiting()).toMatchObject([{ failures: 2, run: { id: second!.id } }]);
+            // Another way to leave: a later run about that task succeeded.
+            await d.c.store.db.write(tx =>
+                mendEarlier(tx, {
+                    ...second!,
+                    automationId: second!.automation.id,
+                    position: 1e6,
+                    taskId: tasks[1]!.id,
+                })
+            );
+            expect((await d.waiting()).map(({ run }) => run.id)).toEqual([first!.id]);
+        });
     });
 
     describe('who is called', () => {
@@ -573,6 +787,44 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
             await ask(d, run!.id, 3);
             await d.report(run!.id, { seq: 4, state: 'failed' });
             expect(await d.waiting()).toMatchObject([{ kind: 'failed' }]);
+        });
+
+        test('somebody else when the one assigned loses the access while it waits', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            const { bob, dan, admin } = d.people;
+            await d.add({ status: 'To do', assigneeUserId: bob.user.id });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            await ask(d, run!.id);
+            expect(await d.waiting(bob.credential.token)).toHaveLength(1);
+            expect(await d.waiting()).toEqual([]);
+            await d.c.store.db.write(tx => d.c.store.setMembership(tx, admin.principal, d.org.id, bob.user.id, null));
+            await d.settle();
+            expect(await d.waiting()).toHaveLength(1);
+            await d.c.store.db.write(tx =>
+                d.c.store.setMembership(tx, admin.principal, d.org.id, bob.user.id, 'member')
+            );
+            await d.settle();
+            expect(await d.waiting()).toEqual([]);
+            expect(await d.waiting(bob.credential.token)).toHaveLength(1);
+            expect(await d.waiting(dan.credential.token)).toEqual([]);
+        });
+
+        test('nobody for a failure about a task that is gone, and no new person for an old one', async () => {
+            const d = await withTasks(dialect);
+            await d.automate({ status: ['To do'] });
+            const { bob, dan } = d.people;
+            const task = await d.add({ status: 'To do', assigneeUserId: bob.user.id });
+            const [run] = await d.started();
+            await d.take(run!.id);
+            await d.report(run!.id, { seq: 1, state: 'failed', error: 'No' });
+            await d.change(task.id, { assigneeUserId: dan.user.id });
+            expect(await d.waiting(dan.credential.token)).toEqual([]);
+            expect(await d.waiting(bob.credential.token)).toHaveLength(1);
+            d.ok(await d.alice('DELETE', `tasks/${task.id}`));
+            expect(await d.waiting(bob.credential.token)).toEqual([]);
+            expect(await d.waiting()).toEqual([]);
         });
 
         test('each person of the list, and no role', async () => {
@@ -619,13 +871,6 @@ describe.each(DIALECTS)('an automation starts from a task on %s', dialect => {
                 (await d.waiting(token)).map(({ run, failures = 1 }) => `${run.task!.key} ${failures}`).sort();
             const expected = [`${one.key} 3`, `${two.key} 1`].sort();
             expect(await rows(bob.credential.token)).toEqual(expected);
-            // Given to somebody else and back, it counts the same.
-            await d.change(one.id, { assigneeUserId: d.people.dan.user.id });
-            expect(await rows(d.people.dan.credential.token)).toEqual([`${one.key} 3`]);
-            await d.change(one.id, { assigneeUserId: bob.user.id });
-            expect(await rows(bob.credential.token)).toEqual(expected);
-            expect(await rows(d.people.dan.credential.token)).toEqual([]);
-
             const run = d.ok(await d.alice<AutomationRunListItem>('POST', `automation-runs/${newest}/again`, {}));
             await d.take(run.id);
             await d.report(run.id, { seq: 1, state: 'succeeded' });
