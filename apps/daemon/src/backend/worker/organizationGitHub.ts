@@ -158,7 +158,10 @@ export class OrganizationGitHub implements GitNetwork {
         const kept = this.grants.get(key);
         if (kept && Date.now() - kept.at < GRANTS_KEEP_MS) return kept.grants;
         try {
-            const grants = await this.ask<BackendGitHubGrant[]>(link, {}, 'GET', '/github');
+            // One that allows nothing was turned off, and is as none.
+            const grants = (await this.ask<BackendGitHubGrant[]>(link, {}, 'GET', '/github')).filter(
+                ({ operations }) => operations.length > 0
+            );
             this.grants.set(key, { at: Date.now(), grants });
             return grants;
         } catch (error) {

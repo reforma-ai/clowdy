@@ -6,7 +6,7 @@ import { isOperationPermissions } from './githubPermissions';
 import { GitHubRefused } from './githubRefusal';
 
 import type { BackendTransaction } from './database';
-import type { GitHubCheck, GitHubChecked, TeamGitHubIssuer } from './github';
+import type { GitHubCheck, GitHubChecked, GitHubFound, TeamGitHubIssuer } from './github';
 import type { BackendStore } from './store';
 
 type Issuance = Parameters<TeamGitHubIssuer['withToken']>[0];
@@ -87,33 +87,53 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         return JSON.parse(text);
     }
     /**
-     * What keeps the installation from working in the repository, and what it may do there. GitHub tells the ID behind a name only to a token, so one is made that can read nothing
-     * but that, and it is given back at once.
+     * The one of these installations that covers a repository, and GitHub's ID behind its name. GitHub tells that ID only to a token, so one is made that can read nothing but that,
+     * and it is given back at once. `repositoryId`: the repository that has to have the name.
      */
-    async check({ repository, repositoryId, installationId }: GitHubCheck): Promise<GitHubChecked> {
+    private async look(repository: string, installationIds: readonly number[], repositoryId?: number) {
         let token: string | undefined;
         try {
-            const path = `/repos/${repository.split('/').map(encodeURIComponent).join('/')}/installation`;
-            const found = await this.call('GET', path, this.jwt());
-            if (found?.id !== installationId) return { problem: 'not_covered' };
-            if (found.suspended_at) return { problem: 'not_installed' };
+            const [owner, name] = repository.split('/') as [string, string];
+            const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`;
+            const installation = await this.call('GET', path, this.jwt());
+            const installationId = installation?.id;
+            if (!installationIds.includes(installationId)) return { problem: 'not_covered' as const };
+            if (installation.suspended_at) return { problem: 'not_installed' as const };
             const issued = await this.call('POST', `/app/installations/${installationId}/access_tokens`, this.jwt(), {
-                repository_ids: [repositoryId],
+                ...(repositoryId === undefined ? { repositories: [name] } : { repository_ids: [repositoryId] }),
                 permissions: { metadata: 'read' },
             });
             if (typeof issued?.token === 'string') token = issued.token;
-            if (!isRepository(issued?.repositories?.[0], { repository, repositoryId }))
-                return { problem: 'not_covered' };
-            const slug = typeof found.app_slug === 'string' && /^[a-z\d-]{1,100}$/i.test(found.app_slug);
-            return { permissions: found.permissions ?? {}, ...(slug && { login: `${found.app_slug}[bot]` }) };
+            const found = issued?.repositories?.[0];
+            const id = repositoryId ?? found?.id;
+            if (!Number.isSafeInteger(id) || !isRepository(found, { repository, repositoryId: id }))
+                return { problem: 'not_covered' as const };
+            return { installation, installationId: installationId as number, repositoryId: id as number };
         } catch (error) {
-            if (!(error instanceof GitHubRefused)) return { problem: 'unavailable' };
+            if (!(error instanceof GitHubRefused)) return { problem: 'unavailable' as const };
             // The App is there, and not for this repository.
-            return { problem: error.reason === 'not_installed' ? 'not_covered' : error.reason };
+            return { problem: error.reason === 'not_installed' ? ('not_covered' as const) : error.reason };
         } finally {
             // It ends by itself within the hour, and what was found out holds without it.
             if (token) await this.call('DELETE', '/installation/token', token).catch(() => undefined);
         }
+    }
+    async find({
+        repository,
+        installationIds,
+    }: Parameters<NonNullable<TeamGitHubIssuer['find']>>[0]): Promise<GitHubFound> {
+        const found = await this.look(repository, installationIds);
+        if ('problem' in found) return { problem: found.problem! };
+        const { installation, installationId, repositoryId } = found;
+        return { installationId, repositoryId, permissions: installation.permissions ?? {} };
+    }
+    /** What keeps the installation from working in the repository, and what it may do there. */
+    async check({ repository, repositoryId, installationId }: GitHubCheck): Promise<GitHubChecked> {
+        const found = await this.look(repository, [installationId], repositoryId);
+        if ('problem' in found) return { problem: found.problem };
+        const { app_slug: slug, permissions } = found.installation;
+        const isSlug = typeof slug === 'string' && /^[a-z\d-]{1,100}$/i.test(slug);
+        return { permissions: permissions ?? {}, ...(isSlug && { login: `${slug}[bot]` }) };
     }
     async withToken<T>(input: Issuance, use: (token: string) => Promise<T>): Promise<T> {
         let token: string | undefined;

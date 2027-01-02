@@ -65,6 +65,8 @@ export interface TeamGitHubIssuer {
     ): Promise<T>;
     /** Whether the installation reaches the repository, and with what permissions. */
     check?(input: GitHubCheck): Promise<GitHubChecked>;
+    /** The one of these installations that reaches a repository, with GitHub's ID of it. */
+    find?(input: { repository: string; installationIds: readonly number[] }): Promise<GitHubFound>;
 }
 export interface GitHubCheck {
     repository: string;
@@ -72,6 +74,9 @@ export interface GitHubCheck {
     repositoryId: number;
     installationId: number;
 }
+export type GitHubFound =
+    | { installationId: number; repositoryId: number; permissions: Readonly<Record<string, unknown>> }
+    | { problem: GitHubRefusalReason };
 export interface GitHubChecked {
     problem?: GitHubRefusalReason;
     /** What the App may do there, absent when GitHub was not reached or refused. */

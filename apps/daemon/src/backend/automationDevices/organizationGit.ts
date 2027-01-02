@@ -35,11 +35,12 @@ export function repositoryOfFolder({ git }: Pick<GitFolder, 'git'>): string | un
 
 export const grantOfFolder = (grants: readonly BackendGitHubGrant[], folder: Pick<GitFolder, 'git'>) => {
     const repository = repositoryOfFolder(folder);
-    return grants.find(grant => grant.repository.toLowerCase() === repository);
+    // One that allows nothing is a grant that was turned off.
+    return grants.find(grant => grant.repository.toLowerCase() === repository && grant.operations.length > 0);
 };
 
 /** Whether the App has what an operation needs. */
-const permits = (permissions: NonNullable<GitHubChecked['permissions']>, operation: BackendGitHubOperation) =>
+export const permits = (permissions: NonNullable<GitHubChecked['permissions']>, operation: BackendGitHubOperation) =>
     Object.entries(OPERATION_PERMISSIONS[operation]).every(
         ([key, level]) => permissions[key] === level || permissions[key] === 'write'
     );
@@ -74,7 +75,7 @@ export class OrganizationGit {
     /** What of a folder's work goes through the connection, asked of GitHub once in a while. Nothing for a folder it is not allowed for. */
     async accessTo(grants: readonly BackendGitHubGrant[], folder: GitFolder): Promise<FolderAccess | undefined> {
         const grant = grantOfFolder(grants, folder);
-        if (!grant || grant.operations.length === 0) return undefined;
+        if (!grant) return undefined;
         const { problem, permissions, login } = await this.check(grant);
         const allows = (operation: BackendGitHubOperation) => grant.operations.includes(operation);
         // That GitHub did not answer says nothing about the connection.

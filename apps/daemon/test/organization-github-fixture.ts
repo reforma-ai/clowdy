@@ -131,7 +131,9 @@ export class OrganizationGitHubFake {
         if (path === '/app/installations/11') return this.isInstalled ? Response.json(this.installation) : no(404);
         if (path === '/app/installations/11/access_tokens') {
             if (!this.isInstalled) return no(404);
-            const name = [...this.covered].find(([, id]) => id === body.repository_ids[0])?.[0];
+            const name = body.repositories
+                ? [...this.covered.keys()].find(each => each.split('/')[1] === body.repositories[0])
+                : [...this.covered].find(([, id]) => id === body.repository_ids[0])?.[0];
             if (!name) return no(422, 'There is at least one repository that does not exist or is not accessible');
             const wanted = Object.entries(body.permissions as Record<string, string>);
             const has = this.installation.permissions;
@@ -142,7 +144,7 @@ export class OrganizationGitHubFake {
             return Response.json({
                 token,
                 expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-                repositories: [{ id: body.repository_ids[0], full_name: this.renamed.get(name) ?? name }],
+                repositories: [{ id: this.covered.get(name), full_name: this.renamed.get(name) ?? name }],
                 permissions: { ...body.permissions, metadata: 'read' },
             });
         }
@@ -251,6 +253,7 @@ export async function organizationDevice({
         githubIssuer: {
             withToken: (input, use) => issuer!.withToken(input, use),
             check: input => issuer!.check(input),
+            find: input => issuer!.find(input),
         } satisfies TeamGitHubIssuer,
     };
     const d = await automationDevice(script, 'native', {

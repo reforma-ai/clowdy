@@ -43,6 +43,7 @@ import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from 
 import { AUTOMATION_TUNNEL_ROUTE, handleAutomationDevices } from './http/routes/automationDevices';
 import { handleAutomationGit, handleAutomationPullRequests } from './http/routes/automationGitHub';
 import { automationRoutes, handleAutomationRetry } from './http/routes/automations';
+import { handleFolderGitHub } from './http/routes/folderGitHub';
 import {
     handleWorkerGitHubDeleteOrigin,
     handleWorkerGitHubMerge,
@@ -454,6 +455,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         activeMachines
                     );
                     if (automated) return automated;
+                    const ofFolder = await handleFolderGitHub(services, request, url, token);
+                    if (ofFolder) return ofFolder;
                     const retried = await handleAutomationRetry(services, request, server, url, token, activeMachines);
                     if (retried) return retried;
                     if (daemonTunnelMatch) {

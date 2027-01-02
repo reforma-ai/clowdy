@@ -96,7 +96,10 @@ export class PullRequestMerge {
         const space = backendLinkOf(this.deps.dataDir, link.projectId);
         if (space) {
             const grants = await this.#request<BackendGitHubGrant[]>(space, 'GET', '/github', {});
-            const grant = grants.find(({ repository }) => repository.toLowerCase() === slugOf(repo));
+            // One that allows nothing was turned off, and is as none.
+            const grant = grants.find(
+                ({ repository, operations }) => repository.toLowerCase() === slugOf(repo) && operations.length > 0
+            );
             if (grant) return { kind: 'team', link: space, repo, grant };
         }
 
