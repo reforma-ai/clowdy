@@ -31,8 +31,13 @@ export const AUTOMATION_CLOSE_AFTER_MS = 60_000;
 export const MAX_SPACE_AUTOMATIONS = 200;
 /** The longest result, error or question Cloud keeps of a step or a run. A longer one is cut, and the whole text is in the chat or the log. */
 export const MAX_AUTOMATION_COPY_TEXT = 4000;
-/** How often the app asks for `AutomationsRevision` while it is visible. */
+/** How often the app asks for `AutomationsRevision` and for `AutomationWaitingRevision` while it is visible. */
 export const AUTOMATIONS_POLL_MS = 3000;
+
+/** The longest answer to one question, and the longest comment with it. */
+export const MAX_AUTOMATION_ANSWER_TEXT = 20_000;
+/** How long something waits for a person before their phone hears of it, as for any chat. */
+export const AUTOMATION_PUSH_DELAY_MS = 30_000;
 
 /* ------------------------------- Automations ------------------------------ */
 
@@ -196,7 +201,10 @@ export type AutomationRunWait =
     | { for: 'line'; since: number; ahead: number }
     /** The device cannot take the start yet. Cloud gives up at `until`. */
     | { for: 'device'; since: number; until: number; reason: 'device_offline' | 'device_not_ready'; text?: string }
-    /** A person. The answer is given in the chat, through the device. Without a `question` the agent stopped without a result. */
+    /**
+     * A person. With a `question` the run page has a card that takes the answer, also while the device is away. Without one the agent stopped without a result or its queue
+     * is paused: the person writes in the chat, which needs the device, or cancels. The run can still be `running` when other lanes work.
+     */
     | {
           for: 'person';
           since: number;
@@ -204,13 +212,49 @@ export type AutomationRunWait =
           stepId?: string;
           chatId?: string;
           question?: AutomationQuestionCopy;
-      };
+      }
+    /** The device, to take an answer that Cloud has. There is no time limit. The run is `waiting_device`, or `running` when other lanes work. */
+    | { for: 'answer'; since: number; answer: AutomationAnswerCopy };
 
-/** The words of a question card, to show while the device is offline. The card that takes the answer is in the chat. */
+/** A question card. With several open questions in different lanes it is the first one, and the next comes when the device has the answer to this one. */
 export interface AutomationQuestionCopy {
     questionId: string;
     title: string;
-    questions: { prompt: string; options: string[] }[];
+    questions: {
+        /** Names the question in the answer. */
+        id: string;
+        prompt: string;
+        description?: string;
+        options: string[];
+        /** Several options may be chosen. */
+        multiSelect?: true;
+    }[];
+}
+
+/** Where an answer came from. `chat`: the card in the chat on the device. Later a service such as Slack or GitHub gets a word of its own here. */
+export type AutomationAnswerSource = 'app' | 'chat';
+
+/** The answer to one question of a run. */
+export interface AutomationAnswerCopy {
+    questionId: string;
+    /** Absent when somebody answered on the device itself. */
+    by?: { userId: string; name: string };
+    source: AutomationAnswerSource;
+    at: number;
+    /**
+     * `waiting`: Cloud keeps it for the device. `delivered`: the agent has it. `not_taken`: the run ended, somebody was first on the device or the question was closed
+     * there, so it changed nothing.
+     */
+    state: 'waiting' | 'delivered' | 'not_taken';
+}
+
+/** What a person says to a question card. */
+export interface AutomationAnswer {
+    questionId: string;
+    /** The words for every question of the card, by its `id`: an option, several with a comma between them, or the person's own words. */
+    answers: Record<string, string>;
+    /** A comment for the whole card. */
+    note?: string;
 }
 
 /** Tokens and cost of a step or a run, over its chats and their threads, from the numbers of the Usage page. */
@@ -288,6 +332,8 @@ export interface AutomationRunDetail extends AutomationRunListItem {
     steps: AutomationRunStepCopy[];
     /** The project of the Space on the device, for the chats and logs. Absent until the device took the run. */
     projectId?: string;
+    /** Who answered which question, the newest first. At most 20. */
+    answers: AutomationAnswerCopy[];
 }
 
 export interface AutomationRunStepCopy {
@@ -315,6 +361,57 @@ export interface AutomationRunsList {
     nextCursor: string | null;
 }
 
+/* ---------------------------- Waiting for you ----------------------------- */
+
+/**
+ * A row in "Waiting for you": a run that calls this person, in any Space they have access to. The one who is called is whoever started the run, by hand or through an
+ * agent. A schedule calls nobody. Everybody else sees the run in its Space and in `waitingRuns`.
+ */
+export interface AutomationWaitingItem {
+    /** `question`: it has a card to answer. `stopped`: it waits without a question. `failed`: the run failed. */
+    kind: 'question' | 'stopped' | 'failed';
+    spaceName: string;
+    /** When it began to wait, or failed. */
+    since: number;
+    /** The newest run of the row. Everything to show and to open is in it. */
+    run: AutomationRunListItem;
+    /** How many failures in a row of one schedule this row stands for. Absent for one. */
+    failures?: number;
+}
+
+export interface AutomationWaitingList extends AutomationWaitingRevision {
+    /** The longest wait first, at most 100. */
+    items: AutomationWaitingItem[];
+}
+
+export interface AutomationWaitingRevision {
+    /** Differs when the list does: another row, a changed run, or a Space that was lost. Nothing else can be read from it. */
+    revision: string;
+    /** All rows, also those beyond the 100. */
+    count: number;
+}
+
+const PUSH_SPACE = 'automation:';
+
+/**
+ * A push about a run has the three fields of every push, so an app that is installed already carries them to the tap: `projectId` is `automation:` and the Space in Cloud,
+ * `chatId` is the run, and `machineId` its device. The title is the name of the automation, and no word of a question or an error is in a push.
+ */
+export const automationPushData = (run: { id: AutomationRunId; spaceId: string; machineId: string }) => ({
+    projectId: `${PUSH_SPACE}${run.spaceId}`,
+    chatId: run.id,
+    machineId: run.machineId,
+});
+
+/** The run a push or a tap is about. Nothing for one about a chat. */
+export const automationRunOfPush = (data: {
+    projectId?: unknown;
+    chatId?: unknown;
+}): { spaceId: string; runId: AutomationRunId } | undefined =>
+    typeof data.projectId === 'string' && data.projectId.startsWith(PUSH_SPACE) && typeof data.chatId === 'string'
+        ? { spaceId: data.projectId.slice(PUSH_SPACE.length), runId: data.chatId }
+        : undefined;
+
 /* ------------------------------ Live changes ------------------------------ */
 
 /** Cheap to ask for. A number that differs from the last one means: read that list, and what is open, again. */
@@ -323,7 +420,7 @@ export interface AutomationsRevision {
     automations: number;
     /** Grows when a run is made, changes or is removed. */
     runs: number;
-    /** For the number on the Automations button. */
+    /** For the number on the Automations button: runs that wait for a person, without those whose answer Cloud has already. */
     waitingRuns: number;
     notVerified: number;
 }
@@ -347,6 +444,10 @@ export type AutomationRefusalReason =
     | 'device_not_ready'
     /** 409. The run is in a state that does not allow this: cancel needs an active run, retry a failed one while fewer than three runs of the automation work. */
     | 'run_state'
+    /** 409. Somebody was first. `answer` says who. */
+    | 'answered'
+    /** 409. The run ended, was cancelled, or asks something else by now. */
+    | 'question_closed'
     /** 409. The Space has `MAX_SPACE_AUTOMATIONS`, or 50 runs of the automation are in line. */
     | 'too_many';
 
@@ -357,6 +458,7 @@ export interface AutomationRefusal {
     problems?: AutomationValidationIssue[];
     warnings?: AutomationValidationIssue[];
     currentVersion?: number;
+    answer?: AutomationAnswerCopy;
 }
 
 /* --------------------------------- Routes --------------------------------- */
@@ -370,6 +472,8 @@ export type AutomationSave = { document: AutomationDocument } | { fromVersion: n
  * - *Space*: everyone with access to the Space, and an agent of theirs.
  * - *Admin*: an administrator of the Organization (the only member of a Personal one), and an agent of theirs on a device of their own.
  * - *Admin in person*: only the administrator's own session, never an agent or a device.
+ *
+ * - *Person*: only the person's own session with access to the Space, never an agent or a device.
  *
  * An agent in a chat of the Automations account can only read.
  */
@@ -466,4 +570,21 @@ export interface AutomationStoreRoutes {
         body: BackendIdempotentWrite;
         response: AutomationRunListItem;
     };
+    /**
+     * Person. Answers the question the run asks now. The first answer wins, and the same one sent again by the same person is answered as the first time. It is kept until
+     * the device has taken it, however long that is, and it is dropped when the person loses access to the Space before that: the question is then open again.
+     */
+    'POST /v1/spaces/:space/automation-runs/:run/answer': {
+        body: AutomationAnswer & BackendIdempotentWrite;
+        response: AutomationRunListItem;
+    };
+    /** The person's own session. Everything that waits for them, across all Spaces they have access to now. */
+    'GET /v1/automations/waiting': { response: AutomationWaitingList };
+    /** The same, to ask for often. */
+    'GET /v1/automations/waiting/revision': { response: AutomationWaitingRevision };
+    /**
+     * The person's own session. Takes the row of a failed run off their own list, with the earlier failures it stands for. A run that is retried and fails again comes back.
+     * `run_state` for a run that did not fail, and `not_found` for one that is not on their list.
+     */
+    'POST /v1/automations/waiting/:run/dismiss': { response: AutomationWaitingRevision };
 }
