@@ -71,9 +71,12 @@ export class TerminalsStore {
     /** The terminal each agent's sign-in runs in on this host (`startSignIn`), by agent id: the Providers page shows it in the agent's card, and finds it again when it comes back. */
     signIns = new Map<string, TerminalSession>();
     error = '';
-    readonly #loaded = new Map<ProjectId, Promise<void>>();
+    readonly #loaded = new Map<ProjectId, { promise: Promise<void>; pending: boolean }>();
     /** Per-project mutation counter so stale `listTerminals` reads never clobber concurrent `start` or `close` calls. */
     readonly #generation = new Map<ProjectId, number>();
+    /** List requests can finish out of order, including a background poll racing a panel open. */
+    readonly #appliedRead = new Map<ProjectId, number>();
+    #nextRead = 0;
     /** Terminals whose `closeTerminal` request is still in flight so a concurrent read does not resurrect them. */
     readonly #closing = new Set<string>();
     /** The shells being made for a place with none, keyed as `chosen` is, so two asks at once make one. */
@@ -139,7 +142,8 @@ export class TerminalsStore {
     }
 
     /**
-     * Subscribes to terminal status for `projectId`, loading existing shells once and polling every 2s while any running shell is unstreamed.
+     * Watches the daemon's list even if this window already streams every known shell.
+     * Polls sooner while a running shell's busy state is not streamed.
      * Ref-counted per project so the rail, sidebar rows, and terminal tab share one reader.
      */
     observeProject(projectId: ProjectId): () => void {
@@ -150,33 +154,34 @@ export class TerminalsStore {
         if (!entry) {
             void this.load(projectId);
 
+            const page = typeof document === 'undefined' ? undefined : document;
             let timer: ReturnType<typeof setInterval> | undefined;
-            const stopPoll = () => {
-                if (!timer) return;
-                clearInterval(timer);
-                timer = undefined;
+            let polling = false;
+            const poll = async () => {
+                if (polling || (page && page.visibilityState !== 'visible')) return;
+                polling = true;
+                try {
+                    await this.reload(projectId, true);
+                } finally {
+                    polling = false;
+                }
             };
             const stopReaction = reaction(
-                () => !this.#disposed && this.hasUnstreamedRunning(projectId),
-                polling => {
-                    if (polling) {
-                        timer ??= setInterval(() => {
-                            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-                                void this.reload(projectId);
-                            }
-                        }, 2000);
-                    } else {
-                        stopPoll();
-                    }
+                () => this.hasUnstreamedRunning(projectId),
+                unstreamed => {
+                    clearInterval(timer);
+                    timer = setInterval(poll, unstreamed ? 2000 : 10000);
                 },
                 { fireImmediately: true }
             );
+            page?.addEventListener('visibilitychange', poll);
 
             entry = {
                 count: 0,
                 release: () => {
                     stopReaction();
-                    stopPoll();
+                    clearInterval(timer);
+                    page?.removeEventListener('visibilitychange', poll);
                 },
             };
             this.#observers.set(projectId, entry);
@@ -199,31 +204,36 @@ export class TerminalsStore {
         };
     }
 
-    /** Reads the project's shells from the daemon, once; a second ask waits for the first. A failure is kept in `error` and the next ask tries again. */
-    load(projectId: ProjectId): Promise<void> {
+    /** Reads the project's shells once, or refreshes them when opening the panel. Concurrent loads share the same request. */
+    load(projectId: ProjectId, refresh = false): Promise<void> {
         if (this.#disposed) return Promise.resolve();
-        let loading = this.#loaded.get(projectId);
+        const loaded = this.#loaded.get(projectId);
 
-        if (!loading) {
-            loading = this.#read(projectId, true).catch((error: unknown) => {
+        if (loaded && (!refresh || loaded.pending)) return loaded.promise;
+
+        const promise = this.#read(projectId, { retryIfMutated: true, keepViews: refresh })
+            .catch((error: unknown) => {
                 this.#loaded.delete(projectId);
                 runInAction(() => {
                     this.error = errorMessage(error);
                 });
+            })
+            .finally(() => {
+                const current = this.#loaded.get(projectId);
+                if (current?.promise === promise) current.pending = false;
             });
-            this.#loaded.set(projectId, loading);
-        }
+        this.#loaded.set(projectId, { promise, pending: true });
 
-        return loading;
+        return promise;
     }
 
     /**
      * Reads the project's shells from the daemon again, whether or not they were read before: for a shell the daemon made on its own (a preview server's, started from another window or since
      * the last read), which a store that read once does not have. A failure is kept in `error`.
      */
-    async reload(projectId: ProjectId): Promise<void> {
+    async reload(projectId: ProjectId, keepViews = false): Promise<void> {
         try {
-            await this.#read(projectId);
+            await this.#read(projectId, { keepViews });
         } catch (error) {
             runInAction(() => {
                 this.error = errorMessage(error);
@@ -385,7 +395,6 @@ export class TerminalsStore {
     /** Ends the shell and forgets it. */
     async close(session: TerminalSession): Promise<void> {
         this.#closing.add(session.id);
-        this.#bumpGeneration(session.info.projectId);
         this.forget(session);
 
         try {
@@ -396,11 +405,14 @@ export class TerminalsStore {
             });
         } finally {
             this.#closing.delete(session.id);
+            this.#bumpGeneration(session.info.projectId);
         }
     }
 
     /** Drops a terminal the daemon no longer has, or that was closed here. */
     forget(session: TerminalSession): void {
+        if (!this.sessions.includes(session)) return;
+        this.#bumpGeneration(session.info.projectId);
         session.view?.dispose();
         session.view = undefined;
         this.#commandShells.delete(session.id);
@@ -421,6 +433,7 @@ export class TerminalsStore {
         this.chosen.clear();
         this.#loaded.clear();
         this.#generation.clear();
+        this.#appliedRead.clear();
         this.#closing.clear();
         this.#starting.clear();
         this.#commandShells.clear();
@@ -431,11 +444,12 @@ export class TerminalsStore {
         this.#generation.set(projectId, (this.#generation.get(projectId) ?? 0) + 1);
     }
 
-    async #read(projectId: ProjectId, retryIfMutated = false): Promise<void> {
+    async #read(projectId: ProjectId, { retryIfMutated = false, keepViews = false } = {}): Promise<void> {
         for (let attempt = 0; attempt < 3; attempt++) {
             if (this.#disposed) return;
 
             const startGen = this.#generation.get(projectId) ?? 0;
+            const readId = ++this.#nextRead;
             const infos = await this.transport.listTerminals(projectId);
 
             if (this.#disposed) return;
@@ -445,6 +459,9 @@ export class TerminalsStore {
                 return;
             }
 
+            if (readId < (this.#appliedRead.get(projectId) ?? 0)) return;
+            this.#appliedRead.set(projectId, readId);
+
             runInAction(() => {
                 this.error = '';
 
@@ -452,11 +469,13 @@ export class TerminalsStore {
                 const present = new Set(visible.map(info => info.id));
 
                 for (const gone of this.sessions.filter(
-                    session => session.info.projectId === projectId && !present.has(session.id)
+                    // An attached view handles removal through its stream, including closing the last tab.
+                    session =>
+                        session.info.projectId === projectId && !present.has(session.id) && !(keepViews && session.view)
                 ))
                     this.forget(gone);
 
-                for (const info of visible) this.#adopt(info);
+                for (const info of visible) this.#adopt(info, keepViews);
             });
 
             return;
@@ -464,12 +483,13 @@ export class TerminalsStore {
     }
 
     /** The session of a terminal: the one already held, brought up to date, or a new one. */
-    #adopt(info: TerminalInfo): TerminalSession {
+    #adopt(info: TerminalInfo, keepViews = false): TerminalSession {
         const normalized: TerminalInfo = { ...info, busy: Boolean(info.busy) };
         const held = this.sessions.find(session => session.id === normalized.id);
 
         if (held) {
-            held.update(normalized);
+            // The stream may already have delivered a newer state than the list response.
+            if (!(keepViews && held.status === 'open')) held.update(normalized);
 
             return held;
         }
