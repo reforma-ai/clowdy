@@ -405,7 +405,13 @@ test('Google callbacks are verified before any account rule applies', async () =
     expect(await errorOf('register', { ...person, email_verified: false })).toBe('email_unverified');
     expect(await errorOf('register', { ...person, email_verified: 'false' })).toBe('email_unverified');
     expect(await errorOf('sign-in', { ...person, email_verified: false })).toBe('email_unverified');
-    expect(raw(store).query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
+    expect(
+        raw(store)
+            .query(`SELECT count(*) AS n FROM users WHERE id NOT IN (SELECT "userId" FROM organization_service_users)`)
+            .get()
+    ).toEqual({
+        n: 1,
+    });
 
     // Closed servers do not auto-register on sign-in, while existing linked accounts can still sign in.
     const closed = await backend({ registration: false });

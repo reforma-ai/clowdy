@@ -158,16 +158,16 @@ export class BackendAutomationRunner {
     private deviceReady(machineId: string): void {
         this.stopAgainAt.delete(machineId);
         this.answerAgain.clear();
-        this.keepWorking(
-            this.services.store.db
-                .write(tx =>
-                    tx.execute(
-                        `UPDATE automation_runs SET "nextTryAt"=$2 WHERE "machineId"=$1 AND "finishedAt" IS NULL AND state='waiting_device'`,
-                        [machineId, this.now()]
-                    )
-                )
-                .then(() => this.wake())
-        );
+        const { db } = this.services.store;
+        const starts = `"machineId"=$1 AND "finishedAt" IS NULL AND state='waiting_device'`;
+        const tryNow = async () => {
+            if (await db.read(tx => queryOne(tx, `SELECT 1 FROM automation_runs WHERE ${starts} LIMIT 1`, [machineId])))
+                await db.write(tx =>
+                    tx.execute(`UPDATE automation_runs SET "nextTryAt"=$2 WHERE ${starts}`, [machineId, this.now()])
+                );
+            this.wake();
+        };
+        this.keepWorking(tryNow());
     }
 
     private keepWorking(work: Promise<unknown>): void {
@@ -197,7 +197,7 @@ export class BackendAutomationRunner {
         this.timer.unref?.();
     }
 
-    /** One look at everything. Answers how long nothing more has to happen. */
+    /** One look at everything. It reads, and writes only what there is to change. Answers how long nothing more has to happen. */
     private async tick(): Promise<number> {
         const { store, runs, waiting } = this.services;
         const { db } = store;
@@ -304,7 +304,8 @@ export class BackendAutomationRunner {
     private async watchClock(): Promise<void> {
         const now = this.now();
         if (now < this.lookedAt) {
-            await this.services.store.db.write(tx => this.services.runs.boundTimes(tx));
+            const { store, runs } = this.services;
+            if (await store.db.read(tx => runs.hasLateTimes(tx))) await store.db.write(tx => runs.boundTimes(tx));
             this.stopAgainAt.clear();
             this.answerAgain.clear();
             this.cleanedUpAt = Math.min(this.cleanedUpAt, now);
@@ -316,9 +317,12 @@ export class BackendAutomationRunner {
         const { store, runs } = this.services;
         this.isCleaning = true;
         try {
-            while (!this.stopped && (await store.db.write(tx => runs.removeOldRuns(tx))))
+            while (!this.stopped && (await store.db.read(tx => runs.hasOldRuns(tx)))) {
+                await store.db.write(tx => runs.removeOldRuns(tx));
                 await this.pause(CLEAN_UP_PAUSE_MS);
-            if (!this.stopped) await store.db.write(tx => runs.removeTheRest(tx));
+            }
+            if (!this.stopped && (await store.db.read(tx => runs.hasTheRest(tx))))
+                await store.db.write(tx => runs.removeTheRest(tx));
         } finally {
             this.isCleaning = false;
         }
@@ -854,9 +858,13 @@ export class BackendAutomationRunner {
         const { store, waiting, push } = this.services;
         const send = async () => {
             // One after another, so what is shown and what is taken away stay in order.
-            for (const { userId, run, show } of await store.db.write(tx => waiting.takePushes(tx)))
-                if (show) await push.sendRun(userId, run, show);
-                else await push.removeRun(userId, run);
+            for (let hasMore = true; hasMore && !this.stopped; ) {
+                const taken = await store.db.write(tx => waiting.takePushes(tx));
+                for (const { userId, run, show } of taken.pushes)
+                    if (show) await push.sendRun(userId, run, show);
+                    else await push.removeRun(userId, run);
+                hasMore = taken.hasMore;
+            }
         };
         this.keepWorking(
             send().finally(() => {

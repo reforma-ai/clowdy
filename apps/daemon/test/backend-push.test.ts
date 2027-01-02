@@ -1043,6 +1043,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             await waitFor(() => android.sent.length === 1, 'the valid push');
             expect(android.sent[0]!.title).toBe('Two lines');
             for (let i = 0; i < 40; i++) machine.push();
+            await waitFor(() => android.sent.length >= 30, 'the pushes within the limit');
             await machine.settle();
             await machine.settle();
             expect(android.sent).toHaveLength(30);

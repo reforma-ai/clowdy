@@ -2,8 +2,9 @@
  * v54: automations with their versions and the next times of their schedules, the runs Cloud made of them, and the stops a device has yet to hear of.
  * `automation_versions.document` names devices, folders and roles by their IDs, and `names` has what they were called then.
  * `automation_stops` names no Space: a run is stopped on its device also after the Space is gone.
- * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, and `"answerId"` the answer to it that the device has yet to take.
- * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, whether their phone shows it and what they took off their list.
+ * `automation_runs."askedAt"` is set while a run waits for a person, `"questionId"` is the card it asks with, `"askedIds"` the last ones it asked with, and `"answerId"` the answer to it that the device has yet to take.
+ * `automation_runs."callKey"` names what a person is wanted for now, and `automation_calls` who is called, since when it is on their list (`since`, empty when it is not), whether their
+ * phone shows it and what they took off. The list and the pushes read only these open rows, so old failures cost nothing.
  * `automation_spaces` has the two numbers a client asks for to see what changed. `automation_runs.position` is the number a run was made at.
  */
 export const AUTOMATIONS_SCHEMA = `
@@ -66,6 +67,7 @@ export const AUTOMATIONS_SCHEMA = `
         "reportedAt" INTEGER,
         "askedAt" INTEGER,
         "questionId" TEXT,
+        "askedIds" TEXT,
         "answerId" TEXT,
         "callKey" TEXT,
         error TEXT,
@@ -92,9 +94,12 @@ export const AUTOMATIONS_SCHEMA = `
     CREATE TABLE IF NOT EXISTS automation_calls (
         "runId" TEXT NOT NULL REFERENCES automation_runs(id),
         "userId" TEXT NOT NULL REFERENCES users(id),
+        since INTEGER,
+        failed INTEGER NOT NULL,
+        failures INTEGER NOT NULL,
         "pushAt" INTEGER,
         "pushedKey" TEXT,
-        shown INTEGER NOT NULL,
+        "shownAt" INTEGER,
         "dismissedKey" TEXT,
         PRIMARY KEY("runId", "userId")
     );
@@ -118,9 +123,9 @@ export const AUTOMATIONS_SCHEMA = `
     CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
     CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
     CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';
-    CREATE INDEX IF NOT EXISTS automation_calls_user ON automation_calls ("userId");
+    CREATE INDEX IF NOT EXISTS automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL;
     CREATE INDEX IF NOT EXISTS automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId") WHERE shown=1;
+    CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL;
 `;
 
 export const POSTGRES_AUTOMATIONS_SCHEMA = `
@@ -183,6 +188,7 @@ CREATE TABLE IF NOT EXISTS "automation_runs" (
     "reportedAt" BIGINT,
     "askedAt" BIGINT,
     "questionId" TEXT COLLATE "C",
+    "askedIds" TEXT COLLATE "C",
     "answerId" TEXT COLLATE "C",
     "callKey" TEXT COLLATE "C",
     "error" TEXT COLLATE "C",
@@ -209,9 +215,12 @@ CREATE TABLE IF NOT EXISTS "automation_answers" (
 CREATE TABLE IF NOT EXISTS "automation_calls" (
     "runId" TEXT COLLATE "C" NOT NULL REFERENCES "automation_runs"("id") DEFERRABLE INITIALLY IMMEDIATE,
     "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "since" BIGINT,
+    "failed" BIGINT NOT NULL,
+    "failures" BIGINT NOT NULL,
     "pushAt" BIGINT,
     "pushedKey" TEXT COLLATE "C",
-    "shown" BIGINT NOT NULL,
+    "shownAt" BIGINT,
     "dismissedKey" TEXT COLLATE "C",
     PRIMARY KEY("runId", "userId")
 );
@@ -235,7 +244,7 @@ CREATE INDEX IF NOT EXISTS automation_runs_finished ON automation_runs ("finishe
 CREATE UNIQUE INDEX IF NOT EXISTS automation_answers_first ON automation_answers ("runId", "questionId") WHERE state<>'not_taken';
 CREATE INDEX IF NOT EXISTS automation_answers_run ON automation_answers ("runId");
 CREATE INDEX IF NOT EXISTS automation_answers_waiting ON automation_answers ("runId") WHERE state='waiting';
-CREATE INDEX IF NOT EXISTS automation_calls_user ON automation_calls ("userId");
+CREATE INDEX IF NOT EXISTS automation_calls_open ON automation_calls ("userId", failed, since) WHERE since IS NOT NULL;
 CREATE INDEX IF NOT EXISTS automation_calls_push ON automation_calls ("pushAt") WHERE "pushAt" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId") WHERE shown=1;
+CREATE INDEX IF NOT EXISTS automation_calls_shown ON automation_calls ("userId", "shownAt") WHERE "shownAt" IS NOT NULL;
 `;

@@ -171,7 +171,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         automations?.now
     );
     const automationWaiting = new BackendAutomationWaiting(
-        store,
         automationRuns,
         machineId => deviceRuns.isOnline(machineId),
         automations?.now
