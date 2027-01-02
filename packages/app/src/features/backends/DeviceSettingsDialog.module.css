@@ -40,8 +40,8 @@
 }
 
 .nameControls {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
     align-items: center;
     gap: var(--spacing-md);
     min-width: 0;
